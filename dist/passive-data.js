@@ -142,14 +142,18 @@ export function benefitDisplay(row) {
   const { kind, unit = '', sources } = row;
   if (kind === 'sum') {
     const totals = sources.map(entries => entries.reduce((sum, source) => sum + source.value, 0));
-    return { sides: totals.map(value => number.format(value) + unit), delta: signedNumber.format(totals[0] - totals[1]) + unit };
+    const difference = signedNumber.format(totals[0] - totals[1]);
+    return { sides: totals.map(value => number.format(value) + unit), delta: difference + unit, equal: difference === '0' };
   }
   if (kind === 'list') {
     const entries = sources.map(group => group.map(source => source.value).sort((a, b) => a - b).map(value => number.format(value) + unit));
-    return { sides: entries.map(values => values.length ? values.join(' · ') : '—'), delta: String(entries[0]) === String(entries[1]) ? '＝' : '≠' };
+    const equal = String(entries[0]) === String(entries[1]);
+    return { sides: entries.map(values => values.length ? values.join(' · ') : '—'), delta: equal ? '＝' : '≠', equal };
   }
+  const equal = Boolean(sources[0].length) === Boolean(sources[1].length);
   return {
     sides: sources.map(entries => entries.length ? '有' : '—'),
-    delta: Boolean(sources[0].length) === Boolean(sources[1].length) ? '＝' : '≠',
+    delta: equal ? '＝' : '≠',
+    equal,
   };
 }

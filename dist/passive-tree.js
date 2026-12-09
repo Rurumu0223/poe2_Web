@@ -136,12 +136,12 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     if (dash) context.setLineDash([]);
   }
 
-  function drawEdges(width, height) {
+  function drawEdges(width, height, quietAlpha) {
     const inactive = new Path2D();
     const routes = [new Path2D(), new Path2D()];
     const accents = [new Path2D(), new Path2D()];
     const shared = new Path2D();
-    const sharedAccent = new Path2D();
+    const routeNodes = new Set();
     for (const edge of graph.edges) {
       const [x, y] = transform(edge.start);
       const [tx, ty] = transform(edge.end);
@@ -149,28 +149,38 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       if (Math.max(x, tx) < -padding || Math.max(y, ty) < -padding ||
         Math.min(x, tx) > width + padding || Math.min(y, ty) > height + padding) continue;
       const [left, right] = edge.modes;
+      const highlightedCurrent = highlightedEdges[0].has(edge.key);
+      const highlightedReference = highlightedEdges[1].has(edge.key);
+      if (highlightedCurrent || highlightedReference) {
+        routeNodes.add(edge.start.id);
+        routeNodes.add(edge.end.id);
+      }
       if (!left && !right) appendEdge(inactive, edge, x, y, tx, ty);
       if (left) appendEdge(routes[0], edge, x, y, tx, ty);
-      if (right) appendEdge(left ? shared : routes[1], edge, x, y, tx, ty);
-      if (highlightedEdges[0].has(edge.key)) appendEdge(accents[0], edge, x, y, tx, ty);
-      if (highlightedEdges[1].has(edge.key)) appendEdge(left && right ? sharedAccent : accents[1], edge, x, y, tx, ty);
+      if (highlightedCurrent) appendEdge(accents[0], edge, x, y, tx, ty);
+      if (highlightedReference) appendEdge(accents[1], edge, x, y, tx, ty);
+      else if (right) appendEdge(left ? shared : routes[1], edge, x, y, tx, ty);
     }
     const widthCurrent = comparing ? cap(camera.zoom * 37, 4.2, 6) : cap(camera.zoom * 24, 1.6, 3.5);
     const widthReference = widthCurrent / 2;
     const widths = [widthCurrent, widthReference];
     const accentWidths = [widthCurrent + 1.2, widthReference + .6];
     const sharedDash = [widthCurrent * 1.25, widthCurrent * .9];
+    context.save();
+    context.globalAlpha = quietAlpha;
     stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
     routes.forEach((path, side) => {
       stroke(path, routeColors[side], widths[side]);
       if (side === 1) stroke(shared, routeColors[side], widths[side], sharedDash);
       context.save();
+      context.globalAlpha = 1;
       context.shadowBlur = side === 0 ? 8 : 3;
       context.shadowColor = highlightColors[side];
       stroke(accents[side], highlightColors[side], accentWidths[side]);
-      if (side === 1) stroke(sharedAccent, highlightColors[side], accentWidths[side], sharedDash);
       context.restore();
     });
+    context.restore();
+    return routeNodes;
   }
 
   function nodeSides(id) {
@@ -195,7 +205,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     if (showIcon) {
       context.save();
       context.clip();
-      context.globalAlpha = lit ? 1 : .72;
+      if (!lit) context.globalAlpha *= .72;
       context.drawImage(image, sx, sy, sw, sh, x - radius, y - radius, radius * 2, radius * 2);
       context.restore();
     }
@@ -224,16 +234,20 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       context.fill(backdrop);
       stroke(backdrop, '#3f4c46', 1);
     }
-    drawEdges(width, height);
+    const quietAlpha = highlightedNodes.some(ids => ids.size) ? .56 : 1;
+    const routeNodes = drawEdges(width, height, quietAlpha);
     const highlighted = [];
     for (const node of graph.nodes) {
       const sides = nodeSides(node.id);
       const [x, y] = transform(node);
       const radius = nodeRadius(node, sides.some(Boolean));
       if (x < -radius - 9 || y < -radius - 9 || x > width + radius + 9 || y > height + radius + 9) continue;
+      const emphasized = selectedNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id));
+      context.globalAlpha = emphasized || routeNodes.has(node.id) ? 1 : quietAlpha;
       drawNode(node, x, y, radius, sides);
-      if (selectedNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id))) highlighted.push({ node, x, y, radius });
+      if (emphasized) highlighted.push({ node, x, y, radius });
     }
+    context.globalAlpha = 1;
     for (const { node, x, y, radius } of highlighted) {
       const chosen = selectedNode?.id === node.id;
       const sides = highlightedNodes.map((ids, side) => ids.has(node.id) || chosen && selectedNode.side === side);
@@ -309,22 +323,25 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     drawSoon();
   }
 
-  function highlight(sources = [[], []], showRouteDifferences = false) {
-    highlightedNodes = sources.map((entries, side) => new Set(graphTrees[side] ? entries.map(source => source.node.id) : []));
+  function highlight(sources = [[], []], routes = 'none') {
+    highlightedNodes = sources.map((entries, side) => new Set(graphTrees[side]
+      ? entries.map(source => source.node.id).filter(id => graph.nodeMap.has(id)) : []));
     highlightedEdges = highlightedNodes.map((ids, side) => {
       const lit = new Set();
-      if (!showRouteDifferences) return lit;
+      if (routes === 'none') return lit;
+      const differences = routes === 'differences';
       for (const id of ids) {
         const paths = routeParents[side].map(parents => routeTo(id, parents)).filter(Boolean);
         if (!paths.length) {
           for (const edge of graph.edges) {
-            if (edge.modes[side] && !edge.modes[1 - side] && (edge.start.id === id || edge.end.id === id)) lit.add(edge.key);
+            if (edge.modes[side] && (!differences || !edge.modes[1 - side]) &&
+                (edge.start.id === id || edge.end.id === id)) lit.add(edge.key);
           }
           continue;
         }
         const route = paths.reduce((best, path) => path.length < best.length ? path : best);
         for (const edge of route) {
-          if (edge.modes[1 - side]) break;
+          if (differences && edge.modes[1 - side]) break;
           lit.add(edge.key);
         }
       }
@@ -370,7 +387,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     sources.scrollTop = 0;
   }
 
-  function tableButton(label, row, side = null, className = '') {
+  function tableButton(label, row, { side = null, className = '', equal = false } = {}) {
     const button = make('button', 'tree-stat-button ' + className, label);
     button.type = 'button';
     if (className) button.setAttribute('aria-label', row.name + ' ' + (side === null ? '差值' : sideLabels[side]) + ' ' + label);
@@ -379,11 +396,14 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       showSources(row);
       const isDelta = className === 'tree-delta-value';
       let sources = side === null ? row.sources : row.sources.map((entries, index) => index === side ? entries : []);
-      if (isDelta && comparable) {
+      if (isDelta && !equal && comparable) {
         sources = sources.map((entries, index) => entries.filter(source => !row.sources[1 - index].some(other =>
           source.node.id === other.node.id && source.value === other.value && source.node.weaponMode === other.node.weaponMode)));
       }
-      highlight(sources, isDelta && graphTrees.every(Boolean));
+      let routes = 'none';
+      if (isDelta && !equal && graphTrees.every(Boolean)) routes = 'differences';
+      else if (comparing && className && side !== null) routes = 'full';
+      highlight(sources, routes);
     };
     button.addEventListener('pointerenter', preview);
     button.addEventListener('pointerleave', () => highlight());
@@ -430,13 +450,13 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       const line = body.insertRow();
       const name = make('th', 'tree-stat-name');
       name.scope = 'row';
-      name.append(tableButton(row.name, row, comparing ? null : 0));
+      name.append(tableButton(row.name, row, { side: comparing ? null : 0 }));
       line.append(name);
       const values = benefitDisplay(row);
-      line.insertCell().append(tableButton(trees[0] ? values.sides[0] : '—', row, 0, 'tree-current-value'));
+      line.insertCell().append(tableButton(trees[0] ? values.sides[0] : '—', row, { side: 0, className: 'tree-current-value' }));
       if (comparing) {
-        line.insertCell().append(tableButton(trees[1] ? values.sides[1] : '—', row, 1, 'tree-reference-value'));
-        line.insertCell().append(tableButton(trees[0] && trees[1] ? values.delta : '—', row, null, 'tree-delta-value'));
+        line.insertCell().append(tableButton(trees[1] ? values.sides[1] : '—', row, { side: 1, className: 'tree-reference-value' }));
+        line.insertCell().append(tableButton(trees[0] && trees[1] ? values.delta : '—', row, { className: 'tree-delta-value', equal: values.equal }));
       }
     }
     panel.replaceChildren(table);
