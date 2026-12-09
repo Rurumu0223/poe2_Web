@@ -19,14 +19,25 @@ import { getTree, treeAtlases } from './tree.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
+const isDesktopHost = Boolean(
+  process.env.POE2_DESKTOP_HOST === '1'
+  || (process.env.POE2_WEB_DATA_DIR?.trim() && process.env.POE2_SHUTDOWN_TOKEN?.trim()),
+);
 const siblingRoot = join(root, '..', 'pob4agents2');
+const portableExeSiblingRoot = join(root, '..', '..', 'pob4agents2');
+const portableParentSiblingRoot = join(root, '..', '..', '..', 'pob4agents2');
 const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
 const configuredRoot = process.env.POB4AGENTS2_DIR?.trim();
 const searchPath = (process.env.PATH ?? '').split(delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(isAbsolute);
 const executables = configuredRoot
   ? [resolve(configuredRoot, 'bin', 'pob2.exe'), resolve(configuredRoot, 'pob2.exe')]
-  : [join(siblingRoot, 'bin', 'pob2.exe'), join(defaultRuntime, 'bin', 'pob2.exe'),
-    ...searchPath.map(dir => join(dir, 'pob2.exe'))];
+  : [
+      join(siblingRoot, 'bin', 'pob2.exe'),
+      join(portableExeSiblingRoot, 'bin', 'pob2.exe'),
+      join(portableParentSiblingRoot, 'bin', 'pob2.exe'),
+      join(defaultRuntime, 'bin', 'pob2.exe'),
+      ...searchPath.map(dir => join(dir, 'pob2.exe')),
+    ];
 const exe = executables.find(existsSync) ?? executables[0];
 const exeDir = dirname(exe);
 const installRoot = basename(exeDir).toLowerCase() === 'bin' ? dirname(exeDir) : exeDir;
@@ -82,7 +93,9 @@ async function cli(args, { online = false, text = false } = {}) {
   try {
     output = (await run(exe, command, options)).stdout;
   } catch (error) {
-    if (error.code === 'ENOENT') throw new HttpError(503, '找不到 pob2.exe。请将安装目录拖到 start.cmd 上重新启动。');
+    if (error.code === 'ENOENT') throw new HttpError(503, isDesktopHost
+      ? '找不到 pob2.exe。请右键点击任务栏右下角托盘图标，选择「选择 pob4agents2 目录」指定安装位置。'
+      : '找不到 pob2.exe。请将安装目录拖到 start.cmd 上重新启动。');
     if (!text && error.stdout) output = error.stdout;
     else throw new HttpError(422, error.killed ? 'PoB2 操作超时，请重试。' : 'PoB2 命令执行失败。');
   }
@@ -114,8 +127,13 @@ async function status() {
   try {
     await access(exe);
   } catch {
-    const reason = configuredRoot ? '指定目录中找不到 pob2.exe。' : '在同级目录、Windows 默认安装目录和 PATH 中找不到 pob2.exe。';
-    return { ...base, installed: false, setupMessage: reason + ' 已安装时，把 pob4agents2 文件夹拖到 start.cmd 上重新启动。' };
+    const setupMessage = isDesktopHost
+      ? (configuredRoot
+        ? '指定目录中找不到 pob2.exe。请右键点击任务栏右下角托盘图标，选择「选择 pob4agents2 目录」重新指定，或点「恢复自动查找」。'
+        : '未找到 pob2.exe。已安装时，请右键点击任务栏右下角托盘图标 →「选择 pob4agents2 目录」指向 pob4agents2 文件夹；未安装时可点托盘「查看 PoB2 状态」打开安装说明。')
+      : ((configuredRoot ? '指定目录中找不到 pob2.exe。' : '在同级目录、Windows 默认安装目录和 PATH 中找不到 pob2.exe。')
+        + ' 已安装时，把 pob4agents2 文件夹拖到 start.cmd 上重新启动。');
+    return { ...base, installed: false, setupMessage };
   }
   const [version, info] = await Promise.all([
     cli(['--version'], { text: true }).catch(() => null),
