@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
+import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 
@@ -23,6 +24,7 @@ const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/skill-compare.js', ['skill-compare.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, [path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -115,9 +117,12 @@ async function build(slot) {
     return { ...metadata, ...getSocketText(item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
-  const statSources = await getStatSources(runtime, slot, armour, summary.coreStats ?? {}).catch(() => null);
+  const [statSources, enrichedSkills] = await Promise.all([
+    getStatSources(runtime, slot, armour, summary.coreStats ?? {}).catch(() => null),
+    getSkillSources(runtime, slot, skills, cli).catch(() => skills),
+  ]);
   return {
-    slot, summary, equipment: { slots, items }, skills, tree: tree ? { ...tree, ...graph } : null,
+    slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
     slotGate: daemon?.slots?.[slot]?.redTextGate, statSources,
   };
 }

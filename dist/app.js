@@ -1,3 +1,5 @@
+import { renderSkillComparison } from './skill-compare.js';
+
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
   const node = document.createElement(tag);
@@ -628,6 +630,7 @@ function render(data) {
   renderEquipment();
   renderStats();
   renderSkills();
+  if (comparing) renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
   renderTree();
 }
 
@@ -643,7 +646,10 @@ function renderReference(data) {
   $('reference-equipment').hidden = false;
   $('replace-reference').hidden = false;
   renderEquipment(reference, true);
-  if (comparing) renderStats();
+  if (comparing) {
+    renderStats();
+    renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+  }
 }
 
 function readReference() {
@@ -663,6 +669,7 @@ function showView(compare) {
   $('gear-heading').textContent = compare ? '当前装备' : '装备';
   $('reference-panel').hidden = !compare;
   $('current-skills').hidden = compare;
+  $('skill-comparison').hidden = !compare;
   $('current-tree').hidden = compare;
   for (const [id, selected] of [['show-current', !compare], ['show-comparison', compare]]) {
     $(id).classList.toggle('active', selected);
@@ -670,7 +677,10 @@ function showView(compare) {
   }
   hideTooltip();
   renderStats();
-  if (compare) readReference();
+  if (compare) {
+    renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+    readReference();
+  }
 }
 
 async function fetchBuild(slot) {

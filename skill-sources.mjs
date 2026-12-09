@@ -1,0 +1,87 @@
+import { connectEngine } from './engine-rpc.mjs';
+
+const supportCache = new Map();
+
+function clean(text) {
+  return text.replace(/\^x[\da-f]{6}|\^\d/gi, '').trim();
+}
+
+function displayedGems(lines) {
+  const gems = new Map();
+  const active = [];
+  let section;
+  for (const line of lines ?? []) {
+    const text = clean(line.raw ?? line.text ?? '');
+    const header = text.match(/^Active Skill #(\d+):$/);
+    if (header) {
+      section = { index: Number(header[1]), names: [] };
+      active.push(section);
+      continue;
+    }
+    if (text.endsWith(':')) section = undefined;
+    if (!section) continue;
+    const match = text.match(/^(.+?)\s+(\d+)(\+\d+)?\/(\d+)(\+\d+)?(?:\s+C([+-]\d+)?)?$/);
+    if (!match) continue;
+    const [, name, level, addedLevel, quality, addedQuality, corruptionLevel] = match;
+    section.names.push(name);
+    const key = [name, level, quality].join('/');
+    const value = {
+      effectiveLevel: Number(level) + Number(addedLevel ?? 0),
+      effectiveQuality: Number(quality) + Number(addedQuality ?? 0),
+      corrupted: /\sC(?:[+-]\d+)?$/.test(text),
+      corruptionLevel: Number(corruptionLevel ?? 0),
+    };
+    if (!gems.has(key)) gems.set(key, value);
+    else if (JSON.stringify(gems.get(key)) !== JSON.stringify(value)) gems.set(key, null);
+  }
+  return { gems, active };
+}
+
+function lookupSupport(gem, cli) {
+  const name = gem.name || gem.nameSpec;
+  if (!name || !gem.gemId) return Promise.resolve(null);
+  if (!supportCache.has(gem.gemId)) {
+    supportCache.set(gem.gemId, cli(['data', 'gem', name, '--limit', '16', '--fields', 'items'])
+      .then(({ items }) => {
+        const match = items?.find(item => item.gemId === gem.gemId);
+        if (!match) return null;
+        const tier = match.name.match(/\s(I|II|III|IV|V)$/)?.[1]
+          ?? (items.some(item => [name + ' II', name + ' III'].includes(item.name)) ? 'I' : undefined);
+        return { ...match, tier };
+      })
+      .catch(() => {
+        supportCache.delete(gem.gemId);
+        return null;
+      }));
+  }
+  return supportCache.get(gem.gemId);
+}
+
+export async function getSkillSources(runtime, slot, skills, cli) {
+  const rpc = await connectEngine(runtime, slot).catch(() => null);
+  const groups = (skills.groups ?? []).filter(group => group.gems?.length);
+  const gems = new Map(groups.flatMap(group => group.gems.filter(gem => gem.support && gem.gemId)
+    .map(gem => [gem.gemId, gem])));
+  const [tooltips, supports] = await Promise.all([
+    Promise.all(groups.map(group => rpc?.('group_tooltip', { index: group.index }).catch(() => null))),
+    Promise.all([...gems.values()].map(gem => lookupSupport(gem, cli))),
+  ]);
+  const supportById = new Map(supports.filter(Boolean).map(item => [item.gemId, item]));
+  return {
+    ...skills,
+    groups: (skills.groups ?? []).map(group => {
+      const index = groups.indexOf(group);
+      const displayed = displayedGems(tooltips[index]?.lines);
+      return {
+        ...group,
+        supportBindings: displayed.active.length ? displayed.active : undefined,
+        gems: (group.gems ?? []).map(gem => {
+          const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
+            .find(Boolean);
+          const support = supportById.get(gem.gemId);
+          return { ...gem, ...match, supportStats: support?.stats, supportDescription: support?.description, supportTier: support?.tier };
+        }),
+      };
+    }),
+  };
+}
