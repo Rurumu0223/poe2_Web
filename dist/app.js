@@ -76,16 +76,134 @@ function linkTooltipSource(row, entry, equipmentPanel) {
   row.addEventListener('blur', clear);
 }
 
+function makeDbIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of [
+    'M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22V5.5Z',
+    'M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5a2.5 2.5 0 0 1 2.5 2V5.5Z',
+  ]) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function makeDbLink(url, label, text = '') {
+  if (!url || !url.startsWith('https://poe2db.tw/')) return null;
+  const link = make('a', text ? 'db-link db-link-labeled' : 'db-link');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.title = label || '在流放编年史查看';
+  link.setAttribute('aria-label', label || '在流放编年史查看');
+  link.append(makeDbIcon());
+  if (text) link.append(make('span', '', text));
+  link.addEventListener('click', event => event.stopPropagation());
+  return link;
+}
+
+function renderAffixRow(entry) {
+  const row = make('div', 'affix-row');
+  const body = make('div', 'affix-body');
+  const badges = [];
+  if (entry.tierNote || entry.tier) {
+    const tierText = entry.tierNote ?? ('T' + entry.tier);
+    const badge = make('span', 'affix-tier', tierText);
+    badge.dataset.tierTone = entry.tier === 1 || entry.tierNote ? 'top' : entry.tier <= 3 ? 'high' : 'mid';
+    if (entry.tierCount) {
+      badge.title = `${tierText} / 共 ${entry.tierCount} 阶` + (entry.ilvlReq > 1 ? ` · 需求物等 ${entry.ilvlReq}` : '');
+    }
+    badges.push(badge);
+  }
+  for (const tag of entry.tags ?? []) {
+    const chip = make('span', 'affix-tag', tag);
+    chip.dataset.tag = tag;
+    badges.push(chip);
+  }
+  if (badges.length) {
+    const badgeWrap = make('span', 'affix-badges');
+    badgeWrap.append(...badges);
+    body.append(badgeWrap);
+  }
+  const textWrap = make('span', 'affix-text');
+  const lines = entry.lines?.length ? entry.lines : [entry.text];
+  for (const [index, line] of lines.entries()) {
+    if (index) textWrap.append(make('br'));
+    textWrap.append(document.createTextNode(line));
+  }
+  body.append(textWrap);
+  if (entry.rangeText) {
+    const isMax = entry.rollPct === 100;
+    const rangeLabel = isMax ? `(${entry.rangeText} · 满)` : `(${entry.rangeText})`;
+    const rangeChip = make('span', 'affix-range' + (isMax ? ' is-max-roll' : ''), rangeLabel);
+    if (entry.rollPct != null) rangeChip.title = `当前 Roll 位置 ${entry.rollPct}%`;
+    body.append(rangeChip);
+  }
+  row.append(body);
+  const dbLink = makeDbLink(entry.dbUrl, entry.dbLabel);
+  if (dbLink) row.append(dbLink);
+  return row;
+}
+
+function renderAffixGroups(affixData) {
+  const groups = affixData?.groups;
+  if (!groups) return [];
+  const sections = [];
+  const implicitTags = new Set((groups.implicits ?? []).flatMap(item => item.tags ?? []));
+  const implicitTitle = implicitTags.has('符文')
+    ? (implicitTags.has('基底') ? '基底与符文' : '符文与附魔')
+    : implicitTags.has('涂灌') ? '涂灌与基底'
+    : '基底与隐式';
+  const defs = [
+    ['implicits', implicitTitle, 'implicit'],
+    ['prefixes', `前缀 (${groups.prefixes?.length ?? 0})`, 'prefix'],
+    ['suffixes', `后缀 (${groups.suffixes?.length ?? 0})`, 'suffix'],
+    ['others', affixData.isUnique ? '独特词条' : '其他词条', 'other'],
+  ];
+  for (const [key, title, tone] of defs) {
+    const list = groups[key];
+    if (!list?.length) continue;
+    const section = make('section', 'affix-group');
+    section.dataset.group = tone;
+    section.append(make('h4', 'affix-group-title', title));
+    for (const entry of list) section.append(renderAffixRow(entry));
+    sections.push(section);
+  }
+  return sections;
+}
+
 function showTooltip(details, x, y) {
   highlightSource();
   tooltip.classList.toggle('stat-tooltip', Boolean(details.sections));
-  tooltip.classList.toggle('scrollable', Boolean(details.sections && pinned));
-  tooltip.replaceChildren(make('h3', '', details.title));
+  tooltip.classList.toggle('item-tooltip', Boolean(details.affixData));
+  tooltip.classList.toggle('scrollable', Boolean(pinned));
+  const head = make('div', 'tooltip-head');
+  head.append(make('h3', '', details.title));
+  const titleDbLink = makeDbLink(details.dbUrl, details.dbLabel || ('在流放编年史查看 ' + details.title));
+  if (titleDbLink) head.append(titleDbLink);
+  tooltip.replaceChildren(head);
   if (details.subtitle) tooltip.append(make('p', 'detail', details.subtitle));
-  for (const [key, lines] of [['properties', details.properties], ['mods', details.mods]]) {
-    if (!lines?.length) continue;
+  if (details.properties?.length) {
     tooltip.append(make('hr'));
-    for (const line of lines) tooltip.append(make('p', key, line));
+    for (const line of details.properties) tooltip.append(make('p', 'properties', line));
+  }
+  const affixSections = renderAffixGroups(details.affixData);
+  if (affixSections.length) {
+    tooltip.append(...affixSections);
+  } else if (details.mods?.length) {
+    tooltip.append(make('hr'));
+    for (const line of details.mods) tooltip.append(make('p', 'mods', line));
   }
   for (const section of details.sections ?? []) {
     const group = make('section', 'tooltip-section');
@@ -99,6 +217,11 @@ function showTooltip(details, x, y) {
       group.append(row);
     }
     tooltip.append(group);
+  }
+  if (details.affixData || details.dbUrl) {
+    tooltip.append(make('p', 'tooltip-pin-hint', pinned
+      ? '已固定 · 点击书本图标打开流放编年史'
+      : '点击固定提示后可点击书本图标查流放编年史'));
   }
   tooltip.hidden = false;
   tooltip.scrollTop = 0;
@@ -165,7 +288,7 @@ const gearSlots = [
   ['Gloves', '手套', 'gloves'], ['Boots', '鞋履', 'boots'],
 ];
 const rarity = { RARE: '稀有', UNIQUE: '传奇', MAGIC: '魔法', NORMAL: '普通' };
-const propertyLabels = { Quality: '品质', 'Item Level': '物品等级', LevelReq: '需求等级', Armour: '护甲', Armor: '护甲', Evasion: '闪避', 'Energy Shield': '能量护盾', Spirit: '精魂', Sockets: '插槽', 'Physical Damage': '物理伤害', 'Critical Strike Chance': '暴击率', 'Attacks per Second': '每秒攻击次数', 'Block Chance': '格挡率' };
+const propertyLabels = { Quality: '品质', 'Item Level': '物品等级', LevelReq: '需求等级', Armour: '护甲', Armor: '护甲', Evasion: '闪避', 'Energy Shield': '能量护盾', 'Runic Ward': '符文护卫', Spirit: '精魂', Sockets: '插槽', Rune: '镶嵌符文', 'Physical Damage': '物理伤害', 'Critical Strike Chance': '暴击率', 'Attacks per Second': '每秒攻击次数', 'Block Chance': '格挡率', Radius: '范围', 'Limited to': '上限', 'Charm Slots': '咒符槽位' };
 
 function localProperty(line) {
   const index = line.indexOf(':');
@@ -190,11 +313,16 @@ function makeGear(item, label, area, slotKey) {
   tile.dataset.itemId = item.id;
   tile.setAttribute('aria-label', label + ' · ' + name);
   tile.append(art(iconNames, 'gear-art', label.slice(0, 1)), make('span', 'gear-label', label));
+  const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
+    ? `${item.affixData.prefixCount}前 ${item.affixData.suffixCount}后` : '';
   describeOnHover(tile, {
     title: name,
-    subtitle: [rarity[item.rarity], base, item.corrupted ? '已腐化' : ''].filter(Boolean).join(' · '),
+    subtitle: [rarity[item.rarity], base, affixCounts, item.corrupted ? '已腐化' : ''].filter(Boolean).join(' · '),
     properties: item.properties.map(localProperty),
     mods: item.mods,
+    affixData: item.affixData,
+    dbUrl: item.affixData?.dbUrl,
+    dbLabel: '在流放编年史查看 ' + (item.rarity === 'UNIQUE' ? name : (base || name)),
   });
   return tile;
 }
@@ -504,7 +632,7 @@ function showSkillView(tiled) {
 
 const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
-  make, art, describeOnHover, hideTooltip, canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
+  make, art, makeDbLink, localProperty, describeOnHover, hideTooltip, canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
 });
 
 function renderTree() {

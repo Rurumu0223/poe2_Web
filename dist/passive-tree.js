@@ -633,11 +633,28 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip }) {
     if (!node) return hideTooltip();
     const socket = jewelSockets.get(node.id);
     if (socket) {
+      const formatSocketMods = item => {
+        const groups = item.affixData?.groups;
+        if (!groups) return jewelMods(item).map(label => ({ label }));
+        const rows = [];
+        const push = (list, prefix) => {
+          for (const entry of list ?? []) {
+            const tags = [prefix, entry.tierNote ?? (entry.tier ? 'T' + entry.tier : null), ...(entry.tags ?? [])].filter(Boolean);
+            const value = entry.rangeText ? `(${entry.rangeText}${entry.rollPct === 100 ? '·满' : ''})` : '';
+            rows.push({ label: (tags.length ? `[${tags.join('·')}] ` : '') + entry.text, value });
+          }
+        };
+        push(groups.implicits, '');
+        push(groups.prefixes, '前');
+        push(groups.suffixes, '后');
+        push(groups.others, '');
+        return rows.length ? rows : jewelMods(item).map(label => ({ label }));
+      };
       return showTooltip({
         title: '天赋宝珠',
         sections: socket.flatMap((jewel, side) => jewel ? [{
           title: sideLabels[side] + ' · ' + jewelName(jewel.item),
-          entries: jewelMods(jewel.item).map(label => ({ label })),
+          entries: formatSocketMods(jewel.item),
         }] : []),
       }, event.clientX, event.clientY);
     }

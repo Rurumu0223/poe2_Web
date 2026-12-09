@@ -7,6 +7,7 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
+import { enrichItemAffixes } from './mod-affixes.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
@@ -125,17 +126,6 @@ async function status() {
   };
 }
 
-function getSocketText(item) {
-  const lines = (item.raw ?? '').split(/\r?\n/).map(line => line.trim());
-  const firstMod = lines.findIndex(line => /^(?:Implicits|ExplicitMods):/i.test(line));
-  const properties = lines.filter(line => /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|Energy Shield:|Spirit:|Sockets:|Requirements?:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:)/i.test(line));
-  const mods = lines.slice(firstMod < 0 ? 0 : firstMod + 1)
-    .filter((line, index) => (firstMod >= 0 || index >= 2) && line && !line.startsWith('<') &&
-      !/^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Implicits:|Locked:)/i.test(line) &&
-      !properties.includes(line) && line !== item.baseName && line !== item.title);
-  return { properties, mods };
-}
-
 async function build(slot) {
   const target = ['--target', slot];
   const [summary, armour, skills, tree, daemon] = await Promise.all([
@@ -150,7 +140,7 @@ async function build(slot) {
     .catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
-    return { ...metadata, ...getSocketText(item) };
+    return { ...metadata, ...enrichItemAffixes(installRoot, item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
   const [statSources, enrichedSkills] = await Promise.all([

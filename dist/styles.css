@@ -237,7 +237,8 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .jewel-picker { display: grid; grid-template-columns: var(--jewel-icon-size) minmax(0, 1fr); align-items: center; gap: var(--jewel-gap); }
 .jewel-picker strong { display: block; color: var(--jewel-tone, var(--text)); font-size: .86rem; }
 .jewel-picker small, .jewel-socket { color: var(--muted); font-size: .73rem; }
-.jewel-socket { margin-inline-start: calc(var(--jewel-icon-size) + var(--jewel-gap)); }
+.jewel-actions { display: flex; align-items: center; gap: 10px; margin-inline-start: calc(var(--jewel-icon-size) + var(--jewel-gap)); flex-wrap: wrap; }
+.jewel-socket { margin-inline-start: 0; }
 .jewel-socket:not(:disabled) { justify-self: start; color: var(--accent); text-decoration: underline dotted; text-underline-offset: .2em; }
 .jewel-socket:disabled { cursor: default; }
 .jewel-value-table thead { color: var(--muted); }
@@ -256,13 +257,42 @@ input::file-selector-button { margin-right: 8px; border: 1px solid #47605d; back
 .hint { margin: 0; color: var(--muted); font-size: .83rem; }
 .error { margin: 0; color: var(--danger); font-size: .88rem; line-height: 1.5; }
 .tooltip { position: fixed; z-index: 6; pointer-events: none; width: max-content; max-width: min(380px, calc(100vw - 22px)); max-height: 76vh; overflow: hidden; border: 1px solid #7b6951; border-radius: 10px; background: #161919; box-shadow: 0 12px 35px #000b; padding: 13px 15px; }
-.tooltip h3 { color: var(--gold); font-size: 1.03rem; margin-bottom: 2px; }
+.tooltip.item-tooltip { max-width: min(470px, calc(100vw - 22px)); }
+.tooltip.scrollable { pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; }
+.tooltip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tooltip h3 { color: var(--gold); font-size: 1.03rem; margin-bottom: 2px; min-width: 0; }
 .tooltip .detail { color: #b7c3c1; font-size: .83rem; }
 .tooltip hr { border: 0; border-top: 1px solid #514735; margin: 7px 0; }
 .tooltip p { font-size: .85rem; line-height: 1.45; margin: 3px 0; }
 .tooltip .mods { color: #bedbcf; }
+.db-link { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-width: 22px; height: 22px; padding: 0 3px; border: 1px solid #3c4c48; border-radius: 5px; color: #9ecfc0; background: #1d2928; transition: border-color 120ms ease, color 120ms ease, background 120ms ease; }
+.db-link:hover, .db-link:focus-visible { border-color: var(--accent); color: #e6fff5; background: #29463e; }
+.db-link-labeled { padding: 0 6px; font-size: .72rem; height: 21px; }
+.affix-group { border-top: 1px solid #453e33; margin-top: 8px; padding-top: 7px; }
+.affix-group-title { margin: 0 0 5px; font-size: .75rem; font-weight: 650; letter-spacing: .04em; color: var(--muted); }
+.affix-group[data-group="prefix"] .affix-group-title { color: #9adbc3; }
+.affix-group[data-group="suffix"] .affix-group-title { color: #d5b4f5; }
+.affix-group[data-group="implicit"] .affix-group-title { color: #e2cb91; }
+.affix-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 8px; padding: 3px 0; font-size: .83rem; line-height: 1.42; color: #bedbcf; }
+.affix-row + .affix-row { border-top: 1px solid #232a2a; }
+.affix-body { display: block; min-width: 0; }
+.affix-badges { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 6px; vertical-align: 1px; }
+.affix-tier, .affix-tag { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: .7rem; font-weight: 700; line-height: 1.5; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.affix-tier[data-tier-tone="top"] { background: #4c3b19; color: #f6d57a; border: 1px solid #8a6c2a; }
+.affix-tier[data-tier-tone="high"] { background: #1e3b36; color: #98e6cc; border: 1px solid #3c7368; }
+.affix-tier[data-tier-tone="mid"] { background: #263139; color: #b7c8d2; border: 1px solid #42535e; }
+.affix-tag { background: #2b2936; color: #d3c2f5; border: 1px solid #4f4668; font-weight: 600; }
+.affix-tag[data-tag="基底"], .affix-tag[data-tag="涂灌"] { background: #362e1e; color: #e7ce8d; border-color: #6b5832; }
+.affix-tag[data-tag="符文"], .affix-tag[data-tag="羁绊"] { background: #1d323b; color: #93d6ee; border-color: #366478; }
+.affix-tag[data-tag="精华"], .affix-tag[data-tag="完美精华"] { background: #203744; color: #8fd5ff; border-color: #3a6b88; }
+.affix-tag[data-tag="亵渎"] { background: #1f3928; color: #96e4ac; border-color: #3b7450; }
+.affix-tag[data-tag="破裂"] { background: #3f311d; color: #f0c27d; border-color: #7c5f33; }
+.affix-tag[data-tag="腐化"], .affix-tag[data-tag="超T1"] { background: #462328; color: #f3a6ad; border-color: #843d48; }
+.affix-text { color: #d4eae2; overflow-wrap: anywhere; }
+.affix-range { display: inline-block; margin-inline-start: 6px; color: #95adb0; font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.affix-range.is-max-roll { color: #f4d685; font-weight: 650; }
+.tooltip-pin-hint { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed #373c3b; color: #8c9c9c; font-size: .72rem; }
 .stat-tooltip { max-width: min(435px, calc(100vw - 22px)); }
-.stat-tooltip.scrollable { pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; }
 .tooltip-section { border-top: 1px solid #453e33; margin-top: 8px; padding-top: 7px; }
 .tooltip-section h4 { margin: 0 0 5px; font-size: .81rem; color: var(--gold); }
 .tooltip-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; font-size: .82rem; line-height: 1.35; padding-block: 3px; overflow-wrap: anywhere; }

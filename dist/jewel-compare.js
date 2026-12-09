@@ -51,7 +51,7 @@ export function jewelBenefitRows(jewels) {
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
 
-export function setupJewelComparison(container, { make, art, describeOnHover, hideTooltip, canFocusNode, focusNode }) {
+export function setupJewelComparison(container, { make, art, makeDbLink, localProperty, describeOnHover, hideTooltip, canFocusNode, focusNode }) {
   let rendered;
 
   function render(current, reference, comparing, socketed) {
@@ -148,12 +148,18 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
       const label = make('span', 'jewel-name');
       label.append(make('strong', '', name), make('small', '', [rarityNames[item.rarity], baseName(item)].filter(Boolean).join(' · ')));
       picker.append(icon, label);
+      const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
+        ? `${item.affixData.prefixCount}前 ${item.affixData.suffixCount}后` : '';
       describeOnHover(picker, {
         title: name,
-        subtitle: [rarityNames[item.rarity], baseName(item), item.corrupted ? '已腐化' : null].filter(Boolean).join(' · '),
-        properties: [socketLabel(jewel), ...(item.properties ?? [])],
+        subtitle: [rarityNames[item.rarity], baseName(item), affixCounts, item.corrupted ? '已腐化' : null].filter(Boolean).join(' · '),
+        properties: [socketLabel(jewel), ...(item.properties ?? []).map(line => localProperty ? localProperty(line) : line)],
         mods: jewelMods(item),
+        affixData: item.affixData,
+        dbUrl: item.affixData?.dbUrl,
+        dbLabel: '在流放编年史查看 ' + (item.rarity === 'UNIQUE' ? name : (baseName(item) || name)),
       });
+      const actions = make('div', 'jewel-actions');
       const location = make('button', 'jewel-socket', '定位' + socketLabel(jewel));
       location.type = 'button';
       location.disabled = !canFocusNode(jewel.nodeId, side);
@@ -165,7 +171,10 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
         hideTooltip();
         focusNode(jewel.nodeId, side);
       });
-      card.append(picker, location);
+      actions.append(location);
+      const dbLink = makeDbLink?.(item.affixData?.dbUrl, '在流放编年史查看 ' + (item.rarity === 'UNIQUE' ? name : (baseName(item) || name)), '编年史');
+      if (dbLink) actions.append(dbLink);
+      card.append(picker, actions);
       cards[side].set(jewel.nodeId, card);
       return card;
     }
