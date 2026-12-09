@@ -1,14 +1,10 @@
-import { passiveEffectName, passiveText, treeVersion } from './passive-data.js';
-import { alignGems as alignEntries } from './skill-compare.js';
+import { benefitDisplay, passiveBenefitRows, passiveText } from './passive-data.js';
 
 const rarities = ['UNIQUE', 'RARE', 'MAGIC', 'NORMAL'];
 const rarityNames = { UNIQUE: '独特', RARE: '稀有', MAGIC: '魔法', NORMAL: '普通' };
 const sides = ['当前', '参照'];
-const normal = value => (value ?? '').trim().toLowerCase();
 const jewelName = item => item.titleZh || item.title || item.nameZh || item.name || item.baseNameZh || item.baseName || '宝珠';
 const baseName = item => item.baseNameZh || item.baseName;
-const uniqueName = item => normal(item.title || item.titleZh || item.name || item.nameZh);
-const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3, signDisplay: 'exceptZero' });
 const cleanMod = text => passiveText(text)?.replace(/^(?:\{[^{}]+\}\s*)+/, '').replace(/\s+/g, ' ');
 
 export function socketedJewels(data) {
@@ -31,49 +27,22 @@ export function socketedJewels(data) {
     (a.socketIndex ?? Infinity) - (b.socketIndex ?? Infinity) || a.nodeId - b.nodeId);
 }
 
-function modifier(text) {
-  const line = cleanMod(text);
-  if (!line) return null;
-  const values = [...line.matchAll(/(?<![\w.])[-+]?\d+(?:\.\d+)?%?(?![\w.])/g)];
-  const entry = values[0];
-  if (values.length !== 1 || !/(?:%|^[+-])/.test(entry[0])) {
-    return { key: normal(line), label: line, line, value: null };
+function jewelMods(item) {
+  const stats = [];
+  for (const raw of item.mods ?? []) {
+    const line = cleanMod(raw);
+    if (!line || /^(?:corrupted|mirrored|已腐化|已复制)$/i.test(line)) continue;
+    if (stats.length && /^without being connected to your tree\b/i.test(line)) stats[stats.length - 1] += ' ' + line;
+    else stats.push(line);
   }
-  const { 0: token, index } = entry;
-  const unit = token.endsWith('%') ? '%' : '';
-  const prefix = line.slice(0, index).trim();
-  let suffix = line.slice(index + token.length).trim();
-  let value = Number(token.replace('%', ''));
-  if (/^reduced\b/i.test(suffix)) {
-    suffix = suffix.replace(/^reduced\b/i, 'increased');
-    value *= -1;
-  }
-  const label = [prefix, suffix].filter(Boolean).join(' ');
-  return { key: normal(label) + ':' + unit, label: passiveEffectName(label), line, value, unit };
+  return stats;
 }
 
-export function jewelModifierRows(current, reference) {
-  const mods = [current, reference].map(jewel => (jewel?.item.mods ?? []).map(modifier).filter(Boolean));
-  return alignEntries(...mods, entry => entry.key, (left, right) => Number(left.line === right.line))
-    .map(([left, right]) => {
-      const entry = left ?? right;
-      const numeric = entry.value !== null;
-      const known = [left, right].map(mod => mod && (numeric ? number.format(mod.value) + mod.unit : '有'));
-      const delta = numeric ? number.format((left?.value ?? 0) - (right?.value ?? 0)) + entry.unit
-        : left && right ? '＝' : '≠';
-      return { label: entry.label, sides: known, sources: [left?.line, right?.line], delta, differs: !(left && right) || left.value !== right.value };
-    });
-}
-
-function counterpart(jewel, other, matchingTree) {
-  if (jewel.item.rarity === 'UNIQUE') {
-    const same = other.find(candidate => candidate.item.rarity === 'UNIQUE' && uniqueName(candidate.item) === uniqueName(jewel.item));
-    if (same) return same;
-  }
-  return (matchingTree ? other.find(candidate => candidate.nodeId === jewel.nodeId) : null)
-    ?? other.find(candidate => candidate.item.rarity === jewel.item.rarity &&
-      normal(candidate.item.baseName || candidate.item.baseNameZh) === normal(jewel.item.baseName || jewel.item.baseNameZh))
-    ?? (other.length === 1 ? other[0] : null);
+export function jewelBenefitRows(jewels) {
+  const sourceMap = list => new Map((list ?? []).map(jewel => [
+    jewel.nodeId, { id: jewel.nodeId, jewel, stats: jewelMods(jewel.item), translated: [] },
+  ]));
+  return passiveBenefitRows(sourceMap(jewels[0]), sourceMap(jewels[1]));
 }
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
@@ -86,16 +55,12 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
     rendered = { current, reference, comparing };
     const builds = comparing ? [current, reference] : [current];
     const jewels = builds.map(socketedJewels);
-    const version = treeVersion(current?.tree);
-    const matchingTree = Boolean(version && version === treeVersion(reference?.tree));
-    const selected = [null, null];
     const cards = [new Map(), new Map()];
     let linked;
     const layout = make('div', 'jewel-layout' + (comparing ? '' : ' jewel-single'));
     const pane = make('section', 'jewel-pane');
     const detail = make('div', 'compare-skill-content');
-    detail.id = 'jewel-comparison-detail';
-    pane.append(make('h3', 'compare-skill-label', '词条明细'), detail);
+    pane.append(make('h3', 'compare-skill-label', '全部宝珠词条'), detail);
 
     function clearHighlights() {
       if (!linked) return;
@@ -103,16 +68,20 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
       linked = null;
     }
 
-    function valueButton(text, label, sourceSides, mods, difference = false) {
-      const visible = sourceSides.map(side => cards[side].get(selected[side]?.nodeId)?.card).filter(Boolean);
-      if (!visible.length) return make('span', '', text);
+    function valueButton(text, label, groups, difference = false) {
+      const visible = new Set(groups.flatMap((entries, side) => entries.map(source => cards[side].get(source.node.id))).filter(Boolean));
+      if (!visible.size) return make('span', '', text);
       const button = make('button', 'stat-value' + (difference ? ' skill-difference-trigger' : ''), text);
       button.type = 'button';
       button.setAttribute('aria-label', label + ' ' + text);
       describeOnHover(button, {
         title: label,
-        properties: sourceSides.map(side => sides[side] + ' · ' + jewelName(selected[side].item) + ' · ' + socketLabel(selected[side])),
-        mods,
+        sections: groups.flatMap((entries, side) => entries.length ? [{
+          title: sides[side],
+          entries: entries.map(({ node: { jewel }, text }) => ({
+            label: jewelName(jewel.item), value: socketLabel(jewel), note: text,
+          })),
+        }] : []),
       });
       const show = () => {
         clearHighlights();
@@ -127,17 +96,11 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
       return button;
     }
 
-    function renderDetail() {
-      clearHighlights();
-      if (!selected.some(Boolean)) {
-        const message = jewels.some(list => list?.length) ? '点击宝珠查看词条。' : '镶嵌的宝珠会在这里显示词条。';
-        detail.replaceChildren(make('p', 'compare-skill-empty', message));
-        return;
-      }
-      const effects = jewelModifierRows(...selected);
-      const known = reference && selected.every((jewel, side) => jewel || jewels[side]?.length === 0);
+    function renderSummary() {
+      const effects = jewelBenefitRows(jewels);
       if (!effects.length) {
-        detail.replaceChildren(make('p', 'compare-skill-empty', 'PoB2 未返回所选宝珠的词条。'));
+        const message = jewels.some(list => list?.length) ? 'PoB2 未返回已镶嵌宝珠的词条。' : '镶嵌宝珠后显示词条总览。';
+        detail.replaceChildren(make('p', 'compare-skill-empty', message));
         return;
       }
       const table = make('table', 'skill-value-table jewel-value-table');
@@ -150,42 +113,21 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
       const body = table.createTBody();
       for (const effect of effects) {
         const row = body.insertRow();
-        const title = make('th', '', effect.label);
+        const title = make('th', '', effect.name);
         title.scope = 'row';
         row.append(title);
-        const contributing = [];
+        const values = benefitDisplay(effect);
         for (const side of builds.keys()) {
-          const raw = effect.sources[side];
-          const text = effect.sides[side] ?? '—';
-          if (raw) contributing.push(side);
-          row.insertCell().append(raw
-            ? valueButton(text, sides[side] + '词条来源', [side], [raw])
-            : make('span', '', text));
+          const groups = effect.sources.map((entries, index) => index === side ? entries : []);
+          row.insertCell().append(valueButton(jewels[side] ? values.sides[side] : '—', effect.name + ' · ' + sides[side], groups));
         }
         if (comparing) {
-          const cell = row.insertCell();
-          const raw = contributing.map(side => sides[side] + ' · ' + effect.sources[side]);
-          cell.append(known
-            ? valueButton(effect.delta, '词条差异', contributing, raw, effect.differs)
+          row.insertCell().append(jewels.every(Boolean)
+            ? valueButton(values.delta, effect.name + ' · 差值', effect.sources, !values.equal)
             : make('span', '', '—'));
         }
       }
       detail.replaceChildren(table);
-    }
-
-    function select(jewel, side) {
-      const first = !selected.some(Boolean);
-      selected[side] = selected[side] === jewel ? null : jewel;
-      if (first && comparing) selected[1 - side] = counterpart(jewel, jewels[1 - side] ?? [], matchingTree) ?? null;
-      for (const [index, entries] of cards.entries()) {
-        for (const [id, { card, picker }] of entries) {
-          const checked = selected[index]?.nodeId === id;
-          picker.setAttribute('aria-pressed', String(checked));
-          card.classList.toggle('is-selected', checked);
-        }
-      }
-      hideTooltip();
-      renderDetail();
     }
 
     function makeCard(jewel, side) {
@@ -195,8 +137,6 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
       const name = jewelName(item);
       const picker = make('button', 'jewel-picker');
       picker.type = 'button';
-      picker.setAttribute('aria-pressed', 'false');
-      picker.setAttribute('aria-controls', detail.id);
       const icon = make('span', 'jewel-icon');
       icon.setAttribute('aria-hidden', 'true');
       icon.append(art(item.rarity === 'UNIQUE' ? [item.title, item.baseName] : [item.baseName], 'gear-art', '珠'));
@@ -207,9 +147,8 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
         title: name,
         subtitle: [rarityNames[item.rarity], baseName(item), item.corrupted ? '已腐化' : null].filter(Boolean).join(' · '),
         properties: [socketLabel(jewel), ...(item.properties ?? [])],
-        mods: (item.mods ?? []).map(cleanMod).filter(Boolean),
-      }, { pinOnClick: false });
-      picker.addEventListener('click', () => select(jewel, side));
+        mods: jewelMods(item),
+      });
       const location = make('button', 'jewel-socket', '定位' + socketLabel(jewel));
       location.type = 'button';
       location.disabled = !canFocusNode(jewel.nodeId, side);
@@ -222,7 +161,7 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
         focusNode(jewel.nodeId, side);
       });
       card.append(picker, location);
-      cards[side].set(jewel.nodeId, { card, picker });
+      cards[side].set(jewel.nodeId, card);
       return card;
     }
 
@@ -239,7 +178,7 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
     layout.append(columns[0], pane);
     if (comparing) layout.append(columns[1]);
     container.replaceChildren(layout);
-    renderDetail();
+    renderSummary();
   }
 
   return { render };

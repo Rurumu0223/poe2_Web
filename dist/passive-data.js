@@ -28,7 +28,7 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id) {
 
 const numberPattern = /(?<![\w.])[+-]?\d+(?:\.\d+)?%?(?![\w.])/g;
 const additive = /\b(?:increased|reduced|chance to|to maximum|faster|slower)\b|^[+-]\d|^Gain additional\b/i;
-const complex = /\b(?:more|less|at most|at least|up to|instead|doubled|tripled|maximum of)\b/i;
+const complex = /\b(?:more|less|at most|at least|up to|instead|doubled|tripled|maximum of|(?:passives|passive skills) in (?:(?:its|the) )?radius)\b/i;
 const textGroups = ['属性与防御', '伤害与速度', '召唤生物', '功能与其他'];
 const attributeOrder = new Map([['to strength', 0], ['to dexterity', 1], ['to intelligence', 2]]);
 const translations = new Map(Object.entries({
@@ -76,10 +76,6 @@ const textTranslations = new Map([
   ["Grants Skill: Kelari's Deception", '获得技能：凯拉里之诡计'],
 ]);
 
-export function passiveEffectName(description, fallback = description) {
-  return translations.get(description.toLowerCase()) ?? fallback;
-}
-
 function effectGroup(text) {
   if (/\bminions?\b/i.test(text)) return textGroups[2];
   if (/\b(?:strength|dexterity|intelligence|life|mana|spirit|shield|armou?r|evasion|resistances?|threshold|block)\b/i.test(text)) return textGroups[0];
@@ -106,7 +102,7 @@ function effectLine(text, translated, mode) {
   const normalized = description.toLowerCase();
   return {
     key: [kind, unit, normalized, scope].join(':'),
-    name: passiveEffectName(normalized, prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description) + scope,
+    name: (translations.get(normalized) ?? (prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description)) + scope,
     group, kind, unit, value, priority: attributeOrder.get(normalized),
   };
 }

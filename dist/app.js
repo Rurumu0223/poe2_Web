@@ -100,7 +100,7 @@ function hideTooltip() {
   tooltip.hidden = true;
 }
 
-function describeOnHover(button, details, { pinOnClick = true } = {}) {
+function describeOnHover(button, details) {
   const locate = () => {
     const box = button.getBoundingClientRect();
     showTooltip(details, details.alignLeft ? box.left : box.right, box.top);
@@ -114,7 +114,6 @@ function describeOnHover(button, details, { pinOnClick = true } = {}) {
   button.addEventListener('pointerleave', () => { if (!pinned) hideTooltip(); });
   button.addEventListener('focus', () => { if (!pinned) locate(); });
   button.addEventListener('blur', () => { if (pinned !== button) hideTooltip(); });
-  if (!pinOnClick) return;
   button.addEventListener('click', event => {
     event.stopPropagation();
     if (pinned === button) hideTooltip();

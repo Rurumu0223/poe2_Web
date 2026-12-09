@@ -230,7 +230,6 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .jewel-card[data-rarity="UNIQUE"] { --jewel-tone: #f29c68; background: #302823; }
 .jewel-card[data-rarity="RARE"] { --jewel-tone: #e9d089; background: #2b2921; }
 .jewel-card[data-rarity="MAGIC"] { --jewel-tone: #a9b8fc; }
-.jewel-card.is-selected { border-color: var(--jewel-tone, var(--accent)); box-shadow: inset 0 0 0 1px var(--jewel-tone, var(--accent)); }
 .jewel-card.is-jewel-source { border-color: var(--accent); background: #29463c; box-shadow: 0 0 8px #8cd7ba54; }
 .jewel-card.is-jewel-difference { border-color: #edbd68; background: #533f23; box-shadow: 0 0 8px #edbd6870; }
 .jewel-icon { width: var(--jewel-icon-size); height: var(--jewel-icon-size); padding: 3px; border: 1px solid #665543; border-radius: 6px; background: #201e1a; color: var(--jewel-tone, var(--muted)); }
