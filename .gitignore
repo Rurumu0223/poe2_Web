@@ -1,6 +1,7 @@
 /.art-cache/
 /.assets-cache/
 /.l10n-cache/
+/analysis-workspaces/
 /.server-state-*.json
 /desktop/node_modules/
 /desktop/src-tauri/target/

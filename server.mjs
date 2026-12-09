@@ -8,6 +8,9 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
+import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
+import { buildAnalysisBundle, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
+import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
 import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
 import { enrichItemAffixes, getL10nStatus, updateL10nBundle, updateL10nSlug } from './mod-affixes.mjs';
 import { getSkillSources } from './skill-sources.mjs';
@@ -34,12 +37,14 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
 const viewSlot = 'guide';
 const referenceSlot = 'guide-reference';
+const analysisCurrentSlot = 'guide-analysis-current';
+const analysisReferenceSlot = 'guide-analysis-ref';
 const supportedHosts = new Set(['poe.ninja', 'pobb.in', 'poe2db.tw', 'maxroll.gg', 'solvedexile.com', 'www.wegame.com.cn', 'wegame.com.cn']);
 const staticFiles = new Map([
   ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
@@ -130,7 +135,7 @@ async function status() {
   const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
   return {
     ...base, installed: true, engine, version, setupMessage, serverStamp, history,
-    slots: slots.filter(slot => slot.id !== referenceSlot),
+    slots: slots.filter(slot => slot.id !== referenceSlot && slot.id !== analysisCurrentSlot && slot.id !== analysisReferenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
   };
 }
@@ -138,7 +143,7 @@ async function status() {
 async function build(slot) {
   const target = ['--target', slot];
   const [summary, armour, skills, tree, daemon] = await Promise.all([
-    cli(['summary', ...target, '--fields', 'build,coreStats,gamePatch,pob2Version,warnings']),
+    cli(['summary', ...target, '--fields', 'build,coreStats,defence,weaponSetState,gamePatch,pob2Version,warnings']),
     cli(['items', ...target, '--include-raw', '--full']),
     cli(['skills', ...target, '--full']),
     cli(['tree', 'inspect', ...target]).catch(() => null),
@@ -258,6 +263,99 @@ async function loadFromHistory(id, role) {
   return { ...built, historyId: id, history };
 }
 
+async function fetchSnapshotExtras(slot) {
+  const target = ['--target', slot];
+  const [config, notes, audit] = await Promise.all([
+    cli(['config', ...target]).catch(() => null),
+    cli(['notes', ...target]).catch(() => null),
+    cli(['audit', ...target, '--fields', 'unsupportedMods,dirtyConfig']).catch(() => null),
+  ]);
+  return { config, notes, audit };
+}
+
+async function resolveSnapshotSide({ historyId, slot, fallbackHistoryId, fallbackLoadedSlot, analysisSlot, role, runtime, l10nPatch, lang }) {
+  const chosenHistoryId = historyId || (!slot ? fallbackHistoryId : null);
+  if (chosenHistoryId) {
+    if (!/^[a-z0-9_-]{3,48}$/i.test(chosenHistoryId)) throw new HttpError(400, '历史配装标识无效。');
+    const item = await getHistorySnapshot(runtime, chosenHistoryId);
+    if (!item) throw new HttpError(404, `找不到历史配装记录：${chosenHistoryId}`);
+    if (item.snapshotPath) {
+      await cli(['load', '--file', item.snapshotPath, '--target', analysisSlot]);
+    } else if (item.entry.sourceUrl) {
+      await cli(['load', item.entry.sourceUrl, '--target', analysisSlot], { online: true });
+    } else {
+      throw new HttpError(422, `历史记录 ${chosenHistoryId} 缺少本地快照。`);
+    }
+    const [built, extras] = await Promise.all([build(analysisSlot), fetchSnapshotExtras(analysisSlot)]);
+    return {
+      snapshot: normalizeBuildSnapshot({ ...built, ...extras }, {
+        role,
+        historyId: item.entry.id,
+        label: item.entry.label,
+        l10nPatch,
+        lang,
+      }),
+      rawSource: item.snapshotPath ? { role, sourcePath: item.snapshotPath } : null,
+    };
+  }
+  const targetSlot = slot || fallbackLoadedSlot;
+  if (!targetSlot) return { snapshot: null, rawSource: null };
+  if (!/^[a-z0-9._-]{1,48}$/i.test(targetSlot)) throw new HttpError(400, '配装槽无效。');
+  const [built, extras] = await Promise.all([build(targetSlot), fetchSnapshotExtras(targetSlot)]);
+  return {
+    snapshot: normalizeBuildSnapshot({ ...built, ...extras }, { role, l10nPatch, lang }),
+    rawSource: null,
+  };
+}
+
+async function resolveAnalysisBundle(input = {}) {
+  const info = await cli(['status', '--no-start']).catch(() => null);
+  const runtime = enginePaths(info).runtime;
+  const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
+  const l10nPatch = getL10nStatus(root, installRoot, dataRoot)?.patch ?? null;
+  const loadedSlots = new Set(Object.entries(info?.slots ?? {}).filter(([, s]) => s.hasLoadedBuild).map(([id]) => id));
+  const lang = ['all', 'cn', 'tw', 'en'].includes(input?.lang) ? input.lang : 'all';
+
+  const currentResolved = await resolveSnapshotSide({
+    historyId: input?.currentHistoryId,
+    slot: input?.currentSlot,
+    fallbackHistoryId: history.activeCurrentId,
+    fallbackLoadedSlot: loadedSlots.has(viewSlot) ? viewSlot : null,
+    analysisSlot: analysisCurrentSlot,
+    role: 'current',
+    runtime,
+    l10nPatch,
+    lang,
+  });
+  if (!currentResolved.snapshot) {
+    throw new HttpError(404, '当前没有可用于分析的配装，请先导入或指定 currentHistoryId / currentSlot。');
+  }
+
+  let referenceResolved = { snapshot: null, rawSource: null };
+  const wantReference = Boolean(input?.referenceHistoryId || input?.referenceSlot || input?.includeActiveReference);
+  if (wantReference) {
+    referenceResolved = await resolveSnapshotSide({
+      historyId: input?.referenceHistoryId,
+      slot: input?.referenceSlot,
+      fallbackHistoryId: input?.includeActiveReference ? history.activeReferenceId : null,
+      fallbackLoadedSlot: input?.includeActiveReference && loadedSlots.has(referenceSlot) ? referenceSlot : null,
+      analysisSlot: analysisReferenceSlot,
+      role: 'reference',
+      runtime,
+      l10nPatch,
+      lang,
+    });
+  }
+
+  const bundle = buildAnalysisBundle({
+    current: currentResolved.snapshot,
+    reference: referenceResolved.snapshot,
+    goal: input?.goal,
+  });
+  const rawSources = [currentResolved.rawSource, referenceResolved.rawSource].filter(Boolean);
+  return { bundle, rawSources };
+}
+
 function send(response, status, type, body) {
   response.writeHead(status, {
     'Content-Type': type, 'X-Content-Type-Options': 'nosniff',
@@ -364,6 +462,67 @@ const server = createServer(async (request, response) => {
       const updated = await deleteHistoryEntry(runtime, input.id);
       if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
       return sendJson(response, 200, updated);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/agent/adapters') {
+      return sendJson(response, 200, await probeAllAdapters());
+    }
+    if (request.method === 'POST' && url.pathname === '/api/analysis/snapshot') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '分析快照请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const { bundle } = await serial(() => resolveAnalysisBundle(input));
+      return sendJson(response, 200, bundle);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/analysis/workspaces') {
+      return sendJson(response, 200, { workspaces: await listAnalysisWorkspaces(dataRoot) });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/analysis/workspaces') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '创建分析工区请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const adapterId = String(input?.adapter ?? 'workspace').trim().toLowerCase() || 'workspace';
+      if (!getAdapter(adapterId)) throw new HttpError(400, `未知的智能体适配器：${adapterId}`);
+      const { bundle, rawSources } = await serial(() => resolveAnalysisBundle(input));
+      const { manifest, taskCtx } = await createAnalysisWorkspace(dataRoot, {
+        origin,
+        bundle,
+        rawSources,
+        adapterId,
+      });
+      const dispatch = await dispatchWithAdapter(adapterId, taskCtx, {
+        dryRun: input?.dryRun !== false,
+        transport: input?.transport,
+        model: input?.model,
+      });
+      const updatedManifest = await updateWorkspaceManifest(dataRoot, manifest.taskId, {
+        status: dispatch.status === 'planned' ? 'prepared' : 'dispatched',
+        adapter: {
+          id: adapterId,
+          transport: dispatch.transport,
+          dispatchStatus: dispatch.status,
+          session: dispatch.session ?? null,
+        },
+      });
+      return sendJson(response, 200, { manifest: updatedManifest ?? manifest, dispatch });
+    }
+    const workspaceResultMatch = url.pathname.match(/^\/api\/analysis\/workspaces\/(ana_[a-z0-9_]{6,48})\/result$/i);
+    if (request.method === 'POST' && workspaceResultMatch) {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '结果回写请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const saved = await saveWorkspaceResult(dataRoot, workspaceResultMatch[1], input);
+      if (!saved.ok) return sendJson(response, saved.status, { error: '分析结果校验失败。', details: saved.errors });
+      return sendJson(response, 200, { manifest: saved.manifest, result: saved.result });
+    }
+    const workspaceGetMatch = url.pathname.match(/^\/api\/analysis\/workspaces\/(ana_[a-z0-9_]{6,48})$/i);
+    if (request.method === 'GET' && workspaceGetMatch) {
+      const includeSnapshot = url.searchParams.get('include') === 'snapshot';
+      const data = await getAnalysisWorkspace(dataRoot, workspaceGetMatch[1], { includeSnapshot });
+      if (!data) throw new HttpError(404, '找不到该分析工区。');
+      return sendJson(response, 200, data);
     }
     if (request.method === 'POST' && url.pathname === '/api/shutdown') {
       if (request.headers['x-server-token'] !== shutdownToken) throw new HttpError(403, '禁止操作。');

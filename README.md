@@ -11,6 +11,7 @@
 - 在配装对比中对齐共同的技能和辅助宝石，查看双方的等级、品质、腐化状态、武器组和辅助词条。悬停参数可查看技能或宝石来源。
 - 在一张天赋盘上查看双方加点、词条收益和节点来源。[天赋对比交互规则](docs/passive-tree-comparison.md)
 - 桌面托盘壳协作规范与宿主契约见 [Tauri 2 桌面托盘壳构建方案与宿主契约规范](docs/gemini/tauri-shell-contract.md)。
+- 业务与智能体双层解耦架构（规范快照、独立分析工区与 Codex / DeepSeek Harness / Antigravity 适配器预留）见 [双层解耦架构与智能体适配预留方案](docs/gemini/agent-decoupling-architecture.md)。
 - 展示 PoB2 未模拟的核心机制提示与对比限制。
 
 ## 在 Windows 上启动
@@ -33,6 +34,8 @@
 | --- | --- |
 | `dist/index.html`、`dist/styles.css`、`dist/app.js` | 角色详情、配装对比和装备联动 |
 | `server.mjs`、`build-history.mjs` | 本地 HTTP 服务、配装导入、PoB2 调用与多配装持久化历史库 |
+| `analysis-snapshot.mjs`、`analysis-workspace.mjs` | 双层解耦业务数据层：规范配装快照/对比 Diff 导出（`poe2-analysis-bundle/1.0`）与独立分析工区管理 |
+| `agents/`（`protocol.mjs`、`registry.mjs`、`adapters/*`） | 独立智能体协议层与可插拔适配器（Codex / DeepSeek Harness / Antigravity / 通用工区） |
 | `mod-affixes.mjs`、`l10n.mjs`、`l10n/` | 独立编年史 1.0 三语汉化词缀包、本地字典兜底与仅汉化包热更新 |
 | `stat-sources.mjs` | PoB2 面板来源明细及装备槽位映射 |
 | `skill-sources.mjs`、`dist/skill-compare.js` | 宝石数据读取与技能对比 |
