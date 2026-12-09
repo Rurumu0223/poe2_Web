@@ -310,7 +310,9 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     camera.overview = false;
     centerAt(node.x, node.y, Math.max(camera.zoom, .16));
     canvas.setAttribute('aria-description', '已定位到' + sideLabels[side] + '天赋 ' + nodeDetails(trees[side], node).name);
-    if (canvas.clientWidth < 600) canvas.scrollIntoView({ block: 'nearest' });
+    const box = canvas.getBoundingClientRect();
+    const midpoint = box.top + box.height / 2;
+    if (midpoint < 0 || midpoint > innerHeight) canvas.scrollIntoView({ block: 'nearest' });
   }
 
   function zoom(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
@@ -370,12 +372,13 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     if (shownRow === row) return;
     shownRow = row;
     const sources = $('tree-source-list');
+    const heading = $('tree-sources-heading');
+    heading.hidden = !row;
     if (!row) {
-      $('tree-sources-heading').textContent = '天赋来源';
       sources.replaceChildren(make('p', 'tree-muted', '悬停词条查看来源，点选来源可定位天赋。'));
       return;
     }
-    $('tree-sources-heading').textContent = row.name;
+    heading.textContent = row.name;
     sources.replaceChildren(...row.sources.slice(0, comparing ? 2 : 1).map((entries, side) => {
       const group = make('div', 'tree-source-side');
       group.dataset.side = side;
