@@ -76,6 +76,10 @@ const textTranslations = new Map([
   ["Grants Skill: Kelari's Deception", '获得技能：凯拉里之诡计'],
 ]);
 
+export function passiveEffectName(description, fallback = description) {
+  return translations.get(description.toLowerCase()) ?? fallback;
+}
+
 function effectGroup(text) {
   if (/\bminions?\b/i.test(text)) return textGroups[2];
   if (/\b(?:strength|dexterity|intelligence|life|mana|spirit|shield|armou?r|evasion|resistances?|threshold|block)\b/i.test(text)) return textGroups[0];
@@ -102,7 +106,7 @@ function effectLine(text, translated, mode) {
   const normalized = description.toLowerCase();
   return {
     key: [kind, unit, normalized, scope].join(':'),
-    name: (translations.get(normalized) ?? (prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description)) + scope,
+    name: passiveEffectName(normalized, prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description) + scope,
     group, kind, unit, value, priority: attributeOrder.get(normalized),
   };
 }

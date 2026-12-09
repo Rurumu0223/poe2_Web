@@ -27,6 +27,7 @@ const staticFiles = new Map([
   ['/skill-compare.js', ['skill-compare.js', 'text/javascript; charset=utf-8']],
   ['/passive-data.js', ['passive-data.js', 'text/javascript; charset=utf-8']],
   ['/passive-tree.js', ['passive-tree.js', 'text/javascript; charset=utf-8']],
+  ['/jewel-compare.js', ['jewel-compare.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, [path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();

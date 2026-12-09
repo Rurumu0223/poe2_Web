@@ -1,5 +1,6 @@
 import { passiveText } from './passive-data.js';
 import { setupPassiveTree } from './passive-tree.js';
+import { setupJewelComparison } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 
 const $ = id => document.getElementById(id);
@@ -99,7 +100,7 @@ function hideTooltip() {
   tooltip.hidden = true;
 }
 
-function describeOnHover(button, details) {
+function describeOnHover(button, details, { pinOnClick = true } = {}) {
   const locate = () => {
     const box = button.getBoundingClientRect();
     showTooltip(details, details.alignLeft ? box.left : box.right, box.top);
@@ -113,6 +114,7 @@ function describeOnHover(button, details) {
   button.addEventListener('pointerleave', () => { if (!pinned) hideTooltip(); });
   button.addEventListener('focus', () => { if (!pinned) locate(); });
   button.addEventListener('blur', () => { if (pinned !== button) hideTooltip(); });
+  if (!pinOnClick) return;
   button.addEventListener('click', event => {
     event.stopPropagation();
     if (pinned === button) hideTooltip();
@@ -491,9 +493,13 @@ function showSkillView(tiled) {
 }
 
 const passiveTree = setupPassiveTree({ $, make, showTooltip, hideTooltip });
+const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
+  make, art, describeOnHover, hideTooltip, canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
+});
 
 function renderTree() {
   passiveTree.render(build?.tree, reference?.tree, comparing);
+  jewelComparison.render(build, comparing ? reference : null, comparing);
 }
 
 function render(data) {

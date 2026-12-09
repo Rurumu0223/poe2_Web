@@ -310,9 +310,13 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     hideTooltip();
   }
 
+  function canFocusNode(id, side) {
+    return Boolean(graphTrees[side] && graph.nodeMap.has(id));
+  }
+
   function focusNode(id, side) {
+    if (!canFocusNode(id, side)) return;
     const node = graph.nodeMap.get(id);
-    if (!node || !graphTrees[side]) return;
     selectedNode = { id, side, flashUntil: performance.now() + 1000 };
     clearPreview();
     camera.overview = false;
@@ -620,5 +624,5 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
   canvas.addEventListener('pointercancel', event => { if (event.isPrimary) drag = null; });
   canvas.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hideTooltip(); });
   canvas.addEventListener('click', event => event.stopPropagation());
-  return { render };
+  return { render, canFocusNode, focusNode };
 }
