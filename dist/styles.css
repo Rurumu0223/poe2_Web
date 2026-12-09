@@ -187,7 +187,8 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .tree-key { position: absolute; left: 13px; bottom: 12px; display: flex; gap: 12px; color: var(--text); background: #121c1feb; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; pointer-events: none; font-size: .76rem; }
 .tree-key span { display: inline-flex; align-items: center; gap: 6px; }
 .tree-key i { width: 16px; height: 3px; background: #e4bb69; border-radius: 5px; }
-#tree-reference-key i { height: 2px; background: #d88bff; }
+.tree-key:has(#tree-reference-key:not([hidden])) > span:first-child i { height: 4px; }
+#tree-reference-key i { height: 2.5px; background: #d88bff; }
 .tree-empty { position: absolute; inset: 12% 7%; pointer-events: none; color: var(--muted); font-size: .85rem; line-height: 1.5; }
 .tree-details { min-width: 0; height: var(--tree-height); border-left: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 14px; }
 .tree-detail-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }

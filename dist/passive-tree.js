@@ -128,19 +128,15 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     } else path.lineTo(tx, ty);
   }
 
-  function stroke(path, color, width, dash = []) {
+  function stroke(path, color, width) {
     context.strokeStyle = color;
     context.lineWidth = width;
-    context.setLineDash(dash);
     context.stroke(path);
-    context.setLineDash([]);
   }
 
   function drawEdges(width, height) {
     const inactive = new Path2D();
-    const current = new Path2D();
-    const reference = new Path2D();
-    const shared = new Path2D();
+    const routes = [new Path2D(), new Path2D()];
     const accents = [new Path2D(), new Path2D()];
     for (const edge of graph.edges) {
       const [x, y] = transform(edge.start);
@@ -149,23 +145,24 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       if (Math.max(x, tx) < -padding || Math.max(y, ty) < -padding ||
         Math.min(x, tx) > width + padding || Math.min(y, ty) > height + padding) continue;
       const [left, right] = edge.modes;
-      appendEdge(left ? current : right ? reference : inactive, edge, x, y, tx, ty);
-      if (left && right) appendEdge(shared, edge, x, y, tx, ty);
+      if (!left && !right) appendEdge(inactive, edge, x, y, tx, ty);
+      if (left) appendEdge(routes[0], edge, x, y, tx, ty);
+      if (right) appendEdge(routes[1], edge, x, y, tx, ty);
       highlightedEdges.forEach((keys, side) => { if (keys.has(edge.key)) appendEdge(accents[side], edge, x, y, tx, ty); });
     }
-    const widthCurrent = cap(camera.zoom * 24, 1.6, 3.5);
-    const widthReference = widthCurrent * .57;
+    const widthCurrent = comparing ? cap(camera.zoom * 35, 3.2, 5.6) : cap(camera.zoom * 24, 1.6, 3.5);
+    const widthReference = widthCurrent * .58;
+    const widths = [widthCurrent, widthReference];
+    const accentWidths = [widthCurrent + 2, Math.min(widthReference + 1.6, widthCurrent - 1)];
     stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
-    stroke(current, routeColors[0], widthCurrent);
-    stroke(reference, routeColors[1], widthReference);
-    stroke(shared, routeColors[1], widthReference, [4, 4]);
-    context.save();
-    context.shadowBlur = 8;
-    accents.forEach((path, side) => {
+    routes.forEach((path, side) => {
+      stroke(path, routeColors[side], widths[side]);
+      context.save();
+      context.shadowBlur = 8;
       context.shadowColor = highlightColors[side];
-      stroke(path, highlightColors[side], side === 0 ? widthCurrent + 2 : widthReference + 1.6);
+      stroke(accents[side], highlightColors[side], accentWidths[side]);
+      context.restore();
     });
-    context.restore();
   }
 
   function nodeSides(id) {
