@@ -197,60 +197,70 @@ function detailRows(current, reference) {
 }
 
 export function renderSkillComparison(container, current, reference, { make, art, describeOnHover }) {
-  function gemCard(gem, active, side) {
-    if (!gem) return make('div', 'compare-gem-empty', '—');
-    const tier = tierOf(gem);
-    const button = make('button', 'compare-gem' + (active ? ' compare-active' : ''));
-    button.type = 'button';
-    const icon = gem.nameSpec || gem.name;
-    button.append(art([icon, icon?.replace(tierPattern, '')], 'compare-gem-art', gem.support ? '辅' : '技'));
-    const text = make('span', 'compare-gem-copy');
-    text.append(make('strong', '', nameOf(gem)));
-    if (active) {
-      text.append(make('small', '', weaponLabel(active.sets)));
-      text.append(make('small', '', active.origin + (active.copies > 1 ? ' · ×' + active.copies : '') + (!active.enabled ? ' · 停用' : '')));
-    } else {
-      text.append(make('small', '', [tier ? '辅助 ' + tier : '辅助', gem.enabled === false ? '停用'
-        : gem.applied === false ? '未作用于该主动技能' : ''].filter(Boolean).join(' · ')));
-      if (gem.weaponSets && !gem.weaponSets.every(Boolean)) text.append(make('small', '', weaponLabel(gem.weaponSets)));
+  function gemIcon(gem, active, side) {
+    if (!gem) {
+      const gap = make('span', 'compare-gem-gap', '—');
+      gap.setAttribute('aria-hidden', 'true');
+      return gap;
     }
-    button.append(text);
+    const tier = tierOf(gem);
+    const button = make('button', 'gem' + (active ? ' is-active' : '') + (gem.enabled === false ? ' muted' : ''));
+    button.type = 'button';
+    button.setAttribute('aria-label', nameOf(gem));
+    const icon = gem.nameSpec || gem.name;
+    button.append(art([icon, icon?.replace(tierPattern, '')], 'gear-art', gem.support ? '辅' : '技'));
+    if (active) {
+      button.setAttribute('aria-label', '查看' + side + '技能 ' + nameOf(gem) + ' 的对比');
+      return button;
+    }
+    if (tier) button.append(make('small', 'gem-tier', tier));
     const corrupted = corruption(gem);
     describeOnHover(button, {
       title: nameOf(gem),
-      subtitle: [side, tier ? '辅助 ' + tier : active?.origin].filter(Boolean).join(' · '),
+      subtitle: side + ' · ' + (tier ? '辅助 ' + tier : '辅助'),
       properties: ['等级 ' + shown(gem.level), '品质 ' + shown(gem.quality, '%'), corrupted === '—' ? null : corrupted,
-        active ? weaponLabel(active.sets) : null].filter(Boolean),
+        gem.weaponSets && !gem.weaponSets.every(Boolean) ? weaponLabel(gem.weaponSets) : null,
+        gem.enabled === false ? '停用' : gem.applied === false ? '未作用于该主动技能' : null].filter(Boolean),
       mods: effectValues(gem).map(effect => [effect.label, effect.value].filter(Boolean).join(' · '))
         .concat(gem.supportDescription && !gem.supportStats?.length ? [gem.supportDescription] : []),
     });
     return button;
   }
 
-  function gemColumn(active, pairs, index) {
-    const side = index === 0 ? '当前' : '参照';
-    const column = make('div', 'compare-skill-side');
+  function skillCard(active, supports, sideIndex, select) {
     if (!active) {
-      column.append(make('p', 'compare-skill-missing', '无对应技能'));
-      return column;
+      const placeholder = make('div', 'compare-skill-missing', '—');
+      placeholder.setAttribute('aria-label', '无对应技能');
+      return { card: placeholder, picker: null };
     }
-    column.append(gemCard(active.gem, active, side));
-    if (pairs.length) {
-      const supports = make('div', 'compare-supports');
-      supports.append(make('h4', '', '关联辅助'));
-      for (const pair of pairs) supports.append(gemCard(pair[index], null, side));
-      column.append(supports);
-    }
-    return column;
+    const side = sideIndex === 0 ? '当前' : '参照';
+    const card = make('article', 'skill-card compare-skill-card');
+    const picker = make('button', 'compare-skill-picker');
+    picker.type = 'button';
+    picker.setAttribute('aria-pressed', 'false');
+    picker.setAttribute('aria-controls', 'skill-comparison-detail');
+    const title = make('strong', '', nameOf(active.gem));
+    const origin = make('small', '', active.origin + (active.copies > 1 ? ' · ×' + active.copies : ''));
+    title.title = title.textContent;
+    origin.title = origin.textContent;
+    picker.append(title, make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
+    const gems = make('div', 'gem-row');
+    gems.append(gemIcon(active.gem, active, side));
+    for (const pair of supports) gems.append(gemIcon(pair[sideIndex], null, side));
+    card.append(picker, gems);
+    card.addEventListener('click', select);
+    return { card, picker };
   }
 
-  function parameterRow(table, label, left, right, sources, delta) {
+  function parameterRow(table, label, left, right, sources, sides, delta) {
     const row = table.insertRow();
     const heading = make('th', '', label);
     heading.scope = 'row';
     row.append(heading);
-    for (const [index, value] of [left, right].entries()) {
-      const cell = make('td', left !== right && value !== '—' ? 'skill-value-diff' : '');
+    const values = [left, right];
+    for (const index of sides) {
+      const value = values[index];
+      const cell = make('td', sides.length === 2 && left !== right && value !== '—' ? 'skill-value-diff' : '');
       const source = sources?.[index];
       if (source && value !== '—') {
         const button = make('button', 'stat-value', value);
@@ -269,9 +279,11 @@ export function renderSkillComparison(container, current, reference, { make, art
 
   function skillDetail(left, right, supports) {
     const middle = make('div', 'compare-skill-detail');
-    const table = make('table', 'skill-value-table skill-base-table');
+    const comparing = Boolean(left && right);
+    const sides = comparing ? [0, 1] : [left ? 0 : 1];
+    const table = make('table', 'skill-value-table' + (comparing ? ' skill-base-table' : ''));
     const heading = table.createTHead().insertRow();
-    for (const title of ['参数', '当前', '参照', '差值']) {
+    for (const title of comparing ? ['参数', '当前', '参照', '差值'] : ['参数', left ? '当前' : '参照']) {
       const cell = make('th', '', title);
       cell.scope = 'col';
       heading.append(cell);
@@ -284,7 +296,7 @@ export function renderSkillComparison(container, current, reference, { make, art
         if (label === '生效等级' || label === '生效品质') return 'PoB2 技能组的生效值 · ' + nameOf(active.gem);
         return active.origin + ' · ' + nameOf(active.gem);
       };
-      parameterRow(body, label, a, b, [source(left), source(right)], delta);
+      parameterRow(body, label, a, b, [source(left), source(right)], sides, comparing ? delta : undefined);
     }
     middle.append(table);
     const qualityRows = alignGems(left?.detail?.inherentQualityStats ?? [], right?.detail?.inherentQualityStats ?? [], stat => stat.stat);
@@ -296,7 +308,7 @@ export function renderSkillComparison(container, current, reference, { make, art
         const label = statLabels[(a ?? b).stat]?.[0] ?? (a ?? b).label;
         const unit = statLabels[(a ?? b).stat]?.[1] ?? '';
         parameterRow(body, label, shown(a?.totalAtGemQuality, unit), shown(b?.totalAtGemQuality, unit),
-          [a && '固有品质 · ' + nameOf(left.gem), b && '固有品质 · ' + nameOf(right.gem)]);
+          [a && '固有品质 · ' + nameOf(left.gem), b && '固有品质 · ' + nameOf(right.gem)], sides);
       }
       middle.append(quality);
     }
@@ -309,16 +321,16 @@ export function renderSkillComparison(container, current, reference, { make, art
       if (!pairs.length && (variantOf(a ?? {}) !== variantOf(b ?? {}) || a?.applied !== b?.applied)) {
         parameterRow(effectRows, '辅助配置', a ? nameOf(a) : '—', b ? nameOf(b) : '—',
           [a && [effectSource(a), a.supportDescription].filter(Boolean).join(' · '),
-            b && [effectSource(b), b.supportDescription].filter(Boolean).join(' · ')]);
+            b && [effectSource(b), b.supportDescription].filter(Boolean).join(' · ')], sides);
       }
       for (const [one, two] of pairs) {
         if (one?.value === two?.value && a?.applied === b?.applied && a?.enabled === b?.enabled) continue;
         parameterRow(effectRows, (one ?? two).label, one?.value || '—', two?.value || '—',
-          [one && effectSource(a), two && effectSource(b)]);
+          [one && effectSource(a), two && effectSource(b)], sides);
       }
     }
     if (effectRows.rows.length) {
-      const caption = make('caption', '', '辅助词条差异');
+      const caption = make('caption', '', comparing ? '辅助词条差异' : '辅助词条');
       effects.prepend(caption);
       middle.append(effects);
     }
@@ -330,13 +342,53 @@ export function renderSkillComparison(container, current, reference, { make, art
     container.replaceChildren(make('p', 'compare-skill-empty', '没有可展示的技能宝石。'));
     return;
   }
-  const headings = make('div', 'compare-skill-labels');
-  headings.append(make('span', '', '当前技能'), make('span', '', '技能差异'), make('span', '', '参照技能'));
-  container.replaceChildren(headings, ...rows.map(([left, right]) => {
+  const layout = make('div', 'compare-skills-layout');
+  const currentList = make('div', 'compare-skill-list');
+  const referenceList = make('div', 'compare-skill-list');
+  const leftPanel = make('section', 'compare-skill-side compare-skill-current');
+  const rightPanel = make('section', 'compare-skill-side compare-skill-reference');
+  leftPanel.append(make('h3', 'compare-skill-label', '当前技能'), currentList);
+  rightPanel.append(make('h3', 'compare-skill-label', '参照技能'), referenceList);
+  const middle = make('section', 'compare-skill-pane');
+  middle.id = 'skill-comparison-detail';
+  const heading = make('h3', 'compare-skill-label', '技能差异');
+  heading.setAttribute('aria-live', 'polite');
+  const content = make('div', 'compare-skill-content');
+  content.append(make('p', 'compare-skill-empty', '点击任一侧技能查看对比。'));
+  middle.append(heading, content);
+  layout.append(leftPanel, middle, rightPanel);
+
+  let selected = [];
+  function selectPair(left, right, supports, cards) {
+    for (const { picker, card } of selected) {
+      picker?.setAttribute('aria-pressed', 'false');
+      card.classList.remove('is-selected');
+    }
+    selected = cards;
+    for (const { picker, card } of selected) {
+      if (!picker) continue;
+      picker.setAttribute('aria-pressed', 'true');
+      card.classList.add('is-selected');
+    }
+    heading.textContent = nameOf((left ?? right).gem);
+    const missing = left && right ? null : make('p', 'compare-skill-empty', left ? '参照配装没有这项技能。' : '当前配装没有这项技能。');
+    content.replaceChildren(...[missing, skillDetail(left, right, supports)].filter(Boolean));
+    if (matchMedia('(max-width: 760px)').matches) middle.scrollIntoView({ block: 'nearest' });
+  }
+
+  for (const [left, right] of rows) {
     const supports = supportPairs(left?.supports ?? [], right?.supports ?? []);
-    const row = make('article', 'compare-skill-row');
-    row.dataset.match = left && right ? 'shared' : left ? 'current' : 'reference';
-    row.append(gemColumn(left, supports, 0), skillDetail(left, right, supports), gemColumn(right, supports, 1));
-    return row;
-  }));
+    const select = () => selectPair(left, right, supports, cards);
+    const cards = [skillCard(left, supports, 0, select), skillCard(right, supports, 1, select)];
+    const match = left && right ? 'shared' : left ? 'current' : 'reference';
+    for (const { card } of cards) card.dataset.match = match;
+    currentList.append(cards[0].card);
+    referenceList.append(cards[1].card);
+  }
+  for (const [list, other] of [[currentList, referenceList], [referenceList, currentList]]) {
+    list.addEventListener('scroll', () => {
+      if (other.scrollTop !== list.scrollTop) other.scrollTop = list.scrollTop;
+    }, { passive: true });
+  }
+  container.replaceChildren(layout);
 }
