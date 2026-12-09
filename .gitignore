@@ -1,6 +1,10 @@
 /.art-cache/
 /.assets-cache/
+/.assets-update-tmp/
 /.l10n-cache/
+/.app-update/
+/.app-update-prev/
+/.app-update-tmp/
 /analysis-workspaces/
 /.server-state-*.json
 /desktop/node_modules/

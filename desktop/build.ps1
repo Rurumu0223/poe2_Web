@@ -53,6 +53,10 @@ $web = Join-Path $payload 'web'
 Remove-StagingDirectory $web
 New-Item -ItemType Directory -Path $web | Out-Null
 Get-ChildItem -LiteralPath $repo -Filter '*.mjs' -File | Copy-Item -Destination $web
+$appManifest = Join-Path $repo 'app-manifest.json'
+if (Test-Path -LiteralPath $appManifest -PathType Leaf) {
+    Copy-Item -LiteralPath $appManifest -Destination $web
+}
 foreach ($directory in 'dist', 'assets', 'l10n', 'scripts') {
     Copy-Item -LiteralPath (Join-Path $repo $directory) -Destination $web -Recurse
 }

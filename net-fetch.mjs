@@ -54,7 +54,24 @@ export function detectSystemProxy() {
   return cachedProxy;
 }
 
-function requestViaHttpProxy(targetUrl, proxyUrl, { timeoutMs = 10000, headers = {} } = {}, redirectDepth = 0) {
+function isLocalUrl(url) {
+  try {
+    const h = new URL(url).hostname;
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function emitProgress(onProgress, receivedBytes, totalBytes) {
+  if (typeof onProgress !== 'function') return;
+  const percent = totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null;
+  try {
+    onProgress({ receivedBytes, totalBytes: totalBytes || null, percent });
+  } catch { /* ignore listener errors */ }
+}
+
+function requestViaHttpProxy(targetUrl, proxyUrl, { timeoutMs = 10000, headers = {}, onProgress } = {}, redirectDepth = 0) {
   return new Promise((resolve, reject) => {
     let target;
     let proxy;
@@ -77,18 +94,28 @@ function requestViaHttpProxy(targetUrl, proxyUrl, { timeoutMs = 10000, headers =
     const timer = setTimeout(() => finish(new Error('proxy_timeout')), timeoutMs);
 
     const handleResponse = (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectDepth < 3) {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectDepth < 5) {
         res.resume();
         const nextUrl = new URL(res.headers.location, target).href;
-        requestViaHttpProxy(nextUrl, proxyUrl, { timeoutMs, headers }, redirectDepth + 1)
+        // Strip Authorization when redirecting cross-origin (e.g. GitHub Release -> AWS S3)
+        const nextHeaders = { ...headers };
+        if (new URL(nextUrl).host !== target.host) delete nextHeaders.Authorization;
+        requestViaHttpProxy(nextUrl, proxyUrl, { timeoutMs, headers: nextHeaders, onProgress }, redirectDepth + 1)
           .then(v => finish(null, v), e => finish(e));
         return;
       }
+      const totalBytes = Number(res.headers['content-length'] || 0) || 0;
+      let receivedBytes = 0;
       const chunks = [];
-      res.on('data', chunk => chunks.push(chunk));
+      res.on('data', chunk => {
+        chunks.push(chunk);
+        receivedBytes += chunk.length;
+        emitProgress(onProgress, receivedBytes, totalBytes);
+      });
       res.on('end', () => finish(null, {
         ok: res.statusCode >= 200 && res.statusCode < 300,
         status: res.statusCode ?? 0,
+        headers: res.headers,
         body: Buffer.concat(chunks),
       }));
       res.on('error', err => finish(err));
@@ -148,32 +175,46 @@ function requestViaHttpProxy(targetUrl, proxyUrl, { timeoutMs = 10000, headers =
   });
 }
 
-export async function smartFetch(url, { timeoutMs = 8000, retries = 1 } = {}) {
-  const proxy = detectSystemProxy();
+async function directFetchWithProgress(url, { timeoutMs = 10000, headers = {}, onProgress } = {}) {
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', ...headers },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const totalBytes = Number(response.headers.get('content-length') || 0) || 0;
+  if (!response.body || typeof onProgress !== 'function') {
+    const body = Buffer.from(await response.arrayBuffer());
+    emitProgress(onProgress, body.length, totalBytes || body.length);
+    return { ok: response.ok, status: response.status, body };
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let receivedBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const buf = Buffer.from(value);
+    chunks.push(buf);
+    receivedBytes += buf.length;
+    emitProgress(onProgress, receivedBytes, totalBytes);
+  }
+  return { ok: response.ok, status: response.status, body: Buffer.concat(chunks) };
+}
+
+export async function smartFetch(url, { timeoutMs = 8000, retries = 1, headers = {}, onProgress } = {}) {
+  const proxy = isLocalUrl(url) ? null : detectSystemProxy();
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       if (proxy && /^https?:/i.test(proxy)) {
-        const res = await requestViaHttpProxy(url, proxy, { timeoutMs });
-        if (res.ok || res.status === 404 || attempt === retries) return res;
+        const res = await requestViaHttpProxy(url, proxy, { timeoutMs, headers, onProgress });
+        if (res.ok || res.status === 404 || res.status === 401 || res.status === 403 || attempt === retries) return res;
       } else {
-        const response = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        const body = Buffer.from(await response.arrayBuffer());
-        const res = { ok: response.ok, status: response.status, body };
-        if (res.ok || res.status === 404 || attempt === retries) return res;
+        const res = await directFetchWithProgress(url, { timeoutMs, headers, onProgress });
+        if (res.ok || res.status === 404 || res.status === 401 || res.status === 403 || attempt === retries) return res;
       }
     } catch (err) {
-      // If proxy failed on first attempt, try direct fallback once before giving up
       if (proxy && attempt === retries) {
         try {
-          const response = await fetch(url, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          const body = Buffer.from(await response.arrayBuffer());
-          return { ok: response.ok, status: response.status, body };
+          return await directFetchWithProgress(url, { timeoutMs, headers, onProgress });
         } catch {
           throw err;
         }

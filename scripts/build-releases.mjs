@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,7 +43,7 @@ zipDirectory(assetsStage, assetsZip);
 const appOut = join(outRoot, 'app');
 mkdirSync(appOut, { recursive: true });
 const rootMjsFiles = readdirSync(root).filter(name => name.endsWith('.mjs')).sort();
-const appFiles = ['.gitignore', 'README.md', 'start.cmd', ...rootMjsFiles];
+const appFiles = ['.gitignore', 'README.md', 'start.cmd', 'app-manifest.json', ...rootMjsFiles];
 const appDirs = ['dist', 'agents', 'docs', 'scripts'];
 
 const appStage = join(stageBase, 'app-pkg', 'poe2_Web');
@@ -56,6 +56,17 @@ for (const dir of appDirs) {
 }
 const appZip = join(appOut, `poe2_Web-app-${versionArg}.zip`);
 zipDirectory(appStage, appZip);
+const appManifestBase = existsSync(join(root, 'app-manifest.json'))
+  ? JSON.parse(readFileSync(join(root, 'app-manifest.json'), 'utf8'))
+  : { kind: 'app', schema: 1, version: versionArg };
+const appManifestOut = {
+  ...appManifestBase,
+  version: /^v?\d+\.\d+\.\d+/.test(versionArg) ? versionArg.replace(/^v/, '') : appManifestBase.version,
+  commit: shortHash,
+  file: `poe2_Web-app-${versionArg}.zip`,
+  updatedAt: new Date().toISOString(),
+};
+writeFileSync(join(appOut, 'app-manifest.json'), JSON.stringify(appManifestOut, null, 2) + '\n', 'utf8');
 
 const fullStage = join(stageBase, 'full-pkg', 'poe2_Web');
 cpSync(appStage, fullStage, { recursive: true });

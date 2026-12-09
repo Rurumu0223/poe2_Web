@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { smartFetch } from '../net-fetch.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const l10nDir = join(root, 'l10n');
@@ -142,19 +143,9 @@ function extractArtPairs(html, map) {
 }
 
 async function fetchText(url, retries = 2) {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-      return await response.text();
-    } catch (error) {
-      if (attempt === retries) throw error;
-      await new Promise(resolve => setTimeout(resolve, 600 * (attempt + 1)));
-    }
-  }
+  const response = await smartFetch(url, { timeoutMs: 20000, retries });
+  if (!response?.ok) throw new Error(`HTTP ${response?.status ?? 'ERR'} for ${url}`);
+  return response.body.toString('utf8');
 }
 
 async function runPool(items, concurrency, worker) {
@@ -262,8 +253,9 @@ export async function fetchSingleSlug(slug) {
   return { pools, art };
 }
 
-export async function syncL10nToDir(outDir, { slugs, log = false } = {}) {
+export async function syncL10nToDir(outDir, { slugs, log = false, onProgress } = {}) {
   if (!slugs?.length) throw new Error('未找到可用装备大类列表。');
+  onProgress?.({ phase: 'probe', completed: 0, total: slugs.length + 2, percent: 2, message: '正在探测流放编年史最新版本…' });
   const homeHtml = await fetchText('https://poe2db.tw/tw/').catch(() => '');
   const versionMatch = homeHtml.match(/版本\s*(0\.\d+\.\d+[a-z]?|1\.\d+\.\d+[a-z]?)/i);
   const patch = versionMatch ? versionMatch[1] : '1.0.0';
@@ -279,6 +271,8 @@ export async function syncL10nToDir(outDir, { slugs, log = false } = {}) {
       classes[slug] = pools;
       for (const [k, v] of art) if (!artMap.has(k)) artMap.set(k, v);
       done++;
+      const percent = Math.min(88, Math.round((done / slugs.length) * 84) + 4);
+      onProgress?.({ phase: 'sync', completed: done, total: slugs.length, percent, message: `正在同步编年史词缀 (${done}/${slugs.length}) · ${slug}` });
       if (log && (done % 10 === 0 || done === slugs.length)) {
         console.log(`  l10n slugs ${done}/${slugs.length}`);
       }
@@ -291,7 +285,9 @@ export async function syncL10nToDir(outDir, { slugs, log = false } = {}) {
     throw new Error('无法从流放编年史同步词缀汉化数据，请检查网络连接。');
   }
 
+  onProgress?.({ phase: 'gems', completed: slugs.length, total: slugs.length + 2, percent: 91, message: '正在同步技能与辅助宝石三语词库…' });
   const gems = await fetchTriLingualGems(log);
+  onProgress?.({ phase: 'write', completed: slugs.length + 1, total: slugs.length + 2, percent: 96, message: '正在压缩并写入本地词库缓存…' });
   const updatedAt = new Date().toISOString();
   const modsPayload = {
     schema: 1,

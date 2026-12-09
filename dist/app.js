@@ -1440,7 +1440,7 @@ async function refreshL10n(payload = { mode: 'bundle' }) {
 for (const button of $('lang-switch').querySelectorAll('button[data-lang]')) {
   button.addEventListener('click', () => applyItemLang(button.dataset.lang, true));
 }
-$('update-l10n').addEventListener('click', () => refreshL10n({ mode: 'bundle' }));
+$('update-l10n').addEventListener('click', () => startPackageUpdate('l10n'));
 applyItemLang(itemLang, false);
 refreshL10nStatus();
 
@@ -1462,6 +1462,235 @@ function setBadge(id, text, tone) {
   el.className = 'setup-badge' + (tone ? ' ' + tone : '');
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  return (bytes / 1024).toFixed(1) + ' KB';
+}
+
+const updatePollTimers = new Map();
+let lastServerStamp = null;
+let lastAppVersion = null;
+let latestUpdateCheck = null;
+
+function renderUpdateRow(pkg) {
+  const t = pkg.target;
+  const row = document.querySelector(`.update-item[data-target="${t}"]`);
+  if (row) row.dataset.state = pkg.state || 'unknown';
+
+  const badgeId = `upd-badge-${t}`;
+  if (pkg.state === 'clear') setBadge(badgeId, 'Clear · 已最新', 'is-ok');
+  else if (pkg.state === 'outdated') setBadge(badgeId, '有新版本可更新', 'is-warn');
+  else setBadge(badgeId, '未获取远端版本', '');
+
+  const verEl = $(`upd-ver-${t}`);
+  const localExtra = t === 'app'
+    ? (pkg.localSource === 'overlay' ? '（热更新层）' : (pkg.localCommit ? ` (${pkg.localCommit})` : ''))
+    : (t === 'l10n' && pkg.localSha ? ` (${pkg.localSha})` : (pkg.localDetail ? `（${pkg.localDetail}）` : ''));
+  const remoteText = pkg.remoteVersion
+    ? `v${pkg.remoteVersion}${pkg.remoteCommit ? ` (${pkg.remoteCommit})` : (pkg.remoteSha ? ` (${pkg.remoteSha})` : (pkg.remoteDetail ? `（${pkg.remoteDetail}）` : ''))}`
+    : '未获取到（私有仓库或未发布）';
+
+  const localSpan = make('span', '');
+  localSpan.append('当前版本：', make('b', '', `v${pkg.localVersion || '未知'}${localExtra}`));
+  const remoteSpan = make('span', '');
+  const remoteVal = make('b', 'ver-remote ' + (pkg.state === 'clear' ? 'is-clear' : (pkg.state === 'outdated' ? 'is-outdated' : '')), remoteText);
+  remoteSpan.append('Git 远端版本：', remoteVal);
+  verEl.replaceChildren(localSpan, remoteSpan);
+
+  $(`upd-note-${t}`).textContent = pkg.message || '';
+  if (pkg.releaseUrl) $(`upd-link-${t}`).href = pkg.releaseUrl;
+
+  const btn = $(`upd-btn-${t}`);
+  const running = updatePollTimers.has(t);
+  if (!running) {
+    btn.disabled = !pkg.canAutoUpdate;
+    if (t === 'app') btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '重新安装本体';
+    else if (t === 'l10n') btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '同步/更新词库';
+    else btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '更新资源包';
+    btn.title = pkg.canAutoUpdate ? '下载完成后自动热加载新版本' : '需公开 GitHub Release 或配置镜像地址后可一键更新';
+  }
+}
+
+function renderUpdateProgress(target, job) {
+  const box = $(`upd-prog-${target}`);
+  const bar = $(`upd-bar-${target}`);
+  const msg = $(`upd-msg-${target}`);
+  const pct = $(`upd-pct-${target}`);
+  if (!box || !job) return;
+  box.hidden = false;
+  const percent = Math.max(0, Math.min(100, Number(job.percent ?? 0)));
+  bar.style.width = percent + '%';
+  bar.classList.toggle('is-reloading', job.status === 'reloading');
+  bar.classList.toggle('is-error', job.status === 'error');
+  const sizePart = job.receivedBytes > 0
+    ? (job.totalBytes ? ` (${formatBytes(job.receivedBytes)} / ${formatBytes(job.totalBytes)})` : ` (${formatBytes(job.receivedBytes)})`)
+    : '';
+  msg.textContent = (job.message || '处理中…') + sizePart;
+  pct.textContent = job.status === 'error' ? '失败' : `${percent}%`;
+}
+
+async function reloadActiveBuildsAfterUpdate() {
+  hideTooltip();
+  await refreshL10nStatus();
+  if (build?.slot) await fetchBuild(build.slot);
+  if (reference?.slot) {
+    const freshRef = await api('/api/build?slot=' + encodeURIComponent(reference.slot));
+    renderReference(freshRef);
+  }
+}
+
+async function waitForBackendReload(targetVersion) {
+  const prevStamp = lastServerStamp;
+  const prevVersion = lastAppVersion;
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 25_000) {
+    await new Promise(r => setTimeout(r, 450));
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      if (!res.ok) continue;
+      const st = await res.json();
+      if (st?.service === 'pob2-guide' && (
+        (prevStamp && st.serverStamp && st.serverStamp !== prevStamp)
+        || (targetVersion && st.appVersion && st.appVersion === targetVersion && st.appVersion !== prevVersion)
+        || (Date.now() - startedAt > 2500 && st.runningOverlay)
+      )) {
+        renderUpdateProgress('app', {
+          status: 'done',
+          percent: 100,
+          message: `新版本 v${st.appVersion || targetVersion || ''} 已启动，正在自动刷新页面…`,
+        });
+        setSetupFeedback(`程序本体已自动切换至 v${st.appVersion || targetVersion || ''}，正在刷新界面…`);
+        setTimeout(() => location.reload(), 550);
+        return;
+      }
+    } catch {
+      // Server is restarting; keep polling until it returns
+    }
+  }
+  renderUpdateProgress('app', {
+    status: 'error',
+    percent: 100,
+    message: '自动重连超时，请手动刷新页面或从托盘重新打开查看器。',
+  });
+}
+
+async function pollUpdateJob(target) {
+  try {
+    const { job } = await api('/api/updates/progress?target=' + encodeURIComponent(target));
+    if (!job) return;
+    renderUpdateProgress(target, job);
+
+    if (target === 'l10n' && !setupOpen) {
+      notice(`汉化词库更新进度 ${job.percent ?? 0}%：${job.message || ''}`);
+    }
+
+    if (job.status === 'reloading') {
+      clearInterval(updatePollTimers.get(target));
+      updatePollTimers.delete(target);
+      await waitForBackendReload(job.result?.version);
+      return;
+    }
+
+    if (job.status === 'done') {
+      clearInterval(updatePollTimers.get(target));
+      updatePollTimers.delete(target);
+      const btn = $(`upd-btn-${target}`);
+      if (btn) btn.disabled = false;
+      if (target === 'l10n') {
+        const topBtn = $('update-l10n');
+        topBtn.disabled = false;
+        topBtn.textContent = '更新词库';
+      }
+      await reloadActiveBuildsAfterUpdate();
+      await checkRemoteUpdatesUI({ silent: true });
+      const doneText = job.message || '更新完成并已自动加载新版本。';
+      setSetupFeedback(doneText);
+      if (!setupOpen) notice(doneText);
+      return;
+    }
+
+    if (job.status === 'error') {
+      clearInterval(updatePollTimers.get(target));
+      updatePollTimers.delete(target);
+      const btn = $(`upd-btn-${target}`);
+      if (btn) btn.disabled = false;
+      if (target === 'l10n') {
+        const topBtn = $('update-l10n');
+        topBtn.disabled = false;
+        topBtn.textContent = '更新词库';
+      }
+      setSetupFeedback(job.error || '更新失败。');
+      if (!setupOpen) notice(job.error || '更新失败。');
+    }
+  } catch {
+    // Transient network error while server restarts
+  }
+}
+
+async function startPackageUpdate(target) {
+  if (updatePollTimers.has(target)) return;
+  const btn = $(`upd-btn-${target}`);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '更新中…';
+  }
+  if (target === 'l10n') {
+    $('update-l10n').disabled = true;
+    $('update-l10n').textContent = '更新中…';
+  }
+  renderUpdateProgress(target, { status: 'running', percent: 2, message: '正在发起更新任务…' });
+  try {
+    const { job } = await api('/api/updates/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target }),
+    });
+    renderUpdateProgress(target, job);
+    const timer = setInterval(() => pollUpdateJob(target), 260);
+    updatePollTimers.set(target, timer);
+    pollUpdateJob(target);
+  } catch (error) {
+    renderUpdateProgress(target, { status: 'error', percent: 0, message: error.message });
+    if (btn) btn.disabled = false;
+    if (target === 'l10n') {
+      $('update-l10n').disabled = false;
+      $('update-l10n').textContent = '更新词库';
+    }
+    setSetupFeedback(error.message);
+    if (!setupOpen) notice(error.message);
+  }
+}
+
+async function checkRemoteUpdatesUI({ silent = false } = {}) {
+  const btn = $('setup-check-updates');
+  btn.disabled = true;
+  btn.textContent = '检测中…';
+  if (!silent) setBadge('setup-updates-badge', '正在连接 Git…', '');
+  try {
+    const data = await api('/api/updates/check');
+    latestUpdateCheck = data;
+    const pkgs = data.packages ?? {};
+    for (const key of ['app', 'l10n', 'assets']) {
+      if (pkgs[key]) renderUpdateRow(pkgs[key]);
+    }
+    const list = [pkgs.app, pkgs.l10n, pkgs.assets].filter(Boolean);
+    const hasOutdated = list.some(p => p.state === 'outdated');
+    const allClear = list.length > 0 && list.every(p => p.state === 'clear');
+    if (hasOutdated) setBadge('setup-updates-badge', '发现可更新组件', 'is-warn');
+    else if (allClear) setBadge('setup-updates-badge', '全部 Clear · 已最新', 'is-ok');
+    else setBadge('setup-updates-badge', '已核验本地版本', '');
+    return data;
+  } catch (error) {
+    setBadge('setup-updates-badge', '检测失败', 'is-err');
+    if (!silent) setSetupFeedback(error.message);
+    return null;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '检查 Git 版本';
+  }
+}
+
 function showSetupPage(open, { refreshData = true } = {}) {
   setupOpen = Boolean(open);
   hideTooltip();
@@ -1475,17 +1704,23 @@ function showSetupPage(open, { refreshData = true } = {}) {
     $('viewer').hidden = !build;
   }
   $('open-setup').classList.toggle('primary', setupOpen);
-  if (setupOpen && refreshData) loadSetupOverview();
+  if (setupOpen && refreshData) {
+    loadSetupOverview();
+    checkRemoteUpdatesUI({ silent: true });
+  }
 }
 
 function renderSetupOverview(data) {
   setupData = data;
   const pob = data.pob ?? {};
-  const l10n = data.l10n ?? {};
+  const pkgs = data.packages ?? {};
   const ready = Boolean(pob.installed && pob.engine);
 
+  if (data.status?.serverStamp) lastServerStamp = data.status.serverStamp;
+  if (data.status?.appVersion) lastAppVersion = data.status.appVersion;
+
   $('setup-summary').textContent = ready
-    ? '所有核心前置已就绪，你可以随时返回配装查看器，或在此调整目录与更新词库。'
+    ? '所有核心前置已就绪，你可以随时返回配装查看器，或在此检查 Git 版本并一键热更新。'
     : (pob.installed
       ? '已找到 pob2.exe，但 PoB2 计算引擎尚未初始化，请按下方第 1 步执行初始化命令。'
       : '尚未配置 pob4agents2 安装目录，请在下方第 1 步选择本地目录并保存。');
@@ -1510,15 +1745,16 @@ function renderSetupOverview(data) {
   if (hasBootstrap) $('setup-bootstrap-cmd').textContent = pob.bootstrapCommand;
   if (pob.guideUrl) $('setup-guide-link').href = pob.guideUrl;
 
-  const sourceMap = { cache: '本地热更新包', builtin: '内置词库包', 'pob2-fallback': 'PoB2 引擎回退', none: '未加载' };
-  const l10nOk = Boolean(l10n.slugCount > 0);
-  setBadge('setup-l10n-badge', l10nOk ? `v${l10n.patch || '1.0.0'} 已就绪` : '未就绪', l10nOk ? 'is-ok' : 'is-warn');
-  $('setup-l10n-kv').replaceChildren(
-    kvRow('汉化词库版本', l10n.patch ? `v${l10n.patch}（${sourceMap[l10n.source] || l10n.source}）` : '未知'),
-    kvRow('收录装备/宝珠基底', `${l10n.slugCount ?? 0} 类`),
-    kvRow('内置图标索引', `${l10n.artCount ?? 0} 条（${l10n.artSource === 'builtin' ? '内置静态包' : (l10n.artSource || '回退')}）`),
-    kvRow('最近更新时间', l10n.updatedAt ? String(l10n.updatedAt).slice(0, 10) : '内置随包'),
-  );
+  if (!latestUpdateCheck) {
+    if (pkgs.app) $('upd-ver-app').textContent = `当前版本：v${pkgs.app.version} · Git 版本：检测中…`;
+    if (pkgs.l10n) $('upd-ver-l10n').textContent = `当前版本：v${pkgs.l10n.version}（${pkgs.l10n.slugCount} 类） · Git 版本：检测中…`;
+    if (pkgs.assets) $('upd-ver-assets').textContent = `当前版本：v${pkgs.assets.version}（${pkgs.assets.artCount} 条图标） · Git 版本：检测中…`;
+  }
+  if (data.updateJobs) {
+    for (const [target, job] of Object.entries(data.updateJobs)) {
+      if (job) renderUpdateProgress(target, job);
+    }
+  }
 
   $('setup-env-kv').replaceChildren(
     kvRow('运行模式', data.hostMode === 'desktop' ? 'Windows 桌面托盘壳' : '独立本地服务'),
@@ -1619,10 +1855,14 @@ $('connection').addEventListener('click', () => showSetupPage(true));
 $('empty-setup').addEventListener('click', () => showSetupPage(true));
 $('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {
-  setSetupFeedback('正在重新检测本机环境…');
-  const data = await loadSetupOverview();
-  if (data) setSetupFeedback('检测完成。');
+  setSetupFeedback('正在重新检测本机环境与 Git 远端版本…');
+  await Promise.all([loadSetupOverview(), checkRemoteUpdatesUI({ silent: true })]);
+  setSetupFeedback('检测完成。');
 });
+$('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
+for (const target of ['app', 'l10n', 'assets']) {
+  $(`upd-btn-${target}`).addEventListener('click', () => startPackageUpdate(target));
+}
 $('setup-pick-dir').addEventListener('click', async () => {
   if (setupBusy) return;
   setupBusy = true;
@@ -1659,22 +1899,12 @@ $('setup-copy-bootstrap').addEventListener('click', async () => {
     setSetupFeedback('无法自动复制，请手动选中上方命令复制。');
   }
 });
-$('setup-update-l10n').addEventListener('click', async () => {
-  const btn = $('setup-update-l10n');
-  btn.disabled = true;
-  btn.textContent = '更新中…';
-  try {
-    await refreshL10n({ mode: 'bundle' });
-    await loadSetupOverview();
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '更新汉化词库';
-  }
-});
 $('setup-open-history').addEventListener('click', () => { showSetupPage(false); openHistoryDialog(); });
 $('setup-open-import').addEventListener('click', () => { showSetupPage(false); openImport('current'); });
 
 const state = await refresh();
+if (state?.serverStamp) lastServerStamp = state.serverStamp;
+if (state?.appVersion) lastAppVersion = state.appVersion;
 if (!state?.installed || !state?.engine) {
   showSetupPage(true);
 } else {

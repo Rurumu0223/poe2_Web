@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
@@ -17,16 +17,58 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
+import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
+const baseRoot = process.env.POE2_BASE_ROOT?.trim() ? resolve(process.env.POE2_BASE_ROOT.trim()) : root;
+const overlayRoot = join(dataRoot, '.app-update');
+const overlayEntry = join(overlayRoot, 'server.mjs');
+const runningFromOverlay = resolve(root) === resolve(overlayRoot);
+
+function readVerFrom(dir) {
+  try {
+    const p = join(dir, 'app-manifest.json');
+    if (!existsSync(p)) return null;
+    return JSON.parse(readFileSync(p, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function cmpSemver(a, b) {
+  const pa = String(a ?? '0.0.0').replace(/^v/i, '').split('.').map(n => Number(n) || 0);
+  const pb = String(b ?? '0.0.0').replace(/^v/i, '').split('.').map(n => Number(n) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+let delegatedToOverlay = false;
+if (!runningFromOverlay && process.env.POE2_SKIP_APP_OVERLAY !== '1' && existsSync(overlayEntry)) {
+  const overlayMan = readVerFrom(overlayRoot);
+  const bundledMan = readVerFrom(root);
+  const overlayIsEligible = !bundledMan?.version || !overlayMan?.version
+    || cmpSemver(overlayMan.version, bundledMan.version) >= 0;
+  if (overlayIsEligible) {
+    process.env.POE2_BASE_ROOT = baseRoot;
+    try {
+      await import(pathToFileURL(overlayEntry).href);
+      delegatedToOverlay = true;
+    } catch (err) {
+      console.error('[app-overlay] 加载热更新本体失败，已回退到内置版本:', err?.message || err);
+    }
+  }
+}
+
 const isDesktopHost = Boolean(
   process.env.POE2_DESKTOP_HOST === '1'
   || (process.env.POE2_WEB_DATA_DIR?.trim() && process.env.POE2_SHUTDOWN_TOKEN?.trim()),
 );
-const siblingRoot = join(root, '..', 'pob4agents2');
-const portableExeSiblingRoot = join(root, '..', '..', 'pob4agents2');
-const portableParentSiblingRoot = join(root, '..', '..', '..', 'pob4agents2');
+const siblingRoot = join(baseRoot, '..', 'pob4agents2');
+const portableExeSiblingRoot = join(baseRoot, '..', '..', 'pob4agents2');
+const portableParentSiblingRoot = join(baseRoot, '..', '..', '..', 'pob4agents2');
 const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
 const launcherSettingsFile = join(dataRoot, 'launcher.json');
 const searchPath = (process.env.PATH ?? '').split(delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(isAbsolute);
@@ -84,7 +126,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -187,8 +229,10 @@ async function status() {
   const slots = Object.entries(info?.slots ?? {}).filter(([, slot]) => slot.hasLoadedBuild)
     .map(([id, slot]) => ({ id, level: slot.buildInfo?.level, name: slot.buildInfo?.ascendClassNameZh ?? slot.buildInfo?.className }));
   const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
+  const packages = getLocalPackageVersions({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot });
   return {
     ...base, installed: true, engine, version, setupMessage, serverStamp, history,
+    appVersion: packages.app.version, runningOverlay: runningFromOverlay,
     exe, configuredDir: configuredRoot || null, runtimeDir: runtime,
     slots: slots.filter(slot => slot.id !== referenceSlot && slot.id !== analysisCurrentSlot && slot.id !== analysisReferenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
@@ -197,7 +241,8 @@ async function status() {
 
 async function setupOverview() {
   const [st, agents] = await Promise.all([status(), probeAllAdapters()]);
-  const l10n = getL10nStatus(root, installRoot, dataRoot);
+  const l10n = getL10nStatus(baseRoot, installRoot, dataRoot);
+  const packages = getLocalPackageVersions({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot });
   const runtime = st.runtimeDir || runtimeHint || defaultRuntime;
   const bootstrapCommand = st.installed && !st.engine
     ? `$env:POB2_RUNTIME_DIR = ${powershellString(runtime)}\n& ${powershellString(exe)} bootstrap`
@@ -208,6 +253,8 @@ async function setupOverview() {
     port,
     dataDir: dataRoot,
     proxy: detectSystemProxy(),
+    packages,
+    updateJobs: listUpdateJobs(),
     pob: {
       installed: Boolean(st.installed),
       engine: Boolean(st.engine),
@@ -277,12 +324,12 @@ async function build(slot) {
     .catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
-    return { ...metadata, ...enrichItemAffixes({ rootDir: root, dataDir: dataRoot, installRoot, engineDir }, item) };
+    return { ...metadata, ...enrichItemAffixes({ rootDir: baseRoot, dataDir: dataRoot, installRoot, engineDir }, item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
   const [statSources, enrichedSkills] = await Promise.all([
-    getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: root, dataDir: dataRoot, engineDir, installRoot }).catch(() => null),
-    getSkillSources(runtime, slot, skills, cli, { rootDir: root, dataDir: dataRoot, engineDir, installRoot }).catch(() => skills),
+    getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => null),
+    getSkillSources(runtime, slot, skills, cli, { rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => skills),
   ]);
   return {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
@@ -435,7 +482,7 @@ async function resolveAnalysisBundle(input = {}) {
   const info = await cli(['status', '--no-start']).catch(() => null);
   const runtime = enginePaths(info).runtime;
   const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
-  const l10nPatch = getL10nStatus(root, installRoot, dataRoot)?.patch ?? null;
+  const l10nPatch = getL10nStatus(baseRoot, installRoot, dataRoot)?.patch ?? null;
   const loadedSlots = new Set(Object.entries(info?.slots ?? {}).filter(([, s]) => s.hasLoadedBuild).map(([id]) => id));
   const lang = ['all', 'cn', 'tw', 'en'].includes(input?.lang) ? input.lang : 'all';
 
@@ -503,6 +550,11 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, origin);
     if (request.method === 'GET' && staticFiles.has(url.pathname)) {
       const [baseDir, file, type] = staticFiles.get(url.pathname);
+      if (baseDir === 'assets') {
+        const cachedAsset = join(dataRoot, '.assets-cache', file);
+        const targetPath = existsSync(cachedAsset) ? cachedAsset : join(baseRoot, 'assets', file);
+        return send(response, 200, type, await readFile(targetPath));
+      }
       return send(response, 200, type, await readFile(join(root, baseDir, file)));
     }
     if (request.method === 'GET' && url.pathname === '/api/status') {
@@ -545,7 +597,7 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await setupOverview());
     }
     if (request.method === 'GET' && url.pathname === '/api/icon') {
-      const bytes = await getIcon(join(dataRoot, '.art-cache'), url.searchParams.get('name') ?? '', root, dataRoot);
+      const bytes = await getIcon(join(dataRoot, '.art-cache'), url.searchParams.get('name') ?? '', baseRoot, dataRoot);
       if (!bytes) {
         response.writeHead(204, { 'Cache-Control': 'private, max-age=60' });
         return response.end();
@@ -553,7 +605,7 @@ const server = createServer(async (request, response) => {
       return send(response, 200, 'image/webp', bytes);
     }
     if (request.method === 'GET' && url.pathname === '/api/l10n/status') {
-      return sendJson(response, 200, getL10nStatus(root, installRoot, dataRoot));
+      return sendJson(response, 200, getL10nStatus(baseRoot, installRoot, dataRoot));
     }
     if (request.method === 'POST' && url.pathname === '/api/l10n/update') {
       if (request.headers.origin && request.headers.origin !== origin) {
@@ -566,12 +618,38 @@ const server = createServer(async (request, response) => {
       const mode = input?.mode ?? 'bundle';
       try {
         const updated = mode === 'slug'
-          ? await updateL10nSlug(root, installRoot, input?.slug, dataRoot)
-          : await updateL10nBundle(root, installRoot, undefined, dataRoot);
+          ? await updateL10nSlug(baseRoot, installRoot, input?.slug, dataRoot)
+          : await updateL10nBundle(baseRoot, installRoot, undefined, dataRoot);
         return sendJson(response, 200, updated);
       } catch (error) {
         throw new HttpError(502, error?.message || '词库更新失败，请检查网络连接。');
       }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/updates/check') {
+      return sendJson(response, 200, await checkAllUpdates({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/updates/progress') {
+      const target = url.searchParams.get('target')?.trim();
+      if (target) {
+        return sendJson(response, 200, { job: getUpdateJob(target) });
+      }
+      return sendJson(response, 200, { jobs: listUpdateJobs() });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/updates/start') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '更新任务请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      const target = String(input?.target ?? '').trim().toLowerCase();
+      if (!['app', 'l10n', 'assets'].includes(target)) {
+        throw new HttpError(400, '更新目标必须是 app、l10n 或 assets。');
+      }
+      const job = startUpdateJob(
+        target,
+        { rootDir: root, baseRoot, dataDir: dataRoot, installRoot },
+        { onAppUpdated: ({ overlayDir }) => triggerAppReload(overlayDir) },
+      );
+      return sendJson(response, 202, { job });
     }
     if (request.method === 'POST' && url.pathname === '/api/import') {
       if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
@@ -694,46 +772,82 @@ const server = createServer(async (request, response) => {
     if (!error.status) console.error(error.message);
   }
 });
-let retriedReplace = false;
-server.on('error', async error => {
-  if (error.code === 'EADDRINUSE' && shouldOpen) {
-    const existing = await fetch(origin + '/api/status', { signal: AbortSignal.timeout(3000) })
-      .then(response => response.json()).catch(() => null);
-    if (existing?.service === 'pob2-guide') {
-      if (existing.serverStamp === serverStamp) {
-        console.log('Local: ' + origin);
-        openPage();
-        return;
-      }
-      if (!retriedReplace) {
-        retriedReplace = true;
-        try {
-          const prev = JSON.parse(await readFile(stateFile, 'utf8'));
-          if (prev?.token) {
-            await fetch(origin + '/api/shutdown', {
-              method: 'POST',
-              headers: { 'X-Server-Token': prev.token },
-              signal: AbortSignal.timeout(2000),
-            }).catch(() => {});
-            await new Promise(resolve => setTimeout(resolve, 300));
-            server.listen(port, '127.0.0.1');
-            return;
-          }
-        } catch { /* fall through */ }
-        console.error('检测到旧版后端仍在 ' + origin + ' 运行，请先关闭旧的黑色启动窗口再重新双击 start.cmd。');
-        process.exitCode = 1;
-        return;
+let reloadingApp = false;
+function triggerAppReload(overlayDir) {
+  if (reloadingApp) return;
+  reloadingApp = true;
+  const finishExit = () => {
+    if (!isDesktopHost) {
+      const nextEntry = join(overlayDir, 'server.mjs');
+      try {
+        const nextEnv = {
+          ...process.env,
+          POB_GUIDE_PORT: String(port),
+          POE2_WEB_DATA_DIR: dataRoot,
+          POE2_BASE_ROOT: baseRoot,
+        };
+        delete nextEnv.POE2_SKIP_APP_OVERLAY;
+        const child = spawn(process.execPath, [nextEntry], {
+          cwd: overlayDir,
+          env: nextEnv,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.unref();
+      } catch (err) {
+        console.error('[app-reload] 拉起新版本失败:', err?.message || err);
       }
     }
-  }
-  console.error(error.code === 'EADDRINUSE' ? '端口已使用，请检查 ' + origin : error.message);
-  process.exitCode = 1;
-}).listen(port, '127.0.0.1', async () => {
-  try {
-    await mkdir(dataRoot, { recursive: true });
-    await writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8');
-  } catch { /* ignore state write error */ }
-  console.log('Local: ' + origin);
-  console.log('READY ' + JSON.stringify({ origin, port, pid: process.pid, serverStamp }));
-  if (shouldOpen) openPage();
-});
+    process.exit(0);
+  };
+  server.close(finishExit);
+  server.closeAllConnections?.();
+  setTimeout(finishExit, 1200).unref();
+}
+
+let retriedReplace = false;
+if (!delegatedToOverlay) {
+  server.on('error', async error => {
+    if (error.code === 'EADDRINUSE' && shouldOpen) {
+      const existing = await fetch(origin + '/api/status', { signal: AbortSignal.timeout(3000) })
+        .then(response => response.json()).catch(() => null);
+      if (existing?.service === 'pob2-guide') {
+        if (existing.serverStamp === serverStamp) {
+          console.log('Local: ' + origin);
+          openPage();
+          return;
+        }
+        if (!retriedReplace) {
+          retriedReplace = true;
+          try {
+            const prev = JSON.parse(await readFile(stateFile, 'utf8'));
+            if (prev?.token) {
+              await fetch(origin + '/api/shutdown', {
+                method: 'POST',
+                headers: { 'X-Server-Token': prev.token },
+                signal: AbortSignal.timeout(2000),
+              }).catch(() => {});
+              await new Promise(resolve => setTimeout(resolve, 300));
+              server.listen(port, '127.0.0.1');
+              return;
+            }
+          } catch { /* fall through */ }
+          console.error('检测到旧版后端仍在 ' + origin + ' 运行，请先关闭旧的黑色启动窗口再重新双击 start.cmd。');
+          process.exitCode = 1;
+          return;
+        }
+      }
+    }
+    console.error(error.code === 'EADDRINUSE' ? '端口已使用，请检查 ' + origin : error.message);
+    process.exitCode = 1;
+  }).listen(port, '127.0.0.1', async () => {
+    try {
+      await mkdir(dataRoot, { recursive: true });
+      await writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8');
+    } catch { /* ignore state write error */ }
+    console.log('Local: ' + origin);
+    console.log('READY ' + JSON.stringify({ origin, port, pid: process.pid, serverStamp }));
+    if (shouldOpen) openPage();
+  });
+}

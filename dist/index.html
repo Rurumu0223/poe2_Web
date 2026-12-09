@@ -99,21 +99,78 @@
           </div>
         </article>
 
-        <article class="panel setup-card">
+        <article class="panel setup-card setup-card-wide">
           <div class="setup-card-head">
             <div>
-              <h3>2. 汉化词库与静态资源包</h3>
-              <p class="setup-sub">决定装备词缀 T 级、三语翻译与图标直链加载速度。</p>
+              <h3>2. 版本检测与在线更新（程序本体 / 汉化词库 / 静态资源包）</h3>
+              <p class="setup-sub">对比本地版本与 Git 远端版本：一致显示绿色 Clear，有新版显示黄色可更新；更新完成后自动热加载新版本。</p>
             </div>
-            <span class="setup-badge" id="setup-l10n-badge">检测中</span>
+            <div class="setup-code-actions">
+              <span class="setup-badge" id="setup-updates-badge">待检测</span>
+              <button class="button" id="setup-check-updates" type="button">检查 Git 版本</button>
+            </div>
           </div>
-          <div class="setup-kv" id="setup-l10n-kv"></div>
-          <div class="setup-card-actions">
-            <button class="button primary" id="setup-update-l10n" type="button">更新汉化词库</button>
+          <div class="update-list" id="setup-update-list">
+            <div class="update-item" data-target="app">
+              <div class="update-item-top">
+                <div class="update-item-title">
+                  <strong>程序本体（App）</strong>
+                  <span class="setup-badge" id="upd-badge-app">检测中</span>
+                </div>
+                <div class="update-item-actions">
+                  <a class="button" id="upd-link-app" href="https://github.com/Rurumu0223/poe2_Web/releases" target="_blank" rel="noopener noreferrer">发布页</a>
+                  <button class="button primary" id="upd-btn-app" type="button">更新本体</button>
+                </div>
+              </div>
+              <div class="update-versions" id="upd-ver-app">当前版本：— · Git 版本：检测中…</div>
+              <p class="update-note" id="upd-note-app"></p>
+              <div class="update-progress" id="upd-prog-app" hidden>
+                <div class="progress-track"><div class="progress-fill" id="upd-bar-app"></div></div>
+                <div class="progress-meta"><span id="upd-msg-app">准备中…</span><strong id="upd-pct-app">0%</strong></div>
+              </div>
+            </div>
+
+            <div class="update-item" data-target="l10n">
+              <div class="update-item-top">
+                <div class="update-item-title">
+                  <strong>汉化词库包（L10n）</strong>
+                  <span class="setup-badge" id="upd-badge-l10n">检测中</span>
+                </div>
+                <div class="update-item-actions">
+                  <a class="button" id="upd-link-l10n" href="https://github.com/Rurumu0223/poe2_Web/releases/tag/l10n-latest" target="_blank" rel="noopener noreferrer">发布页</a>
+                  <button class="button primary" id="upd-btn-l10n" type="button">更新词库</button>
+                </div>
+              </div>
+              <div class="update-versions" id="upd-ver-l10n">当前版本：— · Git 版本：检测中…</div>
+              <p class="update-note" id="upd-note-l10n"></p>
+              <div class="update-progress" id="upd-prog-l10n" hidden>
+                <div class="progress-track"><div class="progress-fill" id="upd-bar-l10n"></div></div>
+                <div class="progress-meta"><span id="upd-msg-l10n">准备中…</span><strong id="upd-pct-l10n">0%</strong></div>
+              </div>
+            </div>
+
+            <div class="update-item" data-target="assets">
+              <div class="update-item-top">
+                <div class="update-item-title">
+                  <strong>静态资源包（Assets · 图标索引与天赋图集）</strong>
+                  <span class="setup-badge" id="upd-badge-assets">检测中</span>
+                </div>
+                <div class="update-item-actions">
+                  <a class="button" id="upd-link-assets" href="https://github.com/Rurumu0223/poe2_Web/releases/tag/assets-latest" target="_blank" rel="noopener noreferrer">发布页</a>
+                  <button class="button primary" id="upd-btn-assets" type="button">更新资源包</button>
+                </div>
+              </div>
+              <div class="update-versions" id="upd-ver-assets">当前版本：— · Git 版本：检测中…</div>
+              <p class="update-note" id="upd-note-assets"></p>
+              <div class="update-progress" id="upd-prog-assets" hidden>
+                <div class="progress-track"><div class="progress-fill" id="upd-bar-assets"></div></div>
+                <div class="progress-meta"><span id="upd-msg-assets">准备中…</span><strong id="upd-pct-assets">0%</strong></div>
+              </div>
+            </div>
           </div>
         </article>
 
-        <article class="panel setup-card">
+        <article class="panel setup-card setup-card-wide">
           <div class="setup-card-head">
             <div>
               <h3>3. 本地服务、网络代理与配装库</h3>
