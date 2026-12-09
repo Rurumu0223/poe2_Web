@@ -1,0 +1,374 @@
+use crate::windows::{Job, CREATE_NO_WINDOW};
+use reqwest::blocking::{Client, Response};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const DEFAULT_PORT: u16 = 4387;
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_TIMEOUT: Duration = Duration::from_secs(2);
+const CHILD_POLL: Duration = Duration::from_millis(100);
+
+#[derive(Clone)]
+pub struct LocalHttp(Client);
+
+impl LocalHttp {
+    pub fn new() -> Result<Self> {
+        Ok(Self(
+            Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(1))
+                .build()?,
+        ))
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, origin: &str, path: &str) -> Result<T> {
+        decode(
+            self.0
+                .get(format!("{origin}{path}"))
+                .timeout(Duration::from_secs(50))
+                .send()?,
+        )
+    }
+
+    pub fn update_l10n(&self, origin: &str) -> Result<L10nStatus> {
+        decode(
+            self.0
+                .post(format!("{origin}/api/l10n/update"))
+                .timeout(Duration::from_secs(180))
+                .json(&serde_json::json!({ "mode": "bundle" }))
+                .send()?,
+        )
+    }
+
+    fn shutdown(&self, origin: &str, token: &str, timeout: Duration) {
+        let _ = self
+            .0
+            .post(format!("{origin}/api/shutdown"))
+            .header("X-Server-Token", token)
+            .timeout(timeout)
+            .send();
+    }
+}
+
+fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
+    let status = response.status();
+    if !status.is_success() {
+        #[derive(Deserialize)]
+        struct ApiError {
+            error: String,
+        }
+        let message = response
+            .json::<ApiError>()
+            .map(|error| error.error)
+            .unwrap_or_else(|_| format!("本地服务返回 HTTP {status}"));
+        return Err(message.into());
+    }
+    Ok(response.json()?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PobStatus {
+    pub service: String,
+    pub installed: bool,
+    pub engine: bool,
+    pub version: Option<String>,
+    pub setup_message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct L10nStatus {
+    pub patch: Option<String>,
+    pub slug_count: Option<u64>,
+    pub source: Option<String>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub pob4agents2_dir: Option<PathBuf>,
+}
+
+impl Settings {
+    pub fn load(data: &Path) -> Result<Self> {
+        match fs::read(data.join("launcher.json")) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn save(&self, data: &Path) -> Result<()> {
+        let pending = data.join("launcher.json.tmp");
+        File::create(&pending)?.write_all(&serde_json::to_vec_pretty(self)?)?;
+        fs::rename(pending, data.join("launcher.json"))?;
+        Ok(())
+    }
+}
+
+pub fn has_pob_executable(directory: &Path) -> bool {
+    directory.join("bin/pob2.exe").is_file() || directory.join("pob2.exe").is_file()
+}
+
+pub struct Paths {
+    pub data: PathBuf,
+    root: PathBuf,
+    node: PathBuf,
+}
+
+impl Paths {
+    pub fn new(resource_dir: &Path) -> Result<Self> {
+        let data = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("无法读取 LOCALAPPDATA")?)
+            .join("poe2_Web");
+        fs::create_dir_all(&data)?;
+        let payload = resource_dir.join("payload");
+        let mut root = payload.join("web");
+        let mut node = payload.join("node.exe");
+        if cfg!(debug_assertions) {
+            if let Some(dev) = env::var_os("POE2_WEB_DESKTOP_DEV_ROOT") {
+                let dev = PathBuf::from(dev);
+                root = dev.clone();
+                node = dev.join("desktop/src-tauri/payload/node.exe");
+            }
+        }
+        Ok(Self { data, root, node })
+    }
+
+    pub fn log(&self, message: &str) {
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.data.join("launcher.log"))
+        {
+            let _ = writeln!(file, "{message}");
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Ready {
+    origin: String,
+    port: u16,
+    pid: u32,
+}
+
+pub struct Service {
+    pub origin: String,
+    token: String,
+    child: Child,
+    _job: Job,
+}
+
+impl Service {
+    pub fn start(paths: &Paths, settings: &Settings) -> Result<Self> {
+        // Never adopt a service already running on the preferred port.
+        let port = choose_port(DEFAULT_PORT)?;
+        match Self::start_on_port(paths, settings, port) {
+            Err(_) if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err() => {
+                Self::start_on_port(paths, settings, choose_port(0)?)
+            }
+            result => result,
+        }
+    }
+
+    fn start_on_port(paths: &Paths, settings: &Settings, port: u16) -> Result<Self> {
+        let entry = paths.root.join("server.mjs");
+        if !paths.node.is_file() || !entry.is_file() {
+            return Err(format!(
+                "找不到本地运行文件。\n{}\n{}",
+                paths.node.display(),
+                entry.display()
+            )
+            .into());
+        }
+
+        let origin = format!("http://127.0.0.1:{port}");
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
+        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let job = Job::new()?;
+        let log_path = paths.data.join("server.log");
+        File::create(&log_path)?;
+        let append_log = || OpenOptions::new().append(true).open(&log_path);
+        let mut stdout_log = append_log()?;
+        let mut command = Command::new(&paths.node);
+        command
+            .arg(entry)
+            .current_dir(&paths.root)
+            .env("POB_GUIDE_PORT", port.to_string())
+            .env("POE2_WEB_DATA_DIR", &paths.data)
+            .env("POE2_SHUTDOWN_TOKEN", &token)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(append_log()?)
+            .creation_flags(CREATE_NO_WINDOW);
+        if let Some(directory) = &settings.pob4agents2_dir {
+            command.env("POB4AGENTS2_DIR", directory);
+        }
+        let mut child = command.spawn()?;
+        if let Err(error) = job.assign(&child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
+
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = Vec::new();
+            while let Ok(count) = reader.read_until(b'\n', &mut line) {
+                if count == 0 {
+                    break;
+                }
+                let _ = stdout_log.write_all(&line);
+                if let Some(payload) = line.strip_prefix(b"READY ") {
+                    if let Ok(ready) = serde_json::from_slice::<Ready>(payload) {
+                        let _ = ready_tx.send(ready);
+                    }
+                }
+                line.clear();
+            }
+        });
+
+        let mut service = Self {
+            origin,
+            token,
+            child,
+            _job: job,
+        };
+        service.wait_ready(port, ready_rx)?;
+        paths.log(&format!(
+            "本地服务已就绪 {} (PID {})",
+            service.origin,
+            service.child.id()
+        ));
+        Ok(service)
+    }
+
+    fn wait_ready(&mut self, port: u16, ready: mpsc::Receiver<Ready>) -> Result<()> {
+        let deadline = Instant::now() + START_TIMEOUT;
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait()? {
+                return Err(format!("本地服务提前退出（{status}）").into());
+            }
+            match ready.recv_timeout(CHILD_POLL) {
+                Ok(value)
+                    if value.port == port
+                        && value.origin == self.origin
+                        && value.pid == self.child.id() =>
+                {
+                    return Ok(())
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("本地服务关闭了启动输出".into())
+                }
+                _ => {}
+            }
+        }
+        Err("10 秒内未收到本地服务的 READY 握手".into())
+    }
+
+    pub fn exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub fn stop(mut self, http: &LocalHttp, paths: &Paths) {
+        if self.exited() {
+            return;
+        }
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        http.shutdown(&self.origin, &self.token, STOP_TIMEOUT);
+        while !self.exited() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                paths.log("本地服务未在 2 秒内退出，已强制结束 Node");
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                return;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(25)));
+        }
+        paths.log("本地服务已正常退出");
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        if !self.exited() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn choose_port(preferred: u16) -> io::Result<u16> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, preferred))
+        .or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
+    Ok(listener.local_addr()?.port())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_the_web_payload_and_stops_the_owned_node() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let payload = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("payload");
+        let paths = Paths {
+            data: data.path().into(),
+            root: payload.join("web"),
+            node: payload.join("node.exe"),
+        };
+        let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = occupied.local_addr()?.port();
+        let fallback = choose_port(port)?;
+        assert_ne!(fallback, port);
+
+        let settings = Settings {
+            pob4agents2_dir: Some(data.path().join("missing-pob")),
+        };
+        settings.save(&paths.data)?;
+        assert_eq!(
+            Settings::load(&paths.data)?.pob4agents2_dir,
+            settings.pob4agents2_dir
+        );
+        let http = LocalHttp::new()?;
+        let service = Service::start_on_port(&paths, &settings, fallback)?;
+        let status: PobStatus = http.get(&service.origin, "/api/status")?;
+        assert_eq!(status.service, "pob2-guide");
+        assert!(!status.installed);
+        let l10n: L10nStatus = http.get(&service.origin, "/api/l10n/status")?;
+        assert!(l10n.slug_count.unwrap_or_default() > 0);
+        assert!(paths
+            .data
+            .join(format!(".server-state-{fallback}.json"))
+            .is_file());
+        let response = http
+            .0
+            .post(format!("{}/api/shutdown", service.origin))
+            .header("X-Server-Token", "wrong-token")
+            .send()?;
+        assert_eq!(response.status(), 403);
+
+        service.stop(&http, &paths);
+        assert!(fs::read_to_string(paths.data.join("launcher.log"))?.contains("已正常退出"));
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, fallback)).is_ok());
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
+        Ok(())
+    }
+}
