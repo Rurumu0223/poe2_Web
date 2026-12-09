@@ -1,7 +1,7 @@
 import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, treeVersion } from './passive-data.js';
 
-const routeColors = ['#e4bb69', '#72bfff'];
-const highlightColors = ['#ffe18d', '#a1e5ff'];
+const routeColors = ['#e4bb69', '#f09aa4'];
+const highlightColors = ['#ffe18d', '#ffc2c9'];
 const sideLabels = ['当前', '参照'];
 const cap = (value, low, high) => Math.max(low, Math.min(high, value));
 const edgeKey = (from, to) => Math.min(from, to) + '/' + Math.max(from, to);
