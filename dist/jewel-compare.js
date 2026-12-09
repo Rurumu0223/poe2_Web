@@ -78,8 +78,9 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
         title: label,
         sections: groups.flatMap((entries, side) => entries.length ? [{
           title: sides[side],
-          entries: entries.map(({ node: { jewel }, text }) => ({
-            label: jewelName(jewel.item), value: socketLabel(jewel), note: text,
+          entries: entries.map(({ node: { id, jewel }, text }) => ({
+            label: jewelName(jewel.item), value: socketLabel(jewel), note: text, highlightTarget: cards[side].get(id),
+            onHighlight: clearHighlights,
           })),
         }] : []),
       });

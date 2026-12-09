@@ -230,7 +230,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .jewel-card[data-rarity="UNIQUE"] { --jewel-tone: #f29c68; background: #302823; }
 .jewel-card[data-rarity="RARE"] { --jewel-tone: #e9d089; background: #2b2921; }
 .jewel-card[data-rarity="MAGIC"] { --jewel-tone: #a9b8fc; }
-.jewel-card.is-jewel-source { border-color: var(--accent); background: #29463c; box-shadow: 0 0 8px #8cd7ba54; }
+.jewel-card:is(.is-jewel-source, .source-highlight) { border-color: var(--accent); background: #29463c; box-shadow: 0 0 8px #8cd7ba54; }
 .jewel-card.is-jewel-difference { border-color: #edbd68; background: #533f23; box-shadow: 0 0 8px #edbd6870; }
 .jewel-icon { width: var(--jewel-icon-size); height: var(--jewel-icon-size); padding: 3px; border: 1px solid #665543; border-radius: 6px; background: #201e1a; color: var(--jewel-tone, var(--muted)); }
 .jewel-picker, .jewel-socket { min-width: 0; padding: 0; border: 0; color: inherit; background: none; text-align: left; overflow-wrap: anywhere; }
@@ -268,7 +268,7 @@ input::file-selector-button { margin-right: 8px; border: 1px solid #47605d; back
 .tooltip-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; font-size: .82rem; line-height: 1.35; padding-block: 3px; overflow-wrap: anywhere; }
 .tooltip-source strong { color: #b9dfcf; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tooltip-source small { grid-column: 1 / -1; color: var(--muted); font-size: .74rem; }
-.tooltip-gear-source:hover { background: #274137; border-radius: 4px; }
+.tooltip-linked-source:is(:hover, :focus-visible) { background: #274137; border-radius: 4px; }
 @media (max-width: 1030px) {
   .dashboard.is-comparing { grid-template: "stats stats" "current reference" / repeat(2, minmax(0, 1fr)); }
   .tree-layout { --tree-height: clamp(410px, 62vh, 540px); --tree-pane-height: 460px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }

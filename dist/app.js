@@ -26,7 +26,7 @@ let tiledSkills = false;
 let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
-let highlightedGear;
+let highlightedSource;
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -49,24 +49,35 @@ function placeTooltip(x, y, alignLeft = false) {
   tooltip.style.top = Math.max(margin, Math.min(top, innerHeight - box.height - margin)) + 'px';
 }
 
-function highlightGear(tile) {
-  highlightedGear?.classList.remove('source-highlight');
-  highlightedGear = tile;
-  highlightedGear?.classList.add('source-highlight');
+function highlightSource(target) {
+  highlightedSource?.classList.remove('source-highlight');
+  highlightedSource = target;
+  highlightedSource?.classList.add('source-highlight');
 }
 
-function linkGearSource(row, entry, equipmentPanel) {
-  if (!pinned || !equipmentPanel || !entry.slotKey || entry.itemId == null) return;
-  const tile = [...equipmentPanel.querySelectorAll('.gear-tile[data-item-id]')].find(element =>
-    element.dataset.slotKey === entry.slotKey && element.dataset.itemId === String(entry.itemId));
-  if (!tile) return;
-  row.classList.add('tooltip-gear-source');
-  row.addEventListener('pointerenter', () => highlightGear(tile));
-  row.addEventListener('pointerleave', () => highlightGear());
+function linkTooltipSource(row, entry, equipmentPanel) {
+  if (!pinned) return;
+  let target = entry.highlightTarget;
+  if (!target && equipmentPanel && entry.slotKey && entry.itemId != null) {
+    target = [...equipmentPanel.querySelectorAll('.gear-tile[data-item-id]')].find(element =>
+      element.dataset.slotKey === entry.slotKey && element.dataset.itemId === String(entry.itemId));
+  }
+  if (!target) return;
+  row.classList.add('tooltip-linked-source');
+  row.tabIndex = 0;
+  const show = () => {
+    entry.onHighlight?.();
+    highlightSource(target);
+  };
+  const clear = () => { if (highlightedSource === target) highlightSource(); };
+  row.addEventListener('pointerenter', show);
+  row.addEventListener('pointerleave', clear);
+  row.addEventListener('focus', show);
+  row.addEventListener('blur', clear);
 }
 
 function showTooltip(details, x, y) {
-  highlightGear();
+  highlightSource();
   tooltip.classList.toggle('stat-tooltip', Boolean(details.sections));
   tooltip.classList.toggle('scrollable', Boolean(details.sections && pinned));
   tooltip.replaceChildren(make('h3', '', details.title));
@@ -84,7 +95,7 @@ function showTooltip(details, x, y) {
       row.append(make('span', '', entry.label));
       if (entry.value) row.append(make('strong', '', entry.value));
       if (entry.note) row.append(make('small', '', entry.note));
-      linkGearSource(row, entry, details.equipmentPanel);
+      linkTooltipSource(row, entry, details.equipmentPanel);
       group.append(row);
     }
     tooltip.append(group);
@@ -95,7 +106,7 @@ function showTooltip(details, x, y) {
 }
 
 function hideTooltip() {
-  highlightGear();
+  highlightSource();
   pinned = null;
   tooltip.hidden = true;
 }
