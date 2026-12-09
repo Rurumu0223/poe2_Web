@@ -329,10 +329,26 @@ input::file-selector-button { margin-right: 8px; border: 1px solid #47605d; back
 .slug-refresh-btn { padding: 1px 7px; border: 1px solid #3c4c48; border-radius: 5px; background: #1d2928; color: #9ecfc0; font-size: .7rem; white-space: nowrap; }
 .slug-refresh-btn:hover:not(:disabled) { border-color: var(--accent); color: #e6fff5; background: #29463e; }
 .slug-refresh-btn:disabled { opacity: .6; cursor: wait; }
-.stat-tooltip { max-width: min(435px, calc(100vw - 22px)); }
+.stat-tooltip { max-width: min(460px, calc(100vw - 22px)); }
 .tooltip-section { border-top: 1px solid #453e33; margin-top: 8px; padding-top: 7px; }
-.tooltip-section h4 { margin: 0 0 5px; font-size: .81rem; color: var(--gold); }
-.tooltip-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; font-size: .82rem; line-height: 1.35; padding-block: 3px; overflow-wrap: anywhere; }
+.tooltip-section h4 { margin: 0 0 5px; font-size: .78rem; font-weight: 650; letter-spacing: .03em; color: var(--gold); }
+.tooltip-section[data-source-tone="equipment"] h4 { color: #9adbc3; }
+.tooltip-section[data-source-tone="jewel"] h4 { color: #d5b4f5; }
+.tooltip-section[data-source-tone="accessory"] h4 { color: #93d6ee; }
+.tooltip-section[data-source-tone="tree"] h4 { color: #e2cb91; }
+.tooltip-section[data-source-tone="skill"] h4 { color: #8fd5ff; }
+.tooltip-section[data-source-tone="conversion"] h4 { color: #f0b3a0; }
+.tooltip-section[data-source-tone="other"] h4 { color: #b7c8d2; }
+.tooltip-section[data-source-tone="formula"] h4 { color: var(--muted); }
+.tooltip-section[data-source-tone="limit"] h4 { color: var(--danger); }
+.tooltip-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; font-size: .82rem; line-height: 1.38; padding: 3px 4px; overflow-wrap: anywhere; }
+.tooltip-source + .tooltip-source { border-top: 1px solid #222929; }
+.tooltip-source-label { min-width: 0; }
+.source-slot-badge { display: inline-block; margin-inline-end: 6px; padding: 0 5px; border-radius: 4px; font-size: .69rem; font-weight: 650; line-height: 1.48; vertical-align: 1px; border: 1px solid #3c5450; background: #1c302c; color: #9adbc3; }
+.source-slot-badge[data-source-tone="jewel"] { border-color: #5b4378; background: #291f38; color: #d5b4f5; }
+.source-slot-badge[data-source-tone="accessory"] { border-color: #366478; background: #1d323b; color: #93d6ee; }
+.source-slot-badge[data-source-tone="skill"] { border-color: #3a6b88; background: #203744; color: #8fd5ff; }
+.source-slot-badge[data-source-tone="conversion"] { border-color: #7d4c42; background: #36211e; color: #f0b3a0; }
 .tooltip-source strong { color: #b9dfcf; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tooltip-source small { grid-column: 1 / -1; color: var(--muted); font-size: .74rem; }
 .tooltip-linked-source:is(:hover, :focus-visible) { background: #274137; border-radius: 4px; }

@@ -316,10 +316,18 @@ function showTooltip(details, x, y) {
   }
   for (const section of details.sections ?? []) {
     const group = make('section', 'tooltip-section');
+    if (section.tone) group.dataset.sourceTone = section.tone;
     group.append(make('h4', '', section.title));
     for (const entry of section.entries) {
       const row = make('div', 'tooltip-source');
-      row.append(make('span', '', entry.label));
+      const labelCell = make('span', 'tooltip-source-label');
+      if (entry.badge) {
+        const pill = make('span', 'source-slot-badge', entry.badge);
+        if (section.tone) pill.dataset.sourceTone = section.tone;
+        labelCell.append(pill);
+      }
+      labelCell.append(document.createTextNode(entry.label));
+      row.append(labelCell);
       if (entry.value) row.append(make('strong', '', entry.value));
       if (entry.note) row.append(make('small', '', entry.note));
       linkTooltipSource(row, entry, details.equipmentPanel);
@@ -532,43 +540,90 @@ function statButton(data, label, key, percent, isReference = false) {
   const source = data.statSources?.stats[key];
   const sections = [];
   const makeEntry = entry => ({
-    label: [entry.slot, entry.label].filter(Boolean).join(' · '),
+    badge: entry.slot || '',
+    label: entry.label || '',
     value: sourceValue(entry),
     note: Number.isFinite(entry.applied) && entry.applied !== entry.number ? '计入倍率后 ' + display(entry.applied) : entry.detail,
     slotKey: entry.slotKey,
     itemId: entry.itemId,
   });
-  if (source) {
-    const totals = sourceTotals(source.equipment);
-    if (source.equipment.length) {
-      sections.push({ title: totals ? '装备小计 · ' + totals : '装备来源', entries: source.equipment.map(makeEntry) });
-    } else if (source.related?.length) {
-      const gear = new Map();
-      for (const entry of source.related) {
-        const label = [entry.slot, entry.label].filter(Boolean).join(' · ');
-        const identity = entry.slotKey ?? label;
-        if (!gear.has(identity)) gear.set(identity, { label, slotKey: entry.slotKey, itemId: entry.itemId, factors: new Set() });
-        gear.get(identity).factors.add(entry.factor + ' ' + sourceValue(entry));
+  const groupRelated = list => {
+    const merged = new Map();
+    for (const entry of list ?? []) {
+      const identity = entry.slotKey ?? ([entry.slot, entry.label].filter(Boolean).join(' · ') || entry.label);
+      if (!merged.has(identity)) {
+        merged.set(identity, {
+          badge: entry.slot || '',
+          label: entry.label || '',
+          slotKey: entry.slotKey,
+          itemId: entry.itemId,
+          factors: new Set(),
+        });
       }
+      merged.get(identity).factors.add(entry.factor + ' ' + sourceValue(entry));
+    }
+    return [...merged.values()].map(({ factors, ...entry }) => ({ ...entry, note: [...factors].join(' · ') }));
+  };
+  if (source) {
+    const directBuckets = [
+      ['equipment', '穿戴装备', 'equipment'],
+      ['jewels', '天赋宝珠', 'jewel'],
+      ['accessories', '药剂与护符', 'accessory'],
+      ['skills', '技能与光环', 'skill'],
+      ['conversion', '机制转化', 'conversion'],
+    ];
+    let hasDirect = false;
+    for (const [bucketKey, heading, tone] of directBuckets) {
+      const list = source[bucketKey];
+      if (!list?.length) continue;
+      hasDirect = true;
+      const totals = sourceTotals(list);
+      const countText = list.length > 1 ? ` (${list.length})` : '';
       sections.push({
-        title: '已追溯到的相关装备',
-        entries: [...gear.values()].map(({ factors, ...entry }) => ({ ...entry, note: [...factors].join(' · ') })),
+        title: totals ? `${heading}${countText} · ${totals}` : `${heading}${countText}`,
+        tone,
+        entries: list.map(makeEntry),
       });
-    } else if (key === 'CombinedDPS' || key === 'TotalEHP') {
-      sections.push({ title: '装备来源', entries: [{ label: '引擎未列出可单独归因的装备。' }] });
+    }
+    if (!hasDirect && source.relatedGroups) {
+      const relatedDefs = [
+        ['equipment', '穿戴装备', 'equipment'],
+        ['jewels', '天赋宝珠', 'jewel'],
+        ['accessories', '药剂与护符', 'accessory'],
+        ['skills', '技能与光环', 'skill'],
+        ['conversion', '机制转化', 'conversion'],
+      ];
+      let hasRelated = false;
+      for (const [bucketKey, heading, tone] of relatedDefs) {
+        const grouped = groupRelated(source.relatedGroups[bucketKey]);
+        if (!grouped.length) continue;
+        hasRelated = true;
+        sections.push({
+          title: `${heading} (${grouped.length})`,
+          tone,
+          entries: grouped,
+        });
+      }
+      if (!hasRelated && (key === 'CombinedDPS' || key === 'TotalEHP')) {
+        sections.push({ title: '来源明细', tone: 'other', entries: [{ label: '引擎未列出可单独归因的来源。' }] });
+      }
+    } else if (!hasDirect && (key === 'CombinedDPS' || key === 'TotalEHP')) {
+      sections.push({ title: '来源明细', tone: 'other', entries: [{ label: '引擎未列出可单独归因的来源。' }] });
     }
     const tree = sourceTotals(source.tree);
-    if (tree) sections.push({ title: '天赋小计', entries: [{ label: '已生效的天赋', value: tree }] });
-    if (source.other.length) sections.push({ title: '其他来源', entries: source.other.map(makeEntry) });
-    if (source.formula.length) {
-      sections.push({ title: '引擎计算', entries: source.formula.map(line => ({ label: sourceFormula(line) })) });
+    if (tree) sections.push({ title: '天赋树', tone: 'tree', entries: [{ label: '已生效的天赋', value: tree }] });
+    if (source.other?.length) {
+      sections.push({ title: '基础与配置', tone: 'other', entries: source.other.map(makeEntry) });
+    }
+    if (source.formula?.length) {
+      sections.push({ title: '引擎计算', tone: 'formula', entries: source.formula.map(line => ({ label: sourceFormula(line) })) });
     }
     if (key === 'CombinedDPS' && data.slotGate?.required) {
-      sections.push({ title: '计算限制', entries: [{ label: '当前面板有核心机制未计入伤害。' }] });
+      sections.push({ title: '计算限制', tone: 'limit', entries: [{ label: '当前面板有核心机制未计入伤害。' }] });
     }
-    if (!sections.length) sections.push({ title: '引擎计算', entries: [{ label: '本项为 ' + text + '。' }] });
+    if (!sections.length) sections.push({ title: '引擎计算', tone: 'formula', entries: [{ label: '本项为 ' + text + '。' }] });
   } else {
-    sections.push({ title: '来源', entries: [{ label: '本次引擎未返回来源明细。' }] });
+    sections.push({ title: '来源', tone: 'other', entries: [{ label: '本次引擎未返回来源明细。' }] });
   }
   const set = data.statSources?.weaponSet;
   describeOnHover(button, {
