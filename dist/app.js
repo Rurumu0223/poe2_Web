@@ -1,4 +1,4 @@
-import { renderSkillComparison } from './skill-compare.js';
+import { groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -19,6 +19,8 @@ let referenceRequest;
 let weaponSet = 1;
 let referenceWeaponSet = 1;
 let comparing = false;
+let tiledSkills = false;
+let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
 let highlightedGear;
@@ -400,17 +402,28 @@ function renderStats() {
   $('model-limit').textContent = blocked ? 'PoB2 检测到未计入计算的核心机制。面板仅显示引擎已模拟的结果。' : '';
 }
 
-function renderSkills() {
-  const groups = build.skills.groups ?? [];
-  $('skill-count').textContent = groups.length + ' 组';
-  $('skill-grid').replaceChildren(...groups.map(group => {
-    const name = group.displayLabelZh || group.displayLabel || '技能组 ' + group.index;
+function renderSkillCards(data, container, { tiled = false } = {}) {
+  const allGroups = data?.skills?.groups ?? [];
+  const groups = tiled ? allGroups.filter(group => group.gems?.length || group.skills?.length) : allGroups;
+  const bindings = new Map((data?.skills?.skillWeaponSets ?? []).map(binding => [binding.index, binding]));
+  if (tiled && !groups.length) {
+    container.replaceChildren(make('p', 'skill-tiles-empty', data ? '没有可展示的技能。' : '导入参照配装后显示技能石。'));
+    return 0;
+  }
+  container.replaceChildren(...groups.map(group => {
+    const label = group.displayLabelZh || group.displayLabel;
+    const name = (tiled ? passiveText(label) : label) || '技能组 ' + group.index;
     const row = make('article', 'skill-card' + (group.isMain ? ' is-main' : ''));
     const heading = make('div', 'skill-heading');
     heading.append(make('h3', '', name));
     if (group.isMain) heading.append(make('span', 'skill-state', '面板主技能'));
     else if (group.enabled === false) heading.append(make('span', 'skill-state muted', '已关闭'));
     row.append(heading);
+    if (tiled) {
+      const weapon = groupWeaponPresentation(group, bindings.get(group.index));
+      row.dataset.weaponSet = weapon.tone;
+      row.append(make('span', 'skill-tiles-weapon', weapon.label));
+    }
     const gems = make('div', 'gem-row');
     for (const gem of group.gems ?? []) {
       const label = gem.nameZh || gem.nameSpec || gem.name || name;
@@ -431,6 +444,39 @@ function renderSkills() {
     row.append(gems);
     return row;
   }));
+  return groups.length;
+}
+
+function renderSkills() {
+  $('skill-count').textContent = renderSkillCards(build, $('skill-grid')) + ' 组';
+}
+
+function renderSkillTiles() {
+  if (renderedSkillTiles && renderedSkillTiles.current === build && renderedSkillTiles.reference === reference) return;
+  for (const [id, data] of [['current', build], ['reference', reference]]) {
+    const prefix = 'skill-tiles-' + id;
+    const count = renderSkillCards(data, $(prefix), { tiled: true });
+    $(prefix + '-count').textContent = data ? count + ' 组' : '';
+  }
+  renderedSkillTiles = { current: build, reference };
+}
+
+function renderSkillComparisonArea() {
+  renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+  if (tiledSkills) renderSkillTiles();
+}
+
+function showSkillView(tiled) {
+  tiledSkills = tiled;
+  hideTooltip();
+  $('skill-comparison-grid').hidden = tiled;
+  $('skill-tiles').hidden = !tiled;
+  $('skill-comparison-hint').textContent = tiled ? '悬停宝石查看等级和品质' : '点击技能查看详情，悬停宝石或差值定位来源';
+  for (const [id, selected] of [['skill-view-list', !tiled], ['skill-view-tiles', tiled]]) {
+    $(id).classList.toggle('active', selected);
+    $(id).setAttribute('aria-pressed', String(selected));
+  }
+  if (tiled) renderSkillTiles();
 }
 
 const canvas = $('tree-canvas');
@@ -630,7 +676,7 @@ function render(data) {
   renderEquipment();
   renderStats();
   renderSkills();
-  if (comparing) renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+  if (comparing) renderSkillComparisonArea();
   renderTree();
 }
 
@@ -648,7 +694,7 @@ function renderReference(data) {
   renderEquipment(reference, true);
   if (comparing) {
     renderStats();
-    renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+    renderSkillComparisonArea();
   }
 }
 
@@ -678,7 +724,7 @@ function showView(compare) {
   hideTooltip();
   renderStats();
   if (compare) {
-    renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+    renderSkillComparisonArea();
     readReference();
   }
 }
@@ -734,6 +780,8 @@ $('replace-reference').addEventListener('click', () => openImport('reference'));
 $('close-dialog').addEventListener('click', () => dialog.close());
 $('show-current').addEventListener('click', () => showView(false));
 $('show-comparison').addEventListener('click', () => showView(true));
+$('skill-view-list').addEventListener('click', () => showSkillView(false));
+$('skill-view-tiles').addEventListener('click', () => showSkillView(true));
 $('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); });
 $('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); });
 $('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); });

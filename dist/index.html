@@ -96,10 +96,28 @@
       </section>
 
       <section class="panel section-panel" id="skill-comparison" aria-labelledby="skill-comparison-heading" hidden>
-        <div class="panel-title">
-          <div><h2 id="skill-comparison-heading">技能石对比</h2><p>点击技能查看详情，悬停宝石或差值定位来源</p></div>
+        <div class="panel-title skill-comparison-header">
+          <div><h2 id="skill-comparison-heading">技能石对比</h2><p id="skill-comparison-hint">点击技能查看详情，悬停宝石或差值定位来源</p></div>
+          <div class="segmented" role="group" aria-label="技能石显示方式">
+            <button id="skill-view-list" class="active" type="button" aria-pressed="true" aria-controls="skill-comparison-grid">列表对比</button>
+            <button id="skill-view-tiles" type="button" aria-pressed="false" aria-controls="skill-tiles">平铺显示</button>
+          </div>
         </div>
         <div id="skill-comparison-grid" class="skill-comparison-grid"></div>
+        <div id="skill-tiles" class="skill-tiles" hidden>
+          <section aria-labelledby="skill-tiles-current-heading">
+            <div class="skill-tiles-heading">
+              <h3 id="skill-tiles-current-heading">当前技能</h3><span class="count" id="skill-tiles-current-count"></span>
+            </div>
+            <div class="skill-grid" id="skill-tiles-current"></div>
+          </section>
+          <section aria-labelledby="skill-tiles-reference-heading">
+            <div class="skill-tiles-heading">
+              <h3 id="skill-tiles-reference-heading">参照技能</h3><span class="count" id="skill-tiles-reference-count"></span>
+            </div>
+            <div class="skill-grid" id="skill-tiles-reference"></div>
+          </section>
+        </div>
       </section>
 
       <section class="panel section-panel" id="current-tree" aria-labelledby="tree-heading">

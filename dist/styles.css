@@ -118,15 +118,27 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .gem:not(:disabled):is(:hover, :focus-visible, .is-gem-linked) { border-color: var(--accent); background: #2d5148; box-shadow: 0 0 8px #8cd7ba54; }
 .gem img { width: 100%; height: 100%; object-fit: contain; }
 .gem:disabled, .muted { opacity: .65; }
+.skill-comparison-header { flex-wrap: wrap; }
+.skill-tiles { padding: 0 16px 16px; }
+.skill-tiles section + section { border-top: 1px solid var(--border); margin-top: 16px; }
+.skill-tiles-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 14px 2px 9px; }
+.skill-tiles .skill-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr)); gap: 9px; padding: 0; }
+.skill-tiles .skill-card { padding: 9px 10px; gap: 5px; }
+.skill-tiles .skill-heading h3 { font-size: .89rem; }
+.skill-tiles .gem-row { padding: 0; }
+.skill-tiles .gem { width: 34px; height: 34px; padding: 3px; }
+.skill-tiles-weapon { color: var(--weapon-color, var(--muted)); font-size: .72rem; }
+.skill-tiles-empty { grid-column: 1 / -1; margin: 0; padding: 12px 2px; color: var(--muted); font-size: .85rem; }
 .skill-comparison-grid { padding: 0 16px 16px; }
 .compare-skills-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .compare-skill-side, .compare-skill-pane { min-width: 0; }
 .compare-skill-label { padding: 12px 4px 9px; font-size: .85rem; color: var(--muted); }
 .compare-skill-list { display: grid; grid-auto-rows: 104px; gap: 7px; max-height: min(64vh, 580px); overflow: auto; scrollbar-gutter: stable; padding: 2px 5px 2px 2px; }
-.compare-skill-card { align-content: start; padding: 8px; gap: 5px; cursor: pointer; background: var(--weapon-card, #1b252a); border-inline-start: 3px solid var(--weapon-color, #55666c); }
-.compare-skill-card[data-weapon-set="1"] { --weapon-card: #202e42; --weapon-color: #8bb8f2; }
-.compare-skill-card[data-weapon-set="2"] { --weapon-card: #30263e; --weapon-color: #bca2ea; }
-.compare-skill-card[data-weapon-set="both"] { --weapon-card: #1d3431; --weapon-color: #83bfb4; }
+.compare-skill-card { padding: 8px; gap: 5px; cursor: pointer; }
+.skill-card[data-weapon-set] { background: var(--weapon-card, #1b252a); border-inline-start: 3px solid var(--weapon-color, #55666c); }
+.skill-card[data-weapon-set="1"] { --weapon-card: #202e42; --weapon-color: #8bb8f2; }
+.skill-card[data-weapon-set="2"] { --weapon-card: #30263e; --weapon-color: #bca2ea; }
+.skill-card[data-weapon-set="both"] { --weapon-card: #1d3431; --weapon-color: #83bfb4; }
 .compare-skill-card:hover, .compare-skill-card.is-selected { border-color: var(--weapon-color, var(--accent)); }
 .compare-skill-card.is-selected { box-shadow: inset 0 0 0 1px var(--weapon-color, var(--accent)); }
 .compare-skill-picker { display: grid; text-align: left; gap: 2px; padding: 0; border: 0; background: none; color: inherit; min-width: 0; line-height: 1.15; }
@@ -158,6 +170,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
   .compare-skill-list { grid-auto-rows: 123px; }
 }
 @media (max-width: 760px) {
+  .skill-tiles { padding-inline: 12px; }
   .skill-comparison-grid { padding-inline: 8px; }
   .compare-skills-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .compare-skill-pane { grid-column: 1 / -1; grid-row: 2; }

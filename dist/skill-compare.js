@@ -51,6 +51,19 @@ function weaponLabel(sets) {
   return '未启用';
 }
 
+function weaponTone(sets) {
+  if (sets?.[0] && sets[1]) return 'both';
+  if (sets?.[0]) return '1';
+  if (sets?.[1]) return '2';
+  return '';
+}
+
+export function groupWeaponPresentation(group, binding) {
+  const activeGem = group.gems?.find(gem => !gem.support);
+  const sets = weaponSets(binding, group, activeGem ?? {});
+  return { label: weaponLabel(sets), tone: weaponTone(sets) };
+}
+
 function originOf(data, group, gem) {
   if (!group.source && !gem.fromItem && !gem.fromNode) return '技能宝石';
   const slot = data.equipment?.slots?.find(entry => entry.name === group.slot);
@@ -266,8 +279,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     }
     const side = sideIndex === 0 ? '当前' : '参照';
     const card = make('article', 'skill-card compare-skill-card');
-    const [firstSet, secondSet] = active.sets ?? [];
-    if (firstSet || secondSet) card.dataset.weaponSet = firstSet && secondSet ? 'both' : firstSet ? '1' : '2';
+    card.dataset.weaponSet = weaponTone(active.sets);
     const picker = make('button', 'compare-skill-picker');
     picker.type = 'button';
     picker.setAttribute('aria-pressed', 'false');
