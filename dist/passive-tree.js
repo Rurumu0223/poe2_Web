@@ -309,16 +309,23 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     drawSoon();
   }
 
-  function highlight(sources = [[], []], exclusive = false) {
+  function highlight(sources = [[], []], showRouteDifferences = false) {
     highlightedNodes = sources.map((entries, side) => new Set(graphTrees[side] ? entries.map(source => source.node.id) : []));
     highlightedEdges = highlightedNodes.map((ids, side) => {
       const lit = new Set();
+      if (!showRouteDifferences) return lit;
       for (const id of ids) {
         const paths = routeParents[side].map(parents => routeTo(id, parents)).filter(Boolean);
-        const route = paths.length ? paths.reduce((best, path) => path.length < best.length ? path : best)
-          : graph.edges.filter(edge => edge.modes[side] && (edge.start.id === id || edge.end.id === id));
+        if (!paths.length) {
+          for (const edge of graph.edges) {
+            if (edge.modes[side] && !edge.modes[1 - side] && (edge.start.id === id || edge.end.id === id)) lit.add(edge.key);
+          }
+          continue;
+        }
+        const route = paths.reduce((best, path) => path.length < best.length ? path : best);
         for (const edge of route) {
-          if (!exclusive || !edge.modes[1 - side]) lit.add(edge.key);
+          if (edge.modes[1 - side]) break;
+          lit.add(edge.key);
         }
       }
       return lit;
@@ -333,7 +340,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     button.dataset.nodeId = String(source.node.id);
     button.append(make('small', '', source.text));
     button.disabled = !graphTrees[side] || !graph.nodeMap.has(source.node.id);
-    const preview = () => highlight(side === 0 ? [[source], []] : [[], [source]], differentOnly);
+    const preview = () => highlight(side === 0 ? [[source], []] : [[], [source]]);
     button.addEventListener('pointerenter', preview);
     button.addEventListener('pointerleave', () => highlight());
     button.addEventListener('focus', preview);
@@ -370,12 +377,13 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     const preview = () => {
       if (pinnedRow && pinnedRow !== row) return;
       showSources(row);
+      const isDelta = className === 'tree-delta-value';
       let sources = side === null ? row.sources : row.sources.map((entries, index) => index === side ? entries : []);
-      if (className === 'tree-delta-value' && comparable) {
+      if (isDelta && comparable) {
         sources = sources.map((entries, index) => entries.filter(source => !row.sources[1 - index].some(other =>
           source.node.id === other.node.id && source.value === other.value && source.node.weaponMode === other.node.weaponMode)));
       }
-      highlight(sources, differentOnly || className === 'tree-delta-value');
+      highlight(sources, isDelta && graphTrees.every(Boolean));
     };
     button.addEventListener('pointerenter', preview);
     button.addEventListener('pointerleave', () => highlight());
