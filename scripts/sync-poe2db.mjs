@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const dataDir = join(root, 'data');
+const l10nDir = join(root, 'l10n');
+const assetsDir = join(root, 'assets');
 const fallbackWeightsPath = join(root, '..', 'pob4agents2', 'bin', 'assets', 'ssot', 'data', 'modsview_weights.json.gz');
 
 const modPoolKeys = [
@@ -223,12 +224,12 @@ export async function fetchSingleSlug(slug) {
   return { pools, art };
 }
 
-export async function syncAllToDir(outDir, { slugs, log = false } = {}) {
+export async function syncL10nToDir(outDir, { slugs, log = false } = {}) {
   if (!slugs?.length) throw new Error('未找到可用装备大类列表。');
   const homeHtml = await fetchText('https://poe2db.tw/tw/').catch(() => '');
   const versionMatch = homeHtml.match(/版本\s*(0\.\d+\.\d+[a-z]?|1\.\d+\.\d+[a-z]?)/i);
   const patch = versionMatch ? versionMatch[1] : '1.0.0';
-  if (log) console.log(`Syncing ${slugs.length} slugs from poe2db.tw (patch ${patch})...`);
+  if (log) console.log(`Syncing l10n for ${slugs.length} slugs from poe2db.tw (patch ${patch})...`);
 
   const classes = {};
   const artMap = new Map();
@@ -241,12 +242,59 @@ export async function syncAllToDir(outDir, { slugs, log = false } = {}) {
       for (const [k, v] of art) if (!artMap.has(k)) artMap.set(k, v);
       done++;
       if (log && (done % 10 === 0 || done === slugs.length)) {
-        console.log(`  slugs ${done}/${slugs.length} (art=${artMap.size})`);
+        console.log(`  l10n slugs ${done}/${slugs.length}`);
       }
     } catch (error) {
       if (log) console.error(`  failed ${slug}: ${error.message}`);
     }
   });
+
+  if (!Object.keys(classes).length) {
+    throw new Error('无法从流放编年史同步词缀汉化数据，请检查网络连接。');
+  }
+
+  const updatedAt = new Date().toISOString();
+  const modsPayload = {
+    schema: 1,
+    patch,
+    updatedAt,
+    source: 'poe2db.tw ModsView (us/tw/cn)',
+    slugCount: Object.keys(classes).length,
+    classes,
+  };
+
+  await mkdir(outDir, { recursive: true });
+  const modsGz = gzipSync(Buffer.from(JSON.stringify(modsPayload)), { level: 9 });
+  await writeFile(join(outDir, 'poe2db-mods.json.gz'), modsGz);
+
+  const manifest = {
+    schema: 1,
+    kind: 'l10n',
+    patch,
+    updatedAt,
+    slugCount: modsPayload.slugCount,
+    file: 'poe2db-mods.json.gz',
+    size: modsGz.length,
+    sha256: createHash('sha256').update(modsGz).digest('hex'),
+  };
+  await writeFile(join(outDir, 'l10n-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  if (log) console.log(`L10n done! ${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs)`);
+  return { manifest, artMap, patch, updatedAt };
+}
+
+export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch = '1.0.0', log = false } = {}) {
+  const artMap = new Map(seedArtMap ?? []);
+  if (!seedArtMap && slugs?.length) {
+    if (log) console.log(`Collecting base art from ${slugs.length} slug pages...`);
+    await runPool(slugs, 4, async slug => {
+      try {
+        const html = await fetchText(`https://poe2db.tw/us/${encodeURIComponent(slug)}`);
+        const og = html.match(/<meta\s+property=["']og:image["']\s+content=["']https:\/\/cdn\.poe2db\.tw\/image\/(Art\/(?:2DItems|2DArt\/SkillIcons)\/[^"']+)["']/i);
+        if (og) artMap.set(slug.replace(/_/g, ' '), og[1]);
+        extractArtPairs(html, artMap);
+      } catch { /* ignore individual page error */ }
+    });
+  }
 
   if (log) console.log('Syncing gem & unique art lists...');
   await runPool(artListPages, 3, async url => {
@@ -259,19 +307,7 @@ export async function syncAllToDir(outDir, { slugs, log = false } = {}) {
     }
   });
 
-  if (!Object.keys(classes).length) {
-    throw new Error('无法从流放编年史同步词缀数据，请检查网络连接。');
-  }
-
   const updatedAt = new Date().toISOString();
-  const modsPayload = {
-    schema: 1,
-    patch,
-    updatedAt,
-    source: 'poe2db.tw ModsView (us/tw/cn)',
-    slugCount: Object.keys(classes).length,
-    classes,
-  };
   const artObject = Object.fromEntries([...artMap.entries()].sort((a, b) => a[0].localeCompare(b[0])));
   const artPayload = {
     schema: 1,
@@ -282,29 +318,40 @@ export async function syncAllToDir(outDir, { slugs, log = false } = {}) {
   };
 
   await mkdir(outDir, { recursive: true });
-  const modsGz = gzipSync(Buffer.from(JSON.stringify(modsPayload)), { level: 9 });
   const artGz = gzipSync(Buffer.from(JSON.stringify(artPayload)), { level: 9 });
-  await writeFile(join(outDir, 'poe2db-mods.json.gz'), modsGz);
   await writeFile(join(outDir, 'art-index.json.gz'), artGz);
+
+  const treeDir = join(outDir, 'tree', '0_5');
+  const treeFiles = ['data.json.gz', 'frame.webp', 'mastery-effect-active.webp', 'skills.webp']
+    .filter(f => existsSync(join(treeDir, f)))
+    .map(f => {
+      const bytes = readFileSync(join(treeDir, f));
+      return { file: 'tree/0_5/' + f, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+    });
 
   const manifest = {
     schema: 1,
+    kind: 'assets',
     patch,
+    treeVersion: '0_5',
     updatedAt,
-    slugCount: modsPayload.slugCount,
     artCount: artPayload.count,
-    files: {
-      mods: { path: 'data/poe2db-mods.json.gz', size: modsGz.length, sha256: createHash('sha256').update(modsGz).digest('hex') },
-      art: { path: 'data/art-index.json.gz', size: artGz.length, sha256: createHash('sha256').update(artGz).digest('hex') },
+    artIndex: {
+      file: 'art-index.json.gz',
+      size: artGz.length,
+      sha256: createHash('sha256').update(artGz).digest('hex'),
     },
+    tree: treeFiles,
   };
-  await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  if (log) console.log(`Done! mods=${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs), art=${(artGz.length / 1024).toFixed(1)}KB (${artPayload.count} entries)`);
+  await writeFile(join(outDir, 'assets-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  if (log) console.log(`Assets done! art=${(artGz.length / 1024).toFixed(1)}KB (${artPayload.count} entries)`);
   return manifest;
 }
 
 async function main() {
-  const existingModsPath = join(dataDir, 'poe2db-mods.json.gz');
+  const onlyIdx = process.argv.indexOf('--only');
+  const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : 'all';
+  const existingModsPath = join(l10nDir, 'poe2db-mods.json.gz');
   let slugs = [];
   if (existsSync(fallbackWeightsPath)) {
     const weights = JSON.parse(gunzipSync(readFileSync(fallbackWeightsPath)).toString('utf8'));
@@ -313,7 +360,16 @@ async function main() {
     const existing = JSON.parse(gunzipSync(readFileSync(existingModsPath)).toString('utf8'));
     slugs = Object.keys(existing.classes ?? {});
   }
-  await syncAllToDir(dataDir, { slugs, log: true });
+  let seedArtMap = null;
+  let patch = '1.0.0';
+  if (only === 'all' || only === 'l10n') {
+    const res = await syncL10nToDir(l10nDir, { slugs, log: true });
+    seedArtMap = res.artMap;
+    patch = res.patch;
+  }
+  if (only === 'all' || only === 'assets') {
+    await syncAssetsToDir(assetsDir, { slugs, seedArtMap, patch, log: true });
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

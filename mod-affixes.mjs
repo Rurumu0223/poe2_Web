@@ -3,16 +3,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { getArtIndexStats, reloadArtIndex } from './art.mjs';
+import { getArtIndexStats } from './art.mjs';
 import { foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
-import { fetchSingleSlug, syncAllToDir } from './scripts/sync-poe2db.mjs';
+import { fetchSingleSlug, syncL10nToDir } from './scripts/sync-poe2db.mjs';
 
 const poe2dbOrigins = {
   tw: 'https://poe2db.tw/tw/',
   cn: 'https://poe2db.tw/cn/',
   en: 'https://poe2db.tw/us/',
 };
-const defaultDataBaseUrl = 'https://raw.githubusercontent.com/Rurumu0223/poe2_Web/main/';
+const defaultL10nBaseUrl = 'https://github.com/Rurumu0223/poe2_Web/releases/download/l10n-latest/';
 const propertyPattern = /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Sockets:|Rune:|Requirements?:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Radius:|Limited to:|Charm Slots:)/i;
 const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Rune:|Implicits:|ExplicitMods:|Locked:|Variant:|Selected Variant:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Radius:|Limited to:|Charm Slots:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Requirements?:)/i;
 const statusLines = new Set(['corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
@@ -304,7 +304,8 @@ function loadDatabase(rootDir, installRoot) {
   if (dbCache.has(key)) return dbCache.get(key);
 
   const cacheDir = rootDir ? join(rootDir, '.l10n-cache') : null;
-  const builtinPath = rootDir ? join(rootDir, 'data', 'poe2db-mods.json.gz') : null;
+  const builtinPath = rootDir ? join(rootDir, 'l10n', 'poe2db-mods.json.gz') : null;
+  const legacyBuiltinPath = rootDir ? join(rootDir, 'data', 'poe2db-mods.json.gz') : null;
   const cachedPath = cacheDir ? join(cacheDir, 'poe2db-mods.json.gz') : null;
   const overridesPath = cacheDir ? join(cacheDir, 'overrides.json') : null;
   const fallbackCandidates = installRoot ? [
@@ -320,11 +321,13 @@ function loadDatabase(rootDir, installRoot) {
       source = 'cache';
     } catch { /* fall through */ }
   }
-  if (!payload && builtinPath && existsSync(builtinPath)) {
-    try {
-      payload = JSON.parse(gunzipSync(readFileSync(builtinPath)).toString('utf8'));
-      source = 'builtin';
-    } catch { /* fall through */ }
+  for (const candidate of [builtinPath, legacyBuiltinPath]) {
+    if (!payload && candidate && existsSync(candidate)) {
+      try {
+        payload = JSON.parse(gunzipSync(readFileSync(candidate)).toString('utf8'));
+        source = 'builtin';
+      } catch { /* fall through */ }
+    }
   }
   if (!payload) {
     const fb = fallbackCandidates.find(existsSync);
@@ -379,53 +382,45 @@ export function getL10nStatus(rootDir, installRoot) {
   };
 }
 
-export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_DATA_URL || defaultDataBaseUrl) {
+export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_L10N_URL || defaultL10nBaseUrl) {
   const cacheDir = join(rootDir, '.l10n-cache');
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
   let remoteWorked = false;
 
   try {
-    const manifestRes = await fetch(normalizedBase + 'data/manifest.json', { signal: AbortSignal.timeout(8000) });
+    const manifestRes = await fetch(normalizedBase + 'l10n-manifest.json', { signal: AbortSignal.timeout(8000) });
     if (manifestRes.ok) {
       const manifest = await manifestRes.json();
-      if (manifest?.files?.mods?.path && manifest?.files?.art?.path) {
-        const downloadAndVerify = async (entry, label) => {
-          const res = await fetch(normalizedBase + entry.path, { signal: AbortSignal.timeout(25000) });
-          if (!res.ok) throw new Error(`无法下载${label}（HTTP ${res.status}）。`);
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (entry.sha256) {
-            const actual = createHash('sha256').update(buf).digest('hex');
-            if (actual !== entry.sha256) throw new Error(`${label}校验失败，已中止更新。`);
-          }
-          JSON.parse(gunzipSync(buf).toString('utf8'));
-          return buf;
-        };
-        const [modsGz, artGz] = await Promise.all([
-          downloadAndVerify(manifest.files.mods, '编年史词缀包'),
-          downloadAndVerify(manifest.files.art, '图标索引包'),
-        ]);
+      const fileName = manifest?.file || 'poe2db-mods.json.gz';
+      if (manifest?.kind === 'l10n' || manifest?.sha256) {
+        const res = await fetch(normalizedBase + fileName, { signal: AbortSignal.timeout(25000) });
+        if (!res.ok) throw new Error(`无法下载汉化词缀包（HTTP ${res.status}）。`);
+        const modsGz = Buffer.from(await res.arrayBuffer());
+        if (manifest.sha256) {
+          const actual = createHash('sha256').update(modsGz).digest('hex');
+          if (actual !== manifest.sha256) throw new Error('汉化词缀包校验失败，已中止更新。');
+        }
+        JSON.parse(gunzipSync(modsGz).toString('utf8'));
         await mkdir(cacheDir, { recursive: true });
         await Promise.all([
           writeFile(join(cacheDir, 'poe2db-mods.json.gz'), modsGz),
-          writeFile(join(cacheDir, 'art-index.json.gz'), artGz),
-          writeFile(join(cacheDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8'),
+          writeFile(join(cacheDir, 'l10n-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8'),
         ]);
         remoteWorked = true;
       }
     }
   } catch {
-    // Fall back to live sync from poe2db.tw when remote bundle is private or unreachable.
+    // Fall back to direct poe2db.tw l10n sync when remote Release is private or unreachable.
   }
 
   if (!remoteWorked) {
     const db = loadDatabase(rootDir, installRoot);
     const slugs = Object.keys(db.rawClasses);
-    await syncAllToDir(cacheDir, { slugs, log: false });
+    await syncL10nToDir(cacheDir, { slugs, log: false });
   }
 
   clearAffixCache();
-  reloadArtIndex();
-  return { ...getL10nStatus(rootDir, installRoot), updateMethod: remoteWorked ? 'remote-bundle' : 'live-poe2db' };
+  return { ...getL10nStatus(rootDir, installRoot), updateMethod: remoteWorked ? 'l10n-release' : 'live-poe2db' };
 }
 
 export async function updateL10nSlug(rootDir, installRoot, slug) {

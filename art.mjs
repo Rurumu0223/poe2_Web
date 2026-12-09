@@ -53,8 +53,9 @@ function loadArtIndex(rootDir) {
   let count = exact.size;
 
   const candidates = rootDir ? [
-    [join(rootDir, '.l10n-cache', 'art-index.json.gz'), 'cache'],
-    [join(rootDir, 'data', 'art-index.json.gz'), 'builtin'],
+    [join(rootDir, '.assets-cache', 'art-index.json.gz'), 'cache'],
+    [join(rootDir, 'assets', 'art-index.json.gz'), 'builtin'],
+    [join(rootDir, 'data', 'art-index.json.gz'), 'legacy'],
   ] : [];
 
   for (const [filePath, tag] of candidates) {

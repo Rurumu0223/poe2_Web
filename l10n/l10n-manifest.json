@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "kind": "l10n",
+  "patch": "1.0.0",
+  "updatedAt": "2026-12-09T14:36:33.896Z",
+  "slugCount": 81,
+  "file": "poe2db-mods.json.gz",
+  "size": 1023092,
+  "sha256": "1bd8390476a81c65fad2a1ac882684ee5ebb37c242a815bcf433d730749cced5"
+}

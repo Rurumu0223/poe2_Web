@@ -6,17 +6,16 @@
 
 | 文件 | 变更类型 | 职责与改动摘要 |
 | --- | --- | --- |
-| `scripts/sync-poe2db.mjs` | 新增 | 从 `poe2db.tw` 采集 81 个大类的 `us/tw/cn` 三语 `ModsView` 词池与全站装备/暗金/技能图标路径，生成内置数据包 `data/poe2db-mods.json.gz`、`data/art-index.json.gz` 与 `data/manifest.json`；同时导出 `fetchSingleSlug(slug)` 供单大类实时刷新复用。 |
-| `data/poe2db-mods.json.gz` | 新增 | 内置 **PoE2 1.0.0** 编年史 81 大类三语词缀包（约 999 KB，含常规、精髓、完美精髓、亵渎、起源之树召唤/施法/异界、腐化、精炼、毁灭等全部词池）。 |
-| `data/art-index.json.gz` | 新增 | 内置 **4,115 条** 装备基底/暗金/主动与辅助技能图标直链索引（约 46 KB），首屏跳过 HTML 抓页，直连 `cdn.poe2db.tw`。 |
-| `data/manifest.json` | 新增 | 数据包版本号、更新时间与 SHA-256 校验清单，供用户端一键热更新校验。 |
+| `l10n/poe2db-mods.json.gz`、`l10n/l10n-manifest.json` | 独立汉化包 | 内置 **PoE2 1.0.0** 编年史 81 大类三语词缀包（约 999 KB）与独立校验清单；前端「更新词库」**仅拉取此包**。 |
+| `assets/art-index.json.gz`、`assets/tree/0_5/*`、`assets/assets-manifest.json` | 独立资源包 | 将原先分散在 `dist/tree/0_5/`（天赋坐标与图集，1.68 MB）和 `data/art-index.json.gz`（4,115 条图标索引，46 KB）统一规整到 `assets/`，与本体代码及汉化包彻底解耦。 |
+| `scripts/sync-poe2db.mjs` | 新增/升级 | 拆分为 `syncL10nToDir`（只生成 `l10n/`）和 `syncAssetsToDir`（只生成 `assets/`），支持 `--only l10n` / `--only assets`；同时导出 `fetchSingleSlug(slug)` 供单大类实时刷新复用。 |
+| `scripts/build-releases.mjs` | 新增 | 一键在 `../releases/` 下产出三个独立 Release 目录：`l10n/`（汉化包）、`assets/`（资源包）、`app/`（约 90 KB 纯本体包 + 完整开箱合集包）。 |
 | `l10n.mjs` | 新增 | 惰性读取本机 `pob4agents2/runtime/engine/Data/poe2/zh-rTW` 与 `zh-rCN`（1.0.0 GGPK 全量字典）及 `han_fold.json`，提供装备名/基底名/暗金名三语映射，以及暗金词条、涂油、授予技能、符文羁绊等编年史词池外的兜底翻译。 |
-| `mod-affixes.mjs` | 新增/升级 | 按优先级加载 `.l10n-cache/overrides.json` → `.l10n-cache/poe2db-mods.json.gz` → `data/poe2db-mods.json.gz` → `pob4agents2` 0.5.5 回退表；以英文原文匹配前后缀、T 级、区间与 Roll 百分比，再把数值填回编年史 `tw`/`cn`/`en` 模板并输出 `names`、`bases`、`linesByLang`、`tagsByLang`、`dbUrls`；同时提供 `getL10nStatus`、`updateL10nBundle`、`updateL10nSlug`。 |
-| `art.mjs` | 修改 | 改为优先查内置/热更新 `art-index.json.gz` + `.art-cache/discovered-art.json`；将逐进程调用 `curl.exe` 改为 Node 原生 `fetch`（HTTP Keep-Alive，并发提升至 12），未收录新物品才回退抓一次 `og:image` 并持久化路径。 |
-| `server.mjs` | 修改 | `/api/build` 调用 `enrichItemAffixes({ rootDir, installRoot, engineDir }, item)`；`/api/icon` 传入 `root` 启用图标索引；新增 `GET /api/l10n/status` 与 `POST /api/l10n/update`（支持 `mode: "bundle" | "slug"`）。 |
-| `dist/index.html` | 修改 | 顶栏新增 **`繁中 / 简中 / EN`** 三语切换（默认繁中）与 **`更新词库`** 按钮。 |
-| `dist/app.js`、`dist/jewel-compare.js`、`dist/passive-tree.js`、`dist/styles.css` | 修改 | 支持三语零刷新即时切换（装备名/基底名/暗金名、词缀正文、特殊来源标签、提示文案、编年史书本跳转链接 `tw`/`cn`/`us` 同步切换）；前后缀拆开（前缀在上、后缀在下），装备显示 T 级与范围、宝珠显示 Roll 区间与满 Roll 高亮；固定提示框启用点击/滚动与「刷新此类词库」按钮；修正长词条下 `T级` 徽标换行问题。 |
-| `.gitignore` | 修改 | 忽略本地热更新缓存目录 `/.l10n-cache/`。 |
+| `mod-affixes.mjs` | 新增/升级 | 按优先级加载 `.l10n-cache/overrides.json` → `.l10n-cache/poe2db-mods.json.gz` → `l10n/poe2db-mods.json.gz` → `pob4agents2` 0.5.5 回退表；以英文原文匹配前后缀、T 级、区间与 Roll 百分比，再输出三语展示与编年史链接；`updateL10nBundle` 仅拉取汉化包（默认 `releases/download/l10n-latest/`，支持 `POE2_L10N_URL`）。 |
+| `art.mjs`、`tree.mjs` | 修改 | 改为从 `assets/`（及 `.assets-cache/`）读取图标索引与天赋树 0_5 静态数据；`art.mjs` 用 Node 原生 `fetch`（并发 6 + 自动重试）替代逐进程调用 `curl.exe`。 |
+| `server.mjs` | 修改 | `/tree/0_5/*.webp` 改为从 `assets/` 提供（URL 不变）；`/api/build` 调用 `enrichItemAffixes`；新增 `/api/l10n/status`、`/api/l10n/update` 与旧后端自动平滑替换机制（`.server-state-<port>.json`）。 |
+| `dist/index.html`、`dist/app.js`、`dist/jewel-compare.js`、`dist/passive-tree.js`、`dist/styles.css` | 修改 | `dist/` 仅保留纯前端页面代码（约 158 KB）；顶栏新增 **`繁中（默认）/ 简中 / EN`** 切换与「更新词库」按钮；实现前后缀拆分、T 级与区间、满 Roll 高亮、编年史书本入口及固定提示框单类刷新。 |
+| `.gitignore` | 修改 | 忽略本地缓存 `/.art-cache/`、`/.assets-cache/`、`/.l10n-cache/` 与 `/.server-state-*.json`。 |
 
 ## 2. 三语对齐与兜底策略
 
@@ -33,15 +32,17 @@
 
 考虑到流放编年史没有官方整包下载接口（按 81 类单页实时展示最新补丁），系统提供两层热更新（写入 `.l10n-cache/`，优先于内置 `data/`，无需修改代码）：
 
-1. **全量包一键更新（`POST /api/l10n/update`，`{ "mode": "bundle" }`）**：
-   - 优先从远端清单（默认 `https://raw.githubusercontent.com/Rurumu0223/poe2_Web/main/data/manifest.json`，可通过环境变量 `POE2_DATA_URL` 覆盖）拉取 `poe2db-mods.json.gz` 与 `art-index.json.gz` 并校验 SHA-256；
-   - 若远端仓库为私有（返回 404）或不可达，自动回退为直连 `poe2db.tw` 实时采集全量 81 类与图标索引写入 `.l10n-cache/`（约 20–30 秒）并热重载。
+1. **仅汉化包一键更新（`POST /api/l10n/update`，`{ "mode": "bundle" }`）**：
+   - 优先从固定汉化 Release 地址（默认 `https://github.com/Rurumu0223/poe2_Web/releases/download/l10n-latest/`，可通过环境变量 `POE2_L10N_URL` 覆盖）**仅拉取** `l10n-manifest.json` 与 `poe2db-mods.json.gz` 并校验 SHA-256，不下载本体和资源包；
+   - 若远端仓库为私有（返回 404）或不可达，自动回退为直连 `poe2db.tw` 仅同步 81 类词缀汉化包写入 `.l10n-cache/`（约 20 秒）并热重载。
 2. **单大类即时补漏刷新（`POST /api/l10n/update`，`{ "mode": "slug", "slug": "Rings" }`）**：
    - 在已固定的装备/宝珠提示框底部点击「刷新此类词库」，只向 `poe2db.tw` 请求该单个大类的 `us/tw/cn` 页面，合并写入 `.l10n-cache/overrides.json` 并立即重载，用于应对刚上线的热修小词条。
 3. **旧后端自动平滑替换**：
    - `server.mjs` 启动时写入带随机 `token` 与源码时间戳 `serverStamp` 的 `.server-state-<port>.json`；后续代码更新后再双击 `start.cmd` 时，若检测到端口上运行的是旧时间戳的 `server.mjs`，会自动通过本机 token 通知旧进程退出并接管端口，避免前端读到新静态文件却请求到旧后端导致 404。
 
-开发者更新仓库内置包时，运行一次 `node scripts/sync-poe2db.mjs` 即可重新生成 `data/poe2db-mods.json.gz`、`data/art-index.json.gz` 与 `data/manifest.json`。
+开发者打包发版时：
+- 同步编年史数据：`node scripts/sync-poe2db.mjs`（可加 `--only l10n` 或 `--only assets`）；
+- 一键生成三套独立 Release 文件：`node scripts/build-releases.mjs v0.2.0`（输出到 `../releases/l10n/`、`../releases/assets/`、`../releases/app/`）。
 
 ## 4. 后端新增数据结构契约（`equipment.items[]`）
 

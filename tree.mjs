@@ -162,7 +162,8 @@ async function parseTree(engineDir, version) {
 export async function getTree(engineDir, version, tree) {
   if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
   if (version === '0_5') {
-    officialExport ??= readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url))
+    officialExport ??= readFile(new URL('./assets/tree/0_5/data.json.gz', import.meta.url))
+      .catch(() => readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url)))
       .then(bytes => JSON.parse(gunzipSync(bytes)))
       .catch(() => null);
     const source = await officialExport;

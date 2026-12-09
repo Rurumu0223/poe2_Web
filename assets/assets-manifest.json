@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "kind": "assets",
+  "patch": "1.0.0",
+  "treeVersion": "0_5",
+  "updatedAt": "2026-12-09T14:36:33.896Z",
+  "artCount": 4115,
+  "artIndex": {
+    "file": "art-index.json.gz",
+    "size": 47197,
+    "sha256": "7e199a245fc607284ed2a5434c63728923e5ac71601bfc048117b888a5ce1b98"
+  },
+  "tree": [
+    {
+      "file": "tree/0_5/data.json.gz",
+      "size": 554576,
+      "sha256": "67615c625d4f61f8ba34a52763b5bb6d940da8f4469ab0e77e5f30c956e2f3be"
+    },
+    {
+      "file": "tree/0_5/frame.webp",
+      "size": 87612,
+      "sha256": "a87c8460ec7b5ef46f2741c3314fdd5bb6183ca03d9b9eec6ef545bd1b177b60"
+    },
+    {
+      "file": "tree/0_5/mastery-effect-active.webp",
+      "size": 643792,
+      "sha256": "6f008ef9bd7cd100dd89a4edbecc37e3c04ca9dac5dc672bf56c3e8899f2064e"
+    },
+    {
+      "file": "tree/0_5/skills.webp",
+      "size": 435894,
+      "sha256": "e8c35e33b61573a5ce04f27ad4e6532aa8d6f2b61f8488dd617eaf87a461319c"
+    }
+  ]
+}

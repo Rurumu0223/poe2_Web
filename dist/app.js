@@ -966,9 +966,9 @@ async function refreshL10nStatus() {
   const btn = $('update-l10n');
   try {
     const info = await api('/api/l10n/status');
-    const sourceLabel = info.source === 'cache' ? '本地热更新' : info.source === 'builtin' ? '内置包' : '引擎回退';
+    const sourceLabel = info.source === 'cache' ? '本地热更新' : info.source === 'builtin' ? '内置汉化包' : '引擎回退';
     const patch = info.patch ? `v${info.patch}` : '未知版本';
-    btn.title = `编年史词库 ${patch}（${sourceLabel} · ${info.slugCount} 类 · ${info.artCount} 图标索引），点击检查更新`;
+    btn.title = `编年史汉化词缀包 ${patch}（${sourceLabel} · ${info.slugCount} 类），点击仅更新汉化包`;
   } catch { /* ignore */ }
 }
 
@@ -978,7 +978,7 @@ async function refreshL10n(payload = { mode: 'bundle' }) {
   btn.textContent = payload.mode === 'slug' ? '刷新中…' : '更新中…';
   notice(payload.mode === 'slug'
     ? `正在从流放编年史刷新 ${payload.slug} 词缀…`
-    : '正在更新编年史词缀包与图标索引（若未开放远端包将自动直连编年史同步，约需 20–30 秒）…');
+    : '正在仅拉取最新汉化词缀包（若未开放远端 Release 将自动直连编年史同步，约需 20 秒）…');
   try {
     const info = await api('/api/l10n/update', {
       method: 'POST',
@@ -994,7 +994,7 @@ async function refreshL10n(payload = { mode: 'bundle' }) {
     }
     notice(payload.mode === 'slug'
       ? `已从流放编年史刷新 ${payload.slug} 词缀库（${info.patch ?? ''}）。`
-      : `已更新编年史词缀包与图标索引（${info.patch ?? ''} · ${info.slugCount} 类 · ${info.artCount} 图标）。`);
+      : `已更新汉化词缀包（${info.patch ?? ''} · ${info.slugCount} 类 · ${info.updateMethod === 'l10n-release' ? '远端 Release' : '编年史直连'}）。`);
   } catch (error) {
     notice(error.message);
   } finally {

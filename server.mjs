@@ -40,14 +40,14 @@ const viewSlot = 'guide';
 const referenceSlot = 'guide-reference';
 const supportedHosts = new Set(['poe.ninja', 'pobb.in', 'poe2db.tw', 'maxroll.gg', 'solvedexile.com', 'www.wegame.com.cn', 'wegame.com.cn']);
 const staticFiles = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
-  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
-  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
-  ['/skill-compare.js', ['skill-compare.js', 'text/javascript; charset=utf-8']],
-  ['/passive-data.js', ['passive-data.js', 'text/javascript; charset=utf-8']],
-  ['/passive-tree.js', ['passive-tree.js', 'text/javascript; charset=utf-8']],
-  ['/jewel-compare.js', ['jewel-compare.js', 'text/javascript; charset=utf-8']],
-  ...treeAtlases.map(path => [path, [path.slice(1), 'image/webp']]),
+  ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
+  ['/styles.css', ['dist', 'styles.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['dist', 'app.js', 'text/javascript; charset=utf-8']],
+  ['/skill-compare.js', ['dist', 'skill-compare.js', 'text/javascript; charset=utf-8']],
+  ['/passive-data.js', ['dist', 'passive-data.js', 'text/javascript; charset=utf-8']],
+  ['/passive-tree.js', ['dist', 'passive-tree.js', 'text/javascript; charset=utf-8']],
+  ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
+  ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
 
@@ -235,8 +235,8 @@ const server = createServer(async (request, response) => {
     }
     const url = new URL(request.url, origin);
     if (request.method === 'GET' && staticFiles.has(url.pathname)) {
-      const [file, type] = staticFiles.get(url.pathname);
-      return send(response, 200, type, await readFile(join(root, 'dist', file)));
+      const [baseDir, file, type] = staticFiles.get(url.pathname);
+      return send(response, 200, type, await readFile(join(root, baseDir, file)));
     }
     if (request.method === 'GET' && url.pathname === '/api/status') {
       return sendJson(response, 200, await status());

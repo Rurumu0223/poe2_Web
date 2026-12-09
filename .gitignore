@@ -1,4 +1,5 @@
 /.art-cache/
+/.assets-cache/
 /.l10n-cache/
 /.server-state-*.json
 /.env

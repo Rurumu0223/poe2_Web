@@ -32,12 +32,11 @@
 | --- | --- |
 | `dist/index.html`、`dist/styles.css`、`dist/app.js` | 角色详情、配装对比和装备联动 |
 | `server.mjs` | 本地 HTTP 服务、配装导入与 PoB2 调用 |
-| `mod-affixes.mjs`、`l10n.mjs`、`data/` | 编年史 1.0 三语词缀包、本地字典兜底、前后缀/T级解析与热更新 |
-| `art.mjs`、`scripts/sync-poe2db.mjs` | 图标直链索引、本地缓存加速与编年史数据包同步脚本 |
+| `mod-affixes.mjs`、`l10n.mjs`、`l10n/` | 独立编年史 1.0 三语汉化词缀包、本地字典兜底与仅汉化包热更新 |
 | `stat-sources.mjs` | PoB2 面板来源明细及装备槽位映射 |
 | `skill-sources.mjs`、`dist/skill-compare.js` | 宝石数据读取与技能对比 |
-| `tree.mjs`、`dist/tree/` | 天赋节点布局、连线与图标 |
-| `art.mjs` | 装备与技能图标查找和本地缓存 |
+| `tree.mjs`、`art.mjs`、`assets/` | 独立静态资源包（天赋 0.5 布局/图集与 4,115 条图标直链索引）与本地缓存 |
+| `scripts/sync-poe2db.mjs`、`scripts/build-releases.mjs` | 编年史分包同步脚本与三包（本体 / 资源包 / 汉化包）发布构建脚本 |
 
 当前和参照配装槽保存在本机 PoB2 运行目录。仓库包含网页代码和天赋静态资源，装备与技能图标缓存在本机的 `.art-cache/`。
 
