@@ -30,6 +30,7 @@ const numberPattern = /(?<![\w.])[+-]?\d+(?:\.\d+)?%?(?![\w.])/g;
 const additive = /\b(?:increased|reduced|chance to|to maximum|faster|slower)\b|^[+-]\d|^Gain additional\b/i;
 const complex = /\b(?:more|less|at most|at least|up to|instead|doubled|tripled|maximum of)\b/i;
 const textGroups = ['属性与防御', '伤害与速度', '召唤生物', '功能与其他'];
+const attributeOrder = new Map([['to strength', 0], ['to dexterity', 1], ['to intelligence', 2]]);
 const translations = new Map(Object.entries({
   'to strength': '力量', 'to dexterity': '敏捷', 'to intelligence': '智慧',
   'to maximum life': '最大生命', 'to maximum mana': '最大魔力',
@@ -102,7 +103,7 @@ function effectLine(text, translated, mode) {
   return {
     key: [kind, unit, normalized, scope].join(':'),
     name: (translations.get(normalized) ?? (prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description)) + scope,
-    group, kind, unit, value,
+    group, kind, unit, value, priority: attributeOrder.get(normalized),
   };
 }
 
@@ -132,7 +133,9 @@ export function passiveBenefitRows(current, reference, { differences = false, co
     }
   }
   return [...rows.values()].sort((a, b) =>
-    textGroups.indexOf(a.group) - textGroups.indexOf(b.group) || a.name.localeCompare(b.name, 'zh-CN'));
+    textGroups.indexOf(a.group) - textGroups.indexOf(b.group) ||
+    (a.priority ?? attributeOrder.size) - (b.priority ?? attributeOrder.size) ||
+    a.name.localeCompare(b.name, 'zh-CN'));
 }
 
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 });

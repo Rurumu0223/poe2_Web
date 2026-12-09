@@ -209,6 +209,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .tree-stat-name .tree-stat-button { text-align: left; }
 .tree-stat-button:hover, .tree-stat-button:focus-visible { background: #293d41; }
 .tree-stat-selected { background: #233237; }
+.tree-stat-button[aria-pressed="true"] { background: #324a4d; box-shadow: inset 0 0 0 1px #527172; }
 .tree-current-value { color: #f0cf8a; }
 .tree-reference-value { color: #e3a6ff; }
 .tree-delta-value { color: #d7ecdf; }

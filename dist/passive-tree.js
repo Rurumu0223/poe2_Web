@@ -108,7 +108,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
   let comparing = false;
   let comparable = false;
   let differentOnly = false;
-  let pinnedRow;
+  let pinnedBenefit;
   let shownRow;
   let selectedNode;
   let routeParents = [[], []];
@@ -251,17 +251,20 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     }
     context.globalAlpha = 1;
     for (const { node, x, y, radius } of highlighted) {
-      const chosen = flashingNode?.id === node.id;
-      const sides = highlightedNodes.map((ids, side) => ids.has(node.id) || chosen && flashingNode.side === side);
+      const sides = highlightedNodes.map(ids => ids.has(node.id));
       context.save();
       context.shadowBlur = 10;
       sides.forEach((on, side) => {
         if (!on) return;
-        context.globalAlpha = highlightedNodes[side].has(node.id) ? 1 : flashAlpha;
         context.shadowColor = highlightColors[side];
-        stroke(contextPath(x, y, radius + (chosen ? 6 : 4) + (sides.every(Boolean) ? side * 3 : 0)),
-          highlightColors[side], chosen ? 2.8 : 2);
+        stroke(contextPath(x, y, radius + 4 + (sides.every(Boolean) ? side * 3 : 0)), highlightColors[side], 2);
       });
+      if (flashingNode?.id === node.id) {
+        const color = highlightColors[flashingNode.side];
+        context.globalAlpha = flashAlpha;
+        context.shadowColor = color;
+        stroke(contextPath(x, y, radius + (sides.some(Boolean) ? 10 : 6)), color, 2.8);
+      }
       context.restore();
     }
     if (flashingNode) drawSoon();
@@ -311,7 +314,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     const node = graph.nodeMap.get(id);
     if (!node || !graphTrees[side]) return;
     selectedNode = { id, side, flashUntil: performance.now() + 1000 };
-    highlight();
+    clearPreview();
     camera.overview = false;
     centerAt(node.x, node.y, Math.max(camera.zoom, .16));
     canvas.setAttribute('aria-description', '已定位到' + sideLabels[side] + '天赋 ' + nodeDetails(trees[side], node).name);
@@ -357,6 +360,10 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     drawSoon();
   }
 
+  function clearPreview() {
+    if (!pinnedBenefit) highlight();
+  }
+
   function sourceButton(source, side) {
     const name = source.node.name;
     const button = make('button', 'tree-source-button', name);
@@ -364,11 +371,13 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     button.dataset.nodeId = String(source.node.id);
     button.append(make('small', '', source.text));
     button.disabled = !graphTrees[side] || !graph.nodeMap.has(source.node.id);
-    const preview = () => highlight(side === 0 ? [[source], []] : [[], [source]]);
+    const preview = () => {
+      if (!pinnedBenefit) highlight(side === 0 ? [[source], []] : [[], [source]]);
+    };
     button.addEventListener('pointerenter', preview);
-    button.addEventListener('pointerleave', () => highlight());
+    button.addEventListener('pointerleave', clearPreview);
     button.addEventListener('focus', preview);
-    button.addEventListener('blur', () => highlight());
+    button.addEventListener('blur', clearPreview);
     button.addEventListener('click', () => focusNode(source.node.id, side));
     return button;
   }
@@ -395,39 +404,49 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     sources.scrollTop = 0;
   }
 
+  function showBenefit({ row, sources, routes }) {
+    showSources(row);
+    highlight(sources, routes);
+  }
+
+  function pinBenefit(benefit) {
+    pinnedBenefit?.button.setAttribute('aria-pressed', 'false');
+    pinnedBenefit?.button.closest('tr').classList.remove('tree-stat-selected');
+    pinnedBenefit = benefit;
+    if (!benefit) return clearPreview();
+    benefit.button.setAttribute('aria-pressed', 'true');
+    benefit.button.closest('tr').classList.add('tree-stat-selected');
+    showBenefit(benefit);
+  }
+
   function tableButton(label, row, { side = null, className = '', equal = false } = {}) {
     const button = make('button', 'tree-stat-button ' + className, label);
     button.type = 'button';
+    button.setAttribute('aria-pressed', 'false');
     if (className) button.setAttribute('aria-label', row.name + ' ' + (side === null ? '差值' : sideLabels[side]) + ' ' + label);
+    const isDelta = className === 'tree-delta-value';
+    let sources = side === null ? row.sources : row.sources.map((entries, index) => index === side ? entries : []);
+    if (isDelta && !equal && comparable) {
+      sources = sources.map((entries, index) => entries.filter(source => !row.sources[1 - index].some(other =>
+        source.node.id === other.node.id && source.value === other.value && source.node.weaponMode === other.node.weaponMode)));
+    }
+    let routes = 'none';
+    if (isDelta && !equal && graphTrees.every(Boolean)) routes = 'differences';
+    else if (comparing && className && side !== null) routes = 'full';
+    const benefit = { button, row, sources, routes };
     const preview = () => {
-      if (pinnedRow && pinnedRow !== row) return;
-      showSources(row);
-      const isDelta = className === 'tree-delta-value';
-      let sources = side === null ? row.sources : row.sources.map((entries, index) => index === side ? entries : []);
-      if (isDelta && !equal && comparable) {
-        sources = sources.map((entries, index) => entries.filter(source => !row.sources[1 - index].some(other =>
-          source.node.id === other.node.id && source.value === other.value && source.node.weaponMode === other.node.weaponMode)));
-      }
-      let routes = 'none';
-      if (isDelta && !equal && graphTrees.every(Boolean)) routes = 'differences';
-      else if (comparing && className && side !== null) routes = 'full';
-      highlight(sources, routes);
+      if (!pinnedBenefit) showBenefit(benefit);
     };
     button.addEventListener('pointerenter', preview);
-    button.addEventListener('pointerleave', () => highlight());
+    button.addEventListener('pointerleave', clearPreview);
     button.addEventListener('focus', preview);
-    button.addEventListener('blur', () => highlight());
-    button.addEventListener('click', () => {
-      $('tree-benefits').querySelector('.tree-stat-selected')?.classList.remove('tree-stat-selected');
-      pinnedRow = pinnedRow === row ? null : row;
-      if (pinnedRow) button.closest('tr').classList.add('tree-stat-selected');
-      preview();
-    });
+    button.addEventListener('blur', clearPreview);
+    button.addEventListener('click', () => pinBenefit(pinnedBenefit === benefit ? null : benefit));
     return button;
   }
 
   function renderBenefits() {
-    pinnedRow = null;
+    pinnedBenefit = null;
     shownRow = undefined;
     showSources(null);
     highlight();
