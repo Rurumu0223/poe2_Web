@@ -35,6 +35,9 @@ let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
 let highlightedSource;
+let setupOpen = false;
+let setupData = null;
+let setupBusy = false;
 let itemLang = (() => {
   try {
     const saved = localStorage.getItem('poe2_item_lang');
@@ -396,21 +399,16 @@ function art(names, className, fallback) {
   const container = make('span', className);
   const glyph = make('span', 'gear-glyph', fallback);
   container.append(glyph);
-  const candidates = [...new Set(names.filter(Boolean))];
+  const candidates = [...new Set(names.map(v => String(v ?? '').trim()).filter(Boolean))];
   if (!candidates.length) return container;
   const image = make('img');
   image.alt = '';
   image.decoding = 'async';
   image.hidden = true;
-  let at = 0;
-  const next = () => {
-    if (at >= candidates.length) return image.remove();
-    image.src = '/api/icon?name=' + encodeURIComponent(candidates[at++]);
-  };
   image.addEventListener('load', () => { glyph.hidden = true; image.hidden = false; });
-  image.addEventListener('error', next);
+  image.addEventListener('error', () => image.remove());
+  image.src = '/api/icon?name=' + encodeURIComponent(candidates.join('|'));
   container.append(image);
-  next();
   return container;
 }
 
@@ -440,7 +438,7 @@ function makeGear(item, label, area, slotKey) {
   const ui = currentUi();
   const name = itemTitle(item);
   const base = itemBase(item);
-  const iconNames = item.rarity === 'UNIQUE' ? [item.title, item.baseName] : [item.baseName, item.name];
+  const iconNames = item.rarity === 'UNIQUE' ? [item.title, item.baseName] : [item.baseName || item.name];
   tile.dataset.rarity = item.rarity;
   tile.dataset.slotKey = slotKey;
   tile.dataset.itemId = item.id;
@@ -850,7 +848,7 @@ function render(data) {
     data.summary.gamePatch ? '游戏数据 ' + data.summary.gamePatch : '',
   ].filter(Boolean).join(' · ');
   $('empty').hidden = true;
-  $('viewer').hidden = false;
+  $('viewer').hidden = setupOpen;
   $('view-switch').hidden = false;
   renderEquipment();
   renderStats();
@@ -1446,13 +1444,247 @@ $('update-l10n').addEventListener('click', () => refreshL10n({ mode: 'bundle' })
 applyItemLang(itemLang, false);
 refreshL10nStatus();
 
+function setSetupFeedback(text = '') {
+  const el = $('setup-feedback');
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function kvRow(label, value) {
+  const item = make('div', 'setup-kv-item');
+  item.append(make('span', '', label), make('strong', '', value || '—'));
+  return item;
+}
+
+function setBadge(id, text, tone) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = 'setup-badge' + (tone ? ' ' + tone : '');
+}
+
+function showSetupPage(open, { refreshData = true } = {}) {
+  setupOpen = Boolean(open);
+  hideTooltip();
+  $('setup-page').hidden = !setupOpen;
+  document.querySelector('.overview').hidden = setupOpen;
+  if (setupOpen) {
+    $('empty').hidden = true;
+    $('viewer').hidden = true;
+  } else {
+    $('empty').hidden = Boolean(build);
+    $('viewer').hidden = !build;
+  }
+  $('open-setup').classList.toggle('primary', setupOpen);
+  if (setupOpen && refreshData) loadSetupOverview();
+}
+
+function renderSetupOverview(data) {
+  setupData = data;
+  const pob = data.pob ?? {};
+  const l10n = data.l10n ?? {};
+  const ready = Boolean(pob.installed && pob.engine);
+
+  $('setup-summary').textContent = ready
+    ? '所有核心前置已就绪，你可以随时返回配装查看器，或在此调整目录与更新词库。'
+    : (pob.installed
+      ? '已找到 pob2.exe，但 PoB2 计算引擎尚未初始化，请按下方第 1 步执行初始化命令。'
+      : '尚未配置 pob4agents2 安装目录，请在下方第 1 步选择本地目录并保存。');
+
+  $('setup-enter-viewer').textContent = build ? '返回配装查看器' : (ready ? '进入配装查看器' : '先看查看器');
+
+  if (ready) setBadge('setup-pob-badge', '引擎已就绪', 'is-ok');
+  else if (pob.installed) setBadge('setup-pob-badge', '引擎待初始化', 'is-warn');
+  else setBadge('setup-pob-badge', '未找到目录', 'is-err');
+
+  $('setup-pob-kv').replaceChildren(
+    kvRow('PoB2 版本', pob.version || '未检测到'),
+    kvRow('检测方式', pob.configuredDir ? '手动指定目录（与托盘同步）' : '自动探测'),
+    kvRow('可执行文件', pob.exe || '未找到 pob2.exe'),
+    kvRow('运行数据目录', pob.runtimeDir || '—'),
+  );
+  if (document.activeElement !== $('setup-pob-input')) {
+    $('setup-pob-input').value = pob.configuredDir || '';
+  }
+  const hasBootstrap = Boolean(pob.bootstrapCommand);
+  $('setup-bootstrap-box').hidden = !hasBootstrap;
+  if (hasBootstrap) $('setup-bootstrap-cmd').textContent = pob.bootstrapCommand;
+  if (pob.guideUrl) $('setup-guide-link').href = pob.guideUrl;
+
+  const sourceMap = { cache: '本地热更新包', builtin: '内置词库包', 'pob2-fallback': 'PoB2 引擎回退', none: '未加载' };
+  const l10nOk = Boolean(l10n.slugCount > 0);
+  setBadge('setup-l10n-badge', l10nOk ? `v${l10n.patch || '1.0.0'} 已就绪` : '未就绪', l10nOk ? 'is-ok' : 'is-warn');
+  $('setup-l10n-kv').replaceChildren(
+    kvRow('汉化词库版本', l10n.patch ? `v${l10n.patch}（${sourceMap[l10n.source] || l10n.source}）` : '未知'),
+    kvRow('收录装备/宝珠基底', `${l10n.slugCount ?? 0} 类`),
+    kvRow('内置图标索引', `${l10n.artCount ?? 0} 条（${l10n.artSource === 'builtin' ? '内置静态包' : (l10n.artSource || '回退')}）`),
+    kvRow('最近更新时间', l10n.updatedAt ? String(l10n.updatedAt).slice(0, 10) : '内置随包'),
+  );
+
+  $('setup-env-kv').replaceChildren(
+    kvRow('运行模式', data.hostMode === 'desktop' ? 'Windows 桌面托盘壳' : '独立本地服务'),
+    kvRow('服务地址', data.origin || location.origin),
+    kvRow('网络代理（自动接管）', data.proxy ? `${data.proxy}（已启用）` : '直连（未检测到系统代理）'),
+    kvRow('本地数据目录', data.dataDir || '—'),
+    kvRow('配装库已保存角色', `${data.history?.count ?? 0} 份`),
+  );
+
+  const adapters = Array.isArray(data.agents) ? data.agents : [];
+  $('setup-agent-list').replaceChildren(...adapters.map(agent => {
+    const card = make('div', 'setup-agent-item');
+    const top = make('div', 'setup-agent-top');
+    const badge = make('span', 'setup-badge ' + (agent.directDispatchReady ? 'is-ok' : 'is-warn'),
+      agent.directDispatchReady ? '可直连' : '工区兜底');
+    top.append(make('strong', '', agent.displayName), badge);
+    const meta = make('div', 'setup-agent-meta',
+      `当前通道：${agent.recommendedTransport} · 支持：${(agent.transports ?? []).join(' / ')}`);
+    card.append(top, meta);
+    if (agent.envKeys?.length) {
+      card.append(make('div', 'setup-agent-env', `直连配置项：${agent.envKeys.join(', ')}`));
+    }
+    return card;
+  }));
+}
+
+async function loadSetupOverview() {
+  setSetupFeedback('');
+  try {
+    const data = await api('/api/setup');
+    renderSetupOverview(data);
+    if (data.status) {
+      referenceSlot = data.status.reference?.id;
+      lastEngineSlots = data.status.slots ?? [];
+      if (data.status.history) historyState = data.status.history;
+      $('connection').classList.toggle('ready', data.status.installed && data.status.engine);
+      $('connection').textContent = data.status.engine ? '本地引擎就绪' : (data.status.installed ? '引擎待初始化' : '未找到 pob4agents2');
+      syncHistoryControls();
+    }
+    return data;
+  } catch (error) {
+    setSetupFeedback(error.message);
+    return null;
+  }
+}
+
+async function savePobDirectory(dirValue) {
+  if (setupBusy) return;
+  setupBusy = true;
+  setSetupFeedback(dirValue ? '正在校验并应用 pob4agents2 目录…' : '正在恢复自动查找…');
+  for (const id of ['setup-pick-dir', 'setup-save-dir', 'setup-reset-dir']) $(id).disabled = true;
+  try {
+    const data = await api('/api/setup/pob-dir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: dirValue }),
+    });
+    renderSetupOverview(data);
+    const st = data.status;
+    if (st) {
+      referenceSlot = st.reference?.id;
+      lastEngineSlots = st.slots ?? [];
+      if (st.history) historyState = st.history;
+      $('connection').classList.toggle('ready', st.installed && st.engine);
+      $('connection').textContent = st.engine ? '本地引擎就绪' : (st.installed ? '引擎待初始化' : '未找到 pob4agents2');
+      syncHistoryControls();
+    }
+    if (data.pob?.installed && data.pob?.engine) {
+      setSetupFeedback(`已生效！检测到 PoB2 ${data.pob.version || ''}，正在准备配装数据…`);
+      notice('');
+      if (!build) {
+        const activeSlot = st?.slots?.find(s => s.id === 'guide') ?? st?.slots?.[0];
+        if (activeSlot) {
+          await fetchBuild(activeSlot.id);
+        } else if (st?.history?.entries?.length) {
+          const resumeId = st.history.activeCurrentId && st.history.entries.some(e => e.id === st.history.activeCurrentId)
+            ? st.history.activeCurrentId
+            : st.history.entries[0].id;
+          await loadHistoryBuild(resumeId, 'current');
+        }
+      }
+      setSetupFeedback(`配置已保存并与桌面托盘同步（${data.pob.exe}）。点击右上角「返回配装查看器」即可开始使用。`);
+    } else if (data.pob?.installed) {
+      setSetupFeedback('目录已保存，但 PoB2 引擎尚未初始化，请执行下方初始化命令后再点「重新检测」。');
+    } else {
+      setSetupFeedback('已恢复自动查找，当前默认路径中未检测到 pob2.exe，请手动选择目录。');
+    }
+  } catch (error) {
+    setSetupFeedback(error.message);
+  } finally {
+    setupBusy = false;
+    for (const id of ['setup-pick-dir', 'setup-save-dir', 'setup-reset-dir']) $(id).disabled = false;
+  }
+}
+
+$('open-setup').addEventListener('click', () => showSetupPage(!setupOpen));
+$('connection').addEventListener('click', () => showSetupPage(true));
+$('empty-setup').addEventListener('click', () => showSetupPage(true));
+$('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
+$('setup-refresh').addEventListener('click', async () => {
+  setSetupFeedback('正在重新检测本机环境…');
+  const data = await loadSetupOverview();
+  if (data) setSetupFeedback('检测完成。');
+});
+$('setup-pick-dir').addEventListener('click', async () => {
+  if (setupBusy) return;
+  setupBusy = true;
+  $('setup-pick-dir').disabled = true;
+  setSetupFeedback('正在打开系统目录选择窗口…');
+  try {
+    const picked = await api('/api/setup/pick-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initialDir: $('setup-pob-input').value.trim() }),
+    });
+    setupBusy = false;
+    $('setup-pick-dir').disabled = false;
+    if (picked.cancelled || !picked.path) {
+      setSetupFeedback('已取消选择目录。');
+      return;
+    }
+    $('setup-pob-input').value = picked.path;
+    await savePobDirectory(picked.path);
+  } catch (error) {
+    setupBusy = false;
+    $('setup-pick-dir').disabled = false;
+    setSetupFeedback(error.message);
+  }
+});
+$('setup-save-dir').addEventListener('click', () => savePobDirectory($('setup-pob-input').value.trim()));
+$('setup-reset-dir').addEventListener('click', () => savePobDirectory(''));
+$('setup-copy-bootstrap').addEventListener('click', async () => {
+  const cmd = $('setup-bootstrap-cmd').textContent;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    setSetupFeedback('初始化命令已复制到剪贴板，请在 PowerShell 粘贴执行。');
+  } catch {
+    setSetupFeedback('无法自动复制，请手动选中上方命令复制。');
+  }
+});
+$('setup-update-l10n').addEventListener('click', async () => {
+  const btn = $('setup-update-l10n');
+  btn.disabled = true;
+  btn.textContent = '更新中…';
+  try {
+    await refreshL10n({ mode: 'bundle' });
+    await loadSetupOverview();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '更新汉化词库';
+  }
+});
+$('setup-open-history').addEventListener('click', () => { showSetupPage(false); openHistoryDialog(); });
+$('setup-open-import').addEventListener('click', () => { showSetupPage(false); openImport('current'); });
+
 const state = await refresh();
-const activeSlot = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];
-if (activeSlot) {
-  await fetchBuild(activeSlot.id);
-} else if (state?.engine && state?.history?.entries?.length) {
-  const resumeId = state.history.activeCurrentId && state.history.entries.some(e => e.id === state.history.activeCurrentId)
-    ? state.history.activeCurrentId
-    : state.history.entries[0].id;
-  await loadHistoryBuild(resumeId, 'current');
+if (!state?.installed || !state?.engine) {
+  showSetupPage(true);
+} else {
+  const activeSlot = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];
+  if (activeSlot) {
+    await fetchBuild(activeSlot.id);
+  } else if (state?.history?.entries?.length) {
+    const resumeId = state.history.activeCurrentId && state.history.entries.some(e => e.id === state.history.activeCurrentId)
+      ? state.history.activeCurrentId
+      : state.history.entries[0].id;
+    await loadHistoryBuild(resumeId, 'current');
+  }
 }

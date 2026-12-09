@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { smartFetch } from './net-fetch.mjs';
 
 const pending = new Map();
 const unavailable = new Map();
@@ -43,6 +44,18 @@ const fallbackArtPaths = {
   'Skeletal Arsonist': 'art/2dart/skillicons/4k/witcharsonistskeleton.webp',
   'Skeletal Sniper': 'art/2dart/skillicons/4k/witcharcherskeleton.webp',
   Pounce: 'art/2dart/skillicons/4k/druidwolfleapattack.webp',
+  "Kurgal's Leash": 'Art/2DItems/Gems/New/NewSupport/Lineage/AbyssKurgal.webp',
+  "Vorana's Siege": 'Art/2DItems/Gems/New/NewSupport/Lineage/VoranasSiege.webp',
+  "Dialla's Desire": 'Art/2DItems/Gems/New/NewSupport/Lineage/Dialla.webp',
+  "Uhtred's Augury": 'Art/2DItems/Gems/New/NewSupport/Lineage/LineageUhtredGreater.webp',
+  "Breachlord's Amalgam": 'Art/2DItems/Gems/New/NewSupport/Lineage/BreachlordsAmalgam.webp',
+  "Rakiata's Flow": 'Art/2DItems/Gems/New/NewSupport/Lineage/Rakiata.webp',
+  "Khatal's Rejuvenation": 'Art/2DItems/Gems/New/NewSupport/Lineage/LineageKhatal.webp',
+  "Ahn's Citadel": 'Art/2DItems/Gems/New/NewSupport/Lineage/LineageAhnChisel.webp',
+  "Kaom's Madness": 'Art/2DItems/Gems/New/NewSupport/Lineage/LineageKaom.webp',
+  "Uruk's Smelting": 'Art/2DItems/Gems/New/NewSupport/Lineage/LineageArmourBreak.webp',
+  "Uhtred's Omen": 'Art/2DItems/Gems/New/NewSupport/Lineage/LineageUhtredStandard.webp',
+  "Uhtred's Constellation": 'Art/2DItems/Gems/New/NewSupport/Lineage/UhtredsConstellation.webp',
 };
 
 function loadArtIndex(rootDir, dataDir = rootDir) {
@@ -125,10 +138,14 @@ function saveDiscoveredSoon(cacheDir) {
 function lookupIndexedPath(rootDir, dataDir, cacheDir, name) {
   const idx = loadArtIndex(rootDir, dataDir);
   const discovered = loadDiscovered(cacheDir);
+  const strippedTier = name.replace(/\s+(?:I|II|III|IV|V)$/, '');
   const variants = [
     name,
     name.replace(/^(?:Runeforged|Exceptional|Superior)\s+/i, ''),
-    name.replace(/\s+(?:I|II|III|IV|V)$/, ''),
+    strippedTier,
+    strippedTier ? strippedTier + ' I' : '',
+    strippedTier ? strippedTier + ' II' : '',
+    strippedTier ? strippedTier + ' III' : '',
   ];
   for (const candidate of variants) {
     if (!candidate) continue;
@@ -149,36 +166,27 @@ function limited(operation) {
         waiting.shift()?.();
       });
     };
-    if (running < 6) start();
+    if (running < 8) start();
     else waiting.push(start);
   });
 }
 
-async function fetchWithRetry(url, timeoutMs = 8000, retries = 1) {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (response.ok) return response;
-      if (response.status === 404) return response;
-      if (attempt === retries) return response;
-    } catch (error) {
-      if (attempt === retries) throw error;
-    }
-    await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-  }
-}
-
 async function findWikiImage(name) {
-  const page = 'https://poe2db.tw/us/' + encodeURIComponent(name.trim().replace(/\s+/g, '_'));
-  const response = await fetchWithRetry(page, 10000, 1);
-  if (!response?.ok) throw new Error('图标未收录');
-  const text = await response.text();
-  const url = text.match(/<meta\s+property=["']og:image["']\s+content=["'](https:\/\/cdn\.poe2db\.tw\/image\/([^"']+))["']/i);
-  if (url && /^Art\/(?:2DItems|2DArt\/SkillIcons)\//i.test(url[2])) {
-    return url[2];
+  const clean = name.trim();
+  const slugs = [...new Set([
+    clean.replace(/'/g, '').replace(/\s+/g, '_'),
+    clean.replace(/\s+/g, '_'),
+    clean.replace(/\s+(?:I|II|III|IV|V)$/, '').replace(/'/g, '').replace(/\s+/g, '_'),
+  ].filter(Boolean))];
+  for (const slug of slugs) {
+    const page = 'https://poe2db.tw/us/' + encodeURIComponent(slug);
+    const response = await smartFetch(page, { timeoutMs: 8000, retries: 1 });
+    if (!response?.ok) continue;
+    const text = response.body.toString('utf8');
+    const url = text.match(/<meta\s+property=["']og:image["']\s+content=["'](https:\/\/cdn\.poe2db\.tw\/image\/([^"']+))["']/i);
+    if (url && /^Art\/(?:2DItems|2DArt\/SkillIcons)\//i.test(url[2])) {
+      return url[2];
+    }
   }
   throw new Error('图标未收录');
 }
@@ -198,9 +206,9 @@ async function downloadArt(rootDir, dataDir, cacheDir, name) {
     saveDiscoveredSoon(cacheDir);
   }
   const url = 'https://cdn.poe2db.tw/image/' + artPath;
-  const response = await fetchWithRetry(url, 8000, 1);
+  const response = await smartFetch(url, { timeoutMs: 8000, retries: 1 });
   if (!response?.ok) throw new Error('图标下载失败');
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = response.body;
   if (bytes.length < 12 || bytes.length > 800_000 ||
     bytes.subarray(0, 4).toString() !== 'RIFF' || bytes.subarray(8, 12).toString() !== 'WEBP') {
     throw new Error('图标格式不可用');
@@ -210,15 +218,30 @@ async function downloadArt(rootDir, dataDir, cacheDir, name) {
   return bytes;
 }
 
-export function getIcon(cacheDir, name, rootDir, dataDir = rootDir) {
-  if (!name || name.length > 100 || /[\/\\\u0000-\u001f]/u.test(name) ||
-    (unavailable.get(name) ?? 0) > Date.now()) return null;
-  if (!pending.has(name)) {
-    pending.set(name, limited(() => downloadArt(rootDir, dataDir, cacheDir, name)).catch(() => {
-      if (unavailable.size >= 500) unavailable.clear();
-      unavailable.set(name, Date.now() + 60_000);
-      return null;
-    }).finally(() => pending.delete(name)));
+export async function getIcon(cacheDir, name, rootDir, dataDir = rootDir) {
+  const list = Array.isArray(name) ? name : String(name ?? '').split('|');
+  const candidates = [...new Set(list.map(v => String(v ?? '').trim()).filter(v =>
+    v && v.length <= 100 && !/[\/\\\u0000-\u001f]/u.test(v)
+  ))];
+  if (!candidates.length) return null;
+
+  // Prefer already-indexed candidate first so we never waste wiki requests on rare/fallback names
+  const ordered = [
+    ...candidates.filter(c => lookupIndexedPath(rootDir, dataDir, cacheDir, c)),
+    ...candidates.filter(c => !lookupIndexedPath(rootDir, dataDir, cacheDir, c)),
+  ];
+
+  for (const candidate of ordered) {
+    if ((unavailable.get(candidate) ?? 0) > Date.now()) continue;
+    if (!pending.has(candidate)) {
+      pending.set(candidate, limited(() => downloadArt(rootDir, dataDir, cacheDir, candidate)).catch(() => {
+        if (unavailable.size >= 500) unavailable.clear();
+        unavailable.set(candidate, Date.now() + 60_000);
+        return null;
+      }).finally(() => pending.delete(candidate)));
+    }
+    const bytes = await pending.get(candidate);
+    if (bytes) return bytes;
   }
-  return pending.get(name);
+  return null;
 }

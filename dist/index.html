@@ -16,12 +16,13 @@
         <span>配装查看器 <small>流放之路 2</small></span>
       </a>
       <div class="header-actions">
-        <span class="connection" id="connection" role="status">检查本地引擎</span>
+        <button class="connection" id="connection" type="button" role="status" title="点击打开前置准备与环境配置">检查本地引擎</button>
         <div class="segmented lang-switch" id="lang-switch" role="group" aria-label="装备与编年史语言">
           <button class="active" data-lang="tw" type="button" aria-pressed="true">繁中</button>
           <button data-lang="cn" type="button" aria-pressed="false">简中</button>
           <button data-lang="en" type="button" aria-pressed="false">EN</button>
         </div>
+        <button class="button" id="open-setup" type="button">环境配置</button>
         <button class="button" id="update-l10n" type="button" title="检查并热更新编年史词缀包与图标索引">更新词库</button>
         <button class="button" id="open-history" type="button">配装库</button>
         <button class="button primary" id="open-import">导入配装</button>
@@ -49,10 +50,104 @@
     </section>
 
     <p class="notice" id="notice" role="status" hidden></p>
+
+    <section id="setup-page" class="setup-page" hidden aria-labelledby="setup-heading">
+      <div class="setup-hero">
+        <div>
+          <p class="eyebrow">前置准备与运行环境</p>
+          <h2 id="setup-heading">环境配置中心</h2>
+          <p id="setup-summary" class="setup-summary">检查本机 pob4agents2 目录、PoB2 引擎、汉化词库包与智能体前置状态。</p>
+        </div>
+        <div class="setup-hero-actions">
+          <button class="button" id="setup-refresh" type="button">重新检测</button>
+          <button class="button primary" id="setup-enter-viewer" type="button">返回配装查看器</button>
+        </div>
+      </div>
+
+      <p id="setup-feedback" class="notice" role="status" hidden></p>
+
+      <div class="setup-grid">
+        <article class="panel setup-card setup-card-wide">
+          <div class="setup-card-head">
+            <div>
+              <h3>1. pob4agents2 与 PoB2 计算引擎</h3>
+              <p class="setup-sub">用于导入配装、读取装备/技能/天赋与面板计算（保存后与桌面托盘共享配置并立即生效）。</p>
+            </div>
+            <span class="setup-badge" id="setup-pob-badge">检测中</span>
+          </div>
+          <div class="setup-kv" id="setup-pob-kv"></div>
+          <div class="setup-dir-form">
+            <label class="setup-field">
+              <span>pob4agents2 安装目录（含 <code>bin\pob2.exe</code> 或 <code>pob2.exe</code>）</span>
+              <div class="setup-dir-row">
+                <input id="setup-pob-input" type="text" placeholder="例如：C:\POE2\pob4agents2（留空则自动查找）" spellcheck="false">
+                <button class="button" id="setup-pick-dir" type="button">浏览目录…</button>
+                <button class="button primary" id="setup-save-dir" type="button">保存并应用</button>
+                <button class="button" id="setup-reset-dir" type="button">恢复自动查找</button>
+              </div>
+            </label>
+          </div>
+          <div id="setup-bootstrap-box" class="setup-code-box" hidden>
+            <div class="setup-code-head">
+              <span>引擎初始化命令（请在 PowerShell 中执行一次）</span>
+              <div class="setup-code-actions">
+                <button class="button" id="setup-copy-bootstrap" type="button">复制命令</button>
+                <a class="button" id="setup-guide-link" href="https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言" target="_blank" rel="noopener noreferrer">查看安装说明</a>
+              </div>
+            </div>
+            <pre id="setup-bootstrap-cmd"></pre>
+          </div>
+        </article>
+
+        <article class="panel setup-card">
+          <div class="setup-card-head">
+            <div>
+              <h3>2. 汉化词库与静态资源包</h3>
+              <p class="setup-sub">决定装备词缀 T 级、三语翻译与图标直链加载速度。</p>
+            </div>
+            <span class="setup-badge" id="setup-l10n-badge">检测中</span>
+          </div>
+          <div class="setup-kv" id="setup-l10n-kv"></div>
+          <div class="setup-card-actions">
+            <button class="button primary" id="setup-update-l10n" type="button">更新汉化词库</button>
+          </div>
+        </article>
+
+        <article class="panel setup-card">
+          <div class="setup-card-head">
+            <div>
+              <h3>3. 本地服务、网络代理与配装库</h3>
+              <p class="setup-sub">当前进程模式、数据目录及系统代理自动接管状态。</p>
+            </div>
+            <span class="setup-badge is-ok" id="setup-env-badge">运行中</span>
+          </div>
+          <div class="setup-kv" id="setup-env-kv"></div>
+          <div class="setup-card-actions">
+            <button class="button" id="setup-open-history" type="button">管理配装库</button>
+            <button class="button" id="setup-open-import" type="button">导入配装</button>
+          </div>
+        </article>
+
+        <article class="panel setup-card setup-card-wide">
+          <div class="setup-card-head">
+            <div>
+              <h3>4. 智能体适配层前置状态（预留）</h3>
+              <p class="setup-sub">Codex / DeepSeek Harness (DSH) / Antigravity 独立适配通道探测结果，后续入口策略将直接挂接于此。</p>
+            </div>
+            <span class="setup-badge is-ok" id="setup-agent-badge">协议就绪</span>
+          </div>
+          <div class="setup-agent-list" id="setup-agent-list"></div>
+        </article>
+      </div>
+    </section>
+
     <section id="empty" class="empty-state">
       <h2>等待导入配装</h2>
       <p>导入后即可查看装备图标、词缀、技能石与已点亮的天赋。</p>
-      <button class="button primary" id="empty-import">导入配装</button>
+      <div class="empty-actions">
+        <button class="button primary" id="empty-import">导入配装</button>
+        <button class="button" id="empty-setup" type="button">环境配置</button>
+      </div>
     </section>
 
     <div id="viewer" hidden>

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { access, mkdir, mkdtemp, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,8 @@ import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/regi
 import { buildAnalysisBundle, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
 import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
-import { enrichItemAffixes, getL10nStatus, updateL10nBundle, updateL10nSlug } from './mod-affixes.mjs';
+import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nBundle, updateL10nSlug } from './mod-affixes.mjs';
+import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
@@ -27,28 +28,63 @@ const siblingRoot = join(root, '..', 'pob4agents2');
 const portableExeSiblingRoot = join(root, '..', '..', 'pob4agents2');
 const portableParentSiblingRoot = join(root, '..', '..', '..', 'pob4agents2');
 const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
-const configuredRoot = process.env.POB4AGENTS2_DIR?.trim();
+const launcherSettingsFile = join(dataRoot, 'launcher.json');
 const searchPath = (process.env.PATH ?? '').split(delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(isAbsolute);
-const executables = configuredRoot
-  ? [resolve(configuredRoot, 'bin', 'pob2.exe'), resolve(configuredRoot, 'pob2.exe')]
-  : [
-      join(siblingRoot, 'bin', 'pob2.exe'),
-      join(portableExeSiblingRoot, 'bin', 'pob2.exe'),
-      join(portableParentSiblingRoot, 'bin', 'pob2.exe'),
-      join(defaultRuntime, 'bin', 'pob2.exe'),
-      ...searchPath.map(dir => join(dir, 'pob2.exe')),
-    ];
-const exe = executables.find(existsSync) ?? executables[0];
-const exeDir = dirname(exe);
-const installRoot = basename(exeDir).toLowerCase() === 'bin' ? dirname(exeDir) : exeDir;
-const portableRuntime = join(installRoot, 'runtime');
-const runtimeOverride = process.env.POB2_RUNTIME_DIR?.trim();
-const runtimeHint = runtimeOverride ? resolve(runtimeOverride) : existsSync(portableRuntime) ? portableRuntime : undefined;
+
+function readLauncherSettingsSync() {
+  try {
+    if (!existsSync(launcherSettingsFile)) return {};
+    const parsed = JSON.parse(readFileSync(launcherSettingsFile, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveLauncherPobDir(dirOrNull) {
+  const current = readLauncherSettingsSync();
+  const next = { ...current, pob4agents2Dir: dirOrNull || null };
+  await mkdir(dataRoot, { recursive: true });
+  const pending = launcherSettingsFile + '.tmp';
+  await writeFile(pending, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  await rename(pending, launcherSettingsFile);
+}
+
+let configuredRoot = '';
+let exe = '';
+let exeDir = '';
+let installRoot = '';
+let runtimeHint;
+
+function refreshPobPaths(overrideDir) {
+  const persisted = readLauncherSettingsSync()?.pob4agents2Dir;
+  configuredRoot = overrideDir !== undefined
+    ? String(overrideDir ?? '').trim()
+    : (process.env.POB4AGENTS2_DIR?.trim() || String(persisted ?? '').trim());
+  const candidates = configuredRoot
+    ? [resolve(configuredRoot, 'bin', 'pob2.exe'), resolve(configuredRoot, 'pob2.exe')]
+    : [
+        join(siblingRoot, 'bin', 'pob2.exe'),
+        join(portableExeSiblingRoot, 'bin', 'pob2.exe'),
+        join(portableParentSiblingRoot, 'bin', 'pob2.exe'),
+        join(defaultRuntime, 'bin', 'pob2.exe'),
+        ...searchPath.map(dir => join(dir, 'pob2.exe')),
+      ];
+  exe = candidates.find(existsSync) ?? candidates[0];
+  exeDir = dirname(exe);
+  installRoot = basename(exeDir).toLowerCase() === 'bin' ? dirname(exeDir) : exeDir;
+  const portableRuntime = join(installRoot, 'runtime');
+  const runtimeOverride = process.env.POB2_RUNTIME_DIR?.trim();
+  runtimeHint = runtimeOverride ? resolve(runtimeOverride) : existsSync(portableRuntime) ? portableRuntime : undefined;
+}
+
+refreshPobPaths();
+
 const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -129,11 +165,11 @@ async function status() {
   } catch {
     const setupMessage = isDesktopHost
       ? (configuredRoot
-        ? '指定目录中找不到 pob2.exe。请右键点击任务栏右下角托盘图标，选择「选择 pob4agents2 目录」重新指定，或点「恢复自动查找」。'
-        : '未找到 pob2.exe。已安装时，请右键点击任务栏右下角托盘图标 →「选择 pob4agents2 目录」指向 pob4agents2 文件夹；未安装时可点托盘「查看 PoB2 状态」打开安装说明。')
-      : ((configuredRoot ? '指定目录中找不到 pob2.exe。' : '在同级目录、Windows 默认安装目录和 PATH 中找不到 pob2.exe。')
-        + ' 已安装时，把 pob4agents2 文件夹拖到 start.cmd 上重新启动。');
-    return { ...base, installed: false, setupMessage };
+        ? '指定目录中找不到 pob2.exe。请点击右上角「环境配置」重新选择 pob4agents2 目录，或恢复自动查找。'
+        : '尚未配置 pob4agents2 目录。请点击右上角「环境配置」选择本机 pob4agents2 文件夹，或按前置准备引导完成安装。')
+      : ((configuredRoot ? '指定目录中找不到 pob2.exe。' : '未自动检测到 pob2.exe。')
+        + ' 请点击右上角「环境配置」指定 pob4agents2 目录，或把文件夹拖到 start.cmd 上启动。');
+    return { ...base, installed: false, setupMessage, configuredDir: configuredRoot || null };
   }
   const [version, info] = await Promise.all([
     cli(['--version'], { text: true }).catch(() => null),
@@ -153,9 +189,78 @@ async function status() {
   const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
   return {
     ...base, installed: true, engine, version, setupMessage, serverStamp, history,
+    exe, configuredDir: configuredRoot || null, runtimeDir: runtime,
     slots: slots.filter(slot => slot.id !== referenceSlot && slot.id !== analysisCurrentSlot && slot.id !== analysisReferenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
   };
+}
+
+async function setupOverview() {
+  const [st, agents] = await Promise.all([status(), probeAllAdapters()]);
+  const l10n = getL10nStatus(root, installRoot, dataRoot);
+  const runtime = st.runtimeDir || runtimeHint || defaultRuntime;
+  const bootstrapCommand = st.installed && !st.engine
+    ? `$env:POB2_RUNTIME_DIR = ${powershellString(runtime)}\n& ${powershellString(exe)} bootstrap`
+    : null;
+  return {
+    hostMode: isDesktopHost ? 'desktop' : 'standalone',
+    origin,
+    port,
+    dataDir: dataRoot,
+    proxy: detectSystemProxy(),
+    pob: {
+      installed: Boolean(st.installed),
+      engine: Boolean(st.engine),
+      version: st.version ?? null,
+      exe: st.installed ? exe : null,
+      configuredDir: configuredRoot || null,
+      runtimeDir: runtime,
+      setupMessage: st.setupMessage ?? null,
+      bootstrapCommand,
+      guideUrl: 'https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言',
+    },
+    l10n,
+    history: {
+      count: st.history?.entries?.length ?? 0,
+      activeCurrentId: st.history?.activeCurrentId ?? null,
+      activeReferenceId: st.history?.activeReferenceId ?? null,
+    },
+    agents: agents.adapters,
+    status: st,
+  };
+}
+
+async function pickWindowsFolder(initialDir) {
+  if (process.platform !== 'win32') {
+    throw new HttpError(400, '当前系统不支持原生目录选择对话框，请直接输入路径。');
+  }
+  const safeInit = initialDir && existsSync(initialDir) ? initialDir : '';
+  const psScript = [
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$owner = New-Object System.Windows.Forms.Form',
+    '$owner.TopMost = $true',
+    '$owner.StartPosition = "Manual"',
+    '$owner.Location = New-Object System.Drawing.Point(-32000, -32000)',
+    '$owner.Size = New-Object System.Drawing.Size(1, 1)',
+    '$owner.ShowInTaskbar = $false',
+    '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
+    '$dlg.Description = "请选择 pob4agents2 安装目录（含 bin\\pob2.exe 或 pob2.exe）"',
+    '$dlg.ShowNewFolderButton = $false',
+    safeInit ? `$dlg.SelectedPath = ${powershellString(safeInit)}` : '',
+    '$owner.Show()',
+    '$owner.Activate()',
+    '$res = $dlg.ShowDialog($owner)',
+    '$owner.Close()',
+    'if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }',
+  ].filter(Boolean).join('\n');
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-STA', '-EncodedCommand', encoded], {
+    windowsHide: true,
+    timeout: 120_000,
+    maxBuffer: 65536,
+  });
+  const selected = stdout.trim();
+  return { cancelled: !selected, path: selected || null };
 }
 
 async function build(slot) {
@@ -408,9 +513,44 @@ const server = createServer(async (request, response) => {
       if (!/^[a-z0-9._-]{1,48}$/i.test(slot)) throw new HttpError(400, '配装槽无效。');
       return sendJson(response, 200, await serial(() => build(slot)));
     }
+    if (request.method === 'GET' && url.pathname === '/api/setup') {
+      return sendJson(response, 200, await setupOverview());
+    }
+    if (request.method === 'POST' && url.pathname === '/api/setup/pick-folder') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '目录选择请求必须来自本机页面。');
+      }
+      const input = await readRequest(request).catch(() => ({}));
+      return sendJson(response, 200, await pickWindowsFolder(input?.initialDir || configuredRoot || ''));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/setup/pob-dir') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '配置保存请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      const rawDir = typeof input?.dir === 'string' ? input.dir.trim() : '';
+      if (rawDir) {
+        const resolvedDir = resolve(rawDir);
+        const hasExe = existsSync(join(resolvedDir, 'bin', 'pob2.exe')) || existsSync(join(resolvedDir, 'pob2.exe'));
+        if (!hasExe) {
+          throw new HttpError(422, `目录中找不到 bin\\pob2.exe 或 pob2.exe：${resolvedDir}`);
+        }
+        await saveLauncherPobDir(resolvedDir);
+        refreshPobPaths(resolvedDir);
+      } else {
+        await saveLauncherPobDir(null);
+        refreshPobPaths('');
+      }
+      clearAffixCache();
+      return sendJson(response, 200, await setupOverview());
+    }
     if (request.method === 'GET' && url.pathname === '/api/icon') {
       const bytes = await getIcon(join(dataRoot, '.art-cache'), url.searchParams.get('name') ?? '', root, dataRoot);
-      return send(response, bytes ? 200 : 404, bytes ? 'image/webp' : 'text/plain; charset=utf-8', bytes ?? '');
+      if (!bytes) {
+        response.writeHead(204, { 'Cache-Control': 'private, max-age=60' });
+        return response.end();
+      }
+      return send(response, 200, 'image/webp', bytes);
     }
     if (request.method === 'GET' && url.pathname === '/api/l10n/status') {
       return sendJson(response, 200, getL10nStatus(root, installRoot, dataRoot));
