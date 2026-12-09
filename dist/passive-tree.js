@@ -150,15 +150,15 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       if (right) appendEdge(routes[1], edge, x, y, tx, ty);
       highlightedEdges.forEach((keys, side) => { if (keys.has(edge.key)) appendEdge(accents[side], edge, x, y, tx, ty); });
     }
-    const widthCurrent = comparing ? cap(camera.zoom * 35, 3.2, 5.6) : cap(camera.zoom * 24, 1.6, 3.5);
-    const widthReference = widthCurrent * .58;
+    const widthCurrent = comparing ? cap(camera.zoom * 37, 4.2, 6) : cap(camera.zoom * 24, 1.6, 3.5);
+    const widthReference = widthCurrent / 2;
     const widths = [widthCurrent, widthReference];
-    const accentWidths = [widthCurrent + 2, Math.min(widthReference + 1.6, widthCurrent - 1)];
+    const accentWidths = [widthCurrent + 1.2, widthReference + .6];
     stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
     routes.forEach((path, side) => {
       stroke(path, routeColors[side], widths[side]);
       context.save();
-      context.shadowBlur = 8;
+      context.shadowBlur = side === 0 ? 8 : 3;
       context.shadowColor = highlightColors[side];
       stroke(accents[side], highlightColors[side], accentWidths[side]);
       context.restore();
