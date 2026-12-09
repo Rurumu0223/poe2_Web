@@ -113,8 +113,9 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .skill-heading h3 { flex: 1; }
 .skill-state { color: var(--accent); font-size: .75rem; white-space: nowrap; }
 .gem-row { display: flex; flex-wrap: wrap; gap: 5px; padding-left: 2px; }
-.gem { width: 40px; height: 40px; border-radius: 8px; padding: 4px; background: #202c37; border: 1px solid #455568; color: #b0c6e2; }
+.gem { width: 40px; height: 40px; border-radius: 8px; padding: 4px; background: #202c37; border: 1px solid #455568; color: #b0c6e2; transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease; }
 .gem.is-active { border-color: #507c71; background: #243c38; color: #8fd9c7; }
+.gem:not(:disabled):is(:hover, :focus-visible, .is-gem-linked) { border-color: var(--accent); background: #2d5148; box-shadow: 0 0 8px #8cd7ba54; }
 .gem img { width: 100%; height: 100%; object-fit: contain; }
 .gem:disabled, .muted { opacity: .65; }
 .skill-comparison-grid { padding: 0 16px 16px; }
@@ -134,6 +135,8 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .gem-tier { position: absolute; inset: auto 0 0 auto; color: var(--text); background: #101718e8; border-radius: 3px 0; font-size: .6rem; padding: 0 2px; }
 .compare-gem-gap, .compare-skill-missing { display: grid; place-items: center; border: 1px dashed #324146; border-radius: 7px; color: var(--muted); }
 .compare-gem-gap { width: 30px; height: 30px; }
+.compare-skill-card .is-gem-difference { border-color: #edbd68; background: #574120; color: #f7d89a; box-shadow: 0 0 9px #edbd6870; }
+.compare-gem-gap.is-gem-difference { border-style: solid; }
 .compare-skill-content { border: 1px solid var(--border); border-radius: 9px; padding: 6px; background: #151e21; min-height: 75px; }
 .compare-skill-empty { margin: 0; padding: 12px; color: var(--muted); font-size: .83rem; }
 .skill-value-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .8rem; }
@@ -144,6 +147,8 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .skill-base-table th:first-child { width: 29%; }
 .skill-base-table .skill-value-delta { color: var(--muted); }
 .skill-value-diff { color: var(--gold); }
+.skill-difference-trigger { color: #edbd68; text-decoration-color: #b88f52; }
+.skill-difference-trigger:hover, .skill-difference-trigger:focus-visible { text-decoration-color: #edbd68; }
 .skill-effect-table { margin-top: 5px; }
 @media (max-width: 1100px) {
   .compare-skill-list { grid-auto-rows: 123px; }

@@ -138,10 +138,12 @@ function effectValues(gem) {
     const match = line.match(/^(.*):\s*(.+)$/);
     const key = match?.[1] ?? line;
     const translated = statLabels[key];
+    const numeric = /^[+-]?\d+(?:\.\d+)?$/.test(match?.[2] ?? '') ? Number(match[2]) : undefined;
+    const unit = /%/.test(key) ? '%' : /\bms\b/.test(key) ? ' 毫秒' : '';
     if (!translated && /^(?:support [a-z ]+ )?lightning damage \+%(?: final)?$/i.test(key)) {
-      return { key, label: '闪电伤害', value: (match?.[2] ?? '') + (/\+% final/.test(key) ? '% 更多' : /%/.test(key) ? '%' : '') };
+      return { key, label: '闪电伤害', value: (match?.[2] ?? '') + (/\+% final/.test(key) ? '% 更多' : '% 提高'), numeric, unit };
     }
-    return { key, label: translated?.[0] ?? key, value: (match?.[2] ?? '') + (translated?.[1] ?? '') };
+    return { key, label: translated?.[0] ?? key, value: (match?.[2] ?? '') + (translated?.[1] ?? unit), numeric, unit };
   });
 }
 
@@ -197,6 +199,29 @@ function detailRows(current, reference) {
 }
 
 export function renderSkillComparison(container, current, reference, { make, art, describeOnHover }) {
+  let highlight;
+
+  function clearHighlight() {
+    if (!highlight) return;
+    for (const tile of highlight.tiles) tile.classList.remove(highlight.style);
+    highlight = undefined;
+  }
+
+  function linkHighlight(trigger, tiles, style) {
+    const visible = tiles.filter(Boolean);
+    if (!visible.length) return;
+    const show = () => {
+      clearHighlight();
+      highlight = { trigger, tiles: visible, style };
+      for (const tile of visible) tile.classList.add(style);
+    };
+    const stop = () => { if (highlight?.trigger === trigger) clearHighlight(); };
+    trigger.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') show(); });
+    trigger.addEventListener('pointerleave', stop);
+    trigger.addEventListener('focus', show);
+    trigger.addEventListener('blur', stop);
+  }
+
   function gemIcon(gem, active, side) {
     if (!gem) {
       const gap = make('span', 'compare-gem-gap', '—');
@@ -218,6 +243,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     describeOnHover(button, {
       title: nameOf(gem),
       subtitle: side + ' · ' + (tier ? '辅助 ' + tier : '辅助'),
+      alignLeft: side === '参照',
       properties: ['等级 ' + shown(gem.level), '品质 ' + shown(gem.quality, '%'), corrupted === '—' ? null : corrupted,
         gem.weaponSets && !gem.weaponSets.every(Boolean) ? weaponLabel(gem.weaponSets) : null,
         gem.enabled === false ? '停用' : gem.applied === false ? '未作用于该主动技能' : null].filter(Boolean),
@@ -231,7 +257,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     if (!active) {
       const placeholder = make('div', 'compare-skill-missing', '—');
       placeholder.setAttribute('aria-label', '无对应技能');
-      return { card: placeholder, picker: null };
+      return { card: placeholder, picker: null, supports: [] };
     }
     const side = sideIndex === 0 ? '当前' : '参照';
     const card = make('article', 'skill-card compare-skill-card');
@@ -245,14 +271,15 @@ export function renderSkillComparison(container, current, reference, { make, art
     origin.title = origin.textContent;
     picker.append(title, make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
     const gems = make('div', 'gem-row');
-    gems.append(gemIcon(active.gem, active, side));
-    for (const pair of supports) gems.append(gemIcon(pair[sideIndex], null, side));
+    const activeIcon = gemIcon(active.gem, active, side);
+    const supportIcons = supports.map(pair => gemIcon(pair[sideIndex], null, side));
+    gems.append(activeIcon, ...supportIcons);
     card.append(picker, gems);
     card.addEventListener('click', select);
-    return { card, picker };
+    return { card, picker, activeIcon, supports: supportIcons };
   }
 
-  function parameterRow(table, label, left, right, sources, sides, delta) {
+  function parameterRow(table, label, left, right, { sources, sides, delta, tiles, changed = left !== right }) {
     const row = table.insertRow();
     const heading = make('th', '', label);
     heading.scope = 'row';
@@ -260,7 +287,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     const values = [left, right];
     for (const index of sides) {
       const value = values[index];
-      const cell = make('td', sides.length === 2 && left !== right && value !== '—' ? 'skill-value-diff' : '');
+      const cell = make('td', sides.length === 2 && changed && value !== '—' ? 'skill-value-diff' : '');
       const source = sources?.[index];
       if (source && value !== '—') {
         const button = make('button', 'stat-value', value);
@@ -270,14 +297,30 @@ export function renderSkillComparison(container, current, reference, { make, art
           title: label + ' · ' + value, subtitle: index ? '参照配装' : '当前配装',
           properties: [source], alignLeft: index === 1,
         });
+        linkHighlight(button, [tiles[index]], 'is-gem-linked');
         cell.append(button);
       } else cell.textContent = value;
       row.append(cell);
     }
-    if (delta !== undefined) row.append(make('td', 'skill-value-delta', delta));
+    if (delta === undefined) return;
+    const differenceCell = make('td', 'skill-value-delta');
+    if (changed && delta !== '—') {
+      const button = make('button', 'stat-value skill-difference-trigger', delta);
+      button.type = 'button';
+      button.setAttribute('aria-label', label + '差异 ' + delta + '，查看来源');
+      describeOnHover(button, {
+        title: label + '差异 · ' + delta,
+        alignLeft: true,
+        properties: values.map((value, index) => [index ? '参照' : '当前', value,
+          sources?.[index]].filter(Boolean).join(' · ')),
+      });
+      linkHighlight(button, tiles, 'is-gem-difference');
+      differenceCell.append(button);
+    } else differenceCell.textContent = delta;
+    row.append(differenceCell);
   }
 
-  function skillDetail(left, right, supports) {
+  function skillDetail(left, right, supports, cards) {
     const middle = make('div', 'compare-skill-detail');
     const comparing = Boolean(left && right);
     const sides = comparing ? [0, 1] : [left ? 0 : 1];
@@ -293,40 +336,58 @@ export function renderSkillComparison(container, current, reference, { make, art
       const source = active => {
         if (!active) return null;
         if (label === '武器组') return 'PoB2 技能组的武器组绑定 · ' + active.origin;
-        if (label === '生效等级' || label === '生效品质') return 'PoB2 技能组的生效值 · ' + nameOf(active.gem);
+        if (label === '生效等级' || label === '生效品质') return 'PoB2 生效值 · ' + nameOf(active.gem) + ' · 加成来源未细分';
         return active.origin + ' · ' + nameOf(active.gem);
       };
-      parameterRow(body, label, a, b, [source(left), source(right)], sides, comparing ? delta : undefined);
+      const comparableText = a !== '—' && b !== '—' && a !== '未知' && b !== '未知' &&
+        ['腐化', '武器组', '启用状态'].includes(label);
+      parameterRow(body, label, a, b, {
+        sources: [source(left), source(right)], sides, tiles: cards.map(card => card.activeIcon),
+        delta: comparing ? (delta === '—' && a !== b && comparableText ? '不同' : delta) : undefined,
+      });
     }
     middle.append(table);
     const qualityRows = alignGems(left?.detail?.inherentQualityStats ?? [], right?.detail?.inherentQualityStats ?? [], stat => stat.stat);
     if (qualityRows.some(pair => pair.some(stat => stat?.totalAtGemQuality))) {
-      const quality = make('table', 'skill-value-table skill-effect-table');
+      const quality = make('table', 'skill-value-table skill-effect-table' + (comparing ? ' skill-base-table' : ''));
       quality.append(make('caption', '', '宝石固有品质效果'));
       const body = quality.createTBody();
       for (const [a, b] of qualityRows.filter(pair => pair.some(stat => stat?.totalAtGemQuality))) {
         const label = statLabels[(a ?? b).stat]?.[0] ?? (a ?? b).label;
         const unit = statLabels[(a ?? b).stat]?.[1] ?? '';
-        parameterRow(body, label, shown(a?.totalAtGemQuality, unit), shown(b?.totalAtGemQuality, unit),
-          [a && '固有品质 · ' + nameOf(left.gem), b && '固有品质 · ' + nameOf(right.gem)], sides);
+        parameterRow(body, label, shown(a?.totalAtGemQuality, unit), shown(b?.totalAtGemQuality, unit), {
+          sources: [a && '固有品质 · ' + nameOf(left.gem), b && '固有品质 · ' + nameOf(right.gem)],
+          sides, tiles: cards.map(card => card.activeIcon),
+          delta: comparing ? (a && b ? difference(a.totalAtGemQuality, b.totalAtGemQuality, unit) : a ? '仅当前' : '仅参照') : undefined,
+        });
       }
       middle.append(quality);
     }
-    const effects = make('table', 'skill-value-table skill-effect-table');
+    const effects = make('table', 'skill-value-table skill-effect-table' + (comparing ? ' skill-base-table' : ''));
     const effectRows = effects.createTBody();
     const effectSource = gem => gem && '辅助宝石 · ' + nameOf(gem) +
       (gem.enabled === false || gem.applied === false ? ' · 未作用于该主动技能' : '');
-    for (const [a, b] of supports) {
+    for (const [index, [a, b]] of supports.entries()) {
+      const tiles = cards.map(card => card.supports[index]);
       const pairs = alignGems(effectValues(a), effectValues(b), effect => effect.key);
       if (!pairs.length && (variantOf(a ?? {}) !== variantOf(b ?? {}) || a?.applied !== b?.applied)) {
-        parameterRow(effectRows, '辅助配置', a ? nameOf(a) : '—', b ? nameOf(b) : '—',
-          [a && [effectSource(a), a.supportDescription].filter(Boolean).join(' · '),
-            b && [effectSource(b), b.supportDescription].filter(Boolean).join(' · ')], sides);
+        parameterRow(effectRows, '辅助配置', a ? nameOf(a) : '—', b ? nameOf(b) : '—', {
+          sources: [a && [effectSource(a), a.supportDescription].filter(Boolean).join(' · '),
+            b && [effectSource(b), b.supportDescription].filter(Boolean).join(' · ')],
+          sides, tiles, changed: true, delta: comparing ? (a && b ? '不同' : a ? '仅当前' : '仅参照') : undefined,
+        });
       }
       for (const [one, two] of pairs) {
-        if (one?.value === two?.value && a?.applied === b?.applied && a?.enabled === b?.enabled) continue;
-        parameterRow(effectRows, (one ?? two).label, one?.value || '—', two?.value || '—',
-          [one && effectSource(a), two && effectSource(b)], sides);
+        const statusChanged = a?.applied !== b?.applied || a?.enabled !== b?.enabled;
+        const changed = one?.value !== two?.value || statusChanged;
+        if (!changed) continue;
+        const delta = one && two
+          ? (one.value === two.value ? '状态不同' : difference(one.numeric, two.numeric, one.unit))
+          : one ? '仅当前' : '仅参照';
+        parameterRow(effectRows, (one ?? two).label, one?.value || '—', two?.value || '—', {
+          sources: [one && effectSource(a), two && effectSource(b)], sides, tiles, changed,
+          delta: comparing ? (delta === '—' && one?.value && two?.value ? '不同' : delta) : undefined,
+        });
       }
     }
     if (effectRows.rows.length) {
@@ -360,6 +421,7 @@ export function renderSkillComparison(container, current, reference, { make, art
 
   let selected = [];
   function selectPair(left, right, supports, cards) {
+    clearHighlight();
     for (const { picker, card } of selected) {
       picker?.setAttribute('aria-pressed', 'false');
       card.classList.remove('is-selected');
@@ -372,7 +434,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     }
     heading.textContent = nameOf((left ?? right).gem);
     const missing = left && right ? null : make('p', 'compare-skill-empty', left ? '参照配装没有这项技能。' : '当前配装没有这项技能。');
-    content.replaceChildren(...[missing, skillDetail(left, right, supports)].filter(Boolean));
+    content.replaceChildren(...[missing, skillDetail(left, right, supports, cards)].filter(Boolean));
     if (matchMedia('(max-width: 760px)').matches) middle.scrollIntoView({ block: 'nearest' });
   }
 
@@ -380,6 +442,12 @@ export function renderSkillComparison(container, current, reference, { make, art
     const supports = supportPairs(left?.supports ?? [], right?.supports ?? []);
     const select = () => selectPair(left, right, supports, cards);
     const cards = [skillCard(left, supports, 0, select), skillCard(right, supports, 1, select)];
+    for (const [index, pair] of supports.entries()) {
+      const icons = cards.map(card => card.supports[index]);
+      for (const [side, gem] of pair.entries()) {
+        if (gem && icons[side]) linkHighlight(icons[side], icons.filter((_, i) => pair[i]), 'is-gem-linked');
+      }
+    }
     const match = left && right ? 'shared' : left ? 'current' : 'reference';
     for (const { card } of cards) card.dataset.match = match;
     currentList.append(cards[0].card);
