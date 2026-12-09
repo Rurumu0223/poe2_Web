@@ -2,6 +2,9 @@
 /.assets-cache/
 /.l10n-cache/
 /.server-state-*.json
+/desktop/node_modules/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
 /.env
 /.env.*
 /pob4agents2/

@@ -154,13 +154,13 @@ export function clearGemPackCache() {
   gemPackCache.clear();
 }
 
-function loadPoE2DBGemPack(rootDir) {
-  if (!rootDir) return null;
-  if (gemPackCache.has(rootDir)) return gemPackCache.get(rootDir);
-  const candidates = [
-    join(rootDir, '.l10n-cache', 'poe2db-mods.json.gz'),
-    join(rootDir, 'l10n', 'poe2db-mods.json.gz'),
-  ];
+function loadPoE2DBGemPack(rootDir, dataDir = rootDir) {
+  const cacheKey = `${rootDir ?? ''}|${dataDir ?? ''}`;
+  if (!rootDir && !dataDir) return null;
+  if (gemPackCache.has(cacheKey)) return gemPackCache.get(cacheKey);
+  const candidates = [];
+  if (dataDir) candidates.push(join(dataDir, '.l10n-cache', 'poe2db-mods.json.gz'));
+  if (rootDir) candidates.push(join(rootDir, 'l10n', 'poe2db-mods.json.gz'));
   const map = new Map();
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -175,7 +175,7 @@ function loadPoE2DBGemPack(rootDir) {
       }
     } catch { /* fall through */ }
   }
-  gemPackCache.set(rootDir, map);
+  gemPackCache.set(cacheKey, map);
   return map;
 }
 
@@ -339,10 +339,10 @@ export function translatePassiveNode(engineDir, installRoot, enName, enStats) {
   };
 }
 
-export function translateGemName(rootDir, engineDir, installRoot, rawName, fallbackZh, tier) {
+export function translateGemName(rootDir, engineDir, installRoot, rawName, fallbackZh, tier, dataDir = rootDir) {
   const en = cleanMarkup(rawName);
   if (!en) return { names: { tw: fallbackZh || '', cn: fallbackZh || '', en: '' }, slug: null, dbUrls: null };
-  const pack = loadPoE2DBGemPack(rootDir);
+  const pack = loadPoE2DBGemPack(rootDir, dataDir);
   const twDict = loadLocaleDict(engineDir, 'tw');
   const cnDict = loadLocaleDict(engineDir, 'cn');
 

@@ -299,11 +299,11 @@ function loadBaseToSlug(installRoot) {
   }
 }
 
-function loadDatabase(rootDir, installRoot) {
-  const key = `${rootDir ?? ''}|${installRoot ?? ''}`;
+function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
+  const key = `${rootDir ?? ''}|${dataDir ?? ''}|${installRoot ?? ''}`;
   if (dbCache.has(key)) return dbCache.get(key);
 
-  const cacheDir = rootDir ? join(rootDir, '.l10n-cache') : null;
+  const cacheDir = dataDir ? join(dataDir, '.l10n-cache') : null;
   const builtinPath = rootDir ? join(rootDir, 'l10n', 'poe2db-mods.json.gz') : null;
   const legacyBuiltinPath = rootDir ? join(rootDir, 'data', 'poe2db-mods.json.gz') : null;
   const cachedPath = cacheDir ? join(cacheDir, 'poe2db-mods.json.gz') : null;
@@ -370,9 +370,9 @@ export function clearAffixCache() {
   clearGemPackCache();
 }
 
-export function getL10nStatus(rootDir, installRoot) {
-  const db = loadDatabase(rootDir, installRoot);
-  const art = getArtIndexStats(rootDir);
+export function getL10nStatus(rootDir, installRoot, dataDir = rootDir) {
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  const art = getArtIndexStats(rootDir, dataDir);
   return {
     patch: db.patch,
     updatedAt: db.updatedAt,
@@ -383,8 +383,8 @@ export function getL10nStatus(rootDir, installRoot) {
   };
 }
 
-export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_L10N_URL || defaultL10nBaseUrl) {
-  const cacheDir = join(rootDir, '.l10n-cache');
+export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_L10N_URL || defaultL10nBaseUrl, dataDir = rootDir) {
+  const cacheDir = join(dataDir, '.l10n-cache');
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
   let remoteWorked = false;
 
@@ -415,16 +415,16 @@ export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.e
   }
 
   if (!remoteWorked) {
-    const db = loadDatabase(rootDir, installRoot);
+    const db = loadDatabase(rootDir, installRoot, dataDir);
     const slugs = Object.keys(db.rawClasses);
     await syncL10nToDir(cacheDir, { slugs, log: false });
   }
 
   clearAffixCache();
-  return { ...getL10nStatus(rootDir, installRoot), updateMethod: remoteWorked ? 'l10n-release' : 'live-poe2db' };
+  return { ...getL10nStatus(rootDir, installRoot, dataDir), updateMethod: remoteWorked ? 'l10n-release' : 'live-poe2db' };
 }
 
-export async function updateL10nSlug(rootDir, installRoot, slug) {
+export async function updateL10nSlug(rootDir, installRoot, slug, dataDir = rootDir) {
   if (!slug || !/^[A-Za-z0-9_-]{2,48}$/.test(slug)) {
     throw new Error('装备大类标识无效。');
   }
@@ -432,7 +432,7 @@ export async function updateL10nSlug(rootDir, installRoot, slug) {
   if (!Object.keys(pools).length) {
     throw new Error(`流放编年史未返回 ${slug} 的词缀数据。`);
   }
-  const cacheDir = join(rootDir, '.l10n-cache');
+  const cacheDir = join(dataDir, '.l10n-cache');
   const overridesPath = join(cacheDir, 'overrides.json');
   let existing = { updatedAt: null, classes: {} };
   if (existsSync(overridesPath)) {
@@ -445,7 +445,7 @@ export async function updateL10nSlug(rootDir, installRoot, slug) {
   await mkdir(cacheDir, { recursive: true });
   await writeFile(overridesPath, JSON.stringify(existing), 'utf8');
   clearAffixCache();
-  return getL10nStatus(rootDir, installRoot);
+  return getL10nStatus(rootDir, installRoot, dataDir);
 }
 
 function getCompiledClass(db, slug) {
@@ -707,9 +707,9 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   };
 }
 
-export function enrichItemAffixes({ rootDir, installRoot, engineDir }, item) {
+export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir }, item) {
   const parsed = parseRawItem(item);
-  const db = loadDatabase(rootDir, installRoot);
+  const db = loadDatabase(rootDir, installRoot, dataDir);
   const slug = resolveSlug(db, item, parsed.properties);
   const isJewel = item.type === 'Jewel' || jewelSlugPattern.test(slug ?? '');
   const isUnique = item.rarity === 'UNIQUE';

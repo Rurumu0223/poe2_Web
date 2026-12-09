@@ -58,7 +58,7 @@ function lookupSupport(gem, cli) {
   return supportCache.get(gem.gemId);
 }
 
-export async function getSkillSources(runtime, slot, skills, cli, { rootDir, engineDir, installRoot } = {}) {
+export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dataDir = rootDir, engineDir, installRoot } = {}) {
   const rpc = await connectEngine(runtime, slot).catch(() => null);
   const groups = (skills.groups ?? []).filter(group => group.gems?.length);
   const gems = new Map(groups.flatMap(group => group.gems.filter(gem => gem.support && gem.gemId)
@@ -77,7 +77,7 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, eng
         const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
           .find(Boolean);
         const support = supportById.get(gem.gemId);
-        const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier);
+        const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier, dataDir);
         const supportStats = support?.stats;
         const supportEffects = supportStats?.length
           ? supportStats.map(line => translateSupportStat(engineDir, installRoot, line))
@@ -95,7 +95,7 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, eng
       });
       const firstActive = enrichedGems.find(g => !g.support);
       const displayNames = firstActive?.names
-        ?? translateGemName(rootDir, engineDir, installRoot, group.displayLabel, group.displayLabelZh).names;
+        ?? translateGemName(rootDir, engineDir, installRoot, group.displayLabel, group.displayLabelZh, undefined, dataDir).names;
       return {
         ...group,
         displayNames,

@@ -223,7 +223,7 @@ function breakdownParts(sections, key, gear, ctx = {}) {
         continue;
       }
       if (/^(?:Skill|技能|Gem|Aura|Buff|Minion)$/i.test(source)) {
-        const gemInfo = name ? translateGemName(ctx.rootDir, ctx.engineDir, ctx.installRoot, name, name) : null;
+        const gemInfo = name ? translateGemName(ctx.rootDir, ctx.engineDir, ctx.installRoot, name, name, undefined, ctx.dataDir) : null;
         const label = gemInfo?.names?.tw || name || sourceNames[source] || source;
         parts.skills.push({
           ...entry,
@@ -303,7 +303,7 @@ function breakdownParts(sections, key, gear, ctx = {}) {
   return parts;
 }
 
-export async function getStatSources(runtime, target, armour, stats, { enrichedItems, rootDir, engineDir, installRoot } = {}) {
+export async function getStatSources(runtime, target, armour, stats, { enrichedItems, rootDir, dataDir = rootDir, engineDir, installRoot } = {}) {
   const rpc = await connectEngine(runtime, target);
   const sidebar = await rpc('get_sidebar');
   if (!Array.isArray(sidebar?.rows)) return null;
@@ -322,7 +322,7 @@ export async function getStatSources(runtime, target, armour, stats, { enrichedI
   const set = armour.slots.find(slot => slot.weaponSet && slot.shown)?.weaponSet || 1;
   const enrichedById = new Map((enrichedItems ?? []).map(item => [item.id, item]));
   const gear = selectedGear(armour, set, enrichedById);
-  const ctx = { rootDir, engineDir, installRoot };
+  const ctx = { rootDir, dataDir, engineDir, installRoot };
   const parts = Object.fromEntries(results.flatMap(([key, result]) => (
     result?.rev === sidebar.rev && Array.isArray(result.sections) && result.sections.length
       ? [[key, breakdownParts(result.sections, key, gear, ctx)]] : []

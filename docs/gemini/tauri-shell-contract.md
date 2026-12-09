@@ -41,11 +41,14 @@ flowchart TB
 
 ---
 
-## 2. 仓库与目录隔离规范（防止互相污染）
+## 2. 仓库与目录隔离规范（同仓隔离，最终打包合并）
 
-1. **物理隔离**：Tauri 2 项目必须放在独立目录（例如同级独立仓库 `poe2_desktop/`，或在 `poe2_Web` 之外），**不要把 `Cargo.toml` / `src-tauri/` / `node_modules/` 混进 `poe2_Web` 根目录**。
-2. **保持 `poe2_Web` 零构建可独立运行**：`poe2_Web` 的便携模式（双击 `start.cmd` 或 `node server.mjs`）必须永远保持独立可用，不依赖 Tauri 壳子也能开发与调试。
-3. **打包输入源**：Tauri 构建安装包时，直接打入 `poe2_Web` 的纯应用文件（同 `scripts/build-releases.mjs` 产出的结构：`*.mjs`、`dist/`、`assets/`、`l10n/`、`scripts/`）+ 一份便携版 `node.exe`（Windows x64 官方压缩包提取单文件 `node.exe` 即可，无需整套 npm）。
+1. **同仓子目录隔离（`poe2_Web/desktop/`）**：
+   - Tauri 2 全部构建工程与打包工具统一放在 **`poe2_Web/desktop/`** 子目录内（包含 `desktop/src-tauri/`、`desktop/package.json` 等）；
+   - **严禁**向 `poe2_Web` 根目录写入 `package.json`、`Cargo.toml`、`Cargo.lock`、`node_modules/` 或构建产物；
+   - `.gitignore` 已忽略 `/desktop/node_modules/`、`/desktop/src-tauri/target/` 与 `/desktop/src-tauri/gen/`。
+2. **保持 `poe2_Web` 零构建可独立运行**：`poe2_Web` 的便携模式（双击 `start.cmd` 或 `node server.mjs`）必须永远保持独立可用，不依赖 `desktop/` 也能开发与调试；`scripts/build-releases.mjs` 打包纯网页版时自动跳过 `desktop/`。
+3. **打包时自动合并**：Tauri 在 `desktop/` 内构建 Windows 安装包时，直接向上级目录读取 `poe2_Web` 的业务文件（`*.mjs`、`dist/`、`assets/`、`l10n/`、`scripts/`）+ 一份便携版单文件 `node.exe`（Windows x64 官方包提取，无需整套 npm），合并打入最终安装包。
 
 ---
 

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { access, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
+const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
 const siblingRoot = join(root, '..', 'pob4agents2');
 const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
 const configuredRoot = process.env.POB4AGENTS2_DIR?.trim();
@@ -31,8 +32,8 @@ const runtimeOverride = process.env.POB2_RUNTIME_DIR?.trim();
 const runtimeHint = runtimeOverride ? resolve(runtimeOverride) : existsSync(portableRuntime) ? portableRuntime : undefined;
 const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
-const stateFile = join(root, '.server-state-' + port + '.json');
-const shutdownToken = randomBytes(16).toString('hex');
+const stateFile = join(dataRoot, '.server-state-' + port + '.json');
+const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
 const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
@@ -148,12 +149,12 @@ async function build(slot) {
     .catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
-    return { ...metadata, ...enrichItemAffixes({ rootDir: root, installRoot, engineDir }, item) };
+    return { ...metadata, ...enrichItemAffixes({ rootDir: root, dataDir: dataRoot, installRoot, engineDir }, item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
   const [statSources, enrichedSkills] = await Promise.all([
-    getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: root, engineDir, installRoot }).catch(() => null),
-    getSkillSources(runtime, slot, skills, cli, { rootDir: root, engineDir, installRoot }).catch(() => skills),
+    getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: root, dataDir: dataRoot, engineDir, installRoot }).catch(() => null),
+    getSkillSources(runtime, slot, skills, cli, { rootDir: root, dataDir: dataRoot, engineDir, installRoot }).catch(() => skills),
   ]);
   return {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
@@ -292,22 +293,25 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await serial(() => build(slot)));
     }
     if (request.method === 'GET' && url.pathname === '/api/icon') {
-      const bytes = await getIcon(join(root, '.art-cache'), url.searchParams.get('name') ?? '', root);
+      const bytes = await getIcon(join(dataRoot, '.art-cache'), url.searchParams.get('name') ?? '', root, dataRoot);
       return send(response, bytes ? 200 : 404, bytes ? 'image/webp' : 'text/plain; charset=utf-8', bytes ?? '');
     }
     if (request.method === 'GET' && url.pathname === '/api/l10n/status') {
-      return sendJson(response, 200, getL10nStatus(root, installRoot));
+      return sendJson(response, 200, getL10nStatus(root, installRoot, dataRoot));
     }
     if (request.method === 'POST' && url.pathname === '/api/l10n/update') {
-      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+      if (request.headers.origin && request.headers.origin !== origin) {
         throw new HttpError(403, '更新请求必须来自本机页面。');
+      }
+      if (!request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '更新请求必须使用 JSON 格式。');
       }
       const input = await readRequest(request);
       const mode = input?.mode ?? 'bundle';
       try {
         const updated = mode === 'slug'
-          ? await updateL10nSlug(root, installRoot, input?.slug)
-          : await updateL10nBundle(root, installRoot);
+          ? await updateL10nSlug(root, installRoot, input?.slug, dataRoot)
+          : await updateL10nBundle(root, installRoot, undefined, dataRoot);
         return sendJson(response, 200, updated);
       } catch (error) {
         throw new HttpError(502, error?.message || '词库更新失败，请检查网络连接。');
@@ -407,8 +411,12 @@ server.on('error', async error => {
   }
   console.error(error.code === 'EADDRINUSE' ? '端口已使用，请检查 ' + origin : error.message);
   process.exitCode = 1;
-}).listen(port, '127.0.0.1', () => {
-  writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8').catch(() => {});
+}).listen(port, '127.0.0.1', async () => {
+  try {
+    await mkdir(dataRoot, { recursive: true });
+    await writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8');
+  } catch { /* ignore state write error */ }
   console.log('Local: ' + origin);
+  console.log('READY ' + JSON.stringify({ origin, port, pid: process.pid, serverStamp }));
   if (shouldOpen) openPage();
 });

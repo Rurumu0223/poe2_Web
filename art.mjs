@@ -45,18 +45,19 @@ const fallbackArtPaths = {
   Pounce: 'art/2dart/skillicons/4k/druidwolfleapattack.webp',
 };
 
-function loadArtIndex(rootDir) {
+function loadArtIndex(rootDir, dataDir = rootDir) {
   if (indexCache) return indexCache;
   const exact = new Map(Object.entries(fallbackArtPaths));
   const lower = new Map();
   let source = 'fallback';
   let count = exact.size;
 
-  const candidates = rootDir ? [
-    [join(rootDir, '.assets-cache', 'art-index.json.gz'), 'cache'],
-    [join(rootDir, 'assets', 'art-index.json.gz'), 'builtin'],
-    [join(rootDir, 'data', 'art-index.json.gz'), 'legacy'],
-  ] : [];
+  const candidates = [];
+  if (dataDir) candidates.push([join(dataDir, '.assets-cache', 'art-index.json.gz'), 'cache']);
+  if (rootDir) {
+    candidates.push([join(rootDir, 'assets', 'art-index.json.gz'), 'builtin']);
+    candidates.push([join(rootDir, 'data', 'art-index.json.gz'), 'legacy']);
+  }
 
   for (const [filePath, tag] of candidates) {
     if (!existsSync(filePath)) continue;
@@ -86,8 +87,8 @@ export function reloadArtIndex() {
   unavailable.clear();
 }
 
-export function getArtIndexStats(rootDir) {
-  const idx = loadArtIndex(rootDir);
+export function getArtIndexStats(rootDir, dataDir = rootDir) {
+  const idx = loadArtIndex(rootDir, dataDir);
   return { artSource: idx.source, artCount: idx.count };
 }
 
@@ -121,8 +122,8 @@ function saveDiscoveredSoon(cacheDir) {
   }, 500);
 }
 
-function lookupIndexedPath(rootDir, cacheDir, name) {
-  const idx = loadArtIndex(rootDir);
+function lookupIndexedPath(rootDir, dataDir, cacheDir, name) {
+  const idx = loadArtIndex(rootDir, dataDir);
   const discovered = loadDiscovered(cacheDir);
   const variants = [
     name,
@@ -182,14 +183,14 @@ async function findWikiImage(name) {
   throw new Error('图标未收录');
 }
 
-async function downloadArt(rootDir, cacheDir, name) {
+async function downloadArt(rootDir, dataDir, cacheDir, name) {
   const filePath = join(cacheDir, createHash('sha256').update(name).digest('hex') + '.webp');
   try {
     return await readFile(filePath);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  let artPath = lookupIndexedPath(rootDir, cacheDir, name);
+  let artPath = lookupIndexedPath(rootDir, dataDir, cacheDir, name);
   if (!artPath) {
     artPath = await findWikiImage(name);
     const discovered = loadDiscovered(cacheDir);
@@ -209,11 +210,11 @@ async function downloadArt(rootDir, cacheDir, name) {
   return bytes;
 }
 
-export function getIcon(cacheDir, name, rootDir) {
+export function getIcon(cacheDir, name, rootDir, dataDir = rootDir) {
   if (!name || name.length > 100 || /[\/\\\u0000-\u001f]/u.test(name) ||
     (unavailable.get(name) ?? 0) > Date.now()) return null;
   if (!pending.has(name)) {
-    pending.set(name, limited(() => downloadArt(rootDir, cacheDir, name)).catch(() => {
+    pending.set(name, limited(() => downloadArt(rootDir, dataDir, cacheDir, name)).catch(() => {
       if (unavailable.size >= 500) unavailable.clear();
       unavailable.set(name, Date.now() + 60_000);
       return null;
