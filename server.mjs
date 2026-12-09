@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { access, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
@@ -11,9 +12,20 @@ import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const pobRoot = join(root, '..', 'pob4agents2');
-const exe = join(pobRoot, 'bin', 'pob2.exe');
-const runtime = join(pobRoot, 'runtime');
+const siblingRoot = join(root, '..', 'pob4agents2');
+const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
+const configuredRoot = process.env.POB4AGENTS2_DIR?.trim();
+const searchPath = (process.env.PATH ?? '').split(delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(isAbsolute);
+const executables = configuredRoot
+  ? [resolve(configuredRoot, 'bin', 'pob2.exe'), resolve(configuredRoot, 'pob2.exe')]
+  : [join(siblingRoot, 'bin', 'pob2.exe'), join(defaultRuntime, 'bin', 'pob2.exe'),
+    ...searchPath.map(dir => join(dir, 'pob2.exe'))];
+const exe = executables.find(existsSync) ?? executables[0];
+const exeDir = dirname(exe);
+const installRoot = basename(exeDir).toLowerCase() === 'bin' ? dirname(exeDir) : exeDir;
+const portableRuntime = join(installRoot, 'runtime');
+const runtimeOverride = process.env.POB2_RUNTIME_DIR?.trim();
+const runtimeHint = runtimeOverride ? resolve(runtimeOverride) : existsSync(portableRuntime) ? portableRuntime : undefined;
 const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const run = promisify(execFile);
@@ -46,7 +58,8 @@ class HttpError extends Error {
 }
 
 async function cli(args, { online = false, text = false } = {}) {
-  const env = { ...process.env, POB2_RUNTIME_DIR: runtime };
+  const env = { ...process.env };
+  if (runtimeHint) env.POB2_RUNTIME_DIR = runtimeHint;
   if (online) delete env.POB2_OFFLINE;
   else env.POB2_OFFLINE = '1';
   const options = { env, cwd: root, windowsHide: true, timeout: 45000, maxBuffer: 4_000_000 };
@@ -55,7 +68,7 @@ async function cli(args, { online = false, text = false } = {}) {
   try {
     output = (await run(exe, command, options)).stdout;
   } catch (error) {
-    if (error.code === 'ENOENT') throw new HttpError(503, '未找到工区里的 pob4agents2/bin/pob2.exe。');
+    if (error.code === 'ENOENT') throw new HttpError(503, '找不到 pob2.exe。请将安装目录拖到 start.cmd 上重新启动。');
     if (!text && error.stdout) output = error.stdout;
     else throw new HttpError(422, error.killed ? 'PoB2 操作超时，请重试。' : 'PoB2 命令执行失败。');
   }
@@ -73,21 +86,40 @@ async function cli(args, { online = false, text = false } = {}) {
   return value;
 }
 
+function enginePaths(info) {
+  const runtime = info?.runtimeDir || runtimeHint || defaultRuntime;
+  return { runtime, engineDir: info?.engineDir || join(runtime, 'engine') };
+}
+
+function powershellString(value) {
+  return "'" + value.replaceAll("'", "''") + "'";
+}
+
 async function status() {
+  const base = { service: 'pob2-guide', engine: false, slots: [] };
   try {
     await access(exe);
   } catch {
-    return { service: 'pob2-guide', installed: false, engine: false, slots: [] };
+    const reason = configuredRoot ? '指定目录中找不到 pob2.exe。' : '在同级目录、Windows 默认安装目录和 PATH 中找不到 pob2.exe。';
+    return { ...base, installed: false, setupMessage: reason + ' 已安装时，把 pob4agents2 文件夹拖到 start.cmd 上重新启动。' };
   }
-  const [version, treeExists] = await Promise.all([
-    cli(['--version'], { text: true }),
-    access(join(runtime, 'engine', 'PoE2', 'TreeData')).then(() => true, () => false),
+  const [version, info] = await Promise.all([
+    cli(['--version'], { text: true }).catch(() => null),
+    cli(['status', '--no-start']).catch(() => null),
   ]);
-  const info = treeExists ? await cli(['status', '--no-start']).catch(() => null) : null;
+  if (!version) {
+    return { ...base, installed: true, setupMessage: '找到了 pob2.exe，但它无法运行。请检查这份安装：' + exe };
+  }
+  const { runtime, engineDir } = enginePaths(info);
+  const treeExists = await access(join(engineDir, 'PoE2', 'TreeData')).then(() => true, () => false);
+  const engine = info?.engineAvailable ?? treeExists;
+  const setupMessage = engine ? undefined
+    : '已找到 pob2.exe，PoB2 引擎尚未就绪。请在 PowerShell 执行以下命令，完成后刷新页面。\n' +
+      '$env:POB2_RUNTIME_DIR = ' + powershellString(runtime) + '\n& ' + powershellString(exe) + ' bootstrap';
   const slots = Object.entries(info?.slots ?? {}).filter(([, slot]) => slot.hasLoadedBuild)
     .map(([id, slot]) => ({ id, level: slot.buildInfo?.level, name: slot.buildInfo?.ascendClassNameZh ?? slot.buildInfo?.className }));
   return {
-    service: 'pob2-guide', installed: true, engine: treeExists && info?.engineAvailable !== false, version,
+    ...base, installed: true, engine, version, setupMessage,
     slots: slots.filter(slot => slot.id !== referenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
   };
@@ -113,7 +145,8 @@ async function build(slot) {
     cli(['tree', 'inspect', ...target]).catch(() => null),
     cli(['status', '--no-start']).catch(() => null),
   ]);
-  const graph = tree && await getTree(join(runtime, 'engine'), tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree)
+  const { runtime, engineDir } = enginePaths(daemon);
+  const graph = tree && await getTree(engineDir, tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree)
     .catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;

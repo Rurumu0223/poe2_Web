@@ -243,7 +243,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .jewel-value-table thead { color: var(--muted); }
 .empty-state { display: grid; justify-items: start; gap: 12px; padding: clamp(25px, 6vw, 70px); min-height: 270px; background: #171f23; border: 1px solid #364640; border-radius: 16px; }
 .empty-state p, .notice { color: var(--muted); line-height: 1.5; }
-.notice { background: #2d2920; border: 1px solid #584a31; border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; }
+.notice { background: #2d2920; border: 1px solid #584a31; border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; white-space: pre-line; overflow-wrap: anywhere; }
 footer { padding: 23px 0 31px; color: var(--muted); font-size: .78rem; }
 dialog { width: min(570px, calc(100% - 28px)); padding: 0; color: var(--text); border: 1px solid #49605f; border-radius: 15px; background: #192226; box-shadow: 0 20px 85px #000a; }
 dialog::backdrop { background: #080e12bc; }

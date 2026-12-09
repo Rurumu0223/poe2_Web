@@ -14,9 +14,17 @@
 
 ## 在 Windows 上启动
 
-把仓库放在本机 `pob4agents2` 的同级目录，使 `../pob4agents2/bin/pob2.exe` 和 `../pob4agents2/runtime` 可用。需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.1.12` 验证。
+需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.1.12` 验证。
 
 双击 `start.cmd`，或在仓库目录运行 `node server.mjs`，然后打开[本机页面](http://127.0.0.1:4387/)。
+
+查看器依次查找同级的 `pob4agents2`、Windows 默认安装目录 `%LOCALAPPDATA%\pob4agents2` 和 PATH 中的 `pob2.exe`。自定义安装可以把 `pob4agents2` 文件夹拖到 `start.cmd` 上，也可以在 PowerShell 中运行：
+
+```powershell
+.\start.cmd 'D:\Tools\pob4agents2'
+```
+
+启动脚本的目录参数也可用 `POB4AGENTS2_DIR` 设置。已有独立运行目录时，查看器沿用 `POB2_RUNTIME_DIR`。页面提示引擎未就绪时，在该安装对应的 PowerShell 环境里执行 `pob2 bootstrap`，完成后刷新页面。[pob4agents2 安装与初始化](https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言)
 
 ## 代码入口
 

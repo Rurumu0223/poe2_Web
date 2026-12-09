@@ -605,7 +605,7 @@ async function refresh() {
     $('slot-select').replaceChildren(...options);
     $('slot-field').hidden = options.length === 0;
     if (build && state.slots.some(slot => slot.id === build.slot)) $('slot-select').value = build.slot;
-    if (!state.engine) notice('工区需要已初始化的 pob4agents2。请先在本机检查安装。');
+    if (!state.engine) notice(state.setupMessage ?? 'PoB2 引擎未就绪。请在本机检查安装。');
     return state;
   } catch {
     $('connection').textContent = '本地服务不可用';
