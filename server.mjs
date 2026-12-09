@@ -320,8 +320,11 @@ async function build(slot) {
     cli(['status', '--no-start']).catch(() => null),
   ]);
   const { runtime, engineDir } = enginePaths(daemon);
-  const graph = tree && await getTree(engineDir, tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree, { installRoot })
-    .catch(() => ({}));
+  const graph = tree && await getTree(engineDir, tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree, {
+    installRoot,
+    baseRoot,
+    dataDir: dataRoot,
+  }).catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
     return { ...metadata, ...enrichItemAffixes({ rootDir: baseRoot, dataDir: dataRoot, installRoot, engineDir }, item) };
@@ -552,7 +555,12 @@ const server = createServer(async (request, response) => {
       const [baseDir, file, type] = staticFiles.get(url.pathname);
       if (baseDir === 'assets') {
         const cachedAsset = join(dataRoot, '.assets-cache', file);
-        const targetPath = existsSync(cachedAsset) ? cachedAsset : join(baseRoot, 'assets', file);
+        const treeMatch = file.match(/^tree\/([^/]+)\//);
+        const cachedTreePairReady = !treeMatch
+          || existsSync(join(dataRoot, '.assets-cache', 'tree', treeMatch[1], 'data.json.gz'));
+        const targetPath = (existsSync(cachedAsset) && cachedTreePairReady)
+          ? cachedAsset
+          : join(baseRoot, 'assets', file);
         return send(response, 200, type, await readFile(targetPath));
       }
       return send(response, 200, type, await readFile(join(root, baseDir, file)));
@@ -647,7 +655,7 @@ const server = createServer(async (request, response) => {
       const job = startUpdateJob(
         target,
         { rootDir: root, baseRoot, dataDir: dataRoot, installRoot },
-        { onAppUpdated: ({ overlayDir }) => triggerAppReload(overlayDir) },
+        { onAppUpdated: ({ overlayDir, version }) => triggerAppReload(overlayDir, version) },
       );
       return sendJson(response, 202, { job });
     }
@@ -772,10 +780,14 @@ const server = createServer(async (request, response) => {
     if (!error.status) console.error(error.message);
   }
 });
+const PLANNED_RELOAD_EXIT_CODE = 75;
 let reloadingApp = false;
-function triggerAppReload(overlayDir) {
+function triggerAppReload(overlayDir, version = null) {
   if (reloadingApp) return;
   reloadingApp = true;
+  if (isDesktopHost) {
+    console.log('RELOAD ' + JSON.stringify({ reason: 'app-update', version, preferredPort: port }));
+  }
   const finishExit = () => {
     if (!isDesktopHost) {
       const nextEntry = join(overlayDir, 'server.mjs');
@@ -798,8 +810,9 @@ function triggerAppReload(overlayDir) {
       } catch (err) {
         console.error('[app-reload] 拉起新版本失败:', err?.message || err);
       }
+      process.exit(0);
     }
-    process.exit(0);
+    process.exit(PLANNED_RELOAD_EXIT_CODE);
   };
   server.close(finishExit);
   server.closeAllConnections?.();

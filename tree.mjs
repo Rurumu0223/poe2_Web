@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -5,6 +6,7 @@ import { translatePassiveNode } from './l10n.mjs';
 
 const cache = new Map();
 const translatedNodeCache = new Map();
+const officialExportCache = new Map();
 export const treeAtlases = [
   '/tree/0_5/skills.webp',
   '/tree/0_5/mastery-effect-active.webp',
@@ -13,7 +15,12 @@ export const treeAtlases = [
 
 // Grinding Gear Games' 0.5.2 tree export and sprite metadata.
 // https://github.com/grindinggear/poe2-skilltree-export/tree/1e9eb2d8c1946398c3aaaacfbaead5c75c0d1fa6
-let officialExport;
+
+export function reloadTreeData() {
+  officialExportCache.clear();
+  cache.clear();
+  translatedNodeCache.clear();
+}
 
 function iconFrame(node, atlases) {
   let atlas = 0;
@@ -207,15 +214,29 @@ function enrichTreeMetadata(tree, engineDir, installRoot) {
   };
 }
 
-export async function getTree(engineDir, version, tree, { installRoot } = {}) {
+export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
   if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
   const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot);
   if (version === '0_5') {
-    officialExport ??= readFile(new URL('./assets/tree/0_5/data.json.gz', import.meta.url))
-      .catch(() => readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url)))
-      .then(bytes => JSON.parse(gunzipSync(bytes)))
-      .catch(() => null);
-    const source = await officialExport;
+    const cachedDataPath = dataDir ? join(dataDir, '.assets-cache', 'tree', version, 'data.json.gz') : null;
+    const baseDataPath = baseRoot ? join(baseRoot, 'assets', 'tree', version, 'data.json.gz') : null;
+    const chosenSource = (cachedDataPath && existsSync(cachedDataPath))
+      ? cachedDataPath
+      : (baseDataPath && existsSync(baseDataPath))
+        ? baseDataPath
+        : 'bundled-url';
+    const exportKey = `${version}|${chosenSource}`;
+    if (!officialExportCache.has(exportKey)) {
+      const loader = chosenSource !== 'bundled-url'
+        ? readFile(chosenSource)
+        : readFile(new URL('./assets/tree/0_5/data.json.gz', import.meta.url))
+            .catch(() => readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url)));
+      officialExportCache.set(
+        exportKey,
+        loader.then(bytes => JSON.parse(gunzipSync(bytes))).catch(() => null),
+      );
+    }
+    const source = await officialExportCache.get(exportKey);
     const graph = source && buildOfficialTree(source, tree);
     if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot) };
   }

@@ -112,6 +112,16 @@ flowchart TB
 - **网络代理**：Windows 环境下用户常用 Clash Verge 等系统代理（如 `127.0.0.1:7897`），Tauri 的更新检查必须尊重 Windows 系统代理，不得绕过或覆盖用户代理设置。
 - **GPL-3.0 边界**：不得将 `pob4agents2`（`pob2.exe`）二进制捆绑进 Tauri 安装包；检测到未安装或未 `bootstrap` 时，托盘或页面引导用户通过官方安装流程初始化，并支持用户在托盘选择自定义 `pob4agents2` 文件夹。
 
+### 3.7 本体热更新计划内重启契约（Planned Reload）
+
+当用户在网页「环境配置中心」完成程序本体热更新（`.app-update/` 校验落盘）后，后端在桌面宿主模式下会按以下约定主动请求托盘壳执行计划内重启：
+1. 后端先在 stdout 输出单行标记：`RELOAD {"reason":"app-update","version":"0.2.1","preferredPort":4387}`；
+2. 后端关闭 HTTP 监听后，以约定退出码 **`75`**（`PLANNED_RELOAD_EXIT_CODE`）退出；
+3. 托盘壳（`desktop/src-tauri/src/main.rs` + `service.rs`）检测到子进程退出码为 `75` 时：
+   - **不得记为意外崩溃**（不写入“意外退出”日志、不计入 60 秒反复崩溃退避、不弹故障提示）；
+   - **优先复用上一次的监听端口**（`preferred_port`）重新启动 `payload/web/server.mjs`（入口 `server.mjs` 会同进程 `import()` 委托到 `.app-update/server.mjs`，PID 保持一致），使浏览器当前页签在原地址无缝重连并自动刷新到新版本；
+   - 若原端口恰好在重启瞬间被其他程序占用而回退到新端口，托盘壳在就绪后主动用默认浏览器打开新的 `origin`，避免页面停在旧端口。
+
 ---
 
 ## 4. Tauri 壳子分期交付清单（给 Codex 的执行路线）

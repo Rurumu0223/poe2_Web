@@ -9,6 +9,7 @@ import { reloadArtIndex } from './art.mjs';
 import { clearAffixCache, getL10nStatus } from './mod-affixes.mjs';
 import { smartFetch } from './net-fetch.mjs';
 import { syncL10nToDir } from './scripts/sync-poe2db.mjs';
+import { reloadTreeData } from './tree.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
@@ -540,6 +541,7 @@ export function startUpdateJob(target, ctx, { onAppUpdated } = {}) {
         await rm(tmpBase, { recursive: true, force: true });
 
         reloadArtIndex();
+        reloadTreeData();
         job.status = 'done';
         job.phase = 'done';
         job.percent = 100;
