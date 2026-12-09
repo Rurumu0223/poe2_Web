@@ -15,10 +15,18 @@ const signedNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1, 
 const display = value => Number.isFinite(value) ? number.format(value) : '—';
 const tooltip = $('tooltip');
 const dialog = $('import-dialog');
+const historyDialog = $('history-dialog');
 let build;
 let reference;
 let referenceSlot;
 let referenceRequest;
+let historyState = { activeCurrentId: null, activeReferenceId: null, entries: [] };
+let lastEngineSlots = [];
+let historyFilter = 'all';
+let historySearch = '';
+let historyRenamingId = null;
+let historyConfirmDeleteId = null;
+let historyBusy = false;
 let weaponSet = 1;
 let referenceWeaponSet = 1;
 let comparing = false;
@@ -767,11 +775,13 @@ function renderTree(forceJewels = false) {
 }
 
 function render(data) {
+  if (!data.historyId && build?.historyId && data.slot === build.slot) data.historyId = build.historyId;
   build = data;
   weaponSet = 1;
   const info = data.summary.build;
+  const entry = data.historyId ? historyState.entries.find(e => e.id === data.historyId) : null;
   $('profile-title').textContent = info.ascendClassNameZh || info.classNameZh || info.ascendClassName || info.className || '当前配装';
-  $('profile-info').textContent = '本地 PoB2 · 配装详情';
+  $('profile-info').textContent = entry?.label ? '本地 PoB2 · ' + entry.label : '本地 PoB2 · 配装详情';
   $('profile-note').textContent = [
     info.level ? info.level + ' 级' : '',
     (info.classNameZh || info.className) !== $('profile-title').textContent ? info.classNameZh || info.className : '',
@@ -785,15 +795,18 @@ function render(data) {
   renderSkills();
   if (comparing) renderSkillComparisonArea();
   renderTree();
+  syncHistoryControls();
 }
 
 function renderReference(data) {
+  if (!data.historyId && reference?.historyId && data.slot === reference.slot) data.historyId = reference.historyId;
   reference = data;
   referenceWeaponSet = 1;
   const { build: info } = data.summary;
   const ascendancy = info.ascendClassName && info.ascendClassName !== 'None' && (info.ascendClassNameZh || info.ascendClassName);
   const name = ascendancy || info.classNameZh || info.className;
-  $('reference-character').textContent = [name, info.level && info.level + ' 级'].filter(Boolean).join(' · ');
+  const entry = data.historyId ? historyState.entries.find(e => e.id === data.historyId) : null;
+  $('reference-character').textContent = entry?.label || [name, info.level && info.level + ' 级'].filter(Boolean).join(' · ');
   $('reference-character').hidden = false;
   $('reference-prompt').hidden = true;
   $('reference-equipment').hidden = false;
@@ -804,15 +817,338 @@ function renderReference(data) {
     renderSkillComparisonArea();
     renderTree();
   }
+  syncHistoryControls();
+}
+
+function formatSavedTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function historyOptionLabel(entry) {
+  const parts = [entry.label];
+  if (entry.level && !entry.label.includes(entry.level + ' 级') && !entry.label.includes(entry.level + '级')) {
+    parts.push(entry.level + ' 级');
+  }
+  return parts.join(' · ');
+}
+
+function populateSelectWithHistory(select, { role, includeSlots = [] }) {
+  const entries = historyState.entries ?? [];
+  const currentGroup = entries.filter(entry => entry.category !== 'reference');
+  const refGroup = entries.filter(entry => entry.category === 'reference');
+  const nodes = [];
+  if (role === 'reference') {
+    const placeholder = new Option(entries.length ? '选择历史参照配装…' : '暂无历史配装', '');
+    placeholder.disabled = Boolean(reference);
+    nodes.push(placeholder);
+  }
+  const addGroup = (label, list) => {
+    if (!list.length) return;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const entry of list) {
+      group.append(new Option(historyOptionLabel(entry), 'h:' + entry.id));
+    }
+    nodes.push(group);
+  };
+  if (role === 'reference') {
+    addGroup('参照配装', refGroup);
+    addGroup('我的角色', currentGroup);
+  } else {
+    addGroup('我的角色', currentGroup);
+    addGroup('参照配装', refGroup);
+  }
+  if (includeSlots.length) {
+    const extraSlots = includeSlots.filter(slot => slot.id !== 'guide' || !entries.length);
+    if (extraSlots.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'PoB2 引擎槽位';
+      for (const slot of extraSlots) {
+        group.append(new Option([slot.name, slot.level && slot.level + ' 级', slot.id].filter(Boolean).join(' · '), 's:' + slot.id));
+      }
+      nodes.push(group);
+    }
+  }
+  select.replaceChildren(...nodes);
+}
+
+function syncHistoryControls() {
+  const entries = historyState.entries ?? [];
+  $('open-history').textContent = entries.length ? `配装库 (${entries.length})` : '配装库';
+  $('pick-reference-history').hidden = entries.length === 0;
+
+  const currentSelect = $('slot-select');
+  populateSelectWithHistory(currentSelect, { role: 'current', includeSlots: lastEngineSlots });
+  $('slot-field').hidden = currentSelect.options.length === 0;
+  const activeCurrentValue = build?.historyId
+    ? 'h:' + build.historyId
+    : (historyState.activeCurrentId && entries.some(e => e.id === historyState.activeCurrentId)
+      ? 'h:' + historyState.activeCurrentId
+      : (build?.slot ? 's:' + build.slot : ''));
+  if (activeCurrentValue && [...currentSelect.options].some(opt => opt.value === activeCurrentValue)) {
+    currentSelect.value = activeCurrentValue;
+  }
+
+  const refSelect = $('reference-select');
+  populateSelectWithHistory(refSelect, { role: 'reference' });
+  refSelect.hidden = entries.length === 0;
+  const activeRefValue = reference?.historyId
+    ? 'h:' + reference.historyId
+    : (reference && historyState.activeReferenceId ? 'h:' + historyState.activeReferenceId : '');
+  if (activeRefValue && [...refSelect.options].some(opt => opt.value === activeRefValue)) {
+    refSelect.value = activeRefValue;
+  } else if (!reference) {
+    refSelect.value = '';
+  }
+
+  if (build?.historyId) {
+    const activeEntry = entries.find(e => e.id === build.historyId);
+    $('profile-info').textContent = activeEntry?.label ? '本地 PoB2 · ' + activeEntry.label : '本地 PoB2 · 配装详情';
+  }
+  if (reference?.historyId) {
+    const refEntry = entries.find(e => e.id === reference.historyId);
+    if (refEntry?.label) $('reference-character').textContent = refEntry.label;
+  }
+
+  if (historyDialog.open) renderHistoryList();
+}
+
+function setHistoryState(next) {
+  if (!next || !Array.isArray(next.entries)) return;
+  historyState = next;
+  syncHistoryControls();
+}
+
+function renderHistoryList() {
+  const container = $('history-list');
+  const entries = historyState.entries ?? [];
+  const keyword = historySearch.trim().toLowerCase();
+  const filtered = entries.filter(entry => {
+    if (historyFilter === 'current' && entry.category === 'reference') return false;
+    if (historyFilter === 'reference' && entry.category !== 'reference') return false;
+    if (!keyword) return true;
+    const hay = [
+      entry.label, entry.ascendClassNameZh, entry.ascendClassName,
+      entry.classNameZh, entry.className, entry.mainSkillZh, entry.mainSkill, entry.sourceLabel,
+    ].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(keyword);
+  });
+
+  if (!filtered.length) {
+    const emptyText = entries.length
+      ? '没有匹配当前筛选条件的配装记录。'
+      : '还没有保存过配装。导入角色或参照配装后会自动记录在这里，随时一键切换。';
+    container.replaceChildren(make('p', 'history-empty', emptyText));
+    return;
+  }
+
+  const activeCurrent = build?.historyId ?? historyState.activeCurrentId;
+  const activeRef = reference?.historyId ?? (reference ? historyState.activeReferenceId : null);
+
+  container.replaceChildren(...filtered.map(entry => {
+    const card = make('article', 'history-card');
+    const isCurrent = Boolean(build && activeCurrent === entry.id);
+    const isRef = Boolean(reference && activeRef === entry.id);
+    if (isCurrent) card.classList.add('is-active-current');
+    if (isRef) card.classList.add('is-active-ref');
+
+    const top = make('div', 'history-card-head');
+    if (historyRenamingId === entry.id) {
+      const form = make('form', 'history-rename-form');
+      const input = make('input', 'history-rename-input');
+      input.type = 'text';
+      input.maxLength = 60;
+      input.value = entry.label;
+      const saveBtn = make('button', 'button primary history-mini-btn', '保存');
+      saveBtn.type = 'submit';
+      const cancelBtn = make('button', 'button history-mini-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        historyRenamingId = null;
+        renderHistoryList();
+      });
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const nextLabel = input.value.trim();
+        if (!nextLabel) return;
+        historyRenamingId = null;
+        await mutateHistory('/api/history/update', { id: entry.id, label: nextLabel });
+      });
+      form.append(input, saveBtn, cancelBtn);
+      top.append(form);
+      queueMicrotask(() => { input.focus(); input.select(); });
+    } else {
+      const titleWrap = make('div', 'history-card-title');
+      titleWrap.append(make('strong', '', entry.label));
+      const catBtn = make('button', 'history-badge history-cat-toggle', entry.category === 'reference' ? '参照' : '角色');
+      catBtn.type = 'button';
+      catBtn.dataset.cat = entry.category === 'reference' ? 'reference' : 'current';
+      catBtn.title = '点击切换「角色 / 参照」分类标签';
+      catBtn.disabled = historyBusy;
+      catBtn.addEventListener('click', () => {
+        const nextCat = entry.category === 'reference' ? 'current' : 'reference';
+        mutateHistory('/api/history/update', { id: entry.id, category: nextCat });
+      });
+      titleWrap.append(catBtn);
+      if (isCurrent) titleWrap.append(make('span', 'history-badge is-current', '当前使用'));
+      if (isRef) titleWrap.append(make('span', 'history-badge is-ref', '参照使用'));
+      top.append(titleWrap);
+    }
+
+    const ascend = entry.ascendClassName && entry.ascendClassName !== 'None'
+      ? (entry.ascendClassNameZh || entry.ascendClassName)
+      : (entry.classNameZh || entry.className);
+    const meta = make('p', 'history-card-meta', [
+      ascend,
+      entry.level ? entry.level + ' 级' : '',
+      entry.mainSkillZh || entry.mainSkill,
+      entry.gamePatch ? 'v' + entry.gamePatch : '',
+    ].filter(Boolean).join(' · '));
+
+    const sub = make('p', 'history-card-sub', [
+      entry.sourceLabel,
+      formatSavedTime(entry.lastUsedAt || entry.savedAt),
+    ].filter(Boolean).join(' · '));
+
+    const actions = make('div', 'history-card-actions');
+    const useCurrentBtn = make('button', 'button history-mini-btn' + (isCurrent ? '' : ' primary'), isCurrent ? '已是当前' : '设为当前');
+    useCurrentBtn.type = 'button';
+    useCurrentBtn.disabled = historyBusy || isCurrent;
+    useCurrentBtn.addEventListener('click', async () => {
+      await loadHistoryBuild(entry.id, 'current');
+      if (historyDialog.open) historyDialog.close();
+    });
+
+    const useRefBtn = make('button', 'button history-mini-btn', isRef ? '已是参照' : '设为参照');
+    useRefBtn.type = 'button';
+    useRefBtn.disabled = historyBusy || isRef;
+    useRefBtn.addEventListener('click', async () => {
+      await loadHistoryBuild(entry.id, 'reference', { switchToCompare: true });
+      if (historyDialog.open) historyDialog.close();
+    });
+
+    const renameBtn = make('button', 'button history-mini-btn', '重命名');
+    renameBtn.type = 'button';
+    renameBtn.disabled = historyBusy;
+    renameBtn.addEventListener('click', () => {
+      historyConfirmDeleteId = null;
+      historyRenamingId = entry.id;
+      renderHistoryList();
+    });
+
+    const confirming = historyConfirmDeleteId === entry.id;
+    const delBtn = make('button', 'button history-mini-btn history-del-btn' + (confirming ? ' is-confirm' : ''), confirming ? '确认删除' : '删除');
+    delBtn.type = 'button';
+    delBtn.disabled = historyBusy;
+    delBtn.addEventListener('click', async () => {
+      if (!confirming) {
+        historyConfirmDeleteId = entry.id;
+        renderHistoryList();
+        return;
+      }
+      historyConfirmDeleteId = null;
+      await mutateHistory('/api/history/delete', { id: entry.id });
+    });
+
+    actions.append(useCurrentBtn, useRefBtn, renameBtn, delBtn);
+    card.append(top, meta, sub, actions);
+    return card;
+  }));
+}
+
+async function mutateHistory(path, payload) {
+  const err = $('history-error');
+  err.hidden = true;
+  historyBusy = true;
+  renderHistoryList();
+  try {
+    const next = await api(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    setHistoryState(next);
+  } catch (error) {
+    err.textContent = error.message;
+    err.hidden = false;
+  } finally {
+    historyBusy = false;
+    renderHistoryList();
+  }
+}
+
+async function loadHistoryBuild(id, role = 'current', { switchToCompare = false } = {}) {
+  if (!id || historyBusy) return;
+  historyBusy = true;
+  if (historyDialog.open) renderHistoryList();
+  const statusMsg = role === 'reference' ? '正在切换参照配装…' : '正在切换当前配装…';
+  notice(statusMsg);
+  if (role === 'reference') {
+    $('reference-notice').textContent = statusMsg;
+    $('reference-notice').hidden = false;
+  }
+  try {
+    const data = await api('/api/history/load', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, role }),
+    });
+    if (data.history) setHistoryState(data.history);
+    if (role === 'reference') {
+      renderReference(data);
+      $('reference-notice').hidden = true;
+      if (switchToCompare && !comparing) showView(true);
+    } else {
+      render(data);
+    }
+    syncHistoryControls();
+    notice('');
+  } catch (error) {
+    notice(error.message);
+    if (role === 'reference') {
+      $('reference-notice').textContent = error.message;
+      $('reference-notice').hidden = false;
+    }
+    syncHistoryControls();
+  } finally {
+    historyBusy = false;
+    if (historyDialog.open) renderHistoryList();
+  }
+}
+
+function openHistoryDialog(initialFilter) {
+  hideTooltip();
+  if (initialFilter) historyFilter = initialFilter;
+  historyRenamingId = null;
+  historyConfirmDeleteId = null;
+  $('history-error').hidden = true;
+  for (const btn of $('history-filter').querySelectorAll('button[data-filter]')) {
+    const active = btn.dataset.filter === historyFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  renderHistoryList();
+  historyDialog.showModal();
 }
 
 function readReference() {
-  if (!referenceSlot || reference || referenceRequest) return;
+  if (reference || referenceRequest) return;
+  if (!referenceSlot) {
+    const savedRefId = historyState.activeReferenceId;
+    if (savedRefId && historyState.entries.some(e => e.id === savedRefId)) {
+      loadHistoryBuild(savedRefId, 'reference');
+    }
+    return;
+  }
   const message = $('reference-notice');
   message.textContent = '正在读取参照配装…';
   message.hidden = false;
   referenceRequest = api('/api/build?slot=' + encodeURIComponent(referenceSlot))
-    .then(data => { if (!reference) renderReference(data); })
+    .then(data => { if (!reference) { renderReference(data); message.hidden = true; } })
     .catch(error => { message.textContent = error.message; })
     .finally(() => { referenceRequest = null; });
 }
@@ -851,12 +1187,11 @@ async function refresh() {
   try {
     const state = await api('/api/status');
     referenceSlot = state.reference?.id;
+    lastEngineSlots = state.slots ?? [];
+    if (state.history) historyState = state.history;
     $('connection').classList.toggle('ready', state.installed && state.engine);
     $('connection').textContent = state.engine ? '本地引擎就绪' : (state.installed ? '引擎待初始化' : '未找到 pob4agents2');
-    const options = state.slots.map(slot => new Option([slot.name, slot.level && slot.level + ' 级', slot.id].filter(Boolean).join(' · '), slot.id));
-    $('slot-select').replaceChildren(...options);
-    $('slot-field').hidden = options.length === 0;
-    if (build && state.slots.some(slot => slot.id === build.slot)) $('slot-select').value = build.slot;
+    syncHistoryControls();
     if (!state.engine) notice(state.setupMessage ?? 'PoB2 引擎未就绪。请在本机检查安装。');
     return state;
   } catch {
@@ -872,6 +1207,7 @@ function openImport(role) {
   if (role !== importRole) {
     $('source').value = '';
     $('build-file').value = '';
+    $('build-label').value = '';
     $('file-name').hidden = true;
   }
   importRole = role;
@@ -885,6 +1221,26 @@ $('open-import').addEventListener('click', () => openImport('current'));
 $('empty-import').addEventListener('click', () => openImport('current'));
 $('open-reference').addEventListener('click', () => openImport('reference'));
 $('replace-reference').addEventListener('click', () => openImport('reference'));
+$('open-history').addEventListener('click', () => openHistoryDialog());
+$('pick-reference-history').addEventListener('click', () => openHistoryDialog('reference'));
+$('close-history').addEventListener('click', () => historyDialog.close());
+$('history-import-current').addEventListener('click', () => { historyDialog.close(); openImport('current'); });
+$('history-import-ref').addEventListener('click', () => { historyDialog.close(); openImport('reference'); });
+for (const btn of $('history-filter').querySelectorAll('button[data-filter]')) {
+  btn.addEventListener('click', () => {
+    historyFilter = btn.dataset.filter;
+    for (const item of $('history-filter').querySelectorAll('button[data-filter]')) {
+      const active = item.dataset.filter === historyFilter;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-pressed', String(active));
+    }
+    renderHistoryList();
+  });
+}
+$('history-search').addEventListener('input', event => {
+  historySearch = event.target.value;
+  renderHistoryList();
+});
 $('close-dialog').addEventListener('click', () => dialog.close());
 $('show-current').addEventListener('click', () => showView(false));
 $('show-comparison').addEventListener('click', () => showView(true));
@@ -894,7 +1250,15 @@ $('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment();
 $('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); });
 $('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); });
 $('ref-set-two').addEventListener('click', () => { referenceWeaponSet = 2; renderEquipment(reference, true); });
-$('slot-select').addEventListener('change', event => fetchBuild(event.target.value));
+$('slot-select').addEventListener('change', event => {
+  const val = event.target.value;
+  if (val.startsWith('h:')) loadHistoryBuild(val.slice(2), 'current');
+  else if (val.startsWith('s:')) fetchBuild(val.slice(2));
+});
+$('reference-select').addEventListener('change', event => {
+  const val = event.target.value;
+  if (val.startsWith('h:')) loadHistoryBuild(val.slice(2), 'reference');
+});
 $('build-file').addEventListener('change', event => {
   const file = event.target.files[0];
   $('file-name').hidden = !file;
@@ -919,15 +1283,19 @@ $('import-form').addEventListener('submit', async event => {
   try {
     if (file?.size > 1_900_000) throw new Error('配装文件超过 2 MB。');
     const source = file ? await file.text() : $('source').value;
+    const label = $('build-label').value.trim();
     const data = await api('/api/import', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source, role }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, role, label, fileName: file?.name }),
     });
+    if (data.history) setHistoryState(data.history);
     if (role === 'reference') {
       renderReference(data);
       showView(true);
     } else render(data);
     $('source').value = '';
     $('build-file').value = '';
+    $('build-label').value = '';
     $('file-name').hidden = true;
     notice('');
     await refresh();
@@ -1011,8 +1379,12 @@ applyItemLang(itemLang, false);
 refreshL10nStatus();
 
 const state = await refresh();
-const active = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];
-if (active) {
-  $('slot-select').value = active.id;
-  await fetchBuild(active.id);
+const activeSlot = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];
+if (activeSlot) {
+  await fetchBuild(activeSlot.id);
+} else if (state?.engine && state?.history?.entries?.length) {
+  const resumeId = state.history.activeCurrentId && state.history.entries.some(e => e.id === state.history.activeCurrentId)
+    ? state.history.activeCurrentId
+    : state.history.entries[0].id;
+  await loadHistoryBuild(resumeId, 'current');
 }

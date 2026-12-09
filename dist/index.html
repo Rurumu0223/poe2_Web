@@ -23,6 +23,7 @@
           <button data-lang="en" type="button" aria-pressed="false">EN</button>
         </div>
         <button class="button" id="update-l10n" type="button" title="检查并热更新编年史词缀包与图标索引">更新词库</button>
+        <button class="button" id="open-history" type="button">配装库</button>
         <button class="button primary" id="open-import">导入配装</button>
       </div>
     </div>
@@ -75,12 +76,16 @@
         </section>
 
         <section class="panel gear-panel reference-gear" id="reference-panel" aria-labelledby="reference-heading" hidden>
-          <div class="panel-title">
+          <div class="panel-title reference-title">
             <div><h2 id="reference-heading">参照装备</h2><p id="reference-character" hidden></p></div>
-            <button class="button" id="replace-reference" type="button" hidden>更换参照</button>
+            <div class="reference-actions">
+              <select id="reference-select" class="compact-select" aria-label="切换参照配装" hidden></select>
+              <button class="button" id="replace-reference" type="button" hidden>导入新参照</button>
+            </div>
           </div>
           <div class="reference-prompt" id="reference-prompt">
             <button class="button primary" id="open-reference" type="button">导入参照配装</button>
+            <button class="button" id="pick-reference-history" type="button" hidden>从配装库选择</button>
             <p id="reference-notice" role="status" hidden></p>
           </div>
           <div id="reference-equipment" hidden>
@@ -181,6 +186,7 @@
         <div><p class="eyebrow">从本机或分享链接载入</p><h2 id="import-title">导入配装</h2></div>
         <button id="close-dialog" class="button icon-button" type="button" aria-label="关闭">×</button>
       </div>
+      <label class="file-label"><span>配装备注（选填）</span><input id="build-label" type="text" maxlength="60" placeholder="例如：我的 62 级开荒 / 96 级毕业参照（留空自动命名）"></label>
       <label for="source">PoB2 分享码或角色链接</label>
       <textarea id="source" rows="5" placeholder="粘贴 eN… 分享码或具体角色的链接" spellcheck="false"></textarea>
       <p class="hint" id="source-hint">支持 poe.ninja 角色页、pobb.in 和 WeGame 公开分享链接。</p>
@@ -189,6 +195,32 @@
       <p id="import-error" class="error" role="alert" hidden></p>
       <button class="button primary" id="submit" type="submit">载入配装</button>
     </form>
+  </dialog>
+
+  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title">
+    <div class="history-dialog-body">
+      <div class="dialog-title">
+        <div>
+          <p class="eyebrow">保存在本机 PoB2 运行目录</p>
+          <h2 id="history-title">配装库</h2>
+        </div>
+        <button id="close-history" class="button icon-button" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="history-toolbar">
+        <div class="segmented" id="history-filter" role="group" aria-label="按类型筛选历史配装">
+          <button class="active" data-filter="all" type="button" aria-pressed="true">全部</button>
+          <button data-filter="current" type="button" aria-pressed="false">我的角色</button>
+          <button data-filter="reference" type="button" aria-pressed="false">参照</button>
+        </div>
+        <input id="history-search" class="history-search" type="search" placeholder="搜索备注、升华、主技能或来源…">
+        <div class="history-toolbar-actions">
+          <button class="button" id="history-import-current" type="button">+ 导入角色</button>
+          <button class="button" id="history-import-ref" type="button">+ 导入参照</button>
+        </div>
+      </div>
+      <p id="history-error" class="error" role="alert" hidden></p>
+      <div id="history-list" class="history-list"></div>
+    </div>
   </dialog>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 </body>

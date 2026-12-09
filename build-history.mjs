@@ -1,0 +1,213 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+function historyDir(runtime) {
+  return join(runtime, 'guide-history');
+}
+
+function indexPath(runtime) {
+  return join(historyDir(runtime), 'index.json');
+}
+
+function emptyIndex() {
+  return { schema: 1, activeCurrentId: null, activeReferenceId: null, entries: [] };
+}
+
+async function readIndex(runtime) {
+  const file = indexPath(runtime);
+  if (!existsSync(file)) return emptyIndex();
+  try {
+    const data = JSON.parse(await readFile(file, 'utf8'));
+    return {
+      schema: 1,
+      activeCurrentId: typeof data?.activeCurrentId === 'string' ? data.activeCurrentId : null,
+      activeReferenceId: typeof data?.activeReferenceId === 'string' ? data.activeReferenceId : null,
+      entries: Array.isArray(data?.entries) ? data.entries : [],
+    };
+  } catch {
+    return emptyIndex();
+  }
+}
+
+async function writeIndex(runtime, data) {
+  await mkdir(historyDir(runtime), { recursive: true });
+  await writeFile(indexPath(runtime), JSON.stringify(data, null, 2) + '\n', 'utf8');
+}
+
+function sortEntries(entries) {
+  return [...entries].sort((a, b) => String(b.lastUsedAt ?? b.savedAt ?? '').localeCompare(String(a.lastUsedAt ?? a.savedAt ?? '')));
+}
+
+function sanitizeHistoryResponse(data) {
+  return {
+    activeCurrentId: data.activeCurrentId,
+    activeReferenceId: data.activeReferenceId,
+    entries: sortEntries(data.entries).map(({ snapshotFile, contentHash, ...pub }) => pub),
+  };
+}
+
+function defaultLabel(buildData) {
+  const info = buildData?.summary?.build ?? {};
+  const mainGroup = buildData?.skills?.groups?.find(group => group.isMain);
+  const title = info.ascendClassNameZh && info.ascendClassName !== 'None'
+    ? info.ascendClassNameZh
+    : (info.ascendClassName && info.ascendClassName !== 'None'
+      ? info.ascendClassName
+      : (info.classNameZh || info.className || '配装'));
+  const level = info.level ? `${info.level} 级` : '';
+  const skill = mainGroup?.displayLabelZh || mainGroup?.displayLabel || '';
+  return [title, level, skill].filter(Boolean).join(' · ');
+}
+
+function detectSourceMeta(rawSource, fileName) {
+  const trimmed = String(rawSource ?? '').replace(/^\uFEFF/, '').trim();
+  if (/^https?:/i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      return {
+        sourceType: 'url',
+        sourceUrl: url.href,
+        sourceLabel: url.hostname + url.pathname.slice(0, 36) + (url.pathname.length > 36 ? '…' : ''),
+      };
+    } catch {
+      return { sourceType: 'url', sourceUrl: trimmed, sourceLabel: trimmed.slice(0, 48) };
+    }
+  }
+  if (fileName) {
+    return { sourceType: 'file', sourceUrl: null, sourceLabel: String(fileName).slice(0, 80) };
+  }
+  return {
+    sourceType: trimmed.startsWith('<') ? 'xml' : 'code',
+    sourceUrl: null,
+    sourceLabel: trimmed.startsWith('<') ? 'PoB2 XML' : 'PoB2 分享码',
+  };
+}
+
+export async function listHistory(runtime) {
+  return sanitizeHistoryResponse(await readIndex(runtime));
+}
+
+export async function recordBuild(runtime, { role, customLabel, fileName, rawSource, snapshotContent, snapshotExt, buildData }) {
+  const data = await readIndex(runtime);
+  const now = new Date().toISOString();
+  const info = buildData?.summary?.build ?? {};
+  const mainGroup = buildData?.skills?.groups?.find(group => group.isMain);
+  const sourceMeta = detectSourceMeta(rawSource, fileName);
+  const contentBasis = snapshotContent || String(rawSource ?? '').trim();
+  const contentHash = createHash('sha256').update(contentBasis).digest('hex');
+  const trimmedLabel = typeof customLabel === 'string' ? customLabel.trim().slice(0, 60) : '';
+  const category = role === 'reference' ? 'reference' : 'current';
+
+  let entry = data.entries.find(item => item.contentHash === contentHash);
+  if (entry) {
+    entry.lastUsedAt = now;
+    if (trimmedLabel) entry.label = trimmedLabel;
+    if (sourceMeta.sourceUrl && !entry.sourceUrl) {
+      entry.sourceUrl = sourceMeta.sourceUrl;
+      entry.sourceLabel = sourceMeta.sourceLabel;
+      entry.sourceType = sourceMeta.sourceType;
+    }
+    entry.level = info.level ?? entry.level;
+    entry.className = info.className ?? entry.className;
+    entry.classNameZh = info.classNameZh ?? entry.classNameZh;
+    entry.ascendClassName = info.ascendClassName ?? entry.ascendClassName;
+    entry.ascendClassNameZh = info.ascendClassNameZh ?? entry.ascendClassNameZh;
+    entry.mainSkill = mainGroup?.displayLabel ?? entry.mainSkill;
+    entry.mainSkillZh = mainGroup?.displayLabelZh ?? entry.mainSkillZh;
+    entry.gamePatch = buildData?.summary?.gamePatch ?? entry.gamePatch;
+    if (snapshotContent && !entry.snapshotFile) {
+      const ext = snapshotExt === 'xml' ? 'xml' : 'txt';
+      const snapName = `${entry.id}.${ext}`;
+      await mkdir(historyDir(runtime), { recursive: true });
+      await writeFile(join(historyDir(runtime), snapName), snapshotContent, 'utf8');
+      entry.snapshotFile = snapName;
+    }
+  } else {
+    const id = `h_${Date.now().toString(36)}_${randomBytes(2).toString('hex')}`;
+    let snapshotFile = null;
+    if (snapshotContent) {
+      const ext = snapshotExt === 'xml' ? 'xml' : 'txt';
+      snapshotFile = `${id}.${ext}`;
+      await mkdir(historyDir(runtime), { recursive: true });
+      await writeFile(join(historyDir(runtime), snapshotFile), snapshotContent, 'utf8');
+    }
+    entry = {
+      id,
+      label: trimmedLabel || defaultLabel(buildData),
+      category,
+      className: info.className ?? null,
+      classNameZh: info.classNameZh ?? null,
+      ascendClassName: info.ascendClassName ?? null,
+      ascendClassNameZh: info.ascendClassNameZh ?? null,
+      level: info.level ?? null,
+      mainSkill: mainGroup?.displayLabel ?? null,
+      mainSkillZh: mainGroup?.displayLabelZh ?? null,
+      gamePatch: buildData?.summary?.gamePatch ?? null,
+      ...sourceMeta,
+      snapshotFile,
+      contentHash,
+      savedAt: now,
+      lastUsedAt: now,
+    };
+    data.entries.push(entry);
+  }
+
+  if (role === 'reference') data.activeReferenceId = entry.id;
+  else data.activeCurrentId = entry.id;
+
+  await writeIndex(runtime, data);
+  return { id: entry.id, history: sanitizeHistoryResponse(data) };
+}
+
+export async function getHistorySnapshot(runtime, id) {
+  const data = await readIndex(runtime);
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry) return null;
+  const snapshotPath = entry.snapshotFile ? join(historyDir(runtime), entry.snapshotFile) : null;
+  return {
+    entry,
+    snapshotPath: snapshotPath && existsSync(snapshotPath) ? snapshotPath : null,
+  };
+}
+
+export async function markHistoryActive(runtime, id, role) {
+  const data = await readIndex(runtime);
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry) return null;
+  entry.lastUsedAt = new Date().toISOString();
+  if (role === 'reference') data.activeReferenceId = entry.id;
+  else data.activeCurrentId = entry.id;
+  await writeIndex(runtime, data);
+  return sanitizeHistoryResponse(data);
+}
+
+export async function updateHistoryEntry(runtime, id, { label, category } = {}) {
+  const data = await readIndex(runtime);
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry) return null;
+  if (typeof label === 'string') {
+    const clean = label.trim().slice(0, 60);
+    if (clean) entry.label = clean;
+  }
+  if (category === 'current' || category === 'reference') {
+    entry.category = category;
+  }
+  await writeIndex(runtime, data);
+  return sanitizeHistoryResponse(data);
+}
+
+export async function deleteHistoryEntry(runtime, id) {
+  const data = await readIndex(runtime);
+  const idx = data.entries.findIndex(item => item.id === id);
+  if (idx < 0) return null;
+  const [removed] = data.entries.splice(idx, 1);
+  if (data.activeCurrentId === id) data.activeCurrentId = null;
+  if (data.activeReferenceId === id) data.activeReferenceId = null;
+  await writeIndex(runtime, data);
+  if (removed.snapshotFile) {
+    await unlink(join(historyDir(runtime), removed.snapshotFile)).catch(() => {});
+  }
+  return sanitizeHistoryResponse(data);
+}

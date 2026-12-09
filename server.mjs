@@ -8,6 +8,7 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
+import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
 import { enrichItemAffixes, getL10nStatus, updateL10nBundle, updateL10nSlug } from './mod-affixes.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
@@ -32,7 +33,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(root, '.server-state-' + port + '.json');
 const shutdownToken = randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -125,8 +126,9 @@ async function status() {
       '$env:POB2_RUNTIME_DIR = ' + powershellString(runtime) + '\n& ' + powershellString(exe) + ' bootstrap';
   const slots = Object.entries(info?.slots ?? {}).filter(([, slot]) => slot.hasLoadedBuild)
     .map(([id, slot]) => ({ id, level: slot.buildInfo?.level, name: slot.buildInfo?.ascendClassNameZh ?? slot.buildInfo?.className }));
+  const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
   return {
-    ...base, installed: true, engine, version, setupMessage, serverStamp,
+    ...base, installed: true, engine, version, setupMessage, serverStamp, history,
     slots: slots.filter(slot => slot.id !== referenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
   };
@@ -181,9 +183,16 @@ async function readRequest(request) {
   }
 }
 
-async function load(source, slot) {
+async function resolveRuntimeDir() {
+  const info = await cli(['status', '--no-start']).catch(() => null);
+  return enginePaths(info).runtime;
+}
+
+async function load(source, slot, { role = 'current', label, fileName } = {}) {
   if (typeof source !== 'string' || !source.trim()) throw new HttpError(400, '请粘贴分享码、角色链接或选择配装文件。');
   const input = source.replace(/^\uFEFF/, '').trim();
+  let snapshotContent = null;
+  let snapshotExt = 'txt';
   if (/^https?:/i.test(input)) {
     let url;
     try {
@@ -195,12 +204,19 @@ async function load(source, slot) {
       throw new HttpError(400, '请输入支持的 HTTPS 配装链接，例如 poe.ninja 角色页、pobb.in 或 WeGame。');
     }
     await cli(['load', url.href, '--target', slot], { online: true });
+    const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
+    if (exported && /<PathOfBuilding2(?:[>\s])/i.test(exported)) {
+      snapshotContent = exported;
+      snapshotExt = 'xml';
+    }
   } else {
     if (!/^eN[A-Za-z0-9_\-+=/\s]+$/.test(input) && !/^\s*(?:<\?xml[^>]*>\s*)?<PathOfBuilding2(?:[>\s])/i.test(input)) {
       throw new HttpError(400, '请输入 PoB2 分享码或 PoB2 XML 内容。');
     }
+    snapshotContent = input;
+    snapshotExt = input.startsWith('<') ? 'xml' : 'txt';
     const folder = await mkdtemp(join(tmpdir(), 'pob2-guide-'));
-    const file = join(folder, input.startsWith('<') ? 'build.xml' : 'build.txt');
+    const file = join(folder, 'build.' + snapshotExt);
     try {
       await writeFile(file, input, 'utf8');
       await cli(['load', '--file', file, '--target', slot]);
@@ -209,7 +225,36 @@ async function load(source, slot) {
       await rmdir(folder).catch(() => {});
     }
   }
-  return build(slot);
+  const built = await build(slot);
+  const runtime = await resolveRuntimeDir();
+  const saved = await recordBuild(runtime, {
+    role,
+    customLabel: label,
+    fileName,
+    rawSource: input,
+    snapshotContent,
+    snapshotExt,
+    buildData: built,
+  }).catch(() => null);
+  return saved ? { ...built, historyId: saved.id, history: saved.history } : built;
+}
+
+async function loadFromHistory(id, role) {
+  if (!id || !/^[a-z0-9_-]{3,48}$/i.test(id)) throw new HttpError(400, '历史配装标识无效。');
+  const slot = role === 'reference' ? referenceSlot : viewSlot;
+  const runtime = await resolveRuntimeDir();
+  const item = await getHistorySnapshot(runtime, id);
+  if (!item) throw new HttpError(404, '找不到这条历史配装记录。');
+  if (item.snapshotPath) {
+    await cli(['load', '--file', item.snapshotPath, '--target', slot]);
+  } else if (item.entry.sourceUrl) {
+    await cli(['load', item.entry.sourceUrl, '--target', slot], { online: true });
+  } else {
+    throw new HttpError(422, '这条历史记录缺少本地快照，请重新导入。');
+  }
+  const built = await build(slot);
+  const history = await markHistoryActive(runtime, id, role);
+  return { ...built, historyId: id, history };
 }
 
 function send(response, status, type, body) {
@@ -275,7 +320,46 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       const role = input?.role ?? 'current';
       if (role !== 'current' && role !== 'reference') throw new HttpError(400, '配装用途无效。');
-      return sendJson(response, 200, await serial(() => load(input?.source, role === 'reference' ? referenceSlot : viewSlot)));
+      return sendJson(response, 200, await serial(() => load(
+        input?.source,
+        role === 'reference' ? referenceSlot : viewSlot,
+        { role, label: input?.label, fileName: input?.fileName },
+      )));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/history') {
+      const runtime = await resolveRuntimeDir();
+      return sendJson(response, 200, await listHistory(runtime));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/history/load') {
+      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '切换请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      const role = input?.role ?? 'current';
+      if (role !== 'current' && role !== 'reference') throw new HttpError(400, '配装用途无效。');
+      return sendJson(response, 200, await serial(() => loadFromHistory(input?.id, role)));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/history/update') {
+      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '修改请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      if (!input?.id || !/^[a-z0-9_-]{3,48}$/i.test(input.id)) throw new HttpError(400, '历史配装标识无效。');
+      const runtime = await resolveRuntimeDir();
+      const updated = await updateHistoryEntry(runtime, input.id, { label: input?.label, category: input?.category });
+      if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
+      return sendJson(response, 200, updated);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/history/delete') {
+      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '删除请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      if (!input?.id || !/^[a-z0-9_-]{3,48}$/i.test(input.id)) throw new HttpError(400, '历史配装标识无效。');
+      const runtime = await resolveRuntimeDir();
+      const updated = await deleteHistoryEntry(runtime, input.id);
+      if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
+      return sendJson(response, 200, updated);
     }
     if (request.method === 'POST' && url.pathname === '/api/shutdown') {
       if (request.headers['x-server-token'] !== shutdownToken) throw new HttpError(403, '禁止操作。');

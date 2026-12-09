@@ -44,7 +44,7 @@ const appOut = join(outRoot, 'app');
 mkdirSync(appOut, { recursive: true });
 const appFiles = [
   '.gitignore', 'README.md', 'start.cmd',
-  'server.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs',
+  'server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs',
   'tree.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'engine-rpc.mjs',
 ];
 const appDirs = ['dist', 'docs', 'scripts'];
