@@ -976,6 +976,9 @@ async function refreshL10n(payload = { mode: 'bundle' }) {
   const btn = $('update-l10n');
   btn.disabled = true;
   btn.textContent = payload.mode === 'slug' ? '刷新中…' : '更新中…';
+  notice(payload.mode === 'slug'
+    ? `正在从流放编年史刷新 ${payload.slug} 词缀…`
+    : '正在更新编年史词缀包与图标索引（若未开放远端包将自动直连编年史同步，约需 20–30 秒）…');
   try {
     const info = await api('/api/l10n/update', {
       method: 'POST',

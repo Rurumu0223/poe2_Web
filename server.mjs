@@ -1,6 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { access, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -29,6 +30,11 @@ const runtimeOverride = process.env.POB2_RUNTIME_DIR?.trim();
 const runtimeHint = runtimeOverride ? resolve(runtimeOverride) : existsSync(portableRuntime) ? portableRuntime : undefined;
 const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
+const stateFile = join(root, '.server-state-' + port + '.json');
+const shutdownToken = randomBytes(16).toString('hex');
+const serverStamp = ['server.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs']
+  .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
+  .join('-');
 const run = promisify(execFile);
 const viewSlot = 'guide';
 const referenceSlot = 'guide-reference';
@@ -120,7 +126,7 @@ async function status() {
   const slots = Object.entries(info?.slots ?? {}).filter(([, slot]) => slot.hasLoadedBuild)
     .map(([id, slot]) => ({ id, level: slot.buildInfo?.level, name: slot.buildInfo?.ascendClassNameZh ?? slot.buildInfo?.className }));
   return {
-    ...base, installed: true, engine, version, setupMessage,
+    ...base, installed: true, engine, version, setupMessage, serverStamp,
     slots: slots.filter(slot => slot.id !== referenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
   };
@@ -253,10 +259,14 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       const mode = input?.mode ?? 'bundle';
-      const updated = mode === 'slug'
-        ? await updateL10nSlug(root, installRoot, input?.slug)
-        : await updateL10nBundle(root, installRoot);
-      return sendJson(response, 200, updated);
+      try {
+        const updated = mode === 'slug'
+          ? await updateL10nSlug(root, installRoot, input?.slug)
+          : await updateL10nBundle(root, installRoot);
+        return sendJson(response, 200, updated);
+      } catch (error) {
+        throw new HttpError(502, error?.message || '词库更新失败，请检查网络连接。');
+      }
     }
     if (request.method === 'POST' && url.pathname === '/api/import') {
       if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
@@ -267,25 +277,54 @@ const server = createServer(async (request, response) => {
       if (role !== 'current' && role !== 'reference') throw new HttpError(400, '配装用途无效。');
       return sendJson(response, 200, await serial(() => load(input?.source, role === 'reference' ? referenceSlot : viewSlot)));
     }
+    if (request.method === 'POST' && url.pathname === '/api/shutdown') {
+      if (request.headers['x-server-token'] !== shutdownToken) throw new HttpError(403, '禁止操作。');
+      sendJson(response, 200, { ok: true });
+      setTimeout(() => server.close(() => process.exit(0)), 30);
+      return;
+    }
     throw new HttpError(404, '找不到该页面。');
   } catch (error) {
     if (!response.headersSent) sendJson(response, error.status ?? 500, { error: error.status ? error.message : '本地服务处理失败。' });
     if (!error.status) console.error(error.message);
   }
 });
+let retriedReplace = false;
 server.on('error', async error => {
   if (error.code === 'EADDRINUSE' && shouldOpen) {
     const existing = await fetch(origin + '/api/status', { signal: AbortSignal.timeout(3000) })
       .then(response => response.json()).catch(() => null);
     if (existing?.service === 'pob2-guide') {
-      console.log('Local: ' + origin);
-      openPage();
-      return;
+      if (existing.serverStamp === serverStamp) {
+        console.log('Local: ' + origin);
+        openPage();
+        return;
+      }
+      if (!retriedReplace) {
+        retriedReplace = true;
+        try {
+          const prev = JSON.parse(await readFile(stateFile, 'utf8'));
+          if (prev?.token) {
+            await fetch(origin + '/api/shutdown', {
+              method: 'POST',
+              headers: { 'X-Server-Token': prev.token },
+              signal: AbortSignal.timeout(2000),
+            }).catch(() => {});
+            await new Promise(resolve => setTimeout(resolve, 300));
+            server.listen(port, '127.0.0.1');
+            return;
+          }
+        } catch { /* fall through */ }
+        console.error('检测到旧版后端仍在 ' + origin + ' 运行，请先关闭旧的黑色启动窗口再重新双击 start.cmd。');
+        process.exitCode = 1;
+        return;
+      }
     }
   }
   console.error(error.code === 'EADDRINUSE' ? '端口已使用，请检查 ' + origin : error.message);
   process.exitCode = 1;
 }).listen(port, '127.0.0.1', () => {
+  writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8').catch(() => {});
   console.log('Local: ' + origin);
   if (shouldOpen) openPage();
 });

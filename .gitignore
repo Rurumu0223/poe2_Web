@@ -1,5 +1,6 @@
 /.art-cache/
 /.l10n-cache/
+/.server-state-*.json
 /.env
 /.env.*
 /pob4agents2/

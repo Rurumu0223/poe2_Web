@@ -34,9 +34,12 @@
 考虑到流放编年史没有官方整包下载接口（按 81 类单页实时展示最新补丁），系统提供两层热更新（写入 `.l10n-cache/`，优先于内置 `data/`，无需修改代码）：
 
 1. **全量包一键更新（`POST /api/l10n/update`，`{ "mode": "bundle" }`）**：
-   - 从远端清单（默认 `https://raw.githubusercontent.com/Rurumu0223/poe2_Web/main/data/manifest.json`，可通过环境变量 `POE2_DATA_URL` 覆盖）拉取 `poe2db-mods.json.gz` 与 `art-index.json.gz`，校验 SHA-256 后落盘 `.l10n-cache/` 并立即热重载词缀与图标索引。
+   - 优先从远端清单（默认 `https://raw.githubusercontent.com/Rurumu0223/poe2_Web/main/data/manifest.json`，可通过环境变量 `POE2_DATA_URL` 覆盖）拉取 `poe2db-mods.json.gz` 与 `art-index.json.gz` 并校验 SHA-256；
+   - 若远端仓库为私有（返回 404）或不可达，自动回退为直连 `poe2db.tw` 实时采集全量 81 类与图标索引写入 `.l10n-cache/`（约 20–30 秒）并热重载。
 2. **单大类即时补漏刷新（`POST /api/l10n/update`，`{ "mode": "slug", "slug": "Rings" }`）**：
    - 在已固定的装备/宝珠提示框底部点击「刷新此类词库」，只向 `poe2db.tw` 请求该单个大类的 `us/tw/cn` 页面，合并写入 `.l10n-cache/overrides.json` 并立即重载，用于应对刚上线的热修小词条。
+3. **旧后端自动平滑替换**：
+   - `server.mjs` 启动时写入带随机 `token` 与源码时间戳 `serverStamp` 的 `.server-state-<port>.json`；后续代码更新后再双击 `start.cmd` 时，若检测到端口上运行的是旧时间戳的 `server.mjs`，会自动通过本机 token 通知旧进程退出并接管端口，避免前端读到新静态文件却请求到旧后端导致 404。
 
 开发者更新仓库内置包时，运行一次 `node scripts/sync-poe2db.mjs` 即可重新生成 `data/poe2db-mods.json.gz`、`data/art-index.json.gz` 与 `data/manifest.json`。
 

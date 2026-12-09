@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats, reloadArtIndex } from './art.mjs';
 import { foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
-import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
+import { fetchSingleSlug, syncAllToDir } from './scripts/sync-poe2db.mjs';
 
 const poe2dbOrigins = {
   tw: 'https://poe2db.tw/tw/',
@@ -380,42 +380,52 @@ export function getL10nStatus(rootDir, installRoot) {
 }
 
 export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_DATA_URL || defaultDataBaseUrl) {
+  const cacheDir = join(rootDir, '.l10n-cache');
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
-  const manifestRes = await fetch(normalizedBase + 'data/manifest.json', { signal: AbortSignal.timeout(15000) });
-  if (!manifestRes.ok) throw new Error(`无法获取远端词库清单（HTTP ${manifestRes.status}）。`);
-  const manifest = await manifestRes.json();
-  if (!manifest?.files?.mods?.path || !manifest?.files?.art?.path) {
-    throw new Error('远端词库清单格式无效。');
+  let remoteWorked = false;
+
+  try {
+    const manifestRes = await fetch(normalizedBase + 'data/manifest.json', { signal: AbortSignal.timeout(8000) });
+    if (manifestRes.ok) {
+      const manifest = await manifestRes.json();
+      if (manifest?.files?.mods?.path && manifest?.files?.art?.path) {
+        const downloadAndVerify = async (entry, label) => {
+          const res = await fetch(normalizedBase + entry.path, { signal: AbortSignal.timeout(25000) });
+          if (!res.ok) throw new Error(`无法下载${label}（HTTP ${res.status}）。`);
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (entry.sha256) {
+            const actual = createHash('sha256').update(buf).digest('hex');
+            if (actual !== entry.sha256) throw new Error(`${label}校验失败，已中止更新。`);
+          }
+          JSON.parse(gunzipSync(buf).toString('utf8'));
+          return buf;
+        };
+        const [modsGz, artGz] = await Promise.all([
+          downloadAndVerify(manifest.files.mods, '编年史词缀包'),
+          downloadAndVerify(manifest.files.art, '图标索引包'),
+        ]);
+        await mkdir(cacheDir, { recursive: true });
+        await Promise.all([
+          writeFile(join(cacheDir, 'poe2db-mods.json.gz'), modsGz),
+          writeFile(join(cacheDir, 'art-index.json.gz'), artGz),
+          writeFile(join(cacheDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8'),
+        ]);
+        remoteWorked = true;
+      }
+    }
+  } catch {
+    // Fall back to live sync from poe2db.tw when remote bundle is private or unreachable.
   }
 
-  const downloadAndVerify = async (entry, label) => {
-    const res = await fetch(normalizedBase + entry.path, { signal: AbortSignal.timeout(30000) });
-    if (!res.ok) throw new Error(`无法下载${label}（HTTP ${res.status}）。`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (entry.sha256) {
-      const actual = createHash('sha256').update(buf).digest('hex');
-      if (actual !== entry.sha256) throw new Error(`${label}校验失败，已中止更新。`);
-    }
-    JSON.parse(gunzipSync(buf).toString('utf8'));
-    return buf;
-  };
-
-  const [modsGz, artGz] = await Promise.all([
-    downloadAndVerify(manifest.files.mods, '编年史词缀包'),
-    downloadAndVerify(manifest.files.art, '图标索引包'),
-  ]);
-
-  const cacheDir = join(rootDir, '.l10n-cache');
-  await mkdir(cacheDir, { recursive: true });
-  await Promise.all([
-    writeFile(join(cacheDir, 'poe2db-mods.json.gz'), modsGz),
-    writeFile(join(cacheDir, 'art-index.json.gz'), artGz),
-    writeFile(join(cacheDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8'),
-  ]);
+  if (!remoteWorked) {
+    const db = loadDatabase(rootDir, installRoot);
+    const slugs = Object.keys(db.rawClasses);
+    await syncAllToDir(cacheDir, { slugs, log: false });
+  }
 
   clearAffixCache();
   reloadArtIndex();
-  return getL10nStatus(rootDir, installRoot);
+  return { ...getL10nStatus(rootDir, installRoot), updateMethod: remoteWorked ? 'remote-bundle' : 'live-poe2db' };
 }
 
 export async function updateL10nSlug(rootDir, installRoot, slug) {
