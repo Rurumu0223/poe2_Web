@@ -123,13 +123,17 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .compare-skill-side, .compare-skill-pane { min-width: 0; }
 .compare-skill-label { padding: 12px 4px 9px; font-size: .85rem; color: var(--muted); }
 .compare-skill-list { display: grid; grid-auto-rows: 104px; gap: 7px; max-height: min(64vh, 580px); overflow: auto; scrollbar-gutter: stable; padding: 2px 5px 2px 2px; }
-.compare-skill-card { align-content: start; padding: 8px; gap: 5px; cursor: pointer; }
-.compare-skill-card:hover, .compare-skill-card.is-selected { border-color: var(--accent); }
-.compare-skill-card.is-selected { background: #233630; }
+.compare-skill-card { align-content: start; padding: 8px; gap: 5px; cursor: pointer; background: var(--weapon-card, #1b252a); border-inline-start: 3px solid var(--weapon-color, #55666c); }
+.compare-skill-card[data-weapon-set="1"] { --weapon-card: #202e42; --weapon-color: #8bb8f2; }
+.compare-skill-card[data-weapon-set="2"] { --weapon-card: #30263e; --weapon-color: #bca2ea; }
+.compare-skill-card[data-weapon-set="both"] { --weapon-card: #1d3431; --weapon-color: #83bfb4; }
+.compare-skill-card:hover, .compare-skill-card.is-selected { border-color: var(--weapon-color, var(--accent)); }
+.compare-skill-card.is-selected { box-shadow: inset 0 0 0 1px var(--weapon-color, var(--accent)); }
 .compare-skill-picker { display: grid; text-align: left; gap: 2px; padding: 0; border: 0; background: none; color: inherit; min-width: 0; line-height: 1.15; }
 .compare-skill-picker strong, .compare-skill-picker small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare-skill-picker strong { font-size: .9rem; }
 .compare-skill-picker span, .compare-skill-picker small { color: var(--muted); font-size: .7rem; }
+.compare-skill-picker span { color: var(--weapon-color, var(--muted)); }
 .compare-skill-card .gem-row { padding: 0; gap: 3px; }
 .compare-skill-card .gem { position: relative; width: 30px; height: 30px; padding: 2px; }
 .gem-tier { position: absolute; inset: auto 0 0 auto; color: var(--text); background: #101718e8; border-radius: 3px 0; font-size: .6rem; padding: 0 2px; }

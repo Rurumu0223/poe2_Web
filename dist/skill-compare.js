@@ -158,6 +158,11 @@ function difference(left, right, unit = '') {
   return signedNumber.format(left - right) + (unit === '%' ? ' 点' : unit);
 }
 
+function modifierDifference(left, right, unit) {
+  const delta = difference(left, right, unit);
+  return delta === '—' ? '≠' : delta;
+}
+
 function corruption(gem) {
   if (!gem) return '—';
   if (gem.fromItem || gem.fromNode || /SkillGemAscendancy/.test(gem.gemId ?? '')) return '—';
@@ -261,6 +266,8 @@ export function renderSkillComparison(container, current, reference, { make, art
     }
     const side = sideIndex === 0 ? '当前' : '参照';
     const card = make('article', 'skill-card compare-skill-card');
+    const [firstSet, secondSet] = active.sets ?? [];
+    if (firstSet || secondSet) card.dataset.weaponSet = firstSet && secondSet ? 'both' : firstSet ? '1' : '2';
     const picker = make('button', 'compare-skill-picker');
     picker.type = 'button';
     picker.setAttribute('aria-pressed', 'false');
@@ -308,11 +315,12 @@ export function renderSkillComparison(container, current, reference, { make, art
       const button = make('button', 'stat-value skill-difference-trigger', delta);
       button.type = 'button';
       button.setAttribute('aria-label', label + '差异 ' + delta + '，查看来源');
+      const absentIsZero = delta !== '≠' && values.includes('—');
       describeOnHover(button, {
         title: label + '差异 · ' + delta,
         alignLeft: true,
-        properties: values.map((value, index) => [index ? '参照' : '当前', value,
-          sources?.[index]].filter(Boolean).join(' · ')),
+        properties: values.map((value, index) => [index ? '参照' : '当前',
+          absentIsZero && value === '—' ? '0（缺少该词条）' : value, sources?.[index]].filter(Boolean).join(' · ')),
       });
       linkHighlight(button, tiles, 'is-gem-difference');
       differenceCell.append(button);
@@ -343,7 +351,7 @@ export function renderSkillComparison(container, current, reference, { make, art
         ['腐化', '武器组', '启用状态'].includes(label);
       parameterRow(body, label, a, b, {
         sources: [source(left), source(right)], sides, tiles: cards.map(card => card.activeIcon),
-        delta: comparing ? (delta === '—' && a !== b && comparableText ? '不同' : delta) : undefined,
+        delta: comparing ? (delta === '—' && a !== b && comparableText ? '≠' : delta) : undefined,
       });
     }
     middle.append(table);
@@ -358,7 +366,7 @@ export function renderSkillComparison(container, current, reference, { make, art
         parameterRow(body, label, shown(a?.totalAtGemQuality, unit), shown(b?.totalAtGemQuality, unit), {
           sources: [a && '固有品质 · ' + nameOf(left.gem), b && '固有品质 · ' + nameOf(right.gem)],
           sides, tiles: cards.map(card => card.activeIcon),
-          delta: comparing ? (a && b ? difference(a.totalAtGemQuality, b.totalAtGemQuality, unit) : a ? '仅当前' : '仅参照') : undefined,
+          delta: comparing ? modifierDifference(a ? a.totalAtGemQuality : 0, b ? b.totalAtGemQuality : 0, unit) : undefined,
         });
       }
       middle.append(quality);
@@ -374,19 +382,19 @@ export function renderSkillComparison(container, current, reference, { make, art
         parameterRow(effectRows, '辅助配置', a ? nameOf(a) : '—', b ? nameOf(b) : '—', {
           sources: [a && [effectSource(a), a.supportDescription].filter(Boolean).join(' · '),
             b && [effectSource(b), b.supportDescription].filter(Boolean).join(' · ')],
-          sides, tiles, changed: true, delta: comparing ? (a && b ? '不同' : a ? '仅当前' : '仅参照') : undefined,
+          sides, tiles, changed: true, delta: comparing ? '≠' : undefined,
         });
       }
       for (const [one, two] of pairs) {
         const statusChanged = a?.applied !== b?.applied || a?.enabled !== b?.enabled;
         const changed = one?.value !== two?.value || statusChanged;
         if (!changed) continue;
-        const delta = one && two
-          ? (one.value === two.value ? '状态不同' : difference(one.numeric, two.numeric, one.unit))
-          : one ? '仅当前' : '仅参照';
+        const delta = one && two && one.value === two.value
+          ? '≠'
+          : modifierDifference(one ? one.numeric : 0, two ? two.numeric : 0, (one ?? two).unit);
         parameterRow(effectRows, (one ?? two).label, one?.value || '—', two?.value || '—', {
           sources: [one && effectSource(a), two && effectSource(b)], sides, tiles, changed,
-          delta: comparing ? (delta === '—' && one?.value && two?.value ? '不同' : delta) : undefined,
+          delta: comparing ? delta : undefined,
         });
       }
     }
