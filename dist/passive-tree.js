@@ -219,7 +219,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     return path;
   }
 
-  function draw() {
+  function draw(time) {
     drawFrame = 0;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -236,31 +236,35 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     }
     const quietAlpha = highlightedNodes.some(ids => ids.size) ? .56 : 1;
     const routeNodes = drawEdges(width, height, quietAlpha);
+    const flashAlpha = selectedNode ? cap((selectedNode.flashUntil - time) / 350, 0, 1) : 0;
+    const flashingNode = flashAlpha > 0 ? selectedNode : null;
     const highlighted = [];
     for (const node of graph.nodes) {
       const sides = nodeSides(node.id);
       const [x, y] = transform(node);
       const radius = nodeRadius(node, sides.some(Boolean));
       if (x < -radius - 9 || y < -radius - 9 || x > width + radius + 9 || y > height + radius + 9) continue;
-      const emphasized = selectedNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id));
+      const emphasized = flashingNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id));
       context.globalAlpha = emphasized || routeNodes.has(node.id) ? 1 : quietAlpha;
       drawNode(node, x, y, radius, sides);
       if (emphasized) highlighted.push({ node, x, y, radius });
     }
     context.globalAlpha = 1;
     for (const { node, x, y, radius } of highlighted) {
-      const chosen = selectedNode?.id === node.id;
-      const sides = highlightedNodes.map((ids, side) => ids.has(node.id) || chosen && selectedNode.side === side);
+      const chosen = flashingNode?.id === node.id;
+      const sides = highlightedNodes.map((ids, side) => ids.has(node.id) || chosen && flashingNode.side === side);
       context.save();
       context.shadowBlur = 10;
       sides.forEach((on, side) => {
         if (!on) return;
+        context.globalAlpha = highlightedNodes[side].has(node.id) ? 1 : flashAlpha;
         context.shadowColor = highlightColors[side];
         stroke(contextPath(x, y, radius + (chosen ? 6 : 4) + (sides.every(Boolean) ? side * 3 : 0)),
           highlightColors[side], chosen ? 2.8 : 2);
       });
       context.restore();
     }
+    if (flashingNode) drawSoon();
   }
 
   function drawSoon() {
@@ -287,8 +291,8 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     const [left, top, right, bottom] = bounds(graph.nodes);
     camera.fit = Math.min((canvas.clientWidth - 24) / Math.max(1, right - left),
       (canvas.clientHeight - 24) / Math.max(1, bottom - top));
-    if (keepFocus && selectedNode) {
-      const node = graph.nodeMap.get(selectedNode.id);
+    const node = keepFocus && graph.nodeMap.get(selectedNode?.id);
+    if (node) {
       centerAt(node.x, node.y, Math.max(camera.zoom, .14));
       return;
     }
@@ -306,7 +310,8 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
   function focusNode(id, side) {
     const node = graph.nodeMap.get(id);
     if (!node || !graphTrees[side]) return;
-    selectedNode = { id, side };
+    selectedNode = { id, side, flashUntil: performance.now() + 1000 };
+    highlight();
     camera.overview = false;
     centerAt(node.x, node.y, Math.max(camera.zoom, .16));
     canvas.setAttribute('aria-description', '已定位到' + sideLabels[side] + '天赋 ' + nodeDetails(trees[side], node).name);
