@@ -540,8 +540,8 @@ function statButton(data, label, key, percent, isReference = false) {
   const source = data.statSources?.stats[key];
   const sections = [];
   const makeEntry = entry => ({
-    badge: entry.slot || '',
-    label: entry.label || '',
+    badge: pickLang(entry.slotByLang, entry.slot) || '',
+    label: pickLang(entry.labelByLang, entry.label) || '',
     value: sourceValue(entry),
     note: Number.isFinite(entry.applied) && entry.applied !== entry.number ? '计入倍率后 ' + display(entry.applied) : entry.detail,
     slotKey: entry.slotKey,
@@ -550,11 +550,13 @@ function statButton(data, label, key, percent, isReference = false) {
   const groupRelated = list => {
     const merged = new Map();
     for (const entry of list ?? []) {
-      const identity = entry.slotKey ?? ([entry.slot, entry.label].filter(Boolean).join(' · ') || entry.label);
+      const badge = pickLang(entry.slotByLang, entry.slot) || '';
+      const label = pickLang(entry.labelByLang, entry.label) || '';
+      const identity = entry.slotKey ?? ([badge, label].filter(Boolean).join(' · ') || label);
       if (!merged.has(identity)) {
         merged.set(identity, {
-          badge: entry.slot || '',
-          label: entry.label || '',
+          badge,
+          label,
           slotKey: entry.slotKey,
           itemId: entry.itemId,
           factors: new Set(),
@@ -638,7 +640,7 @@ function statButton(data, label, key, percent, isReference = false) {
 
 function mainSkill(data) {
   const group = data?.skills.groups?.find(group => group.isMain);
-  return group?.displayLabelZh || group?.displayLabel;
+  return pickLang(group?.displayNames, group?.displayLabelZh || group?.displayLabel);
 }
 
 function renderComparisonStats() {
@@ -736,9 +738,9 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
   container.replaceChildren(...groups.map(group => {
     const binding = bindings.get(group.index);
     const active = tiled ? groupActiveGems(group, binding) : null;
-    let label = group.displayLabelZh || group.displayLabel;
+    let label = pickLang(group.displayNames, group.displayLabelZh || group.displayLabel);
     if (active && !group.label && [...active.values()].some(entry => entry.copies > 1)) {
-      const names = [...active.keys()].map(gem => gem.nameZh || gem.nameSpec || gem.name).filter(Boolean);
+      const names = [...active.keys()].map(gem => pickLang(gem.names, gem.nameZh || gem.nameSpec || gem.name)).filter(Boolean);
       label = [...new Set(names)].join('、') || label;
     }
     const name = (tiled ? passiveText(label) : label) || '技能组 ' + group.index;
@@ -757,19 +759,24 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
     for (const gem of group.gems ?? []) {
       const entry = active?.get(gem);
       if (active && !gem.support && !entry) continue;
-      const label = gem.nameZh || gem.nameSpec || gem.name || name;
+      const label = pickLang(gem.names, gem.nameZh || gem.nameSpec || gem.name) || name;
       const button = make('button', 'gem' + (gem.support ? '' : ' is-active') + (gem.enabled === false ? ' muted' : ''));
       button.type = 'button';
       button.setAttribute('aria-label', label);
       button.append(art(gemIconNames(gem, group.displayLabel), 'gear-art', gem.support ? '辅' : '技'));
       const copies = entry?.copies > 1 ? entry.copies : null;
       if (copies) button.append(make('small', 'gem-count', '×' + copies));
+      const supportMods = (gem.supportEffects ?? [])
+        .map((eff, i) => eff ? pickLang(eff.textByLang, gem.supportStats?.[i]) : gem.supportStats?.[i])
+        .filter(Boolean);
       describeOnHover(button, {
         title: label,
         subtitle: gem.support ? '辅助技能' : '主动技能',
+        dbUrls: gem.dbUrls,
         properties: ['等级 ' + display(gem.level), '品质 ' + display(gem.quality) + '%',
           gem.reqLevel ? '需求等级 ' + gem.reqLevel : '', gem.enabled === false ? '已关闭' : '',
           gem.fromItem ? '由装备授予' : '', copies ? 'PoB2 记录数 ' + copies : ''].filter(Boolean),
+        mods: supportMods.length ? supportMods : (gem.supportDescription ? [gem.supportDescription] : []),
       });
       gems.append(button);
     }
@@ -794,7 +801,7 @@ function renderSkillTiles() {
 }
 
 function renderSkillComparisonArea() {
-  renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover });
+  renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover, getLang: () => itemLang });
   if (tiledSkills) renderSkillTiles();
 }
 
@@ -822,11 +829,11 @@ const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
 });
 
-function renderTree(forceJewels = false) {
+function renderTree(force = false) {
   const shownReference = comparing ? reference : null;
   const jewels = [socketedJewels(build), socketedJewels(shownReference)];
-  passiveTree.render(build?.tree, shownReference?.tree, comparing, jewels);
-  jewelComparison.render(build, shownReference, comparing, jewels, forceJewels);
+  passiveTree.render(build?.tree, shownReference?.tree, comparing, jewels, force);
+  jewelComparison.render(build, shownReference, comparing, jewels, force);
 }
 
 function render(data) {
@@ -1380,9 +1387,15 @@ function applyItemLang(lang, rerender = true) {
   }
   if (!rerender) return;
   hideTooltip();
-  if (build) renderEquipment(build, false);
-  if (reference) renderEquipment(reference, true);
-  if (build) renderTree(true);
+  renderedSkillTiles = null;
+  if (build) {
+    renderEquipment(build, false);
+    if (reference) renderEquipment(reference, true);
+    renderStats();
+    renderSkills();
+    if (comparing) renderSkillComparisonArea();
+    renderTree(true);
+  }
 }
 
 async function refreshL10nStatus() {

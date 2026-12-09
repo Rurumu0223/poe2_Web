@@ -1,4 +1,5 @@
 import { connectEngine } from './engine-rpc.mjs';
+import { translateGemName } from './l10n.mjs';
 
 const panelStats = [
   'Str', 'Dex', 'Int', 'Life', 'EnergyShield', 'Mana', 'Spirit', 'Armour',
@@ -18,14 +19,21 @@ const sourceNames = {
   Global: '全局基础值', Item: '装备', Tree: '天赋', 技能: '技能', Skill: '技能', Attribute: '属性换算',
   Conversion: '机制转化', 转化: '机制转化', 轉化: '机制转化',
 };
-const slotNames = {
-  'Weapon 1': '主手', 'Weapon 2': '副手', Helmet: '头盔', 'Body Armour': '胸甲',
-  Amulet: '项链', 'Ring 1': '戒指 I', 'Ring 2': '戒指 II', Belt: '腰带', Gloves: '手套', Boots: '鞋履',
+const slotI18n = {
+  'Weapon 1': { tw: '主手', cn: '主手', en: 'Main Hand' },
+  'Weapon 2': { tw: '副手', cn: '副手', en: 'Off Hand' },
+  Helmet: { tw: '頭盔', cn: '头盔', en: 'Helmet' },
+  'Body Armour': { tw: '胸甲', cn: '胸甲', en: 'Body Armour' },
+  Amulet: { tw: '護身符', cn: '项链', en: 'Amulet' },
+  'Ring 1': { tw: '戒指 I', cn: '戒指 I', en: 'Ring 1' },
+  'Ring 2': { tw: '戒指 II', cn: '戒指 II', en: 'Ring 2' },
+  Belt: { tw: '腰帶', cn: '腰带', en: 'Belt' },
+  Gloves: { tw: '手套', cn: '手套', en: 'Gloves' },
+  Boots: { tw: '鞋子', cn: '鞋履', en: 'Boots' },
 };
-const conversionTerms = {
-  Life: '生命', EnergyShield: '能量护盾', 'Energy Shield': '能量护盾', Mana: '魔力',
-  Armour: '护甲', Evasion: '闪避', Spirit: '精魂',
-  Physical: '物理', Fire: '火焰', Cold: '冰冷', Lightning: '闪电', Chaos: '混沌',
+const conversionTermsByLang = {
+  tw: { Life: '生命', EnergyShield: '能量護盾', 'Energy Shield': '能量護盾', Mana: '魔力', Armour: '護甲', Evasion: '閃避', Spirit: '精魂', Physical: '物理', Fire: '火焰', Cold: '冰冷', Lightning: '閃電', Chaos: '混沌' },
+  cn: { Life: '生命', EnergyShield: '能量护盾', 'Energy Shield': '能量护盾', Mana: '魔力', Armour: '护甲', Evasion: '闪避', Spirit: '精魂', Physical: '物理', Fire: '火焰', Cold: '冰冷', Lightning: '闪电', Chaos: '混沌' },
 };
 
 function clean(text = '') {
@@ -53,15 +61,21 @@ function statEntry(row, label, key) {
   return { number, kind, applied, text: number === null ? text : undefined };
 }
 
-function formatSlotLabel(slot) {
+function formatSlotByLang(slot) {
   const raw = slot.name ?? '';
-  if (/^Jewel\s+(\d+)$/i.test(raw)) {
-    return slot.socketIndex ? `天赋孔 #${slot.socketIndex}` : `天赋孔 ${raw.match(/^Jewel\s+(\d+)$/i)[1]}`;
+  const jewel = raw.match(/^Jewel\s+(\d+)$/i);
+  if (jewel) {
+    const idx = slot.socketIndex ? `#${slot.socketIndex}` : jewel[1];
+    return { tw: `天賦孔 ${idx}`, cn: `天赋孔 ${idx}`, en: `Socket ${idx}` };
   }
-  if (/^Flask\s+(\d+)$/i.test(raw)) return `药剂 ${raw.match(/^Flask\s+(\d+)$/i)[1]}`;
-  if (/^Charm\s+(\d+)$/i.test(raw)) return `护符 ${raw.match(/^Charm\s+(\d+)$/i)[1]}`;
+  const flask = raw.match(/^Flask\s+(\d+)$/i);
+  if (flask) return { tw: `藥劑 ${flask[1]}`, cn: `药剂 ${flask[1]}`, en: `Flask ${flask[1]}` };
+  const charm = raw.match(/^Charm\s+(\d+)$/i);
+  if (charm) return { tw: `護符 ${charm[1]}`, cn: `护符 ${charm[1]}`, en: `Charm ${charm[1]}` };
   const nameKey = raw.replace(/ Swap$/, '');
-  return slotNames[nameKey] || slot.labelZh || slot.label || nameKey;
+  if (slotI18n[nameKey]) return slotI18n[nameKey];
+  const fallback = slot.labelZh || slot.label || nameKey;
+  return { tw: fallback, cn: fallback, en: slot.label || nameKey };
 }
 
 function classifySlotCategory(slot, item) {
@@ -73,22 +87,42 @@ function classifySlotCategory(slot, item) {
   return 'equipment';
 }
 
-function selectedGear(armour, set) {
+function buildItemLabelByLang(item, enriched) {
+  const names = enriched?.names;
+  const bases = enriched?.bases;
+  const fallback = clean(item.nameZh || item.titleZh || item.name || item.title || item.baseName);
+  const joinTitleBase = (title, base) => {
+    if (!title) return base || fallback;
+    if (!base || title === base || title.includes(base)) return title;
+    return `${title}, ${base}`;
+  };
+  return {
+    tw: joinTitleBase(names?.tw, bases?.tw),
+    cn: joinTitleBase(names?.cn, bases?.cn),
+    en: joinTitleBase(names?.en || item.title, bases?.en || item.baseName),
+  };
+}
+
+function selectedGear(armour, set, enrichedById) {
   const items = new Map(armour.items.map(item => [item.id, item]));
   return armour.slots.flatMap(slot => {
     if (!slot.selItemId) return [];
     const inactiveSet = Boolean(slot.weaponSet && slot.weaponSet !== set);
     const item = items.get(slot.selItemId);
     if (!item) return [];
-    const name = clean(item.nameZh || item.titleZh || item.name || item.title || item.baseName);
+    const enriched = enrichedById?.get(item.id);
+    const labelByLang = buildItemLabelByLang(item, enriched);
+    const slotByLang = formatSlotByLang(slot);
     const category = classifySlotCategory(slot, item);
     const jewelMatch = slot.name?.match(/^Jewel\s+(\d+)$/i);
     return [{
       item,
-      name,
+      name: labelByLang.tw,
+      labelByLang,
       category,
       inactiveSet,
-      slot: formatSlotLabel(slot),
+      slot: slotByLang.tw,
+      slotByLang,
       slotKey: slot.name,
       nodeId: jewelMatch ? Number(slot.nodeId ?? jewelMatch[1]) : undefined,
       socketIndex: Number(slot.socketIndex) || undefined,
@@ -136,20 +170,25 @@ function matchGear(gear, source, name) {
   return candidates[0];
 }
 
-function translateConversion(text) {
+function translateConversionByLang(text) {
   const m = String(text ?? '').match(/^(.+?)\s+to\s+(.+)$/i);
-  if (!m) return text;
-  const from = conversionTerms[m[1].trim()] ?? m[1].trim();
-  const to = conversionTerms[m[2].trim()] ?? m[2].trim();
-  return `${from} 转化为 ${to}`;
+  if (!m) return { tw: text, cn: text, en: text };
+  const fromRaw = m[1].trim();
+  const toRaw = m[2].trim();
+  return {
+    tw: `${conversionTermsByLang.tw[fromRaw] ?? fromRaw} 轉化為 ${conversionTermsByLang.tw[toRaw] ?? toRaw}`,
+    cn: `${conversionTermsByLang.cn[fromRaw] ?? fromRaw} 转化为 ${conversionTermsByLang.cn[toRaw] ?? toRaw}`,
+    en: `${fromRaw} to ${toRaw}`,
+  };
 }
 
-function normalizeSocketSlot(source) {
+function normalizeSocketSlotByLang(source) {
   const m = source.match(/^Socket\s*#(\d+)$/i);
-  return m ? `天赋孔 #${m[1]}` : source;
+  if (!m) return { tw: source, cn: source, en: source };
+  return { tw: `天賦孔 #${m[1]}`, cn: `天赋孔 #${m[1]}`, en: `Socket #${m[1]}` };
 }
 
-function breakdownParts(sections, key, gear) {
+function breakdownParts(sections, key, gear, ctx = {}) {
   const parts = {
     equipment: [],
     jewels: [],
@@ -174,18 +213,23 @@ function breakdownParts(sections, key, gear) {
         continue;
       }
       if (/^(?:Conversion|转化|轉化)$/i.test(source)) {
+        const labelByLang = translateConversionByLang(name || source);
         parts.conversion.push({
           ...entry,
           category: 'conversion',
-          label: translateConversion(name || source),
+          label: labelByLang.tw,
+          labelByLang,
         });
         continue;
       }
       if (/^(?:Skill|技能|Gem|Aura|Buff|Minion)$/i.test(source)) {
+        const gemInfo = name ? translateGemName(ctx.rootDir, ctx.engineDir, ctx.installRoot, name, name) : null;
+        const label = gemInfo?.names?.tw || name || sourceNames[source] || source;
         parts.skills.push({
           ...entry,
           category: 'skill',
-          label: name || sourceNames[source] || source,
+          label,
+          labelByLang: gemInfo?.names ?? { tw: label, cn: label, en: name || source },
         });
         continue;
       }
@@ -196,7 +240,9 @@ function breakdownParts(sections, key, gear) {
           ...entry,
           category: matched.category,
           label: matched.name,
+          labelByLang: matched.labelByLang,
           slot: matched.slot,
+          slotByLang: matched.slotByLang,
           slotKey: matched.slotKey,
           itemId: matched.item.id,
           nodeId: matched.nodeId,
@@ -208,21 +254,29 @@ function breakdownParts(sections, key, gear) {
       }
 
       if (/^Socket\s*#\d+$/i.test(source)) {
+        const slotByLang = normalizeSocketSlotByLang(source);
         parts.jewels.push({
           ...entry,
           category: 'jewel',
           label: name || source,
-          slot: normalizeSocketSlot(source),
+          slot: slotByLang.tw,
+          slotByLang,
         });
         continue;
       }
 
       if (/^(?:Flask|Charm)\s*\d*$/i.test(source)) {
+        const slotByLang = {
+          tw: source.replace(/^Flask/i, '藥劑').replace(/^Charm/i, '護符'),
+          cn: source.replace(/^Flask/i, '药剂').replace(/^Charm/i, '护符'),
+          en: source,
+        };
         parts.accessories.push({
           ...entry,
           category: 'accessory',
           label: name || source,
-          slot: source.replace(/^Flask/i, '药剂').replace(/^Charm/i, '护符'),
+          slot: slotByLang.tw,
+          slotByLang,
         });
         continue;
       }
@@ -249,7 +303,7 @@ function breakdownParts(sections, key, gear) {
   return parts;
 }
 
-export async function getStatSources(runtime, target, armour, stats) {
+export async function getStatSources(runtime, target, armour, stats, { enrichedItems, rootDir, engineDir, installRoot } = {}) {
   const rpc = await connectEngine(runtime, target);
   const sidebar = await rpc('get_sidebar');
   if (!Array.isArray(sidebar?.rows)) return null;
@@ -266,18 +320,21 @@ export async function getStatSources(runtime, target, armour, stats) {
     stats.EffectiveBlockChance > 0 ? rpc('get_stats').catch(() => null) : null,
   ]);
   const set = armour.slots.find(slot => slot.weaponSet && slot.shown)?.weaponSet || 1;
-  const gear = selectedGear(armour, set);
+  const enrichedById = new Map((enrichedItems ?? []).map(item => [item.id, item]));
+  const gear = selectedGear(armour, set, enrichedById);
+  const ctx = { rootDir, engineDir, installRoot };
   const parts = Object.fromEntries(results.flatMap(([key, result]) => (
     result?.rev === sidebar.rev && Array.isArray(result.sections) && result.sections.length
-      ? [[key, breakdownParts(result.sections, key, gear)]] : []
+      ? [[key, breakdownParts(result.sections, key, gear, ctx)]] : []
   )));
   const blank = () => breakdownParts([], '', []);
   if (stats.EffectiveBlockChance === 0) parts.EffectiveBlockChance ??= blank();
-  const shield = gear.find(item => !item.inactiveSet && item.slot === '副手' && item.item.type === 'Shield');
+  const shield = gear.find(item => !item.inactiveSet && item.slotKey === 'Weapon 2' && item.item.type === 'Shield');
   const shieldBlock = native?.outputRevision === sidebar.rev ? native.stats?.ShieldBlockChance : undefined;
   if (shield && shieldBlock > 0 && parts.EffectiveBlockChance && !parts.EffectiveBlockChance.equipment.length) {
     parts.EffectiveBlockChance.equipment.push({
-      category: 'equipment', label: shield.name, slot: shield.slot, slotKey: shield.slotKey,
+      category: 'equipment', label: shield.name, labelByLang: shield.labelByLang,
+      slot: shield.slot, slotByLang: shield.slotByLang, slotKey: shield.slotKey,
       itemId: shield.item.id, number: shieldBlock, kind: 'points',
     });
   }

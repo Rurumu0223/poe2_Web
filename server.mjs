@@ -144,7 +144,7 @@ async function build(slot) {
     cli(['status', '--no-start']).catch(() => null),
   ]);
   const { runtime, engineDir } = enginePaths(daemon);
-  const graph = tree && await getTree(engineDir, tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree)
+  const graph = tree && await getTree(engineDir, tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree, { installRoot })
     .catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
@@ -152,8 +152,8 @@ async function build(slot) {
   });
   const slots = armour.slots.filter(item => !item.parent);
   const [statSources, enrichedSkills] = await Promise.all([
-    getStatSources(runtime, slot, armour, summary.coreStats ?? {}).catch(() => null),
-    getSkillSources(runtime, slot, skills, cli).catch(() => skills),
+    getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: root, engineDir, installRoot }).catch(() => null),
+    getSkillSources(runtime, slot, skills, cli, { rootDir: root, engineDir, installRoot }).catch(() => skills),
   ]);
   return {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,

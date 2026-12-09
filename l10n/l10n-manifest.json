@@ -2,9 +2,10 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.0",
-  "updatedAt": "2026-12-09T14:36:33.896Z",
+  "updatedAt": "2026-12-09T15:37:06.597Z",
   "slugCount": 81,
+  "gemCount": 790,
   "file": "poe2db-mods.json.gz",
-  "size": 1023092,
-  "sha256": "1bd8390476a81c65fad2a1ac882684ee5ebb37c242a815bcf433d730749cced5"
+  "size": 1041968,
+  "sha256": "1f29ecc5f881a5081dfc924e538af9b5a500e6cd3588d58dcfd97e3017d5a228"
 }

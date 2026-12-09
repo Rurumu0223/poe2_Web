@@ -18,13 +18,51 @@ const modPoolKeys = [
   'socketable', 'bonded',
 ];
 
+const gemListSlugs = ['Skill_Gems', 'Support_Gems', 'Spirit_Gems', 'Meta_Gems'];
 const artListPages = [
   'https://poe2db.tw/us/Unique_item',
-  'https://poe2db.tw/us/Skill_Gems',
-  'https://poe2db.tw/us/Support_Gems',
-  'https://poe2db.tw/us/Spirit_Gems',
-  'https://poe2db.tw/us/Meta_Gems',
+  ...gemListSlugs.map(slug => `https://poe2db.tw/us/${slug}`),
 ];
+
+function parseGemListHtml(html, langPrefix) {
+  const map = new Map();
+  const re = new RegExp(`class="gem_(?:red|green|blue|white)"[^>]*href="/${langPrefix}/([^"#?]+)"[^>]*>([^<]+)</a>`, 'gi');
+  let m;
+  while ((m = re.exec(html))) {
+    const slug = decodeURIComponent(m[1]).trim();
+    const label = decodeEntities(m[2]).trim();
+    if (slug && label && !map.has(slug)) map.set(slug, label);
+  }
+  return map;
+}
+
+async function fetchTriLingualGems(log = false) {
+  const gems = {};
+  await runPool(gemListSlugs, 2, async page => {
+    try {
+      const [usHtml, twHtml, cnHtml] = await Promise.all([
+        fetchText(`https://poe2db.tw/us/${page}`),
+        fetchText(`https://poe2db.tw/tw/${page}`),
+        fetchText(`https://poe2db.tw/cn/${page}`),
+      ]);
+      const us = parseGemListHtml(usHtml, 'us');
+      const tw = parseGemListHtml(twHtml, 'tw');
+      const cn = parseGemListHtml(cnHtml, 'cn');
+      for (const [slug, en] of us) {
+        if (!gems[en]) {
+          const entry = { s: slug };
+          if (tw.get(slug) && tw.get(slug) !== en) entry.tw = tw.get(slug);
+          if (cn.get(slug) && cn.get(slug) !== en) entry.cn = cn.get(slug);
+          gems[en] = entry;
+        }
+      }
+      if (log) console.log(`  gem list ${page}: ${us.size} gems`);
+    } catch (error) {
+      if (log) console.error(`  gem list failed ${page}: ${error.message}`);
+    }
+  });
+  return gems;
+}
 
 const htmlEntities = {
   '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&apos;': "'",
@@ -253,14 +291,17 @@ export async function syncL10nToDir(outDir, { slugs, log = false } = {}) {
     throw new Error('无法从流放编年史同步词缀汉化数据，请检查网络连接。');
   }
 
+  const gems = await fetchTriLingualGems(log);
   const updatedAt = new Date().toISOString();
   const modsPayload = {
     schema: 1,
     patch,
     updatedAt,
-    source: 'poe2db.tw ModsView (us/tw/cn)',
+    source: 'poe2db.tw ModsView & Gems (us/tw/cn)',
     slugCount: Object.keys(classes).length,
+    gemCount: Object.keys(gems).length,
     classes,
+    gems,
   };
 
   await mkdir(outDir, { recursive: true });
@@ -273,12 +314,13 @@ export async function syncL10nToDir(outDir, { slugs, log = false } = {}) {
     patch,
     updatedAt,
     slugCount: modsPayload.slugCount,
+    gemCount: modsPayload.gemCount,
     file: 'poe2db-mods.json.gz',
     size: modsGz.length,
     sha256: createHash('sha256').update(modsGz).digest('hex'),
   };
   await writeFile(join(outDir, 'l10n-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  if (log) console.log(`L10n done! ${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs)`);
+  if (log) console.log(`L10n done! ${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs, ${modsPayload.gemCount} gems)`);
   return { manifest, artMap, patch, updatedAt };
 }
 

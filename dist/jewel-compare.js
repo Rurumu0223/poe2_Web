@@ -42,11 +42,35 @@ export function jewelMods(item) {
   return stats;
 }
 
-export function jewelBenefitRows(jewels) {
-  const sourceMap = list => new Map((list ?? []).map(jewel => [
-    jewel.nodeId, { id: jewel.nodeId, jewel, stats: jewelMods(jewel.item), translated: [] },
-  ]));
-  return passiveBenefitRows(sourceMap(jewels[0]), sourceMap(jewels[1]));
+export function jewelModsByLang(item, lang = 'tw') {
+  const groups = item?.affixData?.groups;
+  if (groups) {
+    const stats = [];
+    const translated = [];
+    for (const key of ['implicits', 'prefixes', 'suffixes', 'others']) {
+      for (const entry of groups[key] ?? []) {
+        const enLines = entry.lines ?? [entry.text];
+        const locLines = entry.linesByLang?.[lang] ?? enLines;
+        for (let i = 0; i < enLines.length; i++) {
+          const en = cleanMod(enLines[i]);
+          if (!en) continue;
+          stats.push(en);
+          translated.push(cleanMod(locLines[i] ?? en));
+        }
+      }
+    }
+    if (stats.length) return { stats, translated };
+  }
+  const fallback = jewelMods(item);
+  return { stats: fallback, translated: fallback };
+}
+
+export function jewelBenefitRows(jewels, lang = 'tw') {
+  const sourceMap = list => new Map((list ?? []).map(jewel => {
+    const { stats, translated } = jewelModsByLang(jewel.item, lang);
+    return [jewel.nodeId, { id: jewel.nodeId, jewel, stats, translated }];
+  }));
+  return passiveBenefitRows(sourceMap(jewels[0]), sourceMap(jewels[1]), { lang });
 }
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
@@ -84,7 +108,7 @@ export function setupJewelComparison(container, { make, art, makeDbLink, localPr
         sections: groups.flatMap((entries, side) => entries.length ? [{
           title: sides[side],
           entries: entries.map(({ node: { id, jewel }, text }) => ({
-            label: jewelName(jewel.item), value: socketLabel(jewel), note: text, highlightTarget: cards[side].get(id),
+            label: getItemTitle ? getItemTitle(jewel.item) : jewelName(jewel.item), value: socketLabel(jewel), note: text, highlightTarget: cards[side].get(id),
             onHighlight: clearHighlights,
           })),
         }] : []),
@@ -103,7 +127,7 @@ export function setupJewelComparison(container, { make, art, makeDbLink, localPr
     }
 
     function renderSummary() {
-      const effects = jewelBenefitRows(jewels);
+      const effects = jewelBenefitRows(jewels, lang);
       if (!effects.length) {
         const message = jewels.some(list => list?.length) ? 'PoB2 未返回已镶嵌宝珠的词条。' : '镶嵌宝珠后显示词条总览。';
         detail.replaceChildren(make('p', 'compare-skill-empty', message));

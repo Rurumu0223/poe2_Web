@@ -1,4 +1,5 @@
 import { connectEngine } from './engine-rpc.mjs';
+import { translateGemName, translateSupportStat } from './l10n.mjs';
 
 const supportCache = new Map();
 
@@ -57,7 +58,7 @@ function lookupSupport(gem, cli) {
   return supportCache.get(gem.gemId);
 }
 
-export async function getSkillSources(runtime, slot, skills, cli) {
+export async function getSkillSources(runtime, slot, skills, cli, { rootDir, engineDir, installRoot } = {}) {
   const rpc = await connectEngine(runtime, slot).catch(() => null);
   const groups = (skills.groups ?? []).filter(group => group.gems?.length);
   const gems = new Map(groups.flatMap(group => group.gems.filter(gem => gem.support && gem.gemId)
@@ -72,15 +73,34 @@ export async function getSkillSources(runtime, slot, skills, cli) {
     groups: (skills.groups ?? []).map(group => {
       const index = groups.indexOf(group);
       const displayed = displayedGems(tooltips[index]?.lines);
+      const enrichedGems = (group.gems ?? []).map(gem => {
+        const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
+          .find(Boolean);
+        const support = supportById.get(gem.gemId);
+        const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier);
+        const supportStats = support?.stats;
+        const supportEffects = supportStats?.length
+          ? supportStats.map(line => translateSupportStat(engineDir, installRoot, line))
+          : undefined;
+        return {
+          ...gem,
+          ...match,
+          names: localized.names,
+          dbUrls: localized.dbUrls,
+          supportStats,
+          supportEffects,
+          supportDescription: support?.description,
+          supportTier: support?.tier,
+        };
+      });
+      const firstActive = enrichedGems.find(g => !g.support);
+      const displayNames = firstActive?.names
+        ?? translateGemName(rootDir, engineDir, installRoot, group.displayLabel, group.displayLabelZh).names;
       return {
         ...group,
+        displayNames,
         supportBindings: displayed.active.length ? displayed.active : undefined,
-        gems: (group.gems ?? []).map(gem => {
-          const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
-            .find(Boolean);
-          const support = supportById.get(gem.gemId);
-          return { ...gem, ...match, supportStats: support?.stats, supportDescription: support?.description, supportTier: support?.tier };
-        }),
+        gems: enrichedGems,
       };
     }),
   };

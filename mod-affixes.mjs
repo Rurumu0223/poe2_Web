@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
-import { foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
+import { clearGemPackCache, foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
 import { fetchSingleSlug, syncL10nToDir } from './scripts/sync-poe2db.mjs';
 
 const poe2dbOrigins = {
@@ -367,6 +367,7 @@ function loadDatabase(rootDir, installRoot) {
 
 export function clearAffixCache() {
   dbCache.clear();
+  clearGemPackCache();
 }
 
 export function getL10nStatus(rootDir, installRoot) {

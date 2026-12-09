@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { translatePassiveNode } from './l10n.mjs';
 
 const cache = new Map();
+const translatedNodeCache = new Map();
 export const treeAtlases = [
   '/tree/0_5/skills.webp',
   '/tree/0_5/mastery-effect-active.webp',
@@ -159,8 +161,55 @@ async function parseTree(engineDir, version) {
   return nodes;
 }
 
-export async function getTree(engineDir, version, tree) {
+function enrichTreeNodes(nodes, engineDir, installRoot) {
+  if (!engineDir) return nodes;
+  return nodes.map(node => {
+    const cacheKey = `${engineDir}|${node.id}`;
+    let l10n = translatedNodeCache.get(cacheKey);
+    if (!l10n) {
+      l10n = translatePassiveNode(engineDir, installRoot, node.name, node.stats);
+      translatedNodeCache.set(cacheKey, l10n);
+    }
+    return {
+      ...node,
+      names: l10n.names,
+      statsByLang: l10n.statsByLang,
+    };
+  });
+}
+
+function enrichTreeMetadata(tree, engineDir, installRoot) {
+  if (!tree || !engineDir) return {};
+  const enrichMapEntry = (entry) => {
+    if (!entry) return entry;
+    const rawName = entry.name || entry.nameZh;
+    const rawStats = entry.stats ?? [];
+    const l10n = translatePassiveNode(engineDir, installRoot, rawName, rawStats);
+    if (entry.nameZh && l10n.names.cn === l10n.names.en) l10n.names.cn = entry.nameZh;
+    if (entry.statsZh?.length && l10n.statsByLang.cn.every((s, i) => s === l10n.statsByLang.en[i])) {
+      l10n.statsByLang.cn = entry.statsZh;
+    }
+    return { ...entry, names: l10n.names, statsByLang: l10n.statsByLang };
+  };
+  const overrides = tree.overrides
+    ? Object.fromEntries(Object.entries(tree.overrides).map(([id, entry]) => [id, enrichMapEntry(entry)]))
+    : undefined;
+  const ascendancyNotables = Array.isArray(tree.ascendancyNotables)
+    ? tree.ascendancyNotables.map(enrichMapEntry)
+    : undefined;
+  const keystones = Array.isArray(tree.keystones)
+    ? tree.keystones.map(enrichMapEntry)
+    : undefined;
+  return {
+    ...(overrides ? { overrides } : {}),
+    ...(ascendancyNotables ? { ascendancyNotables } : {}),
+    ...(keystones ? { keystones } : {}),
+  };
+}
+
+export async function getTree(engineDir, version, tree, { installRoot } = {}) {
   if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
+  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot);
   if (version === '0_5') {
     officialExport ??= readFile(new URL('./assets/tree/0_5/data.json.gz', import.meta.url))
       .catch(() => readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url)))
@@ -168,7 +217,7 @@ export async function getTree(engineDir, version, tree) {
       .catch(() => null);
     const source = await officialExport;
     const graph = source && buildOfficialTree(source, tree);
-    if (graph) return graph;
+    if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot) };
   }
   const key = join(engineDir, version);
   if (!cache.has(key)) {
@@ -188,5 +237,5 @@ export async function getTree(engineDir, version, tree) {
       edges.set(from + '/' + to, [from, to]);
     }
   }
-  return { nodes, edges: [...edges.values()] };
+  return { nodes: enrichTreeNodes(nodes, engineDir, installRoot), edges: [...edges.values()], ...metaExtra };
 }

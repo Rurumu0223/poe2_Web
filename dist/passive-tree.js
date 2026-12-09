@@ -509,12 +509,14 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
     return button;
   }
 
+  let renderedLang;
   function renderBenefits() {
+    const lang = getLang?.() ?? 'tw';
     pinnedBenefit = null;
     shownRow = undefined;
     showSources(null);
     highlight();
-    const rows = passiveBenefitRows(...allocations, { differences: comparing && differentOnly, comparable });
+    const rows = passiveBenefitRows(...allocations, { differences: comparing && differentOnly, comparable, lang });
     const panel = $('tree-benefits');
     if (!rows.length) {
       panel.replaceChildren(make('p', 'tree-muted tree-benefit-empty', differentOnly ? '双方加点没有不同的收益词条。' : '当前配装没有可汇总的天赋词条。'));
@@ -565,13 +567,15 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
     renderBenefits();
   }
 
-  function render(current, reference, compare, socketed) {
+  function render(current, reference, compare, socketed, force = false) {
+    const lang = getLang?.() ?? 'tw';
     const next = [current, compare ? reference : null];
-    if (trees[0] === next[0] && trees[1] === next[1] && comparing === compare) return;
+    if (!force && trees[0] === next[0] && trees[1] === next[1] && comparing === compare && renderedLang === lang) return;
+    renderedLang = lang;
     trees = next;
     comparing = compare;
     comparable = Boolean(current && next[1] && treeVersion(current) && treeVersion(current) === treeVersion(next[1]));
-    allocations = trees.map(collectTreeNodes);
+    allocations = trees.map(tree => collectTreeNodes(tree, lang));
     const [a, b] = trees.map(tree => tree?.nodes?.length ? tree : null);
     const sameLayout = comparable && JSON.stringify(a?.atlases) === JSON.stringify(b?.atlases);
     graphTrees = [a, a && !sameLayout ? null : b];
@@ -666,15 +670,17 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
     }
     const [left, right] = nodeSides(node.id);
     const side = !left && (right || !graphTrees[0]) ? 1 : 0;
-    const main = nodeDetails(trees[side], node);
-    const other = left && right ? nodeDetails(trees[1], node) : null;
+    const lang = getLang?.() ?? 'tw';
+    const main = nodeDetails(trees[side], node, node.id, lang);
+    const other = left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
     const changes = other && String(main.stats) !== String(other.stats);
+    const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
     showTooltip({
       title: main.name,
       subtitle: left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点',
-      mods: changes ? ['当前 · ' + (main.translated.length ? main.translated : main.stats).join(' / '),
-        '参照 · ' + (other.translated.length ? other.translated : other.stats).join(' / ')]
-        : main.translated.length ? main.translated : main.stats,
+      mods: changes ? ['当前 · ' + displayStats(main).join(' / '),
+        '参照 · ' + displayStats(other).join(' / ')]
+        : displayStats(main),
     }, event.clientX, event.clientY);
   }
 

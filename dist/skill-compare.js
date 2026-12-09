@@ -1,6 +1,6 @@
 const tierPattern = /\s+(I|II|III|IV|V)$/;
 const normal = value => (value ?? '').trim().toLowerCase();
-const nameOf = gem => gem.nameZh || gem.name || gem.nameSpec || '未识别宝石';
+const nameOf = (gem, lang = 'tw') => gem?.names?.[lang] || gem?.nameZh || gem?.name || gem?.nameSpec || '未识别宝石';
 const variantOf = gem => gem.gemId || gem.skillId || gem.nameSpec || gem.name;
 const familyOf = gem => normal((gem.name || gem.nameSpec || gem.nameZh || '').replace(tierPattern, ''));
 const tierOf = gem => gem.supportTier ?? (gem.name || gem.nameSpec || '').match(tierPattern)?.[1];
@@ -163,8 +163,21 @@ const statLabels = {
   base_skill_effect_duration: ['技能效果持续时间', ' 毫秒'],
 };
 
-function effectValues(gem) {
-  return (gem?.supportStats ?? []).map(line => {
+function effectValues(gem, lang = 'tw') {
+  return (gem?.supportStats ?? []).map((line, index) => {
+    const pre = gem?.supportEffects?.[index];
+    if (pre) {
+      const label = pre.labelByLang?.[lang] ?? pre.labelByLang?.tw ?? pre.key;
+      const text = pre.textByLang?.[lang] ?? pre.textByLang?.tw ?? line;
+      return {
+        key: pre.key,
+        label,
+        value: pre.displayValue,
+        numeric: pre.numeric,
+        unit: pre.unit,
+        fullText: text,
+      };
+    }
     const match = line.match(/^(.*):\s*(.+)$/);
     const key = match?.[1] ?? line;
     const translated = statLabels[key];
@@ -233,7 +246,9 @@ function detailRows(current, reference) {
   return rows;
 }
 
-export function renderSkillComparison(container, current, reference, { make, art, describeOnHover }) {
+export function renderSkillComparison(container, current, reference, { make, art, describeOnHover, getLang }) {
+  const lang = getLang?.() ?? 'tw';
+  const gemLabel = gem => nameOf(gem, lang);
   let highlight;
 
   function clearHighlight() {
@@ -266,22 +281,23 @@ export function renderSkillComparison(container, current, reference, { make, art
     const tier = tierOf(gem);
     const button = make('button', 'gem' + (active ? ' is-active' : '') + (gem.enabled === false ? ' muted' : ''));
     button.type = 'button';
-    button.setAttribute('aria-label', nameOf(gem));
+    button.setAttribute('aria-label', gemLabel(gem));
     button.append(art(gemIconNames(gem), 'gear-art', gem.support ? '辅' : '技'));
     if (active) {
-      button.setAttribute('aria-label', '查看' + side + '技能 ' + nameOf(gem) + ' 的对比');
+      button.setAttribute('aria-label', '查看' + side + '技能 ' + gemLabel(gem) + ' 的对比');
       return button;
     }
     if (tier) button.append(make('small', 'gem-tier', tier));
     const corrupted = corruption(gem);
     describeOnHover(button, {
-      title: nameOf(gem),
+      title: gemLabel(gem),
       subtitle: side + ' · ' + (tier ? '辅助 ' + tier : '辅助'),
       alignLeft: side === '参照',
+      dbUrls: gem.dbUrls,
       properties: ['等级 ' + shown(gem.level), '品质 ' + shown(gem.quality, '%'), corrupted === '—' ? null : corrupted,
         gem.weaponSets && !gem.weaponSets.every(Boolean) ? weaponLabel(gem.weaponSets) : null,
         gem.enabled === false ? '停用' : gem.applied === false ? '未作用于该主动技能' : null].filter(Boolean),
-      mods: effectValues(gem).map(effect => [effect.label, effect.value].filter(Boolean).join(' · '))
+      mods: effectValues(gem, lang).map(effect => effect.fullText || [effect.label, effect.value].filter(Boolean).join(' · '))
         .concat(gem.supportDescription && !gem.supportStats?.length ? [gem.supportDescription] : []),
     });
     return button;
@@ -300,7 +316,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     picker.type = 'button';
     picker.setAttribute('aria-pressed', 'false');
     picker.setAttribute('aria-controls', 'skill-comparison-detail');
-    const title = make('strong', '', nameOf(active.gem));
+    const title = make('strong', '', gemLabel(active.gem));
     const origin = make('small', '', active.origin + (active.copies > 1 ? ' · ×' + active.copies : ''));
     title.title = title.textContent;
     origin.title = origin.textContent;
@@ -392,7 +408,7 @@ export function renderSkillComparison(container, current, reference, { make, art
         const label = statLabels[(a ?? b).stat]?.[0] ?? (a ?? b).label;
         const unit = statLabels[(a ?? b).stat]?.[1] ?? '';
         parameterRow(body, label, shown(a?.totalAtGemQuality, unit), shown(b?.totalAtGemQuality, unit), {
-          sources: [a && '固有品质 · ' + nameOf(left.gem), b && '固有品质 · ' + nameOf(right.gem)],
+          sources: [a && '固有品质 · ' + gemLabel(left.gem), b && '固有品质 · ' + gemLabel(right.gem)],
           sides, tiles: cards.map(card => card.activeIcon),
           delta: comparing ? modifierDifference(a ? a.totalAtGemQuality : 0, b ? b.totalAtGemQuality : 0, unit) : undefined,
         });
@@ -401,13 +417,13 @@ export function renderSkillComparison(container, current, reference, { make, art
     }
     const effects = make('table', 'skill-value-table skill-effect-table' + (comparing ? ' skill-base-table' : ''));
     const effectRows = effects.createTBody();
-    const effectSource = gem => gem && '辅助宝石 · ' + nameOf(gem) +
+    const effectSource = gem => gem && '辅助宝石 · ' + gemLabel(gem) +
       (gem.enabled === false || gem.applied === false ? ' · 未作用于该主动技能' : '');
     for (const [index, [a, b]] of supports.entries()) {
       const tiles = cards.map(card => card.supports[index]);
-      const pairs = alignGems(effectValues(a), effectValues(b), effect => effect.key);
+      const pairs = alignGems(effectValues(a, lang), effectValues(b, lang), effect => effect.key);
       if (!pairs.length && (variantOf(a ?? {}) !== variantOf(b ?? {}) || a?.applied !== b?.applied)) {
-        parameterRow(effectRows, '辅助配置', a ? nameOf(a) : '—', b ? nameOf(b) : '—', {
+        parameterRow(effectRows, '辅助配置', a ? gemLabel(a) : '—', b ? gemLabel(b) : '—', {
           sources: [a && [effectSource(a), a.supportDescription].filter(Boolean).join(' · '),
             b && [effectSource(b), b.supportDescription].filter(Boolean).join(' · ')],
           sides, tiles, changed: true, delta: comparing ? '≠' : undefined,

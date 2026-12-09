@@ -1,13 +1,24 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 
 const dictCache = new Map();
+const sbiCache = new Map();
+const gemPackCache = new Map();
 let hanFoldMap;
+
+const poe2dbOrigins = {
+  tw: 'https://poe2db.tw/tw/',
+  cn: 'https://poe2db.tw/cn/',
+  en: 'https://poe2db.tw/us/',
+};
 
 function cleanMarkup(text) {
   return String(text ?? '')
+    .replace(/\^x[\da-f]{6}|\^\d/gi, '')
     .replace(/\[[^|\]]+\|([^\]]+)\]/g, '$1')
     .replace(/\[([^\]]+)\]/g, '$1')
+    .replace(/<[\w-]+>\{([^{}]*)\}/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -103,15 +114,69 @@ function loadLocaleDict(engineDir, lang) {
   if (!existsSync(dir)) return null;
   if (dictCache.has(dir)) return dictCache.get(dir);
 
+  const passivesRaw = loadJsonEntries(join(dir, 'passives.json'));
+  const statsRaw = loadJsonEntries(join(dir, 'stats.json'));
   const dict = {
     items: buildLookupMap(loadJsonEntries(join(dir, 'items.json'))),
     uniques: buildLookupMap(loadJsonEntries(join(dir, 'uniques.json'))),
     gems: buildLookupMap(loadJsonEntries(join(dir, 'gems.json'))),
-    passives: buildLookupMap(loadJsonEntries(join(dir, 'passives.json'))),
-    stats: buildStatIndex(loadJsonEntries(join(dir, 'stats.json'))),
+    passives: buildLookupMap(passivesRaw),
+    passiveStats: buildStatIndex(passivesRaw),
+    stats: buildStatIndex(statsRaw),
   };
   dictCache.set(dir, dict);
   return dict;
+}
+
+function loadStatsById(engineDir) {
+  if (!engineDir) return null;
+  const file = join(engineDir, 'Data', 'poe2', 'zh-rTW', 'stats_by_id.json');
+  if (!existsSync(file)) return null;
+  if (sbiCache.has(file)) return sbiCache.get(file);
+
+  const byId = new Map();
+  try {
+    const entries = loadJsonEntries(file);
+    for (const [rawKey, rawVal] of Object.entries(entries)) {
+      if (!rawKey || !rawVal) continue;
+      const [id, cond = '#', srcFile = ''] = rawKey.split('|');
+      const text = cleanMarkup(rawVal);
+      if (!id || !text) continue;
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push({ cond, srcFile, text });
+    }
+  } catch { /* ignore */ }
+  sbiCache.set(file, byId);
+  return byId;
+}
+
+export function clearGemPackCache() {
+  gemPackCache.clear();
+}
+
+function loadPoE2DBGemPack(rootDir) {
+  if (!rootDir) return null;
+  if (gemPackCache.has(rootDir)) return gemPackCache.get(rootDir);
+  const candidates = [
+    join(rootDir, '.l10n-cache', 'poe2db-mods.json.gz'),
+    join(rootDir, 'l10n', 'poe2db-mods.json.gz'),
+  ];
+  const map = new Map();
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      const payload = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8'));
+      const gems = payload?.gems;
+      if (gems && typeof gems === 'object' && Object.keys(gems).length) {
+        for (const [en, entry] of Object.entries(gems)) {
+          map.set(en.toLowerCase(), { en, ...entry });
+        }
+        break;
+      }
+    } catch { /* fall through */ }
+  }
+  gemPackCache.set(rootDir, map);
+  return map;
 }
 
 function lookupName(dict, mapName, raw) {
@@ -161,16 +226,16 @@ export function translateItemNames(engineDir, installRoot, item) {
   };
 }
 
-function translateFromStatsDict(dict, text) {
-  if (!dict || !text) return null;
+function translateFromIndex(index, text) {
+  if (!index || !text) return null;
   const lower = normalizeKey(text);
-  const direct = dict.stats.exact.get(lower);
+  const direct = index.exact.get(lower);
   if (direct) return direct;
 
   const numbers = [...text.matchAll(/([+-]?)(\d+(?:\.\d+)?)/g)].map(m => ({ sign: m[1], raw: m[2] }));
   if (!numbers.length) return null;
   const skel = statSkeleton(text);
-  const template = dict.stats.bySkeleton.get(skel);
+  const template = index.bySkeleton.get(skel);
   if (!template) return null;
   let used = false;
   const rendered = template.replace(/([+-]?)\{(\d+)\}/g, (whole, tplSign, idx) => {
@@ -183,14 +248,15 @@ function translateFromStatsDict(dict, text) {
   return used && !/\{\d+\}/.test(rendered) ? rendered : null;
 }
 
-export function translateStatFallback(engineDir, installRoot, line, lang) {
+function translateSingleLine(engineDir, installRoot, rawLine, lang) {
+  const line = cleanMarkup(rawLine);
   if (!line || lang === 'en') return line;
   const dict = loadLocaleDict(engineDir, lang);
   const twDict = lang === 'cn' ? loadLocaleDict(engineDir, 'tw') : dict;
 
   const bonded = line.match(/^Bonded:\s*(.+)$/i);
   if (bonded) {
-    const inner = translateStatFallback(engineDir, installRoot, bonded[1], lang);
+    const inner = translateSingleLine(engineDir, installRoot, bonded[1], lang);
     return (lang === 'tw' ? '羈絆：' : '羁绊：') + inner;
   }
 
@@ -205,8 +271,9 @@ export function translateStatFallback(engineDir, installRoot, line, lang) {
     return '配置 ' + (zh || notable);
   }
 
-  const grant = line.match(/^Grants Skill:\s*Level\s+(\d+)\s+(.+)$/i);
+  const grant = line.match(/^Grants Skill:\s*(?:Level\s+(\d+)\s+)?(.+)$/i);
   if (grant) {
+    const level = grant[1];
     const skillName = grant[2].trim();
     const cleanedSkill = skillName.replace(/\s+Minion$/i, '');
     let zh = lookupName(dict, 'gems', skillName) || lookupName(dict, 'gems', cleanedSkill);
@@ -214,7 +281,8 @@ export function translateStatFallback(engineDir, installRoot, line, lang) {
       const tw = lookupName(twDict, 'gems', skillName) || lookupName(twDict, 'gems', cleanedSkill);
       if (tw) zh = foldToSimplified(tw, installRoot);
     }
-    return (lang === 'tw' ? `賦予技能：等級 ${grant[1]} ` : `授予技能：等级 ${grant[1]} `) + (zh || skillName);
+    if (level) return (lang === 'tw' ? `賦予技能：等級 ${level} ` : `授予技能：等级 ${level} `) + (zh || skillName);
+    return (lang === 'tw' ? '賦予技能：' : '授予技能：') + (zh || skillName);
   }
 
   const fromNothing = line.match(/^Passives in Radius of (.+?) can be Allocated(?:\s+without being connected to your tree)?$/i);
@@ -230,11 +298,190 @@ export function translateStatFallback(engineDir, installRoot, line, lang) {
       : `无需与你的天赋树相连即可配置「${zh || ks}」范围内的天赋`;
   }
 
-  const direct = translateFromStatsDict(dict, line);
+  const direct = translateFromIndex(dict?.stats, line) || translateFromIndex(dict?.passiveStats, line);
   if (direct) return direct;
   if (lang === 'cn' && twDict) {
-    const twHit = translateFromStatsDict(twDict, line);
+    const twHit = translateFromIndex(twDict.stats, line) || translateFromIndex(twDict.passiveStats, line);
     if (twHit) return foldToSimplified(twHit, installRoot);
   }
   return line;
+}
+
+export function translateStatFallback(engineDir, installRoot, line, lang) {
+  if (!line || lang === 'en') return cleanMarkup(line);
+  if (line.includes('\n')) {
+    return line.split(/\r?\n/).map(part => translateSingleLine(engineDir, installRoot, part, lang)).filter(Boolean).join('\n');
+  }
+  return translateSingleLine(engineDir, installRoot, line, lang);
+}
+
+export function translatePassiveNode(engineDir, installRoot, enName, enStats) {
+  const twDict = loadLocaleDict(engineDir, 'tw');
+  const cnDict = loadLocaleDict(engineDir, 'cn');
+  const cleanName = cleanMarkup(enName);
+  let twName = lookupName(twDict, 'passives', cleanName);
+  let cnName = lookupName(cnDict, 'passives', cleanName);
+  if (!cnName && twName) cnName = foldToSimplified(twName, installRoot);
+  if (!twName && cnName) twName = cnName;
+
+  const cleanStats = (enStats ?? []).flatMap(s => String(s ?? '').split(/\r?\n/)).map(cleanMarkup).filter(Boolean);
+  const twStats = cleanStats.map(s => translateSingleLine(engineDir, installRoot, s, 'tw'));
+  const cnStats = cleanStats.map((s, idx) => {
+    const hit = translateSingleLine(engineDir, installRoot, s, 'cn');
+    if (hit !== s) return hit;
+    if (twStats[idx] && twStats[idx] !== s) return foldToSimplified(twStats[idx], installRoot);
+    return s;
+  });
+
+  return {
+    names: { tw: twName || cleanName, cn: cnName || cleanName, en: cleanName },
+    statsByLang: { tw: twStats, cn: cnStats, en: cleanStats },
+  };
+}
+
+export function translateGemName(rootDir, engineDir, installRoot, rawName, fallbackZh, tier) {
+  const en = cleanMarkup(rawName);
+  if (!en) return { names: { tw: fallbackZh || '', cn: fallbackZh || '', en: '' }, slug: null, dbUrls: null };
+  const pack = loadPoE2DBGemPack(rootDir);
+  const twDict = loadLocaleDict(engineDir, 'tw');
+  const cnDict = loadLocaleDict(engineDir, 'cn');
+
+  const withTier = tier && !/\s(?:I|II|III|IV|V)$/.test(en) ? `${en} ${tier}` : en;
+  const hit = pack?.get(withTier.toLowerCase()) || pack?.get(en.toLowerCase()) || pack?.get((en + ' I').toLowerCase());
+
+  let tw = hit?.tw || lookupName(twDict, 'gems', withTier) || lookupName(twDict, 'gems', en);
+  let cn = hit?.cn || lookupName(cnDict, 'gems', withTier) || lookupName(cnDict, 'gems', en) || (fallbackZh && fallbackZh !== en ? cleanMarkup(fallbackZh) : null);
+  if (!cn && tw) cn = foldToSimplified(tw, installRoot);
+  if (!tw && cn) tw = cn;
+  if (tier && tw && !/\s(?:I|II|III|IV|V)$/.test(tw) && !hit?.tw) tw = `${tw} ${tier}`;
+  if (tier && cn && !/\s(?:I|II|III|IV|V)$/.test(cn) && !hit?.cn) cn = `${cn} ${tier}`;
+
+  const slug = hit?.s || withTier.replace(/\s+/g, '_');
+  const encoded = encodeURIComponent(slug);
+  const dbUrls = {
+    tw: poe2dbOrigins.tw + encoded,
+    cn: poe2dbOrigins.cn + encoded,
+    en: poe2dbOrigins.en + encoded,
+  };
+  return {
+    names: { tw: tw || withTier, cn: cn || withTier, en: withTier },
+    slug,
+    dbUrls,
+  };
+}
+
+const supportStatManual = {
+  'support_varied_troops_damage_+%_final_per_different_persistent_ominion': {
+    tw: '每種不同的持續性召喚物使被輔助的號令技能造成 {0}% 更多傷害',
+    cn: '每种不同的持续性召唤生物使被辅助的指令技能造成 {0}% 更多伤害',
+    en: 'Supported Command Skills deal {0}% more Damage per different Persistent Minion',
+  },
+  'support_varied_troops_damage_+%_final_per_different_persistent_minion': {
+    tw: '每種不同的持續性召喚物使被輔助的號令技能造成 {0}% 更多傷害',
+    cn: '每种不同的持续性召唤生物使被辅助的指令技能造成 {0}% 更多伤害',
+    en: 'Supported Command Skills deal {0}% more Damage per different Persistent Minion',
+  },
+  'support_ground_effect_area_of_effect_+%_final_per_second': {
+    tw: '被輔助技能產生的地面效果每秒增加 {0}% 更多影響範圍',
+    cn: '被辅助技能产生的地面效果每秒提高 {0}% 更多影响范围',
+    en: 'Ground Effects from Supported Skills have {0}% more Area of Effect per second',
+  },
+  'support_ground_effect_area_of_effect_+%_final_per_second_max': {
+    tw: '被輔助技能產生的地面效果最多增加 {0}% 更多影響範圍',
+    cn: '被辅助技能产生的地面效果最多提高 {0}% 更多影响范围',
+    en: 'Ground Effects from Supported Skills have up to {0}% more Area of Effect',
+  },
+  chilling_ice_freezing_area_base_radius: {
+    tw: '冰凍範圍基礎半徑為 {0} 公尺',
+    cn: '冰冻区域基础半径为 {0} 米',
+    en: 'Freezing Area base radius is {0}m',
+    scale: 0.1,
+  },
+  chilling_ice_create_chilled_ground_on_freeze_base_duration_ms: {
+    tw: '冰凍時製造冰緩地面，基礎持續 {0} 秒',
+    cn: '冰冻时生成冰缓地面，基础持续 {0} 秒',
+    en: 'Creates Chilled Ground on Freeze for {0}s',
+    scale: 0.001,
+  },
+};
+
+function pickSbiCandidate(list, numVal) {
+  if (!list?.length) return null;
+  const isNeg = Number.isFinite(numVal) && numVal < 0;
+  const isPos = Number.isFinite(numVal) && numVal > 0;
+  const scored = list.map(item => {
+    let score = 0;
+    const isSupportText = /被輔助|輔助/.test(item.text);
+    if (isSupportText) score += 20;
+    if (item.cond === '1' && isPos) score += 30;
+    else if (item.cond === '1000' && numVal >= 1000) score += 35;
+    else if (item.cond === '#' && isNeg) score += 25;
+    else if (item.cond === '#' && !isNeg) score += 5;
+    else if (item.cond === '-1' && isNeg) score += 30;
+    else if (/^\d+$/.test(item.cond) && Number(item.cond) === numVal) score += 40;
+    return { item, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.item ?? null;
+}
+
+function stripNumberForLabel(sentence) {
+  return String(sentence ?? '')
+    .replace(/[+-]?\d+(?:\.\d+)?(?:\s*(?:%|秒|公尺|米|毫秒))?/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[：:·\s]+|[：:·\s]+$/g, '')
+    .trim();
+}
+
+export function translateSupportStat(engineDir, installRoot, rawLine) {
+  const match = String(rawLine ?? '').match(/^(.*?):\s*(.+)$/);
+  const key = (match?.[1] ?? rawLine).trim();
+  const rawVal = (match?.[2] ?? '').trim();
+  const numeric = /^[+-]?\d+(?:\.\d+)?$/.test(rawVal) ? Number(rawVal) : undefined;
+  const statId = key.replace(/\s+/g, '_');
+
+  const manual = supportStatManual[statId] || supportStatManual[statId.replace(/ominion/g, 'minion')];
+  if (manual) {
+    const scaled = numeric !== undefined && manual.scale ? Number((numeric * manual.scale).toFixed(2)) : numeric;
+    const valStr = scaled !== undefined ? String(Math.abs(scaled)) : rawVal;
+    const tw = manual.tw.replace(/\{0\}/g, valStr);
+    const cn = manual.cn.replace(/\{0\}/g, valStr);
+    const en = manual.en.replace(/\{0\}/g, valStr);
+    const unit = /%/.test(key) ? '%' : (manual.scale === 0.001 ? ' 秒' : manual.scale === 0.1 ? ' 米' : '');
+    return {
+      key,
+      numeric: scaled ?? numeric,
+      unit,
+      displayValue: scaled !== undefined ? `${scaled}${unit}` : rawVal,
+      textByLang: { tw, cn, en },
+      labelByLang: { tw: stripNumberForLabel(tw) || tw, cn: stripNumberForLabel(cn) || cn, en: stripNumberForLabel(en) || en },
+    };
+  }
+
+  const sbi = loadStatsById(engineDir);
+  const candidates = sbi?.get(statId) || sbi?.get(statId.replace(/ominion/g, 'minion'));
+  const picked = pickSbiCandidate(candidates, numeric);
+  if (picked) {
+    const isMs = /_ms\b|_duration\b/i.test(statId) && /秒/.test(picked.text) && Number.isFinite(numeric) && Math.abs(numeric) >= 100;
+    const isRadius = /radius/i.test(statId) && /(?:公尺|米)/.test(picked.text) && Number.isFinite(numeric) && Math.abs(numeric) >= 10;
+    const scaled = isMs ? Number((numeric / 1000).toFixed(2)) : isRadius ? Number((numeric / 10).toFixed(2)) : numeric;
+    const displayNum = scaled !== undefined ? String(Math.abs(scaled)) : rawVal;
+    const tw = picked.text.replace(/\{0\}/g, displayNum);
+    const cn = foldToSimplified(tw, installRoot)
+      .replace(/召喚物|召唤物/g, '召唤生物')
+      .replace(/冷卻時間恢復率|冷却时间恢复率/g, '冷却回复速度')
+      .replace(/號令|号令/g, '指令');
+    const unit = /%/.test(picked.text) || /%/.test(key) ? '%' : isMs ? ' 秒' : isRadius ? ' 米' : '';
+    const displayValue = scaled !== undefined ? `${scaled}${unit}` : rawVal;
+    return {
+      key,
+      numeric: scaled ?? numeric,
+      unit,
+      displayValue,
+      textByLang: { tw, cn, en: `${key}: ${rawVal}` },
+      labelByLang: { tw: stripNumberForLabel(tw) || tw, cn: stripNumberForLabel(cn) || cn, en: key },
+    };
+  }
+
+  return null;
 }

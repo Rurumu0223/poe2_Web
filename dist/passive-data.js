@@ -10,18 +10,27 @@ export function treeVersion(tree) {
   return tree?.versionStamp?.treeVersion ?? tree?.specs?.find(spec => spec.active)?.treeVersion;
 }
 
-export function nodeDetails(tree, graphNode, id = graphNode?.id) {
+export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
   const override = tree?.overrides?.[id];
   const named = [...(tree?.ascendancyNotables ?? []), ...(tree?.keystones ?? [])]
     .find(node => node.nodeId === id);
   const startName = id === tree?.classStart ? tree?.classNameZh || tree?.className
     : id === tree?.ascendancyStart ? tree?.ascendClassNameZh || tree?.ascendClassName : null;
-  const stats = override?.stats ?? override?.statsZh ?? named?.stats ?? graphNode?.stats ?? [];
+  const stats = override?.stats ?? named?.stats ?? graphNode?.stats ?? override?.statsZh ?? [];
+  const translatedByLang = override?.statsByLang?.[lang] ?? named?.statsByLang?.[lang] ?? graphNode?.statsByLang?.[lang];
+  const translated = lang === 'en'
+    ? stats
+    : (translatedByLang?.length ? translatedByLang : (override?.statsZh ?? named?.statsZh ?? []));
+  const pickNodeName = () => {
+    if (lang === 'en') return override?.name || named?.name || graphNode?.name || startName;
+    return override?.names?.[lang] || named?.names?.[lang] || graphNode?.names?.[lang]
+      || startName || override?.nameZh || override?.name || named?.nameZh || graphNode?.name || named?.name;
+  };
   return {
     id,
-    name: passiveText(startName || override?.nameZh || override?.name || named?.nameZh || graphNode?.name || named?.name) || '天赋 ' + id,
+    name: passiveText(pickNodeName()) || '天赋 ' + id,
     stats: stats.map(passiveText).filter(Boolean),
-    translated: (override?.statsZh ?? named?.statsZh ?? []).map(passiveText),
+    translated: translated.map(passiveText),
     weaponMode: Number(tree?.weaponSetState?.nodeModes?.[id]) || 0,
   };
 }
@@ -83,12 +92,24 @@ function effectGroup(text) {
   return textGroups[3];
 }
 
-function effectLine(text, translated, mode) {
+function labelFromTranslated(translated) {
+  if (!translated) return '';
+  return translated
+    .replace(/[+-]?\d+(?:\.\d+)?%?/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[：:·\s]+|[：:·\s]+$/g, '')
+    .replace(/^[點点]\s*(?=(?:力量|敏捷|智慧|全屬性|全属性))/, '')
+    .trim();
+}
+
+function effectLine(text, translated, mode, lang = 'tw') {
   const numbers = [...text.matchAll(numberPattern)];
   const group = effectGroup(text);
   const scope = mode === 1 ? ' · 武器组 I' : mode === 2 ? ' · 武器组 II' : '';
+  const hasLocalized = lang !== 'en' && translated && translated !== text;
   if (numbers.length !== 1 || /[<>=]|(?:every|per) \d/i.test(text) || !/[%+-]/.test(numbers[0][0])) {
-    return { key: 'text:' + text.toLowerCase() + scope, name: (translated || textTranslations.get(text) || text) + scope, group, kind: 'text' };
+    const shownText = lang === 'en' ? text : (translated || textTranslations.get(text) || text);
+    return { key: 'text:' + text.toLowerCase() + scope, name: shownText + scope, group, kind: 'text' };
   }
   const [{ 0: token, index }] = numbers;
   const unit = token.endsWith('%') ? '%' : '';
@@ -100,16 +121,24 @@ function effectLine(text, translated, mode) {
   const normalize = value => kind === 'sum' && isReduction ? value.replace(/\breduced\b/i, 'increased').replace(/\bslower\b/i, 'faster') : value;
   const description = normalize([prefix, tail.trim()].filter(Boolean).join(' '));
   const normalized = description.toLowerCase();
+  let displayName;
+  if (lang === 'en') {
+    displayName = prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description;
+  } else if (hasLocalized) {
+    displayName = labelFromTranslated(translated) || translated;
+  } else {
+    displayName = translations.get(normalized) ?? (prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description);
+  }
   return {
     key: [kind, unit, normalized, scope].join(':'),
-    name: (translations.get(normalized) ?? (prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description)) + scope,
+    name: displayName + scope,
     group, kind, unit, value, priority: attributeOrder.get(normalized),
   };
 }
 
-export function collectTreeNodes(tree) {
+export function collectTreeNodes(tree, lang = 'tw') {
   const byId = new Map((tree?.nodes ?? []).map(node => [node.id, node]));
-  return new Map((tree?.allocatedNodes ?? []).map(id => [id, nodeDetails(tree, byId.get(id), id)]));
+  return new Map((tree?.allocatedNodes ?? []).map(id => [id, nodeDetails(tree, byId.get(id), id, lang)]));
 }
 
 function sameBenefit(node, other) {
@@ -118,7 +147,7 @@ function sameBenefit(node, other) {
   return [...node.stats].sort().every((line, index) => line === otherStats[index]);
 }
 
-export function passiveBenefitRows(current, reference, { differences = false, comparable = true } = {}) {
+export function passiveBenefitRows(current, reference, { differences = false, comparable = true, lang = 'tw' } = {}) {
   const rows = new Map();
   const sides = [current, reference];
   for (const [side, nodes] of sides.entries()) {
@@ -126,16 +155,16 @@ export function passiveBenefitRows(current, reference, { differences = false, co
       if (differences && comparable && sameBenefit(node, sides[1 - side].get(node.id))) continue;
       for (const [index, text] of node.stats.entries()) {
         const translated = node.translated[index];
-        const effect = effectLine(text, translated, node.weaponMode);
+        const effect = effectLine(text, translated, node.weaponMode, lang);
         if (!rows.has(effect.key)) rows.set(effect.key, { ...effect, sources: [[], []] });
-        rows.get(effect.key).sources[side].push({ node, text: translated || text, value: effect.value });
+        rows.get(effect.key).sources[side].push({ node, text: (lang === 'en' ? text : (translated || text)), value: effect.value });
       }
     }
   }
   return [...rows.values()].sort((a, b) =>
     textGroups.indexOf(a.group) - textGroups.indexOf(b.group) ||
     (a.priority ?? attributeOrder.size) - (b.priority ?? attributeOrder.size) ||
-    a.name.localeCompare(b.name, 'zh-CN'));
+    a.name.localeCompare(b.name, lang === 'tw' ? 'zh-TW' : lang === 'cn' ? 'zh-CN' : 'en'));
 }
 
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 });
