@@ -1,4 +1,4 @@
-import { groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
+import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -411,7 +411,13 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
     return 0;
   }
   container.replaceChildren(...groups.map(group => {
-    const label = group.displayLabelZh || group.displayLabel;
+    const binding = bindings.get(group.index);
+    const active = tiled ? groupActiveGems(group, binding) : null;
+    let label = group.displayLabelZh || group.displayLabel;
+    if (active && !group.label && [...active.values()].some(entry => entry.copies > 1)) {
+      const names = [...active.keys()].map(gem => gem.nameZh || gem.nameSpec || gem.name).filter(Boolean);
+      label = [...new Set(names)].join('、') || label;
+    }
     const name = (tiled ? passiveText(label) : label) || '技能组 ' + group.index;
     const row = make('article', 'skill-card' + (group.isMain ? ' is-main' : ''));
     const heading = make('div', 'skill-heading');
@@ -420,24 +426,27 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
     else if (group.enabled === false) heading.append(make('span', 'skill-state muted', '已关闭'));
     row.append(heading);
     if (tiled) {
-      const weapon = groupWeaponPresentation(group, bindings.get(group.index));
+      const weapon = groupWeaponPresentation(group, binding);
       row.dataset.weaponSet = weapon.tone;
       row.append(make('span', 'skill-tiles-weapon', weapon.label));
     }
     const gems = make('div', 'gem-row');
     for (const gem of group.gems ?? []) {
+      const entry = active?.get(gem);
+      if (active && !gem.support && !entry) continue;
       const label = gem.nameZh || gem.nameSpec || gem.name || name;
       const button = make('button', 'gem' + (gem.support ? '' : ' is-active') + (gem.enabled === false ? ' muted' : ''));
       button.type = 'button';
       button.setAttribute('aria-label', label);
-      const iconName = gem.nameSpec || gem.name || group.displayLabel;
-      button.append(art([iconName, iconName?.replace(/\s+[IVX]+$/, '')], 'gear-art', gem.support ? '辅' : '技'));
+      button.append(art(gemIconNames(gem, group.displayLabel), 'gear-art', gem.support ? '辅' : '技'));
+      const copies = entry?.copies > 1 ? entry.copies : null;
+      if (copies) button.append(make('small', 'gem-count', '×' + copies));
       describeOnHover(button, {
         title: label,
         subtitle: gem.support ? '辅助技能' : '主动技能',
         properties: ['等级 ' + display(gem.level), '品质 ' + display(gem.quality) + '%',
           gem.reqLevel ? '需求等级 ' + gem.reqLevel : '', gem.enabled === false ? '已关闭' : '',
-          gem.fromItem ? '由装备授予' : ''].filter(Boolean),
+          gem.fromItem ? '由装备授予' : '', copies ? 'PoB2 记录数 ' + copies : ''].filter(Boolean),
       });
       gems.append(button);
     }

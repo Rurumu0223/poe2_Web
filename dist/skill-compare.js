@@ -5,6 +5,12 @@ const variantOf = gem => gem.gemId || gem.skillId || gem.nameSpec || gem.name;
 const familyOf = gem => normal((gem.name || gem.nameSpec || gem.nameZh || '').replace(tierPattern, ''));
 const tierOf = gem => gem.supportTier ?? (gem.name || gem.nameSpec || '').match(tierPattern)?.[1];
 
+export function gemIconNames(gem, fallback) {
+  const name = gem.nameSpec || gem.name || fallback;
+  if (gem.skillId === 'SummonSpectrePlayer') return ['Bind Spectre', name];
+  return [name, name?.replace(tierPattern, '')];
+}
+
 export function alignGems(current, reference, keyOf, score = () => 0) {
   const matched = [];
   const unmatched = [];
@@ -58,6 +64,28 @@ function weaponTone(sets) {
   return '';
 }
 
+export function groupActiveGems(group, binding) {
+  const bySignature = new Map();
+  const byGem = new Map();
+  for (const gem of group.gems ?? []) {
+    if (gem.support) continue;
+    const sets = weaponSets(binding, group, gem);
+    const id = variantOf(gem);
+    const signature = id ? JSON.stringify([
+      id, gem.skillId, gem.nameSpec, gem.level, gem.quality, gem.effectiveLevel, gem.effectiveQuality,
+      gem.reqLevel, gem.corrupted, gem.corruptionLevel, gem.enabled, gem.fromItem, gem.fromNode, sets,
+    ]) : gem;
+    const existing = bySignature.get(signature);
+    if (existing) existing.copies++;
+    else {
+      const entry = { sets, copies: 1 };
+      bySignature.set(signature, entry);
+      byGem.set(gem, entry);
+    }
+  }
+  return byGem;
+}
+
 export function groupWeaponPresentation(group, binding) {
   const activeGem = group.gems?.find(gem => !gem.support);
   const sets = weaponSets(binding, group, activeGem ?? {});
@@ -85,32 +113,21 @@ function activeSkills(data) {
   const bindings = new Map((skills.skillWeaponSets ?? []).map(binding => [binding.index, binding]));
   const details = new Map((skills.activeSkillDetails ?? []).map(detail => [detail.groupIndex + '/' + detail.gemIndex, detail]));
   return (skills.groups ?? []).flatMap(group => {
-    const entries = new Map();
     const supports = (group.gems ?? []).filter(gem => gem.support);
-    for (const gem of (group.gems ?? []).filter(gem => !gem.support)) {
-      const id = variantOf(gem);
-      if (!id) continue;
-      const sets = weaponSets(bindings.get(group.index), group, gem);
+    return [...groupActiveGems(group, bindings.get(group.index))].filter(([gem]) => variantOf(gem)).map(([gem, { sets, copies }]) => {
       const names = [gem.name, gem.nameSpec].filter(Boolean);
       const native = group.supportBindings?.find(entry => entry.index === group.mainActiveSkill && names.includes(entry.names[0]))
         ?? group.supportBindings?.find(entry => names.includes(entry.names[0]));
-      const signature = JSON.stringify([id, gem.level, gem.quality, gem.corrupted, gem.corruptionLevel, gem.enabled, sets]);
-      const duplicate = entries.get(signature);
-      if (duplicate) {
-        duplicate.copies++;
-        continue;
-      }
-      entries.set(signature, {
-        gem, sets, copies: 1, origin: originOf(data, group, gem), enabled: group.enabled !== false && gem.enabled !== false,
+      return {
+        gem, sets, copies, origin: originOf(data, group, gem), enabled: group.enabled !== false && gem.enabled !== false,
         detail: details.get(group.index + '/' + gem.index),
         supports: supports.map(support => ({
           ...support,
           applied: native ? [support.name, support.nameSpec].some(name => native.names.includes(name)) : undefined,
           weaponSets: sets?.map((enabled, i) => enabled && (i === 0 ? support.enableGlobal1 : support.enableGlobal2) !== false),
         })),
-      });
-    }
-    return [...entries.values()];
+      };
+    });
   });
 }
 
@@ -250,8 +267,7 @@ export function renderSkillComparison(container, current, reference, { make, art
     const button = make('button', 'gem' + (active ? ' is-active' : '') + (gem.enabled === false ? ' muted' : ''));
     button.type = 'button';
     button.setAttribute('aria-label', nameOf(gem));
-    const icon = gem.nameSpec || gem.name;
-    button.append(art([icon, icon?.replace(tierPattern, '')], 'gear-art', gem.support ? '辅' : '技'));
+    button.append(art(gemIconNames(gem), 'gear-art', gem.support ? '辅' : '技'));
     if (active) {
       button.setAttribute('aria-label', '查看' + side + '技能 ' + nameOf(gem) + ' 的对比');
       return button;

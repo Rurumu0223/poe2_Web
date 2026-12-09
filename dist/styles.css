@@ -126,7 +126,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .skill-tiles .skill-card { padding: 9px 10px; gap: 5px; }
 .skill-tiles .skill-heading h3 { font-size: .89rem; }
 .skill-tiles .gem-row { padding: 0; }
-.skill-tiles .gem { width: 34px; height: 34px; padding: 3px; }
+.skill-tiles .gem { position: relative; width: 34px; height: 34px; padding: 3px; }
 .skill-tiles-weapon { color: var(--weapon-color, var(--muted)); font-size: .72rem; }
 .skill-tiles-empty { grid-column: 1 / -1; margin: 0; padding: 12px 2px; color: var(--muted); font-size: .85rem; }
 .skill-comparison-grid { padding: 0 16px 16px; }
@@ -148,7 +148,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .compare-skill-picker span { color: var(--weapon-color, var(--muted)); }
 .compare-skill-card .gem-row { padding: 0; gap: 3px; }
 .compare-skill-card .gem { position: relative; width: 30px; height: 30px; padding: 2px; }
-.gem-tier { position: absolute; inset: auto 0 0 auto; color: var(--text); background: #101718e8; border-radius: 3px 0; font-size: .6rem; padding: 0 2px; }
+.gem-tier, .gem-count { position: absolute; inset: auto 0 0 auto; color: var(--text); background: #101718e8; border-radius: 3px 0; font-size: .6rem; padding: 0 2px; }
 .compare-gem-gap, .compare-skill-missing { display: grid; place-items: center; border: 1px dashed #324146; border-radius: 7px; color: var(--muted); }
 .compare-gem-gap { width: 30px; height: 30px; }
 .compare-skill-card .is-gem-difference { border-color: #edbd68; background: #574120; color: #f7d89a; box-shadow: 0 0 9px #edbd6870; }
