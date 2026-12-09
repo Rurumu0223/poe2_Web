@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,12 +42,9 @@ zipDirectory(assetsStage, assetsZip);
 // 3. app package (pure code + dist/, no assets/ or l10n/) & full all-in-one bundle
 const appOut = join(outRoot, 'app');
 mkdirSync(appOut, { recursive: true });
-const appFiles = [
-  '.gitignore', 'README.md', 'start.cmd',
-  'server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs',
-  'tree.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'engine-rpc.mjs',
-];
-const appDirs = ['dist', 'docs', 'scripts'];
+const rootMjsFiles = readdirSync(root).filter(name => name.endsWith('.mjs')).sort();
+const appFiles = ['.gitignore', 'README.md', 'start.cmd', ...rootMjsFiles];
+const appDirs = ['dist', 'agents', 'docs', 'scripts'];
 
 const appStage = join(stageBase, 'app-pkg', 'poe2_Web');
 mkdirSync(appStage, { recursive: true });

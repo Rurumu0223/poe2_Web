@@ -10,7 +10,7 @@
 - 从 PoB2 读取属性来源，按穿戴装备、天赋宝珠、药剂与护符、技能与光环、机制转化、天赋树与基础配置分块着色展示。悬停查看明细，点击属性数值固定提示，悬停固定提示中的装备会高亮对应装备格。[面板属性来源分类说明](docs/gemini/stat-source-categories.md)
 - 在配装对比中对齐共同的技能和辅助宝石，查看双方的等级、品质、腐化状态、武器组和辅助词条。悬停参数可查看技能或宝石来源。
 - 在一张天赋盘上查看双方加点、词条收益和节点来源。[天赋对比交互规则](docs/passive-tree-comparison.md)
-- 桌面托盘壳协作规范与宿主契约见 [Tauri 2 桌面托盘壳构建方案与宿主契约规范](docs/gemini/tauri-shell-contract.md)。
+- 桌面托盘壳协作规范与宿主契约见 [Tauri 2 桌面托盘壳构建方案与宿主契约规范](docs/gemini/tauri-shell-contract.md)，Windows 托盘壳实现与构建说明见 [Windows 托盘壳](docs/gpt/tauri-shell.md)。
 - 业务与智能体双层解耦架构（规范快照、独立分析工区与 Codex / DeepSeek Harness / Antigravity 适配器预留）见 [双层解耦架构与智能体适配预留方案](docs/gemini/agent-decoupling-architecture.md)。
 - 展示 PoB2 未模拟的核心机制提示与对比限制。
 
