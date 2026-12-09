@@ -25,6 +25,8 @@ const staticFiles = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/skill-compare.js', ['skill-compare.js', 'text/javascript; charset=utf-8']],
+  ['/passive-data.js', ['passive-data.js', 'text/javascript; charset=utf-8']],
+  ['/passive-tree.js', ['passive-tree.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, [path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -107,7 +109,7 @@ async function build(slot) {
     cli(['summary', ...target, '--fields', 'build,coreStats,gamePatch,pob2Version,warnings']),
     cli(['items', ...target, '--include-raw', '--full']),
     cli(['skills', ...target, '--full']),
-    slot === referenceSlot ? null : cli(['tree', 'inspect', ...target]),
+    cli(['tree', 'inspect', ...target]).catch(() => null),
     cli(['status', '--no-start']).catch(() => null),
   ]);
   const graph = tree && await getTree(join(runtime, 'engine'), tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree)

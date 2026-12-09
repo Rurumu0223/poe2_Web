@@ -61,6 +61,7 @@ function buildOfficialTree(source, tree) {
         y: node.y + (isAscendancy ? dy : 0),
         name: node.name,
         stats: node.stats,
+        ascendancy: node.ascendancyId,
         icon: iconFrame(node, source),
         notable: Boolean(node.isKeystone || node.isNotable || node.isJewelSocket),
         major: Boolean(node.isKeystone || node.isMastery || node.isAscendancyStart || node.classStartIndex),

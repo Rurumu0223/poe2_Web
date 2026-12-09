@@ -133,10 +133,24 @@
         <div class="tree-layout">
           <div class="canvas-wrap">
             <canvas id="tree-canvas" aria-label="天赋图，拖动平移、滚轮缩放，亮色节点为已分配天赋"></canvas>
-            <span class="tree-key"><span></span>已分配天赋</span>
+            <span id="tree-key" class="tree-key"><span><i></i>当前路线</span><span id="tree-reference-key" hidden><i></i>参照路线</span></span>
             <p id="tree-empty" class="tree-empty" hidden>当前引擎版本缺少图形坐标，仍可查看右侧节点。</p>
           </div>
-          <div id="tree-notables" class="tree-notables" aria-label="关键天赋"></div>
+          <aside class="tree-details" aria-labelledby="tree-benefit-heading">
+            <div class="tree-detail-title">
+              <h3 id="tree-benefit-heading">天赋词条收益</h3>
+              <div id="tree-modes" class="segmented" role="group" aria-label="天赋词条对比方式" hidden>
+                <button id="tree-all" class="active" type="button" aria-pressed="true">全量显示</button>
+                <button id="tree-different" type="button" aria-pressed="false">仅不同天赋</button>
+              </div>
+            </div>
+            <p id="tree-benefit-note" class="tree-benefit-note">按天赋词条汇总</p>
+            <div id="tree-benefits" class="tree-benefits"></div>
+            <section id="tree-sources" class="tree-sources" aria-labelledby="tree-sources-heading">
+              <h4 id="tree-sources-heading">天赋来源</h4>
+              <div id="tree-source-list" class="tree-source-list"></div>
+            </section>
+          </aside>
         </div>
       </section>
     </div>

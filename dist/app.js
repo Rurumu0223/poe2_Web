@@ -1,3 +1,5 @@
+import { passiveText } from './passive-data.js';
+import { setupPassiveTree } from './passive-tree.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 
 const $ = id => document.getElementById(id);
@@ -488,184 +490,10 @@ function showSkillView(tiled) {
   if (tiled) renderSkillTiles();
 }
 
-const canvas = $('tree-canvas');
-const context = canvas.getContext('2d');
-const camera = { x: 0, y: 0, zoom: 1, fit: 1, overview: false };
-const atlases = new Map();
-let treeNodes = [];
-let treeEdges = [];
-let treeAtlases = [];
-let nodeMap = new Map();
-let allocated = new Set();
-let drag;
-let frame = 0;
-
-function passiveText(value) {
-  return value?.replace(/\[[^|\]]+\|([^\]]+)\]/g, '$1').replace(/<[\w-]+>\{([^{}]*)\}/g, '$1');
-}
-
-function transform(node) {
-  return [node.x * camera.zoom + camera.x, node.y * camera.zoom + camera.y];
-}
-
-function prepareEdge([from, to, orbitX, orbitY]) {
-  const start = nodeMap.get(from);
-  const end = nodeMap.get(to);
-  const edge = { start, end, lit: allocated.has(from) && allocated.has(to) };
-  if (orbitX === undefined) return edge;
-  const radius = Math.hypot(start.x - orbitX, start.y - orbitY);
-  if (!radius || Math.abs(radius - Math.hypot(end.x - orbitX, end.y - orbitY)) > 3) return edge;
-  const angle = Math.atan2(start.y - orbitY, start.x - orbitX);
-  const target = Math.atan2(end.y - orbitY, end.x - orbitX);
-  const sweep = Math.atan2(Math.sin(target - angle), Math.cos(target - angle));
-  edge.orbit = { x: orbitX, y: orbitY, radius, angle, sweep };
-  edge.padding = radius * (1 - Math.cos(sweep / 2));
-  return edge;
-}
-
-function drawEdges(width, height) {
-  const inactive = new Path2D();
-  const active = new Path2D();
-  for (const edge of treeEdges) {
-    const [x, y] = transform(edge.start);
-    const [tx, ty] = transform(edge.end);
-    const padding = 3 + (edge.padding ?? 0) * camera.zoom;
-    if (Math.max(x, tx) < -padding || Math.max(y, ty) < -padding ||
-      Math.min(x, tx) > width + padding || Math.min(y, ty) > height + padding) continue;
-    const path = edge.lit ? active : inactive;
-    path.moveTo(x, y);
-    if (edge.orbit) {
-      const { radius, angle, sweep } = edge.orbit;
-      const [cx, cy] = transform(edge.orbit);
-      path.arc(cx, cy, radius * camera.zoom, angle, angle + sweep, sweep < 0);
-    } else {
-      path.lineTo(tx, ty);
-    }
-  }
-  context.strokeStyle = '#536368';
-  context.lineWidth = Math.max(.6, Math.min(2.1, camera.zoom * 15));
-  context.stroke(inactive);
-  context.strokeStyle = '#e4bb69';
-  context.lineWidth = Math.max(1, Math.min(3.3, camera.zoom * 23));
-  context.stroke(active);
-}
-
-function nodeRadius(node) {
-  const size = node.major ? 76 : node.notable ? 57 : 39;
-  return Math.max(allocated.has(node.id) ? 1.8 : 1.15, Math.min(23, camera.zoom * size));
-}
-
-function drawNode(node, x, y, radius) {
-  const lit = allocated.has(node.id);
-  const [atlas, sx, sy, sw, sh] = node.icon ?? [];
-  const image = treeAtlases[atlas];
-  const showIcon = radius >= 2.35 && image?.complete && image.naturalWidth;
-  context.beginPath();
-  context.arc(x, y, radius, 0, Math.PI * 2);
-  context.fillStyle = showIcon ? '#111a1c' : lit ? '#e6c580' : '#617376';
-  context.fill();
-  if (!showIcon) return;
-  context.save();
-  context.clip();
-  context.globalAlpha = lit ? 1 : .72;
-  context.drawImage(image, sx, sy, sw, sh, x - radius, y - radius, radius * 2, radius * 2);
-  context.restore();
-  context.lineWidth = lit ? 1.35 : .65;
-  context.strokeStyle = lit ? '#f4ce82' : '#84909390';
-  context.stroke();
-}
-
-function draw() {
-  frame = 0;
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  const ratio = devicePixelRatio || 1;
-  if (!width || !height) return;
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  if (build?.tree.ascendancyStart) {
-    context.beginPath();
-    context.arc(camera.x, camera.y, 1470 * camera.zoom, 0, Math.PI * 2);
-    context.fillStyle = '#1e292b';
-    context.fill();
-    context.lineWidth = 1;
-    context.strokeStyle = '#3f4c46';
-    context.stroke();
-  }
-  drawEdges(width, height);
-  for (const node of treeNodes) {
-    const [x, y] = transform(node);
-    const radius = nodeRadius(node);
-    if (x < -radius || y < -radius || x > width + radius || y > height + radius) continue;
-    drawNode(node, x, y, radius);
-  }
-}
-
-function drawSoon() {
-  if (!frame) frame = requestAnimationFrame(draw);
-}
-
-function resetTree(overview = false) {
-  camera.overview = overview;
-  if (!treeNodes.length) return drawSoon();
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  const xs = treeNodes.map(node => node.x);
-  const ys = treeNodes.map(node => node.y);
-  const bounds = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  camera.fit = Math.min((width - 24) / (bounds[1] - bounds[0]), (height - 24) / (bounds[3] - bounds[2]));
-  if (camera.fit <= 0) return;
-  const classStart = nodeMap.get(build.tree.classStart);
-  if (overview || !classStart) {
-    camera.zoom = camera.fit;
-    camera.x = width / 2 - (bounds[0] + bounds[1]) * camera.zoom / 2;
-    camera.y = height / 2 - (bounds[2] + bounds[3]) * camera.zoom / 2;
-  } else {
-    camera.zoom = Math.min(width / 3500, height / 4950);
-    camera.x = width / 2 - classStart.x * camera.zoom * .35;
-    camera.y = height / 2 - classStart.y * camera.zoom * .35;
-  }
-  hideTooltip();
-  drawSoon();
-}
-
-function zoom(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
-  if (!treeNodes.length) return;
-  const next = Math.max(camera.fit * .7, Math.min(.65, factor * camera.zoom));
-  camera.x = x - (x - camera.x) * next / camera.zoom;
-  camera.y = y - (y - camera.y) * next / camera.zoom;
-  camera.zoom = next;
-  hideTooltip();
-  drawSoon();
-}
+const passiveTree = setupPassiveTree({ $, make, showTooltip, hideTooltip });
 
 function renderTree() {
-  const { tree } = build;
-  treeNodes = tree.nodes ?? [];
-  nodeMap = new Map(treeNodes.map(node => [node.id, node]));
-  allocated = new Set(tree.allocatedNodes ?? []);
-  treeEdges = (tree.edges ?? []).map(prepareEdge);
-  treeAtlases = (tree.atlases ?? []).map(url => {
-    if (!atlases.has(url)) {
-      const image = new Image();
-      image.addEventListener('load', drawSoon, { once: true });
-      image.src = url;
-      atlases.set(url, image);
-    }
-    return atlases.get(url);
-  });
-  $('tree-empty').hidden = treeNodes.length > 0;
-  $('tree-summary').textContent = display(tree.points?.used) + ' 天赋点 · ' + display(tree.points?.ascUsed) + ' 升华点 · 可拖动查看';
-  const notables = [...(tree.ascendancyNotables ?? []), ...(tree.keystones ?? [])];
-  if (!notables.length) notables.push(...treeNodes.filter(node => allocated.has(node.id) && node.notable).slice(0, 8));
-  $('tree-notables').replaceChildren(...notables.map(node => {
-    const card = make('article', 'node-card');
-    card.append(make('strong', '', passiveText(node.nameZh || node.name)));
-    for (const text of node.statsZh ?? node.stats ?? []) card.append(make('p', '', passiveText(text)));
-    return card;
-  }));
-  resetTree();
+  passiveTree.render(build?.tree, reference?.tree, comparing);
 }
 
 function render(data) {
@@ -704,6 +532,7 @@ function renderReference(data) {
   if (comparing) {
     renderStats();
     renderSkillComparisonArea();
+    renderTree();
   }
 }
 
@@ -725,7 +554,6 @@ function showView(compare) {
   $('reference-panel').hidden = !compare;
   $('current-skills').hidden = compare;
   $('skill-comparison').hidden = !compare;
-  $('current-tree').hidden = compare;
   for (const [id, selected] of [['show-current', !compare], ['show-comparison', compare]]) {
     $(id).classList.toggle('active', selected);
     $(id).setAttribute('aria-pressed', String(selected));
@@ -736,6 +564,7 @@ function showView(compare) {
     renderSkillComparisonArea();
     readReference();
   }
+  renderTree();
 }
 
 async function fetchBuild(slot) {
@@ -846,67 +675,6 @@ document.addEventListener('click', hideTooltip);
 tooltip.addEventListener('click', event => event.stopPropagation());
 document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
 window.addEventListener('scroll', hideTooltip, { passive: true });
-new ResizeObserver(() => resetTree(camera.overview)).observe(canvas);
-$('tree-out').addEventListener('click', () => zoom(0.78));
-$('tree-in').addEventListener('click', () => zoom(1.28));
-$('tree-reset').addEventListener('click', () => resetTree());
-$('tree-overview').addEventListener('click', () => resetTree(true));
-canvas.addEventListener('wheel', event => {
-  if (!treeNodes.length) return;
-  event.preventDefault();
-  zoom(event.deltaY < 0 ? 1.22 : .82, event.offsetX, event.offsetY);
-}, { passive: false });
-canvas.addEventListener('pointerdown', event => {
-  if (!event.isPrimary || !treeNodes.length) return;
-  drag = { x: event.clientX, y: event.clientY };
-  canvas.setPointerCapture(event.pointerId);
-  hideTooltip();
-});
-function inspectNode(event) {
-  let near;
-  let minimum = Infinity;
-  for (const node of treeNodes) {
-    const [x, y] = transform(node);
-    const distance = Math.hypot(event.offsetX - x, event.offsetY - y);
-    if (distance <= Math.max(5, nodeRadius(node) + 2) && distance < minimum) {
-      minimum = distance;
-      near = node;
-    }
-  }
-  if (!near) return hideTooltip();
-  const { tree } = build;
-  const override = tree.overrides?.[near.id];
-  const startName = near.id === tree.classStart ? tree.classNameZh || tree.className
-    : near.id === tree.ascendancyStart ? tree.ascendClassNameZh || tree.ascendClassName : undefined;
-  showTooltip({
-    title: passiveText(startName || override?.nameZh || override?.name || near.name) || '天赋 ' + near.id,
-    subtitle: allocated.has(near.id) ? '已分配天赋' : '可查看节点',
-    mods: (override?.statsZh ?? override?.stats ?? near.stats ?? []).map(passiveText),
-  }, event.clientX, event.clientY);
-}
-
-canvas.addEventListener('pointerup', event => {
-  if (!event.isPrimary) return;
-  if (event.pointerType === 'touch' && drag && !drag.moved) inspectNode(event);
-  drag = null;
-});
-canvas.addEventListener('pointercancel', event => { if (event.isPrimary) drag = null; });
-canvas.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hideTooltip(); });
-canvas.addEventListener('click', event => event.stopPropagation());
-canvas.addEventListener('pointermove', event => {
-  if (!event.isPrimary) return;
-  if (!drag) {
-    if (event.pointerType !== 'touch') inspectNode(event);
-    return;
-  }
-  const dx = event.clientX - drag.x;
-  const dy = event.clientY - drag.y;
-  if (!drag.moved && Math.hypot(dx, dy) < 3) return;
-  camera.x += dx;
-  camera.y += dy;
-  drag = { x: event.clientX, y: event.clientY, moved: true };
-  drawSoon();
-});
 
 const state = await refresh();
 const active = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];

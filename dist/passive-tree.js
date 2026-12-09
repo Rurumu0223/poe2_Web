@@ -1,0 +1,563 @@
+import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, treeVersion } from './passive-data.js';
+
+const routeColors = ['#e4bb69', '#72bfff'];
+const highlightColors = ['#ffe18d', '#a1e5ff'];
+const sideLabels = ['当前', '参照'];
+const cap = (value, low, high) => Math.max(low, Math.min(high, value));
+const edgeKey = (from, to) => Math.min(from, to) + '/' + Math.max(from, to);
+const allocationMask = mode => mode === 1 ? 1 : mode === 2 ? 2 : 3;
+
+function bounds(nodes) {
+  const xs = nodes.map(node => node.x);
+  const ys = nodes.map(node => node.y);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+function separateAscendancy(current, reference) {
+  if (!current?.ascendancyStart || !reference?.ascendancyStart || current.ascendancyStart === reference.ascendancyStart) return 0;
+  const currentNodes = current.nodes.filter(node => node.ascendancy);
+  const referenceNodes = reference.nodes.filter(node => node.ascendancy);
+  if (!currentNodes.length || !referenceNodes.length) return 0;
+  const [left, top, right, bottom] = bounds(currentNodes);
+  const [refLeft, refTop, refRight, refBottom] = bounds(referenceNodes);
+  if (left > refRight || refLeft > right || top > refBottom || refTop > bottom) return 0;
+  return right - refLeft + 260;
+}
+
+function makeGraph(trees, allocations) {
+  const nodeMap = new Map();
+  const byEdge = new Map();
+  const offset = separateAscendancy(...trees);
+  for (const [side, tree] of trees.entries()) {
+    if (!tree) continue;
+    const allowedModes = id => {
+      if (id === tree.classStart || id === tree.ascendancyStart) return 3;
+      const node = allocations[side].get(id);
+      return node ? allocationMask(node.weaponMode) : 0;
+    };
+    for (const node of tree.nodes) {
+      if (nodeMap.has(node.id)) continue;
+      nodeMap.set(node.id, side === 1 && node.ascendancy && offset ? { ...node, x: node.x + offset } : node);
+    }
+    for (const [from, to, orbitX, orbitY] of tree.edges ?? []) {
+      const start = nodeMap.get(from);
+      const end = nodeMap.get(to);
+      if (!start || !end) continue;
+      const key = edgeKey(from, to);
+      if (!byEdge.has(key)) {
+        const x = side === 1 && start.ascendancy && end.ascendancy ? orbitX + offset : orbitX;
+        byEdge.set(key, { key, start, end, orbit: orbitFor(start, end, x, orbitY), modes: [0, 0] });
+      }
+      byEdge.get(key).modes[side] = allowedModes(from) & allowedModes(to);
+    }
+  }
+  return { nodes: [...nodeMap.values()], nodeMap, edges: [...byEdge.values()] };
+}
+
+function orbitFor(start, end, x, y) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const radius = Math.hypot(start.x - x, start.y - y);
+  if (!radius || Math.abs(radius - Math.hypot(end.x - x, end.y - y)) > 3) return null;
+  const angle = Math.atan2(start.y - y, start.x - x);
+  const target = Math.atan2(end.y - y, end.x - x);
+  const sweep = Math.atan2(Math.sin(target - angle), Math.cos(target - angle));
+  return { x, y, radius, angle, sweep, padding: radius * (1 - Math.cos(sweep / 2)) };
+}
+
+function routesFromRoots(edges, side, roots, mode) {
+  const adjacent = new Map();
+  for (const edge of edges) {
+    if (!(edge.modes[side] & mode)) continue;
+    for (const [from, to] of [[edge.start.id, edge.end.id], [edge.end.id, edge.start.id]]) {
+      if (!adjacent.has(from)) adjacent.set(from, []);
+      adjacent.get(from).push({ to, edge });
+    }
+  }
+  const queue = roots.filter(id => adjacent.has(id));
+  const parents = new Map(queue.map(id => [id, null]));
+  for (const from of queue) {
+    for (const { to, edge } of adjacent.get(from)) {
+      if (parents.has(to)) continue;
+      parents.set(to, { from, edge });
+      queue.push(to);
+    }
+  }
+  return parents;
+}
+
+function routeTo(id, parents) {
+  if (!parents.has(id)) return null;
+  const route = [];
+  for (let parent = parents.get(id); parent; parent = parents.get(parent.from)) route.push(parent.edge);
+  return route;
+}
+
+export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
+  const canvas = $('tree-canvas');
+  const context = canvas.getContext('2d');
+  const loadedImages = new Map();
+  const camera = { x: 0, y: 0, zoom: 1, fit: 1, overview: false };
+  let trees = [];
+  let graphTrees = [];
+  let allocations = [new Map(), new Map()];
+  let graph = { nodes: [], nodeMap: new Map(), edges: [] };
+  let membership = new Map();
+  let images = [];
+  let drawFrame = 0;
+  let drag;
+  let comparing = false;
+  let comparable = false;
+  let differentOnly = false;
+  let pinnedRow;
+  let shownRow;
+  let selectedNode;
+  let routeParents = [[], []];
+  let highlightedNodes = [new Set(), new Set()];
+  let highlightedEdges = [new Set(), new Set()];
+
+  function transform(node) {
+    return [node.x * camera.zoom + camera.x, node.y * camera.zoom + camera.y];
+  }
+
+  function appendEdge(path, edge, x, y, tx, ty) {
+    path.moveTo(x, y);
+    if (edge.orbit) {
+      const { radius, angle, sweep } = edge.orbit;
+      const [cx, cy] = transform(edge.orbit);
+      path.arc(cx, cy, radius * camera.zoom, angle, angle + sweep, sweep < 0);
+    } else path.lineTo(tx, ty);
+  }
+
+  function stroke(path, color, width, dash = []) {
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.setLineDash(dash);
+    context.stroke(path);
+    context.setLineDash([]);
+  }
+
+  function drawEdges(width, height) {
+    const inactive = new Path2D();
+    const current = new Path2D();
+    const reference = new Path2D();
+    const shared = new Path2D();
+    const accents = [new Path2D(), new Path2D()];
+    for (const edge of graph.edges) {
+      const [x, y] = transform(edge.start);
+      const [tx, ty] = transform(edge.end);
+      const padding = 5 + (edge.orbit?.padding ?? 0) * camera.zoom;
+      if (Math.max(x, tx) < -padding || Math.max(y, ty) < -padding ||
+        Math.min(x, tx) > width + padding || Math.min(y, ty) > height + padding) continue;
+      const [left, right] = edge.modes;
+      appendEdge(left ? current : right ? reference : inactive, edge, x, y, tx, ty);
+      if (left && right) appendEdge(shared, edge, x, y, tx, ty);
+      highlightedEdges.forEach((keys, side) => { if (keys.has(edge.key)) appendEdge(accents[side], edge, x, y, tx, ty); });
+    }
+    const widthCurrent = cap(camera.zoom * 24, 1.6, 3.5);
+    const widthReference = widthCurrent * .57;
+    stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
+    stroke(current, routeColors[0], widthCurrent);
+    stroke(reference, routeColors[1], widthReference);
+    stroke(shared, routeColors[1], widthReference, [4, 4]);
+    context.save();
+    context.shadowBlur = 8;
+    accents.forEach((path, side) => {
+      context.shadowColor = highlightColors[side];
+      stroke(path, highlightColors[side], side === 0 ? widthCurrent + 2 : widthReference + 1.6);
+    });
+    context.restore();
+  }
+
+  function nodeSides(id) {
+    return membership.get(id);
+  }
+
+  function nodeRadius(node, active) {
+    const size = node.major ? 76 : node.notable ? 57 : 39;
+    return cap(camera.zoom * size, active ? 1.8 : 1.15, 23);
+  }
+
+  function drawNode(node, x, y, radius, [left, right]) {
+    const lit = left || right;
+    const [atlas, sx, sy, sw, sh] = node.icon ?? [];
+    const image = images[atlas];
+    const showIcon = radius >= 2.35 && image?.complete && image.naturalWidth;
+    const color = left ? routeColors[0] : right ? routeColors[1] : '#617376';
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fillStyle = showIcon ? '#111a1c' : color;
+    context.fill();
+    if (showIcon) {
+      context.save();
+      context.clip();
+      context.globalAlpha = lit ? 1 : .72;
+      context.drawImage(image, sx, sy, sw, sh, x - radius, y - radius, radius * 2, radius * 2);
+      context.restore();
+    }
+    if (showIcon || left && right) stroke(contextPath(x, y, radius), lit ? color : '#84909390', lit ? 1.35 : .65);
+    if (left && right) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), routeColors[1], 1.35);
+  }
+
+  function contextPath(x, y, radius, from = 0, to = Math.PI * 2) {
+    const path = new Path2D();
+    path.arc(x, y, radius, from, to);
+    return path;
+  }
+
+  function draw() {
+    drawFrame = 0;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    const ratio = devicePixelRatio || 1;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (graphTrees.some(tree => tree?.ascendancyStart)) {
+      const backdrop = contextPath(camera.x, camera.y, 1470 * camera.zoom);
+      context.fillStyle = '#1e292b';
+      context.fill(backdrop);
+      stroke(backdrop, '#3f4c46', 1);
+    }
+    drawEdges(width, height);
+    const highlighted = [];
+    for (const node of graph.nodes) {
+      const sides = nodeSides(node.id);
+      const [x, y] = transform(node);
+      const radius = nodeRadius(node, sides.some(Boolean));
+      if (x < -radius - 9 || y < -radius - 9 || x > width + radius + 9 || y > height + radius + 9) continue;
+      drawNode(node, x, y, radius, sides);
+      if (selectedNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id))) highlighted.push({ node, x, y, radius });
+    }
+    for (const { node, x, y, radius } of highlighted) {
+      const chosen = selectedNode?.id === node.id;
+      const sides = highlightedNodes.map((ids, side) => ids.has(node.id) || chosen && selectedNode.side === side);
+      context.save();
+      context.shadowBlur = 10;
+      sides.forEach((on, side) => {
+        if (!on) return;
+        context.shadowColor = highlightColors[side];
+        stroke(contextPath(x, y, radius + (chosen ? 6 : 4) + (sides.every(Boolean) ? side * 3 : 0)),
+          highlightColors[side], chosen ? 2.8 : 2);
+      });
+      context.restore();
+    }
+  }
+
+  function drawSoon() {
+    if (!drawFrame) drawFrame = requestAnimationFrame(draw);
+  }
+
+  function centerAt(x, y, zoom) {
+    camera.zoom = zoom;
+    camera.x = canvas.clientWidth / 2 - x * zoom;
+    camera.y = canvas.clientHeight / 2 - y * zoom;
+    drawSoon();
+  }
+
+  function fitTo(nodes, maxZoom) {
+    const [left, top, right, bottom] = bounds(nodes);
+    const fit = Math.min((canvas.clientWidth - 54) / Math.max(1, right - left),
+      (canvas.clientHeight - 54) / Math.max(1, bottom - top));
+    centerAt((left + right) / 2, (top + bottom) / 2, Math.min(fit, maxZoom));
+  }
+
+  function reset(overview = false, keepFocus = false) {
+    camera.overview = overview;
+    if (!graph.nodes.length || canvas.clientWidth < 55 || canvas.clientHeight < 55) return drawSoon();
+    const [left, top, right, bottom] = bounds(graph.nodes);
+    camera.fit = Math.min((canvas.clientWidth - 24) / Math.max(1, right - left),
+      (canvas.clientHeight - 24) / Math.max(1, bottom - top));
+    if (keepFocus && selectedNode) {
+      const node = graph.nodeMap.get(selectedNode.id);
+      centerAt(node.x, node.y, Math.max(camera.zoom, .14));
+      return;
+    }
+    selectedNode = null;
+    canvas.removeAttribute('aria-description');
+    const start = graph.nodeMap.get(graphTrees[0]?.classStart ?? graphTrees[1]?.classStart);
+    const allocated = comparing ? graph.nodes.filter(node => nodeSides(node.id).some(Boolean)) : [];
+    if (overview) fitTo(graph.nodes, .65);
+    else if (allocated.length > 1) fitTo(allocated, .25);
+    else if (!start) fitTo(graph.nodes, .65);
+    else centerAt(start.x * .35, start.y * .35, Math.min(canvas.clientWidth / 3500, canvas.clientHeight / 4950));
+    hideTooltip();
+  }
+
+  function focusNode(id, side) {
+    const node = graph.nodeMap.get(id);
+    if (!node || !graphTrees[side]) return;
+    selectedNode = { id, side };
+    camera.overview = false;
+    centerAt(node.x, node.y, Math.max(camera.zoom, .16));
+    canvas.setAttribute('aria-description', '已定位到' + sideLabels[side] + '天赋 ' + nodeDetails(trees[side], node).name);
+    if (canvas.clientWidth < 600) canvas.scrollIntoView({ block: 'nearest' });
+  }
+
+  function zoom(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+    if (!graph.nodes.length) return;
+    const next = cap(factor * camera.zoom, camera.fit * .65, .65);
+    camera.x = x - (x - camera.x) * next / camera.zoom;
+    camera.y = y - (y - camera.y) * next / camera.zoom;
+    camera.zoom = next;
+    hideTooltip();
+    drawSoon();
+  }
+
+  function highlight(sources = [[], []], exclusive = false) {
+    highlightedNodes = sources.map((entries, side) => new Set(graphTrees[side] ? entries.map(source => source.node.id) : []));
+    highlightedEdges = highlightedNodes.map((ids, side) => {
+      const lit = new Set();
+      for (const id of ids) {
+        const paths = routeParents[side].map(parents => routeTo(id, parents)).filter(Boolean);
+        const route = paths.length ? paths.reduce((best, path) => path.length < best.length ? path : best)
+          : graph.edges.filter(edge => edge.modes[side] && (edge.start.id === id || edge.end.id === id));
+        for (const edge of route) {
+          if (!exclusive || !edge.modes[1 - side]) lit.add(edge.key);
+        }
+      }
+      return lit;
+    });
+    drawSoon();
+  }
+
+  function sourceButton(source, side) {
+    const name = source.node.name;
+    const button = make('button', 'tree-source-button', name);
+    button.type = 'button';
+    button.dataset.nodeId = String(source.node.id);
+    button.append(make('small', '', source.text));
+    button.disabled = !graphTrees[side] || !graph.nodeMap.has(source.node.id);
+    const preview = () => highlight(side === 0 ? [[source], []] : [[], [source]], differentOnly);
+    button.addEventListener('pointerenter', preview);
+    button.addEventListener('pointerleave', () => highlight());
+    button.addEventListener('focus', preview);
+    button.addEventListener('blur', () => highlight());
+    button.addEventListener('click', () => focusNode(source.node.id, side));
+    return button;
+  }
+
+  function showSources(row) {
+    if (shownRow === row) return;
+    shownRow = row;
+    const sources = $('tree-source-list');
+    if (!row) {
+      $('tree-sources-heading').textContent = '天赋来源';
+      sources.replaceChildren(make('p', 'tree-muted', '悬停词条查看来源，点选来源可定位天赋。'));
+      return;
+    }
+    $('tree-sources-heading').textContent = row.name;
+    sources.replaceChildren(...row.sources.slice(0, comparing ? 2 : 1).map((entries, side) => {
+      const group = make('div', 'tree-source-side');
+      group.dataset.side = side;
+      group.append(make('strong', '', sideLabels[side]));
+      if (!entries.length) group.append(make('p', 'tree-muted', trees[side] ? '—' : '暂无天赋数据'));
+      for (const source of entries) group.append(sourceButton(source, side));
+      return group;
+    }));
+    sources.scrollTop = 0;
+  }
+
+  function tableButton(label, row, side = null, className = '') {
+    const button = make('button', 'tree-stat-button ' + className, label);
+    button.type = 'button';
+    if (className) button.setAttribute('aria-label', row.name + ' ' + (side === null ? '差值' : sideLabels[side]) + ' ' + label);
+    const preview = () => {
+      if (pinnedRow && pinnedRow !== row) return;
+      showSources(row);
+      let sources = side === null ? row.sources : row.sources.map((entries, index) => index === side ? entries : []);
+      if (className === 'tree-delta-value' && comparable) {
+        sources = sources.map((entries, index) => entries.filter(source => !row.sources[1 - index].some(other =>
+          source.node.id === other.node.id && source.value === other.value && source.node.weaponMode === other.node.weaponMode)));
+      }
+      highlight(sources, differentOnly || className === 'tree-delta-value');
+    };
+    button.addEventListener('pointerenter', preview);
+    button.addEventListener('pointerleave', () => highlight());
+    button.addEventListener('focus', preview);
+    button.addEventListener('blur', () => highlight());
+    button.addEventListener('click', () => {
+      $('tree-benefits').querySelector('.tree-stat-selected')?.classList.remove('tree-stat-selected');
+      pinnedRow = pinnedRow === row ? null : row;
+      if (pinnedRow) button.closest('tr').classList.add('tree-stat-selected');
+      preview();
+    });
+    return button;
+  }
+
+  function renderBenefits() {
+    pinnedRow = null;
+    shownRow = undefined;
+    showSources(null);
+    highlight();
+    const rows = passiveBenefitRows(...allocations, { differences: comparing && differentOnly, comparable });
+    const panel = $('tree-benefits');
+    if (!rows.length) {
+      panel.replaceChildren(make('p', 'tree-muted tree-benefit-empty', differentOnly ? '双方加点没有不同的收益词条。' : '当前配装没有可汇总的天赋词条。'));
+      return;
+    }
+    const table = make('table', 'tree-benefit-table');
+    const head = table.createTHead().insertRow();
+    for (const text of comparing ? ['词条', '当前', '参照', '差值'] : ['词条', '收益']) {
+      const heading = make('th', '', text);
+      heading.scope = 'col';
+      head.append(heading);
+    }
+    let group;
+    let body;
+    for (const row of rows) {
+      if (group !== row.group) {
+        body = table.createTBody();
+        group = row.group;
+        const label = make('th', 'tree-stat-group', group);
+        label.colSpan = head.cells.length;
+        label.scope = 'rowgroup';
+        body.insertRow().append(label);
+      }
+      const line = body.insertRow();
+      const name = make('th', 'tree-stat-name');
+      name.scope = 'row';
+      name.append(tableButton(row.name, row, comparing ? null : 0));
+      line.append(name);
+      const values = benefitDisplay(row);
+      line.insertCell().append(tableButton(trees[0] ? values.sides[0] : '—', row, 0, 'tree-current-value'));
+      if (comparing) {
+        line.insertCell().append(tableButton(trees[1] ? values.sides[1] : '—', row, 1, 'tree-reference-value'));
+        line.insertCell().append(tableButton(trees[0] && trees[1] ? values.delta : '—', row, null, 'tree-delta-value'));
+      }
+    }
+    panel.replaceChildren(table);
+    panel.scrollTop = 0;
+  }
+
+  function changeMode(value) {
+    differentOnly = value;
+    for (const [id, pressed] of [['tree-all', !value], ['tree-different', value]]) {
+      $(id).classList.toggle('active', pressed);
+      $(id).setAttribute('aria-pressed', String(pressed));
+    }
+    $('tree-benefit-note').textContent = value ? '只汇总双方加点或配置不同的节点。'
+      : '按已分配天赋词条汇总。差值为当前减参照。';
+    renderBenefits();
+  }
+
+  function render(current, reference, compare) {
+    const next = [current, compare ? reference : null];
+    if (trees[0] === next[0] && trees[1] === next[1] && comparing === compare) return;
+    trees = next;
+    comparing = compare;
+    comparable = Boolean(current && next[1] && treeVersion(current) && treeVersion(current) === treeVersion(next[1]));
+    allocations = trees.map(collectTreeNodes);
+    const [a, b] = trees.map(tree => tree?.nodes?.length ? tree : null);
+    const sameLayout = comparable && JSON.stringify(a?.atlases) === JSON.stringify(b?.atlases);
+    graphTrees = [a, a && !sameLayout ? null : b];
+    graph = makeGraph(graphTrees, allocations);
+    membership = new Map(graph.nodes.map(({ id }) => [id, graphTrees.map((tree, side) => Boolean(tree &&
+      (allocations[side].has(id) || tree.classStart === id || tree.ascendancyStart === id)))]));
+    routeParents = graphTrees.map((tree, side) => [1, 2].map(mode =>
+      routesFromRoots(graph.edges, side, [tree?.classStart, tree?.ascendancyStart], mode)));
+    images = (graphTrees.find(Boolean)?.atlases ?? []).map(url => {
+      if (!loadedImages.has(url)) {
+        const image = new Image();
+        image.addEventListener('load', drawSoon, { once: true });
+        image.src = url;
+        loadedImages.set(url, image);
+      }
+      return loadedImages.get(url);
+    });
+    $('tree-empty').hidden = graph.nodes.length > 0;
+    $('tree-reference-key').hidden = !graphTrees[1];
+    $('tree-key').firstElementChild.hidden = !graphTrees[0];
+    $('tree-reset').textContent = compare ? '聚焦加点' : '聚焦职业';
+    $('tree-modes').hidden = !(compare && current && next[1]);
+    const pointCount = tree => (tree.points?.used ?? '—') + ' 天赋点 · ' + (tree.points?.ascUsed ?? '—') + ' 升华点';
+    $('tree-summary').textContent = compare
+      ? [current ? '当前 ' + pointCount(current) : '当前天赋未读取',
+        next[1] ? '参照 ' + pointCount(next[1]) : '导入参照后显示第二条路线',
+        next[1] && !graphTrees[1] ? '参照路线无法叠加（坐标或版本不兼容）' : ''].filter(Boolean).join(' ｜ ')
+      : current ? pointCount(current) + ' · 可拖动查看' : '未读取到天赋数据';
+    changeMode(compare && current && next[1] ? differentOnly : false);
+    if (!compare) $('tree-benefit-note').textContent = '按已分配天赋词条汇总。';
+    reset();
+  }
+
+  function nearNode(event) {
+    let nearest;
+    let minimum = Infinity;
+    for (const node of graph.nodes) {
+      const [x, y] = transform(node);
+      const distance = Math.hypot(event.offsetX - x, event.offsetY - y);
+      const radius = nodeRadius(node, nodeSides(node.id).some(Boolean));
+      if (distance <= Math.max(5, radius + 2) && distance < minimum) {
+        minimum = distance;
+        nearest = node;
+      }
+    }
+    return nearest;
+  }
+
+  function inspect(node, event) {
+    if (!node) return hideTooltip();
+    const [left, right] = nodeSides(node.id);
+    const side = !left && (right || !graphTrees[0]) ? 1 : 0;
+    const main = nodeDetails(trees[side], node);
+    const other = left && right ? nodeDetails(trees[1], node) : null;
+    const changes = other && String(main.stats) !== String(other.stats);
+    showTooltip({
+      title: main.name,
+      subtitle: left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点',
+      mods: changes ? ['当前 · ' + (main.translated.length ? main.translated : main.stats).join(' / '),
+        '参照 · ' + (other.translated.length ? other.translated : other.stats).join(' / ')]
+        : main.translated.length ? main.translated : main.stats,
+    }, event.clientX, event.clientY);
+  }
+
+  new ResizeObserver(() => reset(camera.overview, true)).observe(canvas);
+  $('tree-all').addEventListener('click', () => changeMode(false));
+  $('tree-different').addEventListener('click', () => changeMode(true));
+  $('tree-out').addEventListener('click', () => zoom(.78));
+  $('tree-in').addEventListener('click', () => zoom(1.28));
+  $('tree-reset').addEventListener('click', () => reset());
+  $('tree-overview').addEventListener('click', () => reset(true));
+  canvas.addEventListener('wheel', event => {
+    if (!graph.nodes.length) return;
+    event.preventDefault();
+    zoom(event.deltaY < 0 ? 1.22 : .82, event.offsetX, event.offsetY);
+  }, { passive: false });
+  canvas.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || !graph.nodes.length) return;
+    drag = { x: event.clientX, y: event.clientY };
+    canvas.setPointerCapture(event.pointerId);
+    hideTooltip();
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (!event.isPrimary) return;
+    if (!drag) {
+      if (event.pointerType !== 'touch') inspect(nearNode(event), event);
+      return;
+    }
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    camera.x += dx;
+    camera.y += dy;
+    drag = { x: event.clientX, y: event.clientY, moved: true };
+    drawSoon();
+  });
+  canvas.addEventListener('pointerup', event => {
+    if (!event.isPrimary || !drag) return;
+    if (!drag.moved) {
+      const node = nearNode(event);
+      if (node) {
+        const [left, right] = nodeSides(node.id);
+        focusNode(node.id, !left && (right || !graphTrees[0]) ? 1 : 0);
+        inspect(node, event);
+      }
+    }
+    drag = null;
+  });
+  canvas.addEventListener('pointercancel', event => { if (event.isPrimary) drag = null; });
+  canvas.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hideTooltip(); });
+  canvas.addEventListener('click', event => event.stopPropagation());
+  return { render };
+}
