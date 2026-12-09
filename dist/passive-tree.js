@@ -94,7 +94,7 @@ function routeTo(id, parents) {
   return route;
 }
 
-export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip }) {
+export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
   const loadedImages = new Map();
@@ -633,27 +633,33 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip }) {
     if (!node) return hideTooltip();
     const socket = jewelSockets.get(node.id);
     if (socket) {
+      const lang = getLang?.() ?? 'tw';
+      const pTag = lang === 'en' ? 'P' : '前';
+      const sTag = lang === 'en' ? 'S' : lang === 'tw' ? '後' : '后';
+      const maxWord = lang === 'en' ? 'Max' : lang === 'tw' ? '滿' : '满';
       const formatSocketMods = item => {
         const groups = item.affixData?.groups;
         if (!groups) return jewelMods(item).map(label => ({ label }));
         const rows = [];
         const push = (list, prefix) => {
           for (const entry of list ?? []) {
-            const tags = [prefix, entry.tierNote ?? (entry.tier ? 'T' + entry.tier : null), ...(entry.tags ?? [])].filter(Boolean);
-            const value = entry.rangeText ? `(${entry.rangeText}${entry.rollPct === 100 ? '·满' : ''})` : '';
-            rows.push({ label: (tags.length ? `[${tags.join('·')}] ` : '') + entry.text, value });
+            const localTags = entry.tagsByLang?.[lang] ?? entry.tags ?? [];
+            const tags = [prefix, entry.tierNote ?? (entry.tier ? 'T' + entry.tier : null), ...localTags].filter(Boolean);
+            const lines = entry.linesByLang?.[lang] ?? entry.lines ?? [entry.text];
+            const value = entry.rangeText ? `(${entry.rangeText}${entry.rollPct === 100 ? '·' + maxWord : ''})` : '';
+            rows.push({ label: (tags.length ? `[${tags.join('·')}] ` : '') + lines.join(' / '), value });
           }
         };
         push(groups.implicits, '');
-        push(groups.prefixes, '前');
-        push(groups.suffixes, '后');
+        push(groups.prefixes, pTag);
+        push(groups.suffixes, sTag);
         push(groups.others, '');
         return rows.length ? rows : jewelMods(item).map(label => ({ label }));
       };
       return showTooltip({
         title: '天赋宝珠',
         sections: socket.flatMap((jewel, side) => jewel ? [{
-          title: sideLabels[side] + ' · ' + jewelName(jewel.item),
+          title: sideLabels[side] + ' · ' + (jewel.item.names?.[lang] ?? jewelName(jewel.item)),
           entries: formatSocketMods(jewel.item),
         }] : []),
       }, event.clientX, event.clientY);

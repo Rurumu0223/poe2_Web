@@ -27,6 +27,97 @@ let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
 let highlightedSource;
+let itemLang = (() => {
+  try {
+    const saved = localStorage.getItem('poe2_item_lang');
+    if (saved === 'tw' || saved === 'cn' || saved === 'en') return saved;
+  } catch { /* ignore */ }
+  return 'tw';
+})();
+
+const uiText = {
+  tw: {
+    rarity: { RARE: '稀有', UNIQUE: '傳奇', MAGIC: '魔法', NORMAL: '普通' },
+    prop: { Quality: '品質', 'Item Level': '物品等級', LevelReq: '需求等級', Armour: '護甲', Armor: '護甲', Evasion: '閃避', 'Energy Shield': '能量護盾', 'Runic Ward': '符文護衛', Spirit: '精魂', Sockets: '插槽', Rune: '鑲嵌符文', 'Physical Damage': '物理傷害', 'Critical Strike Chance': '暴擊率', 'Attacks per Second': '每秒攻擊次數', 'Block Chance': '格擋率', Radius: '範圍', 'Limited to': '上限', 'Charm Slots': '護符欄位' },
+    corrupted: '已腐化',
+    prefix: '前綴',
+    suffix: '後綴',
+    prefixShort: '前',
+    suffixShort: '後',
+    uniqueMods: '傳奇詞綴',
+    otherMods: '其他詞綴',
+    implicits: '基底與隱式',
+    implicitsRune: '基底與符文',
+    runesOnly: '符文與附魔',
+    anointImplicits: '塗油與基底',
+    maxRoll: '滿',
+    dbSite: '流放編年史',
+    dbShort: '編年史',
+    pinHint: '點擊固定提示後可點擊書本圖示查流放編年史',
+    pinnedHint: '已固定 · 點擊書本圖示打開流放編年史',
+    refreshSlug: '刷新此類詞庫',
+    refreshingSlug: '刷新中…',
+    viewOnDb: '在流放編年史查看',
+    tierTotal: (t, n, lv) => `${t} / 共 ${n} 階${lv > 1 ? ' · 需求物等 ' + lv : ''}`,
+    rollTip: p => `當前 Roll 位置 ${p}%`,
+  },
+  cn: {
+    rarity: { RARE: '稀有', UNIQUE: '传奇', MAGIC: '魔法', NORMAL: '普通' },
+    prop: { Quality: '品质', 'Item Level': '物品等级', LevelReq: '需求等级', Armour: '护甲', Armor: '护甲', Evasion: '闪避', 'Energy Shield': '能量护盾', 'Runic Ward': '符文护卫', Spirit: '精魂', Sockets: '插槽', Rune: '镶嵌符文', 'Physical Damage': '物理伤害', 'Critical Strike Chance': '暴击率', 'Attacks per Second': '每秒攻击次数', 'Block Chance': '格挡率', Radius: '范围', 'Limited to': '上限', 'Charm Slots': '咒符槽位' },
+    corrupted: '已腐化',
+    prefix: '前缀',
+    suffix: '后缀',
+    prefixShort: '前',
+    suffixShort: '后',
+    uniqueMods: '独特词条',
+    otherMods: '其他词条',
+    implicits: '基底与隐式',
+    implicitsRune: '基底与符文',
+    runesOnly: '符文与附魔',
+    anointImplicits: '涂灌与基底',
+    maxRoll: '满',
+    dbSite: '流放编年史',
+    dbShort: '编年史',
+    pinHint: '点击固定提示后可点击书本图标查流放编年史',
+    pinnedHint: '已固定 · 点击书本图标打开流放编年史',
+    refreshSlug: '刷新此类词库',
+    refreshingSlug: '刷新中…',
+    viewOnDb: '在流放编年史查看',
+    tierTotal: (t, n, lv) => `${t} / 共 ${n} 阶${lv > 1 ? ' · 需求物等 ' + lv : ''}`,
+    rollTip: p => `当前 Roll 位置 ${p}%`,
+  },
+  en: {
+    rarity: { RARE: 'Rare', UNIQUE: 'Unique', MAGIC: 'Magic', NORMAL: 'Normal' },
+    prop: {},
+    corrupted: 'Corrupted',
+    prefix: 'Prefixes',
+    suffix: 'Suffixes',
+    prefixShort: 'P',
+    suffixShort: 'S',
+    uniqueMods: 'Unique Mods',
+    otherMods: 'Other Mods',
+    implicits: 'Implicits',
+    implicitsRune: 'Implicits & Runes',
+    runesOnly: 'Runes & Enchants',
+    anointImplicits: 'Anoint & Implicits',
+    maxRoll: 'Max',
+    dbSite: 'PoE2DB',
+    dbShort: 'PoE2DB',
+    pinHint: 'Click to pin tooltip, then click book icons to open PoE2DB',
+    pinnedHint: 'Pinned · Click book icons to open PoE2DB',
+    refreshSlug: 'Refresh class mods',
+    refreshingSlug: 'Refreshing…',
+    viewOnDb: 'View on PoE2DB',
+    tierTotal: (t, n, lv) => `${t} / ${n} tiers${lv > 1 ? ' · iLvl ' + lv : ''}`,
+    rollTip: p => `Roll position ${p}%`,
+  },
+};
+
+const currentUi = () => uiText[itemLang] ?? uiText.tw;
+const pickLang = (map, fallback) => map?.[itemLang] ?? map?.tw ?? map?.cn ?? map?.en ?? fallback;
+const itemTitle = item => pickLang(item?.names, item?.titleZh || item?.title || item?.nameZh || item?.name || '');
+const itemBase = item => pickLang(item?.bases, item?.baseNameZh || item?.baseName || '');
+const pickDbUrl = (urls, fallback) => pickLang(urls, fallback);
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -114,6 +205,7 @@ function makeDbLink(url, label, text = '') {
 }
 
 function renderAffixRow(entry) {
+  const ui = currentUi();
   const row = make('div', 'affix-row');
   const body = make('div', 'affix-body');
   const badges = [];
@@ -121,13 +213,14 @@ function renderAffixRow(entry) {
     const tierText = entry.tierNote ?? ('T' + entry.tier);
     const badge = make('span', 'affix-tier', tierText);
     badge.dataset.tierTone = entry.tier === 1 || entry.tierNote ? 'top' : entry.tier <= 3 ? 'high' : 'mid';
-    if (entry.tierCount) {
-      badge.title = `${tierText} / 共 ${entry.tierCount} 阶` + (entry.ilvlReq > 1 ? ` · 需求物等 ${entry.ilvlReq}` : '');
-    }
+    if (entry.tierCount) badge.title = ui.tierTotal(tierText, entry.tierCount, entry.ilvlReq);
     badges.push(badge);
   }
-  for (const tag of entry.tags ?? []) {
+  const tagKeys = entry.tagKeys ?? [];
+  const tags = pickLang(entry.tagsByLang, entry.tags) ?? [];
+  for (const [index, tag] of tags.entries()) {
     const chip = make('span', 'affix-tag', tag);
+    chip.dataset.tagKey = tagKeys[index] ?? '';
     chip.dataset.tag = tag;
     badges.push(chip);
   }
@@ -137,7 +230,7 @@ function renderAffixRow(entry) {
     body.append(badgeWrap);
   }
   const textWrap = make('span', 'affix-text');
-  const lines = entry.lines?.length ? entry.lines : [entry.text];
+  const lines = pickLang(entry.linesByLang, entry.lines) ?? [entry.text];
   for (const [index, line] of lines.entries()) {
     if (index) textWrap.append(make('br'));
     textWrap.append(document.createTextNode(line));
@@ -145,13 +238,18 @@ function renderAffixRow(entry) {
   body.append(textWrap);
   if (entry.rangeText) {
     const isMax = entry.rollPct === 100;
-    const rangeLabel = isMax ? `(${entry.rangeText} · 满)` : `(${entry.rangeText})`;
+    const rangeLabel = isMax ? `(${entry.rangeText} · ${ui.maxRoll})` : `(${entry.rangeText})`;
     const rangeChip = make('span', 'affix-range' + (isMax ? ' is-max-roll' : ''), rangeLabel);
-    if (entry.rollPct != null) rangeChip.title = `当前 Roll 位置 ${entry.rollPct}%`;
+    if (entry.rollPct != null) rangeChip.title = ui.rollTip(entry.rollPct);
     body.append(rangeChip);
   }
   row.append(body);
-  const dbLink = makeDbLink(entry.dbUrl, entry.dbLabel);
+  const url = pickDbUrl(entry.dbUrls, entry.dbUrl);
+  const labelParts = [ui.viewOnDb];
+  if (entry.tierNote || entry.tier) labelParts.push(entry.tierNote ?? ('T' + entry.tier));
+  if (entry.ilvlReq > 1) labelParts.push('iLvl ' + entry.ilvlReq);
+  if (entry.modId) labelParts.push(entry.modId);
+  const dbLink = makeDbLink(url, labelParts.join(' · '));
   if (dbLink) row.append(dbLink);
   return row;
 }
@@ -159,17 +257,18 @@ function renderAffixRow(entry) {
 function renderAffixGroups(affixData) {
   const groups = affixData?.groups;
   if (!groups) return [];
+  const ui = currentUi();
   const sections = [];
-  const implicitTags = new Set((groups.implicits ?? []).flatMap(item => item.tags ?? []));
-  const implicitTitle = implicitTags.has('符文')
-    ? (implicitTags.has('基底') ? '基底与符文' : '符文与附魔')
-    : implicitTags.has('涂灌') ? '涂灌与基底'
-    : '基底与隐式';
+  const implicitKeys = new Set((groups.implicits ?? []).flatMap(item => item.tagKeys ?? []));
+  const implicitTitle = implicitKeys.has('rune')
+    ? (implicitKeys.has('implicit') ? ui.implicitsRune : ui.runesOnly)
+    : implicitKeys.has('anoint') ? ui.anointImplicits
+    : ui.implicits;
   const defs = [
     ['implicits', implicitTitle, 'implicit'],
-    ['prefixes', `前缀 (${groups.prefixes?.length ?? 0})`, 'prefix'],
-    ['suffixes', `后缀 (${groups.suffixes?.length ?? 0})`, 'suffix'],
-    ['others', affixData.isUnique ? '独特词条' : '其他词条', 'other'],
+    ['prefixes', `${ui.prefix} (${groups.prefixes?.length ?? 0})`, 'prefix'],
+    ['suffixes', `${ui.suffix} (${groups.suffixes?.length ?? 0})`, 'suffix'],
+    ['others', affixData.isUnique ? ui.uniqueMods : ui.otherMods, 'other'],
   ];
   for (const [key, title, tone] of defs) {
     const list = groups[key];
@@ -185,12 +284,14 @@ function renderAffixGroups(affixData) {
 
 function showTooltip(details, x, y) {
   highlightSource();
+  const ui = currentUi();
   tooltip.classList.toggle('stat-tooltip', Boolean(details.sections));
   tooltip.classList.toggle('item-tooltip', Boolean(details.affixData));
   tooltip.classList.toggle('scrollable', Boolean(pinned));
   const head = make('div', 'tooltip-head');
   head.append(make('h3', '', details.title));
-  const titleDbLink = makeDbLink(details.dbUrl, details.dbLabel || ('在流放编年史查看 ' + details.title));
+  const titleUrl = pickDbUrl(details.dbUrls, details.dbUrl);
+  const titleDbLink = makeDbLink(titleUrl, details.dbLabel || (`${ui.viewOnDb} ${details.title}`));
   if (titleDbLink) head.append(titleDbLink);
   tooltip.replaceChildren(head);
   if (details.subtitle) tooltip.append(make('p', 'detail', details.subtitle));
@@ -218,10 +319,27 @@ function showTooltip(details, x, y) {
     }
     tooltip.append(group);
   }
-  if (details.affixData || details.dbUrl) {
-    tooltip.append(make('p', 'tooltip-pin-hint', pinned
-      ? '已固定 · 点击书本图标打开流放编年史'
-      : '点击固定提示后可点击书本图标查流放编年史'));
+  if (details.affixData || titleUrl) {
+    const foot = make('div', 'tooltip-pin-hint');
+    foot.append(make('span', '', pinned ? ui.pinnedHint : ui.pinHint));
+    if (pinned && details.affixData?.slug && !details.affixData.isUnique) {
+      const btn = make('button', 'slug-refresh-btn', ui.refreshSlug);
+      btn.type = 'button';
+      btn.addEventListener('click', async event => {
+        event.stopPropagation();
+        btn.disabled = true;
+        btn.textContent = ui.refreshingSlug;
+        try {
+          await refreshL10n({ mode: 'slug', slug: details.affixData.slug });
+        } catch (error) {
+          notice(error.message);
+          btn.disabled = false;
+          btn.textContent = ui.refreshSlug;
+        }
+      });
+      foot.append(btn);
+    }
+    tooltip.append(foot);
   }
   tooltip.hidden = false;
   tooltip.scrollTop = 0;
@@ -287,13 +405,11 @@ const gearSlots = [
   ['Ring 2', '戒指 II', 'ring2'], ['Belt', '腰带', 'belt'],
   ['Gloves', '手套', 'gloves'], ['Boots', '鞋履', 'boots'],
 ];
-const rarity = { RARE: '稀有', UNIQUE: '传奇', MAGIC: '魔法', NORMAL: '普通' };
-const propertyLabels = { Quality: '品质', 'Item Level': '物品等级', LevelReq: '需求等级', Armour: '护甲', Armor: '护甲', Evasion: '闪避', 'Energy Shield': '能量护盾', 'Runic Ward': '符文护卫', Spirit: '精魂', Sockets: '插槽', Rune: '镶嵌符文', 'Physical Damage': '物理伤害', 'Critical Strike Chance': '暴击率', 'Attacks per Second': '每秒攻击次数', 'Block Chance': '格挡率', Radius: '范围', 'Limited to': '上限', 'Charm Slots': '咒符槽位' };
-
 function localProperty(line) {
   const index = line.indexOf(':');
   const name = line.slice(0, index);
-  return propertyLabels[name] ? propertyLabels[name] + ' ' + line.slice(index + 1).trim() : line;
+  const labels = currentUi().prop;
+  return labels[name] ? labels[name] + ' ' + line.slice(index + 1).trim() : line;
 }
 
 function makeGear(item, label, area, slotKey) {
@@ -305,8 +421,9 @@ function makeGear(item, label, area, slotKey) {
     tile.append(art([], 'gear-art', '◇'), make('span', 'gear-label', label));
     return tile;
   }
-  const name = item.titleZh || item.title || item.nameZh || item.name;
-  const base = item.baseNameZh || item.baseName;
+  const ui = currentUi();
+  const name = itemTitle(item);
+  const base = itemBase(item);
   const iconNames = item.rarity === 'UNIQUE' ? [item.title, item.baseName] : [item.baseName, item.name];
   tile.dataset.rarity = item.rarity;
   tile.dataset.slotKey = slotKey;
@@ -314,15 +431,16 @@ function makeGear(item, label, area, slotKey) {
   tile.setAttribute('aria-label', label + ' · ' + name);
   tile.append(art(iconNames, 'gear-art', label.slice(0, 1)), make('span', 'gear-label', label));
   const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
-    ? `${item.affixData.prefixCount}前 ${item.affixData.suffixCount}后` : '';
+    ? `${item.affixData.prefixCount}${ui.prefixShort} ${item.affixData.suffixCount}${ui.suffixShort}` : '';
   describeOnHover(tile, {
     title: name,
-    subtitle: [rarity[item.rarity], base, affixCounts, item.corrupted ? '已腐化' : ''].filter(Boolean).join(' · '),
+    subtitle: [ui.rarity[item.rarity], base, affixCounts, item.corrupted ? ui.corrupted : ''].filter(Boolean).join(' · '),
     properties: item.properties.map(localProperty),
     mods: item.mods,
     affixData: item.affixData,
+    dbUrls: item.affixData?.dbUrls,
     dbUrl: item.affixData?.dbUrl,
-    dbLabel: '在流放编年史查看 ' + (item.rarity === 'UNIQUE' ? name : (base || name)),
+    dbLabel: `${ui.viewOnDb} ${item.rarity === 'UNIQUE' ? name : (base || name)}`,
   });
   return tile;
 }
@@ -630,16 +748,22 @@ function showSkillView(tiled) {
   if (tiled) renderSkillTiles();
 }
 
-const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip });
+const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang: () => itemLang });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
-  make, art, makeDbLink, localProperty, describeOnHover, hideTooltip, canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
+  make, art, makeDbLink, localProperty, describeOnHover, hideTooltip,
+  getLang: () => itemLang,
+  getUi: currentUi,
+  getItemTitle: itemTitle,
+  getItemBase: itemBase,
+  pickDbUrl,
+  canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
 });
 
-function renderTree() {
+function renderTree(forceJewels = false) {
   const shownReference = comparing ? reference : null;
   const jewels = [socketedJewels(build), socketedJewels(shownReference)];
   passiveTree.render(build?.tree, shownReference?.tree, comparing, jewels);
-  jewelComparison.render(build, shownReference, comparing, jewels);
+  jewelComparison.render(build, shownReference, comparing, jewels, forceJewels);
 }
 
 function render(data) {
@@ -821,6 +945,67 @@ document.addEventListener('click', hideTooltip);
 tooltip.addEventListener('click', event => event.stopPropagation());
 document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
 window.addEventListener('scroll', hideTooltip, { passive: true });
+
+function applyItemLang(lang, rerender = true) {
+  if (!['tw', 'cn', 'en'].includes(lang)) return;
+  itemLang = lang;
+  try { localStorage.setItem('poe2_item_lang', lang); } catch { /* ignore */ }
+  for (const button of $('lang-switch').querySelectorAll('button[data-lang]')) {
+    const active = button.dataset.lang === lang;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  if (!rerender) return;
+  hideTooltip();
+  if (build) renderEquipment(build, false);
+  if (reference) renderEquipment(reference, true);
+  if (build) renderTree(true);
+}
+
+async function refreshL10nStatus() {
+  const btn = $('update-l10n');
+  try {
+    const info = await api('/api/l10n/status');
+    const sourceLabel = info.source === 'cache' ? '本地热更新' : info.source === 'builtin' ? '内置包' : '引擎回退';
+    const patch = info.patch ? `v${info.patch}` : '未知版本';
+    btn.title = `编年史词库 ${patch}（${sourceLabel} · ${info.slugCount} 类 · ${info.artCount} 图标索引），点击检查更新`;
+  } catch { /* ignore */ }
+}
+
+async function refreshL10n(payload = { mode: 'bundle' }) {
+  const btn = $('update-l10n');
+  btn.disabled = true;
+  btn.textContent = payload.mode === 'slug' ? '刷新中…' : '更新中…';
+  try {
+    const info = await api('/api/l10n/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    hideTooltip();
+    await refreshL10nStatus();
+    if (build?.slot) await fetchBuild(build.slot);
+    if (reference?.slot) {
+      const freshRef = await api('/api/build?slot=' + encodeURIComponent(reference.slot));
+      renderReference(freshRef);
+    }
+    notice(payload.mode === 'slug'
+      ? `已从流放编年史刷新 ${payload.slug} 词缀库（${info.patch ?? ''}）。`
+      : `已更新编年史词缀包与图标索引（${info.patch ?? ''} · ${info.slugCount} 类 · ${info.artCount} 图标）。`);
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '更新词库';
+  }
+}
+
+for (const button of $('lang-switch').querySelectorAll('button[data-lang]')) {
+  button.addEventListener('click', () => applyItemLang(button.dataset.lang, true));
+}
+$('update-l10n').addEventListener('click', () => refreshL10n({ mode: 'bundle' }));
+applyItemLang(itemLang, false);
+refreshL10nStatus();
 
 const state = await refresh();
 const active = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];

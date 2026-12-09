@@ -1,62 +1,85 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { getArtIndexStats, reloadArtIndex } from './art.mjs';
+import { foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
+import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
 
-const poe2dbOrigin = 'https://poe2db.tw/cn/';
+const poe2dbOrigins = {
+  tw: 'https://poe2db.tw/tw/',
+  cn: 'https://poe2db.tw/cn/',
+  en: 'https://poe2db.tw/us/',
+};
+const defaultDataBaseUrl = 'https://raw.githubusercontent.com/Rurumu0223/poe2_Web/main/';
 const propertyPattern = /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Sockets:|Rune:|Requirements?:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Radius:|Limited to:|Charm Slots:)/i;
 const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Rune:|Implicits:|ExplicitMods:|Locked:|Variant:|Selected Variant:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Radius:|Limited to:|Charm Slots:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Requirements?:)/i;
-const statusLines = new Set(['corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制']);
+const statusLines = new Set(['corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
 const jewelSlugPattern = /^(?:Time-Lost_)?(?:Ruby|Emerald|Sapphire|Diamond)$/;
-const poolLabels = {
-  essence: '精华',
-  perfect_essence: '完美精华',
-  desecrated: '亵渎',
-  corrupted: '腐化',
-  corruption_upgrade: '腐化强化',
-  liquid: '精炼',
-  destruction: '毁灭',
-  socketable: '符文',
-  bonded: '羁绊',
+
+const tagI18n = {
+  implicit: { tw: '基底', cn: '基底', en: 'Implicit' },
+  rune: { tw: '符文', cn: '符文', en: 'Rune' },
+  bonded: { tw: '羈絆', cn: '羁绊', en: 'Bonded' },
+  enchant: { tw: '附魔', cn: '附魔', en: 'Enchant' },
+  anoint: { tw: '塗油', cn: '涂灌', en: 'Anoint' },
+  fractured: { tw: '破裂', cn: '破裂', en: 'Fractured' },
+  desecrated: { tw: '褻瀆', cn: '亵渎', en: 'Desecrated' },
+  crafted: { tw: '工藝', cn: '工艺', en: 'Crafted' },
+  corrupted: { tw: '腐化', cn: '腐化', en: 'Corrupted' },
+  corruption_upgrade: { tw: '腐化強化', cn: '腐化强化', en: 'Corrupted+' },
+  custom: { tw: '自訂', cn: '自定义', en: 'Custom' },
+  essence: { tw: '精髓', cn: '精华', en: 'Essence' },
+  perfect_essence: { tw: '完美精髓', cn: '完美精华', en: 'Perfect Essence' },
+  breach_minion: { tw: '起源·召喚', cn: '起源·召唤', en: 'Genesis Minion' },
+  breach_caster: { tw: '起源·施法', cn: '起源·施法', en: 'Genesis Caster' },
+  breach_otherworldly: { tw: '異界', cn: '异界', en: 'Otherworldly' },
+  liquid: { tw: '精煉', cn: '精炼', en: 'Liquid' },
+  destruction: { tw: '毀滅', cn: '毁灭', en: 'Destruction' },
+  chronomancy: { tw: '時空', cn: '时空', en: 'Chronomancy' },
+  marksman: { tw: '神射', cn: '神射', en: 'Marksman' },
+  decay: { tw: '腐朽', cn: '腐朽', en: 'Decay' },
+  soul: { tw: '靈魂', cn: '灵魂', en: 'Soul' },
+  berserking: { tw: '狂戰', cn: '狂战', en: 'Berserking' },
+  rotmother: { tw: '腐母', cn: '腐母', en: 'Rotmother' },
+  socketable: { tw: '鑲嵌', cn: '镶嵌', en: 'Socketable' },
+  above_t1: { tw: '超T1', cn: '超T1', en: '>T1' },
+  below_min: { tw: '低於常規', cn: '低于常规', en: '<Min' },
 };
+
 const poolPriority = {
-  desecrated: ['desecrated', 'normal', 'essence', 'perfect_essence', 'liquid', 'destruction'],
+  desecrated: ['desecrated', 'normal', 'essence', 'perfect_essence', 'breach_minion', 'breach_caster', 'breach_otherworldly', 'liquid', 'destruction'],
   corrupted: ['corrupted', 'corruption_upgrade', 'normal'],
-  default: ['normal', 'essence', 'perfect_essence', 'desecrated', 'liquid', 'destruction', 'corrupted', 'corruption_upgrade'],
+  default: [
+    'normal', 'essence', 'perfect_essence', 'desecrated',
+    'breach_minion', 'breach_caster', 'breach_otherworldly',
+    'liquid', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother',
+    'corrupted', 'corruption_upgrade',
+  ],
 };
+
 const typeFallbacks = {
-  Ring: 'Rings',
-  Amulet: 'Amulets',
-  Belt: 'Belts',
-  Quiver: 'Quivers',
-  Focus: 'Foci',
-  Wand: 'Wands',
-  Sceptre: 'Sceptres',
-  Staff: 'Staves',
-  Bow: 'Bows',
-  Crossbow: 'Crossbows',
-  Quarterstaff: 'Quarterstaves',
-  Spear: 'Spears',
-  Talisman: 'Talismans',
-  Buckler: 'Bucklers',
-  Charm: 'Charms',
-  Claw: 'Claws',
-  Dagger: 'Daggers',
-  Flail: 'Flails',
-  Trap: 'Traps',
-  'One Handed Mace': 'One_Hand_Maces',
-  'Two Handed Mace': 'Two_Hand_Maces',
-  'One Handed Sword': 'One_Hand_Swords',
-  'Two Handed Sword': 'Two_Hand_Swords',
-  'One Handed Axe': 'One_Hand_Axes',
-  'Two Handed Axe': 'Two_Hand_Axes',
+  Ring: 'Rings', Amulet: 'Amulets', Belt: 'Belts', Quiver: 'Quivers', Focus: 'Foci',
+  Wand: 'Wands', Sceptre: 'Sceptres', Staff: 'Staves', Bow: 'Bows', Crossbow: 'Crossbows',
+  Quarterstaff: 'Quarterstaves', Spear: 'Spears', Talisman: 'Talismans', Buckler: 'Bucklers',
+  Charm: 'Charms', Claw: 'Claws', Dagger: 'Daggers', Flail: 'Flails', Trap: 'Traps',
+  'One Handed Mace': 'One_Hand_Maces', 'Two Handed Mace': 'Two_Hand_Maces',
+  'One Handed Sword': 'One_Hand_Swords', 'Two Handed Sword': 'Two_Hand_Swords',
+  'One Handed Axe': 'One_Hand_Axes', 'Two Handed Axe': 'Two_Hand_Axes',
 };
 
-const cache = new Map();
+const dbCache = new Map();
 
-function dbPage(name, hash = '') {
+function dbUrlsFor(name, hash = '') {
   if (!name) return null;
   const slug = encodeURIComponent(name.trim().replace(/\s+/g, '_'));
-  return poe2dbOrigin + slug + (hash ? '#' + hash : '');
+  const suffix = hash ? '#' + hash : '';
+  return {
+    tw: poe2dbOrigins.tw + slug + suffix,
+    cn: poe2dbOrigins.cn + slug + suffix,
+    en: poe2dbOrigins.en + slug + suffix,
+  };
 }
 
 function escapeRegex(text) {
@@ -156,11 +179,7 @@ function formatNumber(n) {
 
 function formatRangeText(ranges) {
   if (!ranges?.length) return null;
-  const parts = [];
-  for (const [min, max] of ranges) {
-    parts.push(min === max ? formatNumber(min) : `${formatNumber(min)}–${formatNumber(max)}`);
-  }
-  return parts.join(' / ');
+  return ranges.map(([min, max]) => min === max ? formatNumber(min) : `${formatNumber(min)}–${formatNumber(max)}`).join(' / ');
 }
 
 function computeRollPct(values, ranges) {
@@ -176,38 +195,79 @@ function computeRollPct(values, ranges) {
   return Math.round((sum / spanEntries.length) * 100);
 }
 
-function compileClassPools(classData) {
+function fillLocalizedTemplate(templateText, values) {
+  if (!templateText) return null;
+  const lines = String(templateText).split(/\r?\n/).map(normalizeText).filter(Boolean);
+  if (!lines.length) return null;
+  const tokenPattern = /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?\d+(?:\.\d+)?)/g;
+  const tokens = [...templateText.matchAll(tokenPattern)];
+  if (!values?.length) return lines;
+  if (tokens.length !== values.length) return null;
+  let index = 0;
+  return lines.map(line => line.replace(tokenPattern, (whole, rangeMin) => {
+    const val = values[index++];
+    if (val === undefined) return whole;
+    const formatted = formatNumber(val);
+    if (rangeMin === undefined && whole.startsWith('+') && !formatted.startsWith('-') && !formatted.startsWith('+')) {
+      return '+' + formatted;
+    }
+    return formatted;
+  }));
+}
+
+function normalizePoolRecord(raw, poolName) {
+  const en = raw.en ?? raw.stat_text ?? '';
+  const g = raw.g ?? raw.gen_type_id ?? 0;
+  const level = Number(raw.l ?? raw.level) || 1;
+  const weight = Number(raw.w ?? raw.drop_chance) || 0;
+  const families = Array.isArray(raw.f) ? raw.f : (Array.isArray(raw.families) ? raw.families : []);
+  const modId = raw.mod_id ?? raw.id ?? (families[0] ? `${families[0]}_${level}` : `${poolName}_${level}`);
+  return {
+    en,
+    tw: raw.tw ?? null,
+    cn: raw.cn ?? null,
+    modId,
+    name: raw.n ?? raw.name ?? '',
+    level,
+    weight,
+    families,
+    genTypeId: g,
+  };
+}
+
+function compileClassPools(poolsObj) {
   const pools = new Map();
-  for (const [poolName, rawMods] of Object.entries(classData?.pools ?? {})) {
+  for (const [poolName, rawMods] of Object.entries(poolsObj ?? {})) {
     if (!Array.isArray(rawMods) || !rawMods.length) continue;
     const grouped = new Map();
-    for (const mod of rawMods) {
-      const compiled = compileTemplate(mod.stat_text);
+    for (const raw of rawMods) {
+      const mod = normalizePoolRecord(raw, poolName);
+      const compiled = compileTemplate(mod.en);
       if (!compiled) continue;
-      const family = (Array.isArray(mod.families) && mod.families[0]) || mod.mod_id;
-      const affixType = mod.gen_type_id === 1 ? 'prefix'
-        : mod.gen_type_id === 2 ? 'suffix'
-        : mod.gen_type_id === 5 ? 'corrupted'
-        : mod.gen_type_id === 3 ? 'corruption_upgrade'
+      const family = mod.families[0] || mod.modId;
+      const affixType = mod.genTypeId === 1 ? 'prefix'
+        : mod.genTypeId === 2 ? 'suffix'
+        : mod.genTypeId === 5 ? 'corrupted'
+        : mod.genTypeId === 3 ? 'corruption_upgrade'
         : 'other';
       const groupKey = `${affixType}:${family}:${compiled.skeletonKey}`;
       if (!grouped.has(groupKey)) grouped.set(groupKey, []);
       grouped.get(groupKey).push({
-        modId: mod.mod_id,
-        name: mod.name ?? '',
-        level: Number(mod.level) || 1,
-        weight: Number(mod.drop_chance) || 0,
+        modId: mod.modId,
+        name: mod.name,
+        level: mod.level,
+        weight: mod.weight,
         pool: poolName,
         family,
         affixType,
-        tags: mod.tags ?? [],
-        idNum: modTrailingNum(mod.mod_id),
+        twTemplate: mod.tw,
+        cnTemplate: mod.cn,
+        idNum: modTrailingNum(mod.modId),
         ...compiled,
       });
     }
 
     const bySkeleton = new Map();
-    const multiLine = [];
     for (const list of grouped.values()) {
       list.sort((a, b) => b.level - a.level || b.maxSum - a.maxSum || b.idNum - a.idNum);
       const tierCount = list.length;
@@ -218,41 +278,168 @@ function compileClassPools(classData) {
         entry.bottomTier = list[list.length - 1];
         if (!bySkeleton.has(entry.skeletonKey)) bySkeleton.set(entry.skeletonKey, []);
         bySkeleton.get(entry.skeletonKey).push(entry);
-        if (entry.lineCount > 1) multiLine.push(entry);
       }
     }
-    pools.set(poolName, { bySkeleton, multiLine });
+    pools.set(poolName, { bySkeleton });
   }
-  return { pools, measured: Boolean(classData?.has_measured_normal_weights) };
+  return { pools };
 }
 
-function loadDatabase(installRoot) {
-  if (!installRoot) return null;
-  const candidates = [
-    join(installRoot, 'bin', 'assets', 'ssot', 'data'),
-    join(installRoot, 'assets', 'ssot', 'data'),
-  ];
-  const dataDir = candidates.find(dir => existsSync(join(dir, 'modsview_weights.json.gz')));
-  if (!dataDir) return null;
-  if (cache.has(dataDir)) return cache.get(dataDir);
-
+function loadBaseToSlug(installRoot) {
+  const candidates = installRoot ? [
+    join(installRoot, 'bin', 'assets', 'ssot', 'data', 'poe2_craft_l10n.json.gz'),
+    join(installRoot, 'assets', 'ssot', 'data', 'poe2_craft_l10n.json.gz'),
+  ] : [];
+  const file = candidates.find(existsSync);
+  if (!file) return {};
   try {
-    const weights = JSON.parse(gunzipSync(readFileSync(join(dataDir, 'modsview_weights.json.gz'))).toString('utf8'));
-    const l10nPath = join(dataDir, 'poe2_craft_l10n.json.gz');
-    const l10n = existsSync(l10nPath)
-      ? JSON.parse(gunzipSync(readFileSync(l10nPath)).toString('utf8'))
-      : { base_to_slug: {} };
-    const db = {
-      patch: weights.patch ?? null,
-      baseToSlug: l10n.base_to_slug ?? {},
-      rawClasses: weights.classes ?? {},
-      compiledClasses: new Map(),
-    };
-    cache.set(dataDir, db);
-    return db;
+    return JSON.parse(gunzipSync(readFileSync(file)).toString('utf8')).base_to_slug ?? {};
   } catch {
-    return null;
+    return {};
   }
+}
+
+function loadDatabase(rootDir, installRoot) {
+  const key = `${rootDir ?? ''}|${installRoot ?? ''}`;
+  if (dbCache.has(key)) return dbCache.get(key);
+
+  const cacheDir = rootDir ? join(rootDir, '.l10n-cache') : null;
+  const builtinPath = rootDir ? join(rootDir, 'data', 'poe2db-mods.json.gz') : null;
+  const cachedPath = cacheDir ? join(cacheDir, 'poe2db-mods.json.gz') : null;
+  const overridesPath = cacheDir ? join(cacheDir, 'overrides.json') : null;
+  const fallbackCandidates = installRoot ? [
+    join(installRoot, 'bin', 'assets', 'ssot', 'data', 'modsview_weights.json.gz'),
+    join(installRoot, 'assets', 'ssot', 'data', 'modsview_weights.json.gz'),
+  ] : [];
+
+  let payload = null;
+  let source = 'none';
+  if (cachedPath && existsSync(cachedPath)) {
+    try {
+      payload = JSON.parse(gunzipSync(readFileSync(cachedPath)).toString('utf8'));
+      source = 'cache';
+    } catch { /* fall through */ }
+  }
+  if (!payload && builtinPath && existsSync(builtinPath)) {
+    try {
+      payload = JSON.parse(gunzipSync(readFileSync(builtinPath)).toString('utf8'));
+      source = 'builtin';
+    } catch { /* fall through */ }
+  }
+  if (!payload) {
+    const fb = fallbackCandidates.find(existsSync);
+    if (fb) {
+      try {
+        const legacy = JSON.parse(gunzipSync(readFileSync(fb)).toString('utf8'));
+        const classes = {};
+        for (const [slug, cls] of Object.entries(legacy.classes ?? {})) {
+          classes[slug] = cls.pools ?? {};
+        }
+        payload = { patch: legacy.patch, updatedAt: legacy.generated_at, classes };
+        source = 'pob2-fallback';
+      } catch { /* ignore */ }
+    }
+  }
+
+  let overrides = {};
+  if (overridesPath && existsSync(overridesPath)) {
+    try {
+      overrides = JSON.parse(readFileSync(overridesPath, 'utf8')).classes ?? {};
+    } catch { /* ignore */ }
+  }
+
+  const rawClasses = { ...(payload?.classes ?? {}), ...overrides };
+  const db = {
+    patch: payload?.patch ?? null,
+    updatedAt: payload?.updatedAt ?? null,
+    source,
+    overrideSlugs: Object.keys(overrides),
+    baseToSlug: loadBaseToSlug(installRoot),
+    rawClasses,
+    compiledClasses: new Map(),
+  };
+  dbCache.set(key, db);
+  return db;
+}
+
+export function clearAffixCache() {
+  dbCache.clear();
+}
+
+export function getL10nStatus(rootDir, installRoot) {
+  const db = loadDatabase(rootDir, installRoot);
+  const art = getArtIndexStats(rootDir);
+  return {
+    patch: db.patch,
+    updatedAt: db.updatedAt,
+    source: db.source,
+    slugCount: Object.keys(db.rawClasses).length,
+    overrideSlugs: db.overrideSlugs,
+    ...art,
+  };
+}
+
+export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_DATA_URL || defaultDataBaseUrl) {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
+  const manifestRes = await fetch(normalizedBase + 'data/manifest.json', { signal: AbortSignal.timeout(15000) });
+  if (!manifestRes.ok) throw new Error(`无法获取远端词库清单（HTTP ${manifestRes.status}）。`);
+  const manifest = await manifestRes.json();
+  if (!manifest?.files?.mods?.path || !manifest?.files?.art?.path) {
+    throw new Error('远端词库清单格式无效。');
+  }
+
+  const downloadAndVerify = async (entry, label) => {
+    const res = await fetch(normalizedBase + entry.path, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`无法下载${label}（HTTP ${res.status}）。`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (entry.sha256) {
+      const actual = createHash('sha256').update(buf).digest('hex');
+      if (actual !== entry.sha256) throw new Error(`${label}校验失败，已中止更新。`);
+    }
+    JSON.parse(gunzipSync(buf).toString('utf8'));
+    return buf;
+  };
+
+  const [modsGz, artGz] = await Promise.all([
+    downloadAndVerify(manifest.files.mods, '编年史词缀包'),
+    downloadAndVerify(manifest.files.art, '图标索引包'),
+  ]);
+
+  const cacheDir = join(rootDir, '.l10n-cache');
+  await mkdir(cacheDir, { recursive: true });
+  await Promise.all([
+    writeFile(join(cacheDir, 'poe2db-mods.json.gz'), modsGz),
+    writeFile(join(cacheDir, 'art-index.json.gz'), artGz),
+    writeFile(join(cacheDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8'),
+  ]);
+
+  clearAffixCache();
+  reloadArtIndex();
+  return getL10nStatus(rootDir, installRoot);
+}
+
+export async function updateL10nSlug(rootDir, installRoot, slug) {
+  if (!slug || !/^[A-Za-z0-9_-]{2,48}$/.test(slug)) {
+    throw new Error('装备大类标识无效。');
+  }
+  const { pools } = await fetchSingleSlug(slug);
+  if (!Object.keys(pools).length) {
+    throw new Error(`流放编年史未返回 ${slug} 的词缀数据。`);
+  }
+  const cacheDir = join(rootDir, '.l10n-cache');
+  const overridesPath = join(cacheDir, 'overrides.json');
+  let existing = { updatedAt: null, classes: {} };
+  if (existsSync(overridesPath)) {
+    try {
+      existing = JSON.parse(readFileSync(overridesPath, 'utf8'));
+    } catch { /* reset */ }
+  }
+  existing.updatedAt = new Date().toISOString();
+  existing.classes = { ...(existing.classes ?? {}), [slug]: pools };
+  await mkdir(cacheDir, { recursive: true });
+  await writeFile(overridesPath, JSON.stringify(existing), 'utf8');
+  clearAffixCache();
+  return getL10nStatus(rootDir, installRoot);
 }
 
 function getCompiledClass(db, slug) {
@@ -277,11 +464,7 @@ function resolveSlug(db, item, properties) {
     if (/life/i.test(base)) return 'Life_Flasks';
   }
   const armourTypes = {
-    'Body Armour': 'Body_Armours',
-    Helmet: 'Helmets',
-    Gloves: 'Gloves',
-    Boots: 'Boots',
-    Shield: 'Shields',
+    'Body Armour': 'Body_Armours', Helmet: 'Helmets', Gloves: 'Gloves', Boots: 'Boots', Shield: 'Shields',
   };
   if (armourTypes[item.type]) {
     const propText = properties.join('\n');
@@ -342,15 +525,13 @@ function parseRawItem(item) {
         remainingImplicits--;
         implicitEntries.push({ raw: rawLine, tags, text });
         allMods.push(rawLine);
+      } else if (explicitEntries.length && /^without being connected to your tree\b/i.test(text)) {
+        explicitEntries[explicitEntries.length - 1].text += ' ' + text;
+        explicitEntries[explicitEntries.length - 1].raw += ' ' + rawLine;
+        allMods[allMods.length - 1] += ' ' + rawLine;
       } else {
-        if (explicitEntries.length && /^without being connected to your tree\b/i.test(text)) {
-          explicitEntries[explicitEntries.length - 1].text += ' ' + text;
-          explicitEntries[explicitEntries.length - 1].raw += ' ' + rawLine;
-          allMods[allMods.length - 1] += ' ' + rawLine;
-        } else {
-          explicitEntries.push({ raw: rawLine, tags, text });
-          allMods.push(rawLine);
-        }
+        explicitEntries.push({ raw: rawLine, tags, text });
+        allMods.push(rawLine);
       }
     }
   } else {
@@ -379,9 +560,7 @@ function matchEntryValues(entry, texts) {
   for (let i = 0; i < texts.length; i++) {
     const match = texts[i].match(entry.lineRegexes[i]);
     if (!match) return null;
-    for (let j = 1; j < match.length; j++) {
-      values.push(Number(match[j]));
-    }
+    for (let j = 1; j < match.length; j++) values.push(Number(match[j]));
   }
   return values;
 }
@@ -404,20 +583,15 @@ function pickBestCandidate(candidates, texts, itemLevel, allowOutOfRange = false
         values.some((v, i) => v > entry.topTier.ranges[i][1]);
       const belowBottom = values.every((v, i) => v <= entry.bottomTier.ranges[i][0]) &&
         values.some((v, i) => v < entry.bottomTier.ranges[i][0]);
-      if (aboveTop) {
-        outOfRange.push({ entry: entry.topTier, values, outOfRange: 'above' });
-      } else if (belowBottom) {
-        outOfRange.push({ entry: entry.bottomTier, values, outOfRange: 'below' });
-      }
+      if (aboveTop) outOfRange.push({ entry: entry.topTier, values, outOfRange: 'above' });
+      else if (belowBottom) outOfRange.push({ entry: entry.bottomTier, values, outOfRange: 'below' });
     }
   }
-
   if (exact.length) {
     exact.sort((a, b) => {
       const aLegal = itemLevel ? (a.entry.level <= itemLevel ? 0 : 1) : 0;
       const bLegal = itemLevel ? (b.entry.level <= itemLevel ? 0 : 1) : 0;
-      if (aLegal !== bLegal) return aLegal - bLegal;
-      return a.entry.tier - b.entry.tier;
+      return aLegal - bLegal || a.entry.tier - b.entry.tier;
     });
     return exact[0];
   }
@@ -435,56 +609,64 @@ function findModMatch(compiledClass, texts, rawTags, itemLevel) {
     : poolPriority.default;
   const key = texts.map(lineSkeleton).join('\n');
 
-  for (const poolName of order) {
-    const pool = compiledClass.pools.get(poolName);
-    if (!pool) continue;
-    const candidates = pool.bySkeleton.get(key);
-    if (!candidates?.length) continue;
-    const hit = pickBestCandidate(candidates, texts, itemLevel, false);
-    if (hit) return hit;
-  }
-
-  for (const poolName of order) {
-    const pool = compiledClass.pools.get(poolName);
-    if (!pool) continue;
-    const candidates = pool.bySkeleton.get(key);
-    if (!candidates?.length) continue;
-    const hit = pickBestCandidate(candidates, texts, itemLevel, true);
-    if (hit) return hit;
+  for (const allowOut of [false, true]) {
+    for (const poolName of order) {
+      const pool = compiledClass.pools.get(poolName);
+      if (!pool) continue;
+      const candidates = pool.bySkeleton.get(key);
+      if (!candidates?.length) continue;
+      const hit = pickBestCandidate(candidates, texts, itemLevel, allowOut);
+      if (hit) return hit;
+    }
   }
   return null;
 }
 
-function buildModTags(rawTags, match, isImplicit) {
-  const result = [];
-  const push = label => { if (label && !result.includes(label)) result.push(label); };
-  if (rawTags.includes('rune')) push('符文');
-  if (rawTags.includes('enchant') && !rawTags.includes('rune')) push('附魔');
-  if (rawTags.includes('fractured')) push('破裂');
-  if (rawTags.includes('desecrated')) push('亵渎');
-  if (rawTags.includes('crafted')) push('工艺');
-  if (rawTags.includes('corrupted')) push('腐化');
-  if (rawTags.includes('custom')) push('自定义');
-  if (isImplicit && !result.length) push('基底');
-  if (match?.entry?.pool && match.entry.pool !== 'normal') {
-    push(poolLabels[match.entry.pool]);
+function buildTagKeys(rawTags, texts, match, isImplicit) {
+  const keys = [];
+  const push = key => { if (key && tagI18n[key] && !keys.includes(key)) keys.push(key); };
+  if (rawTags.includes('rune')) push('rune');
+  if (rawTags.includes('rune') && /^Bonded:/i.test(texts[0])) push('bonded');
+  if (rawTags.includes('enchant') && !rawTags.includes('rune')) {
+    push(/^Allocates\s+/i.test(texts[0]) ? 'anoint' : 'enchant');
   }
-  if (match?.outOfRange === 'above') push('超T1');
-  if (match?.outOfRange === 'below') push('低于常规');
-  return result;
+  if (rawTags.includes('fractured')) push('fractured');
+  if (rawTags.includes('desecrated')) push('desecrated');
+  if (rawTags.includes('crafted')) push('crafted');
+  if (rawTags.includes('corrupted')) push('corrupted');
+  if (rawTags.includes('custom')) push('custom');
+  if (isImplicit && !keys.length) push('implicit');
+  if (match?.entry?.pool && match.entry.pool !== 'normal') push(match.entry.pool);
+  if (match?.outOfRange === 'above') push('above_t1');
+  if (match?.outOfRange === 'below') push('below_min');
+  return keys;
 }
 
-function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrl, fallbackUrl }) {
+function resolveLocalizedLines(texts, match, engineDir, installRoot) {
+  const en = texts;
+  let tw = match?.entry?.twTemplate ? fillLocalizedTemplate(match.entry.twTemplate, match.values) : null;
+  let cn = match?.entry?.cnTemplate ? fillLocalizedTemplate(match.entry.cnTemplate, match.values) : null;
+  if (!tw) tw = texts.map(line => translateStatFallback(engineDir, installRoot, line, 'tw'));
+  if (!cn) {
+    cn = texts.map((line, index) => {
+      const direct = translateStatFallback(engineDir, installRoot, line, 'cn');
+      if (direct !== line) return direct;
+      if (tw[index] && tw[index] !== line) return foldToSimplified(tw[index], installRoot);
+      return line;
+    });
+  }
+  return { tw, cn, en };
+}
+
+function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot }) {
   const entry = match?.entry;
-  const tags = buildModTags(rawTags, match, isImplicit);
-  if (rawTags.includes('rune') && /^Bonded:/i.test(texts[0])) {
-    if (!tags.includes('羁绊')) tags.push('羁绊');
-  }
-  if (rawTags.includes('enchant') && /^Allocates\s+/i.test(texts[0])) {
-    const idx = tags.indexOf('附魔');
-    if (idx >= 0) tags[idx] = '涂灌';
-    else tags.unshift('涂灌');
-  }
+  const tagKeys = buildTagKeys(rawTags, texts, match, isImplicit);
+  const tagsByLang = {
+    tw: tagKeys.map(k => tagI18n[k].tw),
+    cn: tagKeys.map(k => tagI18n[k].cn),
+    en: tagKeys.map(k => tagI18n[k].en),
+  };
+  const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot);
 
   const showTier = Boolean(entry && entry.tierCount > 1 && entry.pool !== 'corrupted' && entry.pool !== 'corruption_upgrade');
   const tier = showTier ? entry.tier : null;
@@ -495,19 +677,17 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   const affixType = isImplicit
     ? (rawTags.includes('rune') ? 'rune' : rawTags.includes('enchant') ? 'enchant' : rawTags.includes('corrupted') ? 'corrupted' : 'implicit')
     : (entry?.affixType ?? 'other');
-  const dbUrl = modDbUrl || (slug ? dbPage(slug, 'ModifiersCalc') : fallbackUrl);
-  const labelParts = ['在流放编年史查看'];
-  if (slug) labelParts.push(slug);
-  if (tier) labelParts.push(tierNote ?? ('T' + tier));
-  if (entry?.level > 1) labelParts.push('需求物等 ' + entry.level);
-  if (entry?.modId) labelParts.push(entry.modId);
+  const dbUrls = modDbUrls || (slug ? dbUrlsFor(slug, 'ModifiersCalc') : fallbackUrls);
 
   return {
     text: texts.join(' / '),
     lines: texts,
+    linesByLang,
     affixType,
     pool: entry?.pool ?? null,
-    tags,
+    tagKeys,
+    tags: tagsByLang.tw,
+    tagsByLang,
     tier,
     tierCount,
     tierNote,
@@ -515,24 +695,25 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     rollPct,
     ilvlReq: entry?.level ?? null,
     modId: entry?.modId ?? null,
-    dbUrl,
-    dbLabel: labelParts.join(' · '),
+    dbUrl: dbUrls?.tw ?? null,
+    dbUrls,
     isJewel,
   };
 }
 
-export function enrichItemAffixes(installRoot, item) {
+export function enrichItemAffixes({ rootDir, installRoot, engineDir }, item) {
   const parsed = parseRawItem(item);
-  const db = loadDatabase(installRoot);
+  const db = loadDatabase(rootDir, installRoot);
   const slug = resolveSlug(db, item, parsed.properties);
   const isJewel = item.type === 'Jewel' || jewelSlugPattern.test(slug ?? '');
   const isUnique = item.rarity === 'UNIQUE';
   const compiledClass = !isUnique ? getCompiledClass(db, slug) : null;
   const uniqueName = isUnique ? (item.title || item.name) : null;
-  const baseDbUrl = dbPage(item.baseName);
-  const dbUrl = isUnique
-    ? dbPage(uniqueName) ?? baseDbUrl
-    : (slug ? dbPage(slug, 'ModifiersCalc') : baseDbUrl);
+  const baseDbUrls = dbUrlsFor(item.baseName);
+  const dbUrls = isUnique
+    ? (dbUrlsFor(uniqueName) ?? baseDbUrls)
+    : (slug ? dbUrlsFor(slug, 'ModifiersCalc') : baseDbUrls);
+  const { names, bases } = translateItemNames(engineDir, installRoot, item);
 
   const groups = { implicits: [], prefixes: [], suffixes: [], others: [] };
   const primaryRune = parsed.runes[0] ?? null;
@@ -541,7 +722,7 @@ export function enrichItemAffixes(installRoot, item) {
     const impMatch = !isUnique && imp.tags.includes('corrupted')
       ? findModMatch(compiledClass, [imp.text], ['corrupted'], parsed.itemLevel)
       : null;
-    const runeUrl = imp.tags.includes('rune') && primaryRune ? dbPage(primaryRune) : null;
+    const runeUrls = imp.tags.includes('rune') && primaryRune ? dbUrlsFor(primaryRune) : null;
     groups.implicits.push(formatModRecord({
       texts: [imp.text],
       rawTags: imp.tags,
@@ -549,8 +730,10 @@ export function enrichItemAffixes(installRoot, item) {
       isJewel,
       isImplicit: true,
       slug: isUnique ? null : slug,
-      modDbUrl: runeUrl || (isUnique ? dbUrl : null),
-      fallbackUrl: dbUrl,
+      modDbUrls: runeUrls || (isUnique ? dbUrls : null),
+      fallbackUrls: dbUrls,
+      engineDir,
+      installRoot,
     }));
   }
 
@@ -563,8 +746,10 @@ export function enrichItemAffixes(installRoot, item) {
         isJewel,
         isImplicit: false,
         slug: null,
-        modDbUrl: dbUrl,
-        fallbackUrl: dbUrl,
+        modDbUrls: dbUrls,
+        fallbackUrls: dbUrls,
+        engineDir,
+        installRoot,
       }));
     }
   } else {
@@ -592,8 +777,10 @@ export function enrichItemAffixes(installRoot, item) {
         isJewel,
         isImplicit: false,
         slug,
-        modDbUrl: null,
-        fallbackUrl: dbUrl,
+        modDbUrls: null,
+        fallbackUrls: dbUrls,
+        engineDir,
+        installRoot,
       });
       if (record.affixType === 'prefix') groups.prefixes.push(record);
       else if (record.affixType === 'suffix') groups.suffixes.push(record);
@@ -605,15 +792,18 @@ export function enrichItemAffixes(installRoot, item) {
   return {
     properties: parsed.properties,
     mods: parsed.mods,
+    names,
+    bases,
     affixData: {
       slug,
       isJewel,
       isUnique,
-      dbUrl,
-      baseDbUrl,
+      dbUrl: dbUrls?.tw ?? null,
+      dbUrls,
+      baseDbUrls,
       itemLevel: parsed.itemLevel,
       sanctified: parsed.sanctified,
-      patch: db?.patch ?? null,
+      patch: db.patch,
       prefixCount: groups.prefixes.length,
       suffixCount: groups.suffixes.length,
       groups,

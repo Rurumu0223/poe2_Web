@@ -1,15 +1,27 @@
-import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
-const run = promisify(execFile);
 const pending = new Map();
 const unavailable = new Map();
 const waiting = [];
 let running = 0;
-const artPaths = {
+let indexCache;
+let discoveredCache;
+let discoveredDir;
+let discoveredSaveTimer;
+
+const fallbackArtPaths = {
+  Ruby: 'Art/2DItems/Jewels/RubyJewel.webp',
+  Emerald: 'Art/2DItems/Jewels/EmeraldJewel.webp',
+  Sapphire: 'Art/2DItems/Jewels/SapphireJewel.webp',
+  Diamond: 'Art/2DItems/Jewels/DiamondJewel.webp',
+  'Time-Lost Ruby': 'Art/2DItems/Jewels/SpecialRubyJewel.webp',
+  'Time-Lost Emerald': 'Art/2DItems/Jewels/SpecialEmeraldJewel.webp',
+  'Time-Lost Sapphire': 'Art/2DItems/Jewels/SpecialSapphireJewel.webp',
+  'Time-Lost Diamond': 'Art/2DItems/Jewels/TimelostDiamondJewel.webp',
   'Topaz Charm': 'Art/2DItems/Charms/Basetypes/TopazCharm.webp',
   'Thawing Charm': 'Art/2DItems/Charms/Basetypes/ThawingCharm.webp',
   'Pearl Ring': 'Art/2DItems/Rings/Basetypes/PearlRing.webp',
@@ -30,8 +42,101 @@ const artPaths = {
   Thorns: 'Art/2DArt/SkillIcons/passives/ThornsNode1.webp',
   'Skeletal Arsonist': 'art/2dart/skillicons/4k/witcharsonistskeleton.webp',
   'Skeletal Sniper': 'art/2dart/skillicons/4k/witcharcherskeleton.webp',
-  'Pounce': 'art/2dart/skillicons/4k/druidwolfleapattack.webp',
+  Pounce: 'art/2dart/skillicons/4k/druidwolfleapattack.webp',
 };
+
+function loadArtIndex(rootDir) {
+  if (indexCache) return indexCache;
+  const exact = new Map(Object.entries(fallbackArtPaths));
+  const lower = new Map();
+  let source = 'fallback';
+  let count = exact.size;
+
+  const candidates = rootDir ? [
+    [join(rootDir, '.l10n-cache', 'art-index.json.gz'), 'cache'],
+    [join(rootDir, 'data', 'art-index.json.gz'), 'builtin'],
+  ] : [];
+
+  for (const [filePath, tag] of candidates) {
+    if (!existsSync(filePath)) continue;
+    try {
+      const payload = JSON.parse(gunzipSync(readFileSync(filePath)).toString('utf8'));
+      for (const [name, artPath] of Object.entries(payload?.art ?? {})) {
+        if (name && artPath && !exact.has(name)) exact.set(name, artPath);
+      }
+      source = tag;
+      count = exact.size;
+      break;
+    } catch {
+      // Ignore corrupt cache and fall through to next candidate.
+    }
+  }
+
+  for (const [name, artPath] of exact) {
+    const key = name.toLowerCase();
+    if (!lower.has(key)) lower.set(key, artPath);
+  }
+  indexCache = { exact, lower, source, count };
+  return indexCache;
+}
+
+export function reloadArtIndex() {
+  indexCache = undefined;
+  unavailable.clear();
+}
+
+export function getArtIndexStats(rootDir) {
+  const idx = loadArtIndex(rootDir);
+  return { artSource: idx.source, artCount: idx.count };
+}
+
+function loadDiscovered(cacheDir) {
+  if (discoveredCache && discoveredDir === cacheDir) return discoveredCache;
+  discoveredDir = cacheDir;
+  discoveredCache = new Map();
+  const filePath = join(cacheDir, 'discovered-art.json');
+  if (existsSync(filePath)) {
+    try {
+      const obj = JSON.parse(readFileSync(filePath, 'utf8'));
+      for (const [k, v] of Object.entries(obj)) discoveredCache.set(k, v);
+    } catch {
+      // Ignore corrupt discovered cache.
+    }
+  }
+  return discoveredCache;
+}
+
+function saveDiscoveredSoon(cacheDir) {
+  if (discoveredSaveTimer) return;
+  discoveredSaveTimer = setTimeout(async () => {
+    discoveredSaveTimer = undefined;
+    try {
+      await mkdir(cacheDir, { recursive: true });
+      const obj = Object.fromEntries(discoveredCache ?? []);
+      await writeFile(join(cacheDir, 'discovered-art.json'), JSON.stringify(obj), 'utf8');
+    } catch {
+      // Best-effort persistence.
+    }
+  }, 500);
+}
+
+function lookupIndexedPath(rootDir, cacheDir, name) {
+  const idx = loadArtIndex(rootDir);
+  const discovered = loadDiscovered(cacheDir);
+  const variants = [
+    name,
+    name.replace(/^(?:Runeforged|Exceptional|Superior)\s+/i, ''),
+    name.replace(/\s+(?:I|II|III|IV|V)$/, ''),
+  ];
+  for (const candidate of variants) {
+    if (!candidate) continue;
+    const hit = idx.exact.get(candidate)
+      ?? discovered.get(candidate)
+      ?? idx.lower.get(candidate.toLowerCase());
+    if (hit) return hit;
+  }
+  return null;
+}
 
 function limited(operation) {
   return new Promise((resolve, reject) => {
@@ -42,62 +147,72 @@ function limited(operation) {
         waiting.shift()?.();
       });
     };
-    if (running < 5) start();
+    if (running < 6) start();
     else waiting.push(start);
   });
 }
 
-function findWikiImage(name) {
-  const page = 'https://poe2db.tw/us/' + encodeURIComponent(name.trim().replace(/\s+/g, '_'));
-  return new Promise((resolve, reject) => {
-    const child = spawn('curl.exe', ['-fsSL', '--max-redirs', '2', '--connect-timeout', '5', '--max-time', '12', page], { windowsHide: true });
-    let text = '';
-    let resolved = false;
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => {
-      if (resolved) return;
-      text += chunk;
-      const url = text.match(/<meta\s+property=["']og:image["']\s+content=["'](https:\/\/cdn\.poe2db\.tw\/image\/[^"']+)["']/i)?.[1];
-      if (url && /^https:\/\/cdn\.poe2db\.tw\/image\/Art\/(?:2DItems|2DArt\/SkillIcons)\//i.test(url)) {
-        resolved = true;
-        child.kill();
-        resolve(url);
-      } else if (text.length > 96000) {
-        child.kill();
-      }
-    });
-    child.on('error', reject);
-    child.on('close', () => {
-      if (!resolved) reject(new Error('图标未收录'));
-    });
-  });
+async function fetchWithRetry(url, timeoutMs = 8000, retries = 1) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.ok) return response;
+      if (response.status === 404) return response;
+      if (attempt === retries) return response;
+    } catch (error) {
+      if (attempt === retries) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+  }
 }
 
-async function downloadArt(cacheDir, name) {
-  const path = join(cacheDir, createHash('sha256').update(name).digest('hex') + '.webp');
+async function findWikiImage(name) {
+  const page = 'https://poe2db.tw/us/' + encodeURIComponent(name.trim().replace(/\s+/g, '_'));
+  const response = await fetchWithRetry(page, 10000, 1);
+  if (!response?.ok) throw new Error('图标未收录');
+  const text = await response.text();
+  const url = text.match(/<meta\s+property=["']og:image["']\s+content=["'](https:\/\/cdn\.poe2db\.tw\/image\/([^"']+))["']/i);
+  if (url && /^Art\/(?:2DItems|2DArt\/SkillIcons)\//i.test(url[2])) {
+    return url[2];
+  }
+  throw new Error('图标未收录');
+}
+
+async function downloadArt(rootDir, cacheDir, name) {
+  const filePath = join(cacheDir, createHash('sha256').update(name).digest('hex') + '.webp');
   try {
-    return await readFile(path);
+    return await readFile(filePath);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const verified = Object.hasOwn(artPaths, name) ? artPaths[name] : null;
-  const url = verified ? 'https://cdn.poe2db.tw/image/' + verified : await findWikiImage(name);
-  const { stdout } = await run('curl.exe', ['-fsS', '--connect-timeout', '5', '--max-time', '12', url], {
-    encoding: 'buffer', maxBuffer: 800_000, windowsHide: true,
-  });
-  if (stdout.subarray(0, 4).toString() !== 'RIFF' || stdout.subarray(8, 12).toString() !== 'WEBP') {
+  let artPath = lookupIndexedPath(rootDir, cacheDir, name);
+  if (!artPath) {
+    artPath = await findWikiImage(name);
+    const discovered = loadDiscovered(cacheDir);
+    discovered.set(name, artPath);
+    saveDiscoveredSoon(cacheDir);
+  }
+  const url = 'https://cdn.poe2db.tw/image/' + artPath;
+  const response = await fetchWithRetry(url, 8000, 1);
+  if (!response?.ok) throw new Error('图标下载失败');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length < 12 || bytes.length > 800_000 ||
+    bytes.subarray(0, 4).toString() !== 'RIFF' || bytes.subarray(8, 12).toString() !== 'WEBP') {
     throw new Error('图标格式不可用');
   }
   await mkdir(cacheDir, { recursive: true });
-  await writeFile(path, stdout);
-  return stdout;
+  await writeFile(filePath, bytes);
+  return bytes;
 }
 
-export function getIcon(cacheDir, name) {
+export function getIcon(cacheDir, name, rootDir) {
   if (!name || name.length > 100 || /[\/\\\u0000-\u001f]/u.test(name) ||
     (unavailable.get(name) ?? 0) > Date.now()) return null;
   if (!pending.has(name)) {
-    pending.set(name, limited(() => downloadArt(cacheDir, name)).catch(() => {
+    pending.set(name, limited(() => downloadArt(rootDir, cacheDir, name)).catch(() => {
       if (unavailable.size >= 500) unavailable.clear();
       unavailable.set(name, Date.now() + 60_000);
       return null;

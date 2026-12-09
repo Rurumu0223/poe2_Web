@@ -1,4 +1,5 @@
 /.art-cache/
+/.l10n-cache/
 /.env
 /.env.*
 /pob4agents2/

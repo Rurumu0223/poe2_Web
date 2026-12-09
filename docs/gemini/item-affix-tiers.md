@@ -1,95 +1,85 @@
-# 装备与宝珠编年史词缀挂载改动说明
+# 装备与宝珠编年史词缀、三语切换、热更新与图标加速改动说明
 
-本文档用于多智能体与多人协作交接，说明本次在 `poe2_Web` 中接入本地流放编年史（`poe2db.tw`）词缀库、拆分前后缀显示 T 级与数值区间、以及增加编年史快捷入口的具体实现与数据契约。
+本文档用于多智能体与多人协作交接，记录 `poe2_Web` 在接入流放编年史（`poe2db.tw`）词缀库、三语联动（默认繁中）、免改代码词库热更新，以及图标首屏加速上的全部实现与数据契约。
 
-## 1. 改动范围与文件清单
+## 1. 改动文件清单
 
 | 文件 | 变更类型 | 职责与改动摘要 |
 | --- | --- | --- |
-| `mod-affixes.mjs` | 新增 | 加载并缓存 `pob4agents2` 内置的编年史词缀表，解析 PoB2 装备/宝珠原文，输出结构化 `affixData`（分组、T 级、来源标签、区间、Roll 位置、编年史链接）。 |
-| `server.mjs` | 修改 | 在 `/api/build` 中用 `enrichItemAffixes(installRoot, item)` 替代旧的 `getSocketText(item)`，保留原有 `properties` / `mods` 字段兼容，同时附加 `affixData`。 |
-| `dist/app.js` | 修改 | 新增开放式书本 SVG 图标与 `makeDbLink`；扩展 `showTooltip` 支持 `affixData` 分组渲染（基底/符文 → 前缀 → 后缀 → 其他/独特）、T 级徽标、特殊来源标签、数值区间、满 Roll 提示、标题与词条后书本入口；所有固定提示框统一支持点击与滚动；补充 `Runic Ward`、`Rune`、`Radius`、`Charm Slots` 等中文属性名。 |
-| `dist/jewel-compare.js` | 修改 | 宝珠详情提示接入 `affixData`、前后缀计数与编年史书本入口；宝珠卡片底部「定位天赋孔」旁增加直达编年史的书本链接。 |
-| `dist/passive-tree.js` | 修改 | 天赋盘画布悬停已镶嵌宝珠孔位时，同步显示 `前/后`、特殊标签、编年史区间与满 Roll 摘要。 |
-| `dist/styles.css` | 修改 | 新增 `.item-tooltip`、`.tooltip.scrollable`、`.tooltip-head`、`.db-link`、`.affix-group`、`.affix-row`、`.affix-tier`、`.affix-tag`、`.affix-range`、`.jewel-actions` 等样式。 |
-| `README.md` | 修改 | 更新已归档功能与代码入口表，链接本文档。 |
+| `scripts/sync-poe2db.mjs` | 新增 | 从 `poe2db.tw` 采集 81 个大类的 `us/tw/cn` 三语 `ModsView` 词池与全站装备/暗金/技能图标路径，生成内置数据包 `data/poe2db-mods.json.gz`、`data/art-index.json.gz` 与 `data/manifest.json`；同时导出 `fetchSingleSlug(slug)` 供单大类实时刷新复用。 |
+| `data/poe2db-mods.json.gz` | 新增 | 内置 **PoE2 1.0.0** 编年史 81 大类三语词缀包（约 999 KB，含常规、精髓、完美精髓、亵渎、起源之树召唤/施法/异界、腐化、精炼、毁灭等全部词池）。 |
+| `data/art-index.json.gz` | 新增 | 内置 **4,115 条** 装备基底/暗金/主动与辅助技能图标直链索引（约 46 KB），首屏跳过 HTML 抓页，直连 `cdn.poe2db.tw`。 |
+| `data/manifest.json` | 新增 | 数据包版本号、更新时间与 SHA-256 校验清单，供用户端一键热更新校验。 |
+| `l10n.mjs` | 新增 | 惰性读取本机 `pob4agents2/runtime/engine/Data/poe2/zh-rTW` 与 `zh-rCN`（1.0.0 GGPK 全量字典）及 `han_fold.json`，提供装备名/基底名/暗金名三语映射，以及暗金词条、涂油、授予技能、符文羁绊等编年史词池外的兜底翻译。 |
+| `mod-affixes.mjs` | 新增/升级 | 按优先级加载 `.l10n-cache/overrides.json` → `.l10n-cache/poe2db-mods.json.gz` → `data/poe2db-mods.json.gz` → `pob4agents2` 0.5.5 回退表；以英文原文匹配前后缀、T 级、区间与 Roll 百分比，再把数值填回编年史 `tw`/`cn`/`en` 模板并输出 `names`、`bases`、`linesByLang`、`tagsByLang`、`dbUrls`；同时提供 `getL10nStatus`、`updateL10nBundle`、`updateL10nSlug`。 |
+| `art.mjs` | 修改 | 改为优先查内置/热更新 `art-index.json.gz` + `.art-cache/discovered-art.json`；将逐进程调用 `curl.exe` 改为 Node 原生 `fetch`（HTTP Keep-Alive，并发提升至 12），未收录新物品才回退抓一次 `og:image` 并持久化路径。 |
+| `server.mjs` | 修改 | `/api/build` 调用 `enrichItemAffixes({ rootDir, installRoot, engineDir }, item)`；`/api/icon` 传入 `root` 启用图标索引；新增 `GET /api/l10n/status` 与 `POST /api/l10n/update`（支持 `mode: "bundle" | "slug"`）。 |
+| `dist/index.html` | 修改 | 顶栏新增 **`繁中 / 简中 / EN`** 三语切换（默认繁中）与 **`更新词库`** 按钮。 |
+| `dist/app.js`、`dist/jewel-compare.js`、`dist/passive-tree.js`、`dist/styles.css` | 修改 | 支持三语零刷新即时切换（装备名/基底名/暗金名、词缀正文、特殊来源标签、提示文案、编年史书本跳转链接 `tw`/`cn`/`us` 同步切换）；前后缀拆开（前缀在上、后缀在下），装备显示 T 级与范围、宝珠显示 Roll 区间与满 Roll 高亮；固定提示框启用点击/滚动与「刷新此类词库」按钮；修正长词条下 `T级` 徽标换行问题。 |
+| `.gitignore` | 修改 | 忽略本地热更新缓存目录 `/.l10n-cache/`。 |
 
-## 2. 本地数据来源与跨机定位
+## 2. 三语对齐与兜底策略
 
-`mod-affixes.mjs` 不在 `poe2_Web` 中重复打包词缀表，也不实时爬取网页，而是按 `server.mjs` 已定位的 `installRoot`（`pob2.exe` 所在安装根目录）惰性读取并内存缓存：
+- **内部逻辑全英文**：词缀正则匹配、双行复合词条合并、T 级排序、前后缀统计与图标查找全部基于英文原字段，确保不同语言下判定结果 100% 一致。
+- **默认繁中（`tw`），一键切换 `繁中 / 简中 / EN`**（状态持久化到 `localStorage.poe2_item_lang`）：
+  - 书本图标链接与当前语言严格 1:1 对齐：`tw → https://poe2db.tw/tw/...`、`cn → https://poe2db.tw/cn/...`、`en → https://poe2db.tw/us/...`。
+  - 装备名、暗金名、基底名、宝珠名联动切换（通过 `item.names` 与 `item.bases`，缺翻译时按 `tw ↔ cn → en` 自动回退）。
+- **词条翻译优先级**：
+  1. 编年史 `ModsView` 同词条 `tw`/`cn` 模板填入实测数值（与跳转后的编年史页面字面完全一致）；
+  2. 本机 `pob4agents2` 的 `Data/poe2/zh-rTW` / `zh-rCN` 全量 GGPK 字典兜底（覆盖暗金词条、基底隐式、涂油、授予技能、符文羁绊等）；
+  3. 未命中条目保留英文原文，不丢词条、不伪造 T 级。
 
-- `bin/assets/ssot/data/modsview_weights.json.gz`（回退 `assets/ssot/data/`）：源自 `poe2db.tw ModsView`（当前 `0.5.5`），覆盖 81 个装备/宝珠/药剂/咒符/石板/圣物大类，含 `normal`、`essence`、`perfect_essence`、`desecrated`、`corrupted`、`corruption_upgrade`、`liquid`、`destruction`、`socketable`、`bonded` 词池。
-- `bin/assets/ssot/data/poe2_craft_l10n.json.gz`：提供 `base_to_slug` 基底到编年史大类的映射（含 `Runeforged` 前缀基底与 `Time-Lost` 宝珠）。
-- **降级保护**：若目标机器缺少上述文件，`enrichItemAffixes` 仍正常返回 `properties`、`mods` 与基础 `dbUrl`，不会中断 `/api/build`。
+## 3. 免升级代码热更新机制
 
-## 3. 后端返回契约（`equipment.items[].affixData`）
+考虑到流放编年史没有官方整包下载接口（按 81 类单页实时展示最新补丁），系统提供两层热更新（写入 `.l10n-cache/`，优先于内置 `data/`，无需修改代码）：
 
-后续其他智能体若要扩展「点击查看完整基底词池弹窗」或「词缀对比/洗装建议」，可直接复用每件物品上新增的 `affixData`：
+1. **全量包一键更新（`POST /api/l10n/update`，`{ "mode": "bundle" }`）**：
+   - 从远端清单（默认 `https://raw.githubusercontent.com/Rurumu0223/poe2_Web/main/data/manifest.json`，可通过环境变量 `POE2_DATA_URL` 覆盖）拉取 `poe2db-mods.json.gz` 与 `art-index.json.gz`，校验 SHA-256 后落盘 `.l10n-cache/` 并立即热重载词缀与图标索引。
+2. **单大类即时补漏刷新（`POST /api/l10n/update`，`{ "mode": "slug", "slug": "Rings" }`）**：
+   - 在已固定的装备/宝珠提示框底部点击「刷新此类词库」，只向 `poe2db.tw` 请求该单个大类的 `us/tw/cn` 页面，合并写入 `.l10n-cache/overrides.json` 并立即重载，用于应对刚上线的热修小词条。
+
+开发者更新仓库内置包时，运行一次 `node scripts/sync-poe2db.mjs` 即可重新生成 `data/poe2db-mods.json.gz`、`data/art-index.json.gz` 与 `data/manifest.json`。
+
+## 4. 后端新增数据结构契约（`equipment.items[]`）
 
 ```json
 {
-  "slug": "Amulets",
-  "isJewel": false,
-  "isUnique": false,
-  "dbUrl": "https://poe2db.tw/cn/Amulets#ModifiersCalc",
-  "baseDbUrl": "https://poe2db.tw/cn/Jade_Amulet",
-  "itemLevel": 83,
-  "sanctified": false,
-  "patch": "0.5.5",
-  "prefixCount": 3,
-  "suffixCount": 3,
-  "groups": {
-    "implicits": [],
-    "prefixes": [
-      {
-        "text": "+47 to Spirit",
-        "lines": ["+47 to Spirit"],
-        "affixType": "prefix",
-        "pool": "normal",
-        "tags": [],
-        "tier": 1,
-        "tierCount": 5,
-        "tierNote": null,
-        "rangeText": "47–50",
-        "rollPct": 0,
-        "ilvlReq": 78,
-        "modId": "Spirit5",
-        "dbUrl": "https://poe2db.tw/cn/Amulets#ModifiersCalc",
-        "dbLabel": "在流放编年史查看 · Amulets · T1 · 需求物等 78 · Spirit5",
-        "isJewel": false
-      }
-    ],
-    "suffixes": [],
-    "others": []
+  "names": { "en": "From Nothing", "tw": "從無到有", "cn": "无根之源" },
+  "bases": { "en": "Diamond", "tw": "鑽石", "cn": "宝钻" },
+  "affixData": {
+    "slug": "Rings",
+    "isJewel": false,
+    "isUnique": false,
+    "patch": "1.0.0",
+    "dbUrls": {
+      "tw": "https://poe2db.tw/tw/Rings#ModifiersCalc",
+      "cn": "https://poe2db.tw/cn/Rings#ModifiersCalc",
+      "en": "https://poe2db.tw/us/Rings#ModifiersCalc"
+    },
+    "prefixCount": 3,
+    "suffixCount": 3,
+    "groups": {
+      "implicits": [],
+      "prefixes": [
+        {
+          "linesByLang": { "tw": ["..."], "cn": ["..."], "en": ["..."] },
+          "tagsByLang": { "tw": ["起源·召喚"], "cn": ["起源·召唤"], "en": ["Genesis Minion"] },
+          "tagKeys": ["breach_minion"],
+          "tier": 4,
+          "tierCount": 6,
+          "rangeText": "19–21",
+          "rollPct": 50,
+          "dbUrls": { "tw": "...", "cn": "...", "en": "..." }
+        }
+      ],
+      "suffixes": [],
+      "others": []
+    }
   }
 }
 ```
 
-兼容说明：原有 `item.properties` 与 `item.mods` 仍完整保留，`dist/jewel-compare.js` 的 `jewelBenefitRows` 词条总览汇总不受影响。
+## 5. 图标加载加速说明
 
-## 4. 词缀解析与展示规则
-
-1. **按 PoB2 英文原文匹配，先拆隐式再拆显式**
-   - 严格依据 `raw` 中的 `Implicits: N` 把前 `N` 行归入 `groups.implicits`，避免把 `{rune}`（符文）、`{enchant}`（涂灌/附魔）或基底隐式混入前后缀。
-   - 剥离 `{range:...}`、`{tags:...}`、`{variant:...}` 等内部标签，保留 `{fractured}`、`{desecrated}`、`{crafted}`、`{corrupted}`、`{rune}`、`{enchant}` 为中文来源徽标。
-2. **前后缀分组顺序**
-   - 提示框内按固定顺序分段：`基底与符文 / 涂灌与基底` → `前缀 (N)`（排上面）→ `后缀 (N)`（排下面）→ `其他词条 / 独特词条`。
-   - 支持双行复合词条自动合并（如权杖 `34% increased Spirit` + `+40 to maximum Mana` 合并为一条前缀，区间显示为 `31–34 / 38–41`）。
-3. **装备与宝珠的 T 级规则**
-   - 按 PoE2 `0.2.1+` 惯例，同一 `(affixType, family, statSkeleton)` 内按 `level` 降序编号，`T1` 为最高阶。
-   - 仅当 `tierCount > 1` 且非腐化隐式时显示 `T1`/`T2` 徽标；**单阶梯词条（如绝大多数常规与失落时间宝珠词条）不强行标 `T1`**，只展示前后缀分组、编年史 Roll 区间，并在 `rollPct === 100` 时高亮标注 `满`。
-   - 当数值因催化剂品质、圣化等原因超过该族 `T1` 上限时，保留前后缀归属并标记 `T1+` 与 `超T1` 标签，同时附上常规 `T1` 区间作对照。
-   - 独特（暗金）装备与暗金宝珠不强拆前后缀，归入 `独特词条`。
-   - 编年史 `0.5.5` 词池中未收录的新词条安全归入 `其他词条`，绝不伪造 T 级。
-
-## 5. 编年史书本入口与固定提示交互
-
-- **装备 / 宝珠标题后**：点击书本图标在新标签页打开对应编年史页面（非暗金跳 `https://poe2db.tw/cn/<Slug>#ModifiersCalc`，暗金跳 `https://poe2db.tw/cn/<UniqueName>`）。
-- **每条词条后**：点击书本图标打开对应编年史入口（常规/特殊显式词缀跳 `<Slug>#ModifiersCalc`，符文词条优先跳 `https://poe2db.tw/cn/<RuneName>`，暗金词条跳暗金页）；悬停图标显示词缀大类、T 级、需求物等与 `modId`。
-- **宝珠卡片底部**：在「定位天赋孔」旁提供直达编年史的书本链接。
-- **固定交互**：点击任意装备格或宝珠卡片即可固定提示框（`.tooltip.scrollable` 启用 `pointer-events: auto` 与纵向滚动），此时可直接点击标题或词条后的书本图标；未固定时提示框底部会给出点击固定指引。
-
-## 6. 后续可扩展方向（第二步预留）
-
-- 基于 `mod-affixes.mjs` 已加载的 `modsview_weights.json.gz`，可在 `server.mjs` 新增 `/api/mod-pool?slug=...&ilvl=...` 接口，在站内弹出完整基底词池（全部前后缀阶梯、需求物等、权重与中文模板），与当前书本外链互补。
-- 若后续 `pob4agents2` 升级到 `1.0` 词池数据，只需更新本地 `pob4agents2`，`mod-affixes.mjs` 会自动读取新版 `modsview_weights.json.gz`，无需修改前端结构。
+- 旧版首次打开时每个图标都要启动 `curl.exe` 抓取 500 KB 的编年史网页解析 `og:image`，再启动一次 `curl.exe` 下载 `.webp`（并发 5）。
+- 新版内置 `data/art-index.json.gz`（4,115 条）+ Node 原生 `fetch`（并发 12，复用连接池），首屏冷启动直接跳过 HTML 抓页，仅下载约 6 KB 的 `.webp` 并缓存至 `.art-cache/`；未来新增物品回退抓取 `og:image` 后也会自动记录到 `.art-cache/discovered-art.json`。

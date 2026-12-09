@@ -7,7 +7,7 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getIcon } from './art.mjs';
-import { enrichItemAffixes } from './mod-affixes.mjs';
+import { enrichItemAffixes, getL10nStatus, updateL10nBundle, updateL10nSlug } from './mod-affixes.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
@@ -140,7 +140,7 @@ async function build(slot) {
     .catch(() => ({}));
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
-    return { ...metadata, ...enrichItemAffixes(installRoot, item) };
+    return { ...metadata, ...enrichItemAffixes({ rootDir: root, installRoot, engineDir }, item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
   const [statSources, enrichedSkills] = await Promise.all([
@@ -241,8 +241,22 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await serial(() => build(slot)));
     }
     if (request.method === 'GET' && url.pathname === '/api/icon') {
-      const bytes = await getIcon(join(root, '.art-cache'), url.searchParams.get('name') ?? '');
+      const bytes = await getIcon(join(root, '.art-cache'), url.searchParams.get('name') ?? '', root);
       return send(response, bytes ? 200 : 404, bytes ? 'image/webp' : 'text/plain; charset=utf-8', bytes ?? '');
+    }
+    if (request.method === 'GET' && url.pathname === '/api/l10n/status') {
+      return sendJson(response, 200, getL10nStatus(root, installRoot));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/l10n/update') {
+      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '更新请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      const mode = input?.mode ?? 'bundle';
+      const updated = mode === 'slug'
+        ? await updateL10nSlug(root, installRoot, input?.slug)
+        : await updateL10nBundle(root, installRoot);
+      return sendJson(response, 200, updated);
     }
     if (request.method === 'POST' && url.pathname === '/api/import') {
       if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {

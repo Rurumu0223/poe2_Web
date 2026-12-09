@@ -51,12 +51,13 @@ export function jewelBenefitRows(jewels) {
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
 
-export function setupJewelComparison(container, { make, art, makeDbLink, localProperty, describeOnHover, hideTooltip, canFocusNode, focusNode }) {
+export function setupJewelComparison(container, { make, art, makeDbLink, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, canFocusNode, focusNode }) {
   let rendered;
 
-  function render(current, reference, comparing, socketed) {
-    if (rendered && rendered.current === current && rendered.reference === reference && rendered.comparing === comparing) return;
-    rendered = { current, reference, comparing };
+  function render(current, reference, comparing, socketed, force = false) {
+    const lang = getLang?.() ?? 'tw';
+    if (!force && rendered && rendered.current === current && rendered.reference === reference && rendered.comparing === comparing && rendered.lang === lang) return;
+    rendered = { current, reference, comparing, lang };
     const builds = comparing ? [current, reference] : [current];
     const jewels = socketed.slice(0, builds.length);
     const cards = [new Map(), new Map()];
@@ -137,27 +138,33 @@ export function setupJewelComparison(container, { make, art, makeDbLink, localPr
 
     function makeCard(jewel, side) {
       const { item } = jewel;
+      const ui = getUi?.();
       const card = make('article', 'jewel-card');
       card.dataset.rarity = item.rarity ?? '';
-      const name = jewelName(item);
+      const name = getItemTitle ? getItemTitle(item) : jewelName(item);
+      const base = getItemBase ? getItemBase(item) : baseName(item);
+      const rLabel = ui?.rarity?.[item.rarity] ?? rarityNames[item.rarity];
       const picker = make('button', 'jewel-picker');
       picker.type = 'button';
       const icon = make('span', 'jewel-icon');
       icon.setAttribute('aria-hidden', 'true');
       icon.append(art(jewelIconNames(item), 'gear-art', '珠'));
       const label = make('span', 'jewel-name');
-      label.append(make('strong', '', name), make('small', '', [rarityNames[item.rarity], baseName(item)].filter(Boolean).join(' · ')));
+      label.append(make('strong', '', name), make('small', '', [rLabel, base].filter(Boolean).join(' · ')));
       picker.append(icon, label);
       const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
-        ? `${item.affixData.prefixCount}前 ${item.affixData.suffixCount}后` : '';
+        ? `${item.affixData.prefixCount}${ui?.prefixShort ?? '前'} ${item.affixData.suffixCount}${ui?.suffixShort ?? '后'}` : '';
+      const dbUrl = pickDbUrl ? pickDbUrl(item.affixData?.dbUrls, item.affixData?.dbUrl) : item.affixData?.dbUrl;
+      const dbLabel = `${ui?.viewOnDb ?? '在流放编年史查看'} ${item.rarity === 'UNIQUE' ? name : (base || name)}`;
       describeOnHover(picker, {
         title: name,
-        subtitle: [rarityNames[item.rarity], baseName(item), affixCounts, item.corrupted ? '已腐化' : null].filter(Boolean).join(' · '),
+        subtitle: [rLabel, base, affixCounts, item.corrupted ? (ui?.corrupted ?? '已腐化') : null].filter(Boolean).join(' · '),
         properties: [socketLabel(jewel), ...(item.properties ?? []).map(line => localProperty ? localProperty(line) : line)],
         mods: jewelMods(item),
         affixData: item.affixData,
-        dbUrl: item.affixData?.dbUrl,
-        dbLabel: '在流放编年史查看 ' + (item.rarity === 'UNIQUE' ? name : (baseName(item) || name)),
+        dbUrls: item.affixData?.dbUrls,
+        dbUrl,
+        dbLabel,
       });
       const actions = make('div', 'jewel-actions');
       const location = make('button', 'jewel-socket', '定位' + socketLabel(jewel));
@@ -172,7 +179,7 @@ export function setupJewelComparison(container, { make, art, makeDbLink, localPr
         focusNode(jewel.nodeId, side);
       });
       actions.append(location);
-      const dbLink = makeDbLink?.(item.affixData?.dbUrl, '在流放编年史查看 ' + (item.rarity === 'UNIQUE' ? name : (baseName(item) || name)), '编年史');
+      const dbLink = makeDbLink?.(dbUrl, dbLabel, ui?.dbShort ?? '編年史');
       if (dbLink) actions.append(dbLink);
       card.append(picker, actions);
       cards[side].set(jewel.nodeId, card);
