@@ -1,7 +1,9 @@
 import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, treeVersion } from './passive-data.js';
+import { jewelIconNames, jewelMods, jewelName } from './jewel-compare.js';
 
 const routeColors = ['#e4bb69', '#d88bff'];
 const highlightColors = ['#ffe18d', '#f3beff'];
+const jewelColors = { UNIQUE: '#f29c68', RARE: '#e9d089', MAGIC: '#a9b8fc' };
 const sideLabels = ['当前', '参照'];
 const cap = (value, low, high) => Math.max(low, Math.min(high, value));
 const edgeKey = (from, to) => Math.min(from, to) + '/' + Math.max(from, to);
@@ -92,15 +94,17 @@ function routeTo(id, parents) {
   return route;
 }
 
-export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
+export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
   const loadedImages = new Map();
+  const jewelImages = new Map();
   const camera = { x: 0, y: 0, zoom: 1, fit: 1, overview: false };
   let trees = [];
   let graphTrees = [];
   let allocations = [new Map(), new Map()];
   let graph = { nodes: [], nodeMap: new Map(), edges: [] };
+  let jewelSockets = new Map();
   let membership = new Map();
   let images = [];
   let drawFrame = 0;
@@ -188,6 +192,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
   }
 
   function nodeRadius(node, active) {
+    if (jewelSockets.has(node.id)) return cap(camera.zoom * 71, 6, 22);
     const size = node.major ? 76 : node.notable ? 57 : 39;
     return cap(camera.zoom * size, active ? 1.8 : 1.15, 23);
   }
@@ -219,6 +224,51 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     return path;
   }
 
+  function loadJewel(item) {
+    const names = jewelIconNames(item);
+    const key = JSON.stringify(names);
+    if (!jewelImages.has(key)) {
+      const image = art(names, 'gear-art', '').querySelector('img');
+      image?.addEventListener('load', drawSoon, { once: true });
+      jewelImages.set(key, image);
+    }
+    return jewelImages.get(key);
+  }
+
+  function drawJewelSocket(entries, x, y, radius) {
+    const shared = Boolean(entries[0] && entries[1]);
+    const frame = contextPath(x, y, radius);
+    context.fillStyle = '#111a1c';
+    context.fill(frame);
+    context.save();
+    context.clip(contextPath(x, y, radius - 1));
+    for (const [side, entry] of entries.entries()) {
+      if (!entry) continue;
+      const center = x + (shared ? (side === 0 ? -.45 : .45) * radius : 0);
+      const size = radius * (shared ? .9 : 1.62);
+      const { image, item } = entry;
+      if (image?.complete && image.naturalWidth) {
+        const scale = size / Math.max(image.naturalWidth, image.naturalHeight);
+        const width = image.naturalWidth * scale;
+        const height = image.naturalHeight * scale;
+        context.drawImage(image, center - width / 2, y - height / 2, width, height);
+      } else {
+        const half = size * .36;
+        context.beginPath();
+        context.moveTo(center, y - half);
+        context.lineTo(center + half, y);
+        context.lineTo(center, y + half);
+        context.lineTo(center - half, y);
+        context.closePath();
+        context.fillStyle = jewelColors[item.rarity] ?? '#9ab0ba';
+        context.fill();
+      }
+    }
+    context.restore();
+    stroke(frame, routeColors[entries[0] ? 0 : 1], 1.7);
+    if (shared) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), routeColors[1], 1.7);
+  }
+
   function draw(time) {
     drawFrame = 0;
     const width = canvas.clientWidth;
@@ -239,15 +289,25 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     const flashAlpha = selectedNode ? cap((selectedNode.flashUntil - time) / 350, 0, 1) : 0;
     const flashingNode = flashAlpha > 0 ? selectedNode : null;
     const highlighted = [];
+    const sockets = [];
     for (const node of graph.nodes) {
       const sides = nodeSides(node.id);
       const [x, y] = transform(node);
       const radius = nodeRadius(node, sides.some(Boolean));
       if (x < -radius - 9 || y < -radius - 9 || x > width + radius + 9 || y > height + radius + 9) continue;
       const emphasized = flashingNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id));
-      context.globalAlpha = emphasized || routeNodes.has(node.id) ? 1 : quietAlpha;
-      drawNode(node, x, y, radius, sides);
+      const opacity = emphasized || routeNodes.has(node.id) ? 1 : quietAlpha;
+      const socket = jewelSockets.get(node.id);
+      if (socket) sockets.push({ socket, x, y, radius, opacity });
+      else {
+        context.globalAlpha = opacity;
+        drawNode(node, x, y, radius, sides);
+      }
       if (emphasized) highlighted.push({ node, x, y, radius });
+    }
+    for (const { socket, x, y, radius, opacity } of sockets) {
+      context.globalAlpha = opacity;
+      drawJewelSocket(socket, x, y, radius);
     }
     context.globalAlpha = 1;
     for (const { node, x, y, radius } of highlighted) {
@@ -505,7 +565,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     renderBenefits();
   }
 
-  function render(current, reference, compare) {
+  function render(current, reference, compare, socketed) {
     const next = [current, compare ? reference : null];
     if (trees[0] === next[0] && trees[1] === next[1] && comparing === compare) return;
     trees = next;
@@ -516,6 +576,14 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     const sameLayout = comparable && JSON.stringify(a?.atlases) === JSON.stringify(b?.atlases);
     graphTrees = [a, a && !sameLayout ? null : b];
     graph = makeGraph(graphTrees, allocations);
+    jewelSockets = new Map();
+    for (const [side, jewels] of socketed.entries()) {
+      for (const jewel of jewels ?? []) {
+        if (!canFocusNode(jewel.nodeId, side)) continue;
+        if (!jewelSockets.has(jewel.nodeId)) jewelSockets.set(jewel.nodeId, [null, null]);
+        jewelSockets.get(jewel.nodeId)[side] = { ...jewel, image: loadJewel(jewel.item) };
+      }
+    }
     membership = new Map(graph.nodes.map(({ id }) => [id, graphTrees.map((tree, side) => Boolean(tree &&
       (allocations[side].has(id) || tree.classStart === id || tree.ascendancyStart === id)))]));
     routeParents = graphTrees.map((tree, side) => [1, 2].map(mode =>
@@ -563,6 +631,16 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
 
   function inspect(node, event) {
     if (!node) return hideTooltip();
+    const socket = jewelSockets.get(node.id);
+    if (socket) {
+      return showTooltip({
+        title: '天赋宝珠',
+        sections: socket.flatMap((jewel, side) => jewel ? [{
+          title: sideLabels[side] + ' · ' + jewelName(jewel.item),
+          entries: jewelMods(jewel.item).map(label => ({ label })),
+        }] : []),
+      }, event.clientX, event.clientY);
+    }
     const [left, right] = nodeSides(node.id);
     const side = !left && (right || !graphTrees[0]) ? 1 : 0;
     const main = nodeDetails(trees[side], node);
@@ -615,7 +693,10 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       const node = nearNode(event);
       if (node) {
         const [left, right] = nodeSides(node.id);
-        focusNode(node.id, !left && (right || !graphTrees[0]) ? 1 : 0);
+        const socket = jewelSockets.get(node.id);
+        let side = !left && (right || !graphTrees[0]) ? 1 : 0;
+        if (socket) side = socket[1] && (!socket[0] || event.offsetX >= transform(node)[0]) ? 1 : 0;
+        focusNode(node.id, side);
         inspect(node, event);
       }
     }

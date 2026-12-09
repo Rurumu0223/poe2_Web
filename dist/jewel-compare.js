@@ -3,7 +3,7 @@ import { benefitDisplay, passiveBenefitRows, passiveText } from './passive-data.
 const rarities = ['UNIQUE', 'RARE', 'MAGIC', 'NORMAL'];
 const rarityNames = { UNIQUE: '独特', RARE: '稀有', MAGIC: '魔法', NORMAL: '普通' };
 const sides = ['当前', '参照'];
-const jewelName = item => item.titleZh || item.title || item.nameZh || item.name || item.baseNameZh || item.baseName || '宝珠';
+export const jewelName = item => item.titleZh || item.title || item.nameZh || item.name || item.baseNameZh || item.baseName || '宝珠';
 const baseName = item => item.baseNameZh || item.baseName;
 const cleanMod = text => passiveText(text)?.replace(/^(?:\{[^{}]+\}\s*)+/, '').replace(/\s+/g, ' ');
 
@@ -27,7 +27,11 @@ export function socketedJewels(data) {
     (a.socketIndex ?? Infinity) - (b.socketIndex ?? Infinity) || a.nodeId - b.nodeId);
 }
 
-function jewelMods(item) {
+export function jewelIconNames(item) {
+  return item.rarity === 'UNIQUE' ? [item.title || item.name, item.baseName] : [item.baseName];
+}
+
+export function jewelMods(item) {
   const stats = [];
   for (const raw of item.mods ?? []) {
     const line = cleanMod(raw);
@@ -50,11 +54,11 @@ const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketInd
 export function setupJewelComparison(container, { make, art, describeOnHover, hideTooltip, canFocusNode, focusNode }) {
   let rendered;
 
-  function render(current, reference, comparing) {
+  function render(current, reference, comparing, socketed) {
     if (rendered && rendered.current === current && rendered.reference === reference && rendered.comparing === comparing) return;
     rendered = { current, reference, comparing };
     const builds = comparing ? [current, reference] : [current];
-    const jewels = builds.map(socketedJewels);
+    const jewels = socketed.slice(0, builds.length);
     const cards = [new Map(), new Map()];
     let linked;
     const layout = make('div', 'jewel-layout' + (comparing ? '' : ' jewel-single'));
@@ -140,7 +144,7 @@ export function setupJewelComparison(container, { make, art, describeOnHover, hi
       picker.type = 'button';
       const icon = make('span', 'jewel-icon');
       icon.setAttribute('aria-hidden', 'true');
-      icon.append(art(item.rarity === 'UNIQUE' ? [item.title, item.baseName] : [item.baseName], 'gear-art', '珠'));
+      icon.append(art(jewelIconNames(item), 'gear-art', '珠'));
       const label = make('span', 'jewel-name');
       label.append(make('strong', '', name), make('small', '', [rarityNames[item.rarity], baseName(item)].filter(Boolean).join(' · ')));
       picker.append(icon, label);

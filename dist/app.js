@@ -1,6 +1,6 @@
 import { passiveText } from './passive-data.js';
 import { setupPassiveTree } from './passive-tree.js';
-import { setupJewelComparison } from './jewel-compare.js';
+import { setupJewelComparison, socketedJewels } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 
 const $ = id => document.getElementById(id);
@@ -502,14 +502,16 @@ function showSkillView(tiled) {
   if (tiled) renderSkillTiles();
 }
 
-const passiveTree = setupPassiveTree({ $, make, showTooltip, hideTooltip });
+const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   make, art, describeOnHover, hideTooltip, canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
 });
 
 function renderTree() {
-  passiveTree.render(build?.tree, reference?.tree, comparing);
-  jewelComparison.render(build, comparing ? reference : null, comparing);
+  const shownReference = comparing ? reference : null;
+  const jewels = [socketedJewels(build), socketedJewels(shownReference)];
+  passiveTree.render(build?.tree, shownReference?.tree, comparing, jewels);
+  jewelComparison.render(build, shownReference, comparing, jewels);
 }
 
 function render(data) {
