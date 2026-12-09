@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101417">
+  <title>流放之路 2 配装查看器</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="返回配装查看器">
+        <span class="brand-mark" aria-hidden="true">Ⅱ</span>
+        <span>配装查看器 <small>流放之路 2</small></span>
+      </a>
+      <div class="header-actions">
+        <span class="connection" id="connection" role="status">检查本地引擎</span>
+        <button class="button primary" id="open-import">导入配装</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="overview">
+      <div>
+        <p class="eyebrow" id="profile-info">本地 PoB2 · 配装详情</p>
+        <h1 id="profile-title">查看你的配装</h1>
+        <p id="profile-note" class="profile-note">导入分享码、角色链接或配装文件</p>
+      </div>
+      <div class="overview-controls">
+        <label class="slot-select" id="slot-field" hidden>
+          当前配装
+          <select id="slot-select"></select>
+        </label>
+        <div class="segmented view-switch" id="view-switch" role="group" aria-label="配装视图" hidden>
+          <button class="active" id="show-current" type="button" aria-pressed="true">角色详情</button>
+          <button id="show-comparison" type="button" aria-pressed="false">配装对比</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="notice" id="notice" role="status" hidden></p>
+    <section id="empty" class="empty-state">
+      <h2>等待导入配装</h2>
+      <p>导入后即可查看装备图标、词缀、技能石与已点亮的天赋。</p>
+      <button class="button primary" id="empty-import">导入配装</button>
+    </section>
+
+    <div id="viewer" hidden>
+      <div class="dashboard" id="dashboard">
+        <section class="panel gear-panel current-gear" aria-labelledby="gear-heading">
+          <div class="panel-title">
+            <div><h2 id="gear-heading">装备</h2><p>悬停或点击图标查看详细参数</p></div>
+            <div class="segmented" role="group" aria-label="武器组">
+              <button class="active" id="set-one" type="button" aria-pressed="true">武器组 I</button>
+              <button id="set-two" type="button" aria-pressed="false">武器组 II</button>
+            </div>
+          </div>
+          <div id="gear-grid" class="gear-grid"></div>
+          <div id="accessories" class="accessories" aria-label="药剂、护符和其他装备"></div>
+        </section>
+
+        <section class="panel stats-panel" aria-labelledby="stats-heading">
+          <div class="panel-title"><div><h2 id="stats-heading">角色面板</h2><p id="stat-context">本机 PoB2 计算</p></div></div>
+          <div id="stats"></div>
+          <div id="model-limit" class="model-limit" hidden></div>
+        </section>
+
+        <section class="panel gear-panel reference-gear" id="reference-panel" aria-labelledby="reference-heading" hidden>
+          <div class="panel-title">
+            <div><h2 id="reference-heading">参照装备</h2><p id="reference-character" hidden></p></div>
+            <button class="button" id="replace-reference" type="button" hidden>更换参照</button>
+          </div>
+          <div class="reference-prompt" id="reference-prompt">
+            <button class="button primary" id="open-reference" type="button">导入参照配装</button>
+            <p id="reference-notice" role="status" hidden></p>
+          </div>
+          <div id="reference-equipment" hidden>
+            <div id="reference-grid" class="gear-grid"></div>
+            <div class="accessories" id="reference-accessories" aria-label="参照配装的药剂、护符和其他装备"></div>
+            <div class="reference-controls">
+              <div class="segmented" role="group" aria-label="参照武器组">
+                <button class="active" id="ref-set-one" type="button" aria-pressed="true">武器组 I</button>
+                <button id="ref-set-two" type="button" aria-pressed="false">武器组 II</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel section-panel" id="current-skills" aria-labelledby="skill-heading">
+        <div class="panel-title"><div><h2 id="skill-heading">技能石</h2><p>主动技能与其连接的辅助技能</p></div><span class="count" id="skill-count"></span></div>
+        <div class="skill-grid" id="skill-grid"></div>
+      </section>
+
+      <section class="panel section-panel" id="current-tree" aria-labelledby="tree-heading">
+        <div class="panel-title">
+          <div><h2 id="tree-heading">被动天赋</h2><p id="tree-summary"></p></div>
+          <div class="tree-controls">
+            <button class="button" id="tree-out" aria-label="缩小">−</button>
+            <button class="button" id="tree-in" aria-label="放大">+</button>
+            <button class="button" id="tree-reset">聚焦职业</button>
+            <button class="button" id="tree-overview">全图</button>
+          </div>
+        </div>
+        <div class="tree-layout">
+          <div class="canvas-wrap">
+            <canvas id="tree-canvas" aria-label="天赋图，拖动平移、滚轮缩放，亮色节点为已分配天赋"></canvas>
+            <span class="tree-key"><span></span>已分配天赋</span>
+            <p id="tree-empty" class="tree-empty" hidden>当前引擎版本缺少图形坐标，仍可查看右侧节点。</p>
+          </div>
+          <div id="tree-notables" class="tree-notables" aria-label="关键天赋"></div>
+        </div>
+      </section>
+    </div>
+
+    <footer>配装数据来自本机 pob4agents2 · 装备与技能图标来自 PoE2DB · 天赋图来自 Grinding Gear Games</footer>
+  </main>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <form id="import-form">
+      <div class="dialog-title">
+        <div><p class="eyebrow">从本机或分享链接载入</p><h2 id="import-title">导入配装</h2></div>
+        <button id="close-dialog" class="button icon-button" type="button" aria-label="关闭">×</button>
+      </div>
+      <label for="source">PoB2 分享码或角色链接</label>
+      <textarea id="source" rows="5" placeholder="粘贴 eN… 分享码或具体角色的链接" spellcheck="false"></textarea>
+      <p class="hint" id="source-hint">支持 poe.ninja 角色页、pobb.in 和 WeGame 公开分享链接。</p>
+      <label class="file-label"><span>也可选择 .xml 或 .txt 文件</span><input type="file" id="build-file" accept=".xml,.txt,text/plain,application/xml,text/xml"></label>
+      <p id="file-name" class="hint" hidden></p>
+      <p id="import-error" class="error" role="alert" hidden></p>
+      <button class="button primary" id="submit" type="submit">载入配装</button>
+    </form>
+  </dialog>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+</body>
+</html>

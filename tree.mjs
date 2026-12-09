@@ -1,0 +1,190 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+const cache = new Map();
+export const treeAtlases = [
+  '/tree/0_5/skills.webp',
+  '/tree/0_5/mastery-effect-active.webp',
+  '/tree/0_5/frame.webp',
+];
+
+// Grinding Gear Games' 0.5.2 tree export and sprite metadata.
+// https://github.com/grindinggear/poe2-skilltree-export/tree/1e9eb2d8c1946398c3aaaacfbaead5c75c0d1fa6
+let officialExport;
+
+function iconFrame(node, atlases) {
+  let atlas = 0;
+  let image;
+  if (node.isMastery) {
+    atlas = 1;
+    image = atlases.masteries['masteryEffectActive:' + node.activeEffectImage];
+  } else if (node.isJewelSocket) {
+    atlas = 2;
+    image = atlases.frames['frame:JewelFrameUnallocated'];
+  } else {
+    const size = node.isKeystone ? 'keystone' : node.isNotable ? 'notable' : 'normal';
+    for (const prefix of new Set([size, 'normal', 'notable', 'keystone'])) {
+      image = atlases.skills[prefix + 'Active:' + node.icon];
+      if (image) break;
+    }
+  }
+  if (!image) return;
+  const { x, y, w, h } = image.frame;
+  return [atlas, x, y, w, h];
+}
+
+function buildOfficialTree(source, tree) {
+  const { data } = source;
+  const allocated = new Set(tree.allocatedNodes ?? []);
+  const ascendancy = data.classes.flatMap(entry => entry.ascendancies)
+    .find(entry => entry.name === tree.ascendClassName);
+  const rawNodes = Object.values(data.nodes);
+  const starts = ascendancy ? rawNodes.filter(node => node.ascendancyId === ascendancy.id && node.isAscendancyStart) : [];
+  const ascendancyStart = starts.find(node => allocated.has(node.skill)) ?? starts[0];
+  const classStart = data.nodes[ascendancyStart?.in?.[0]]
+    ?? rawNodes.find(node => node.classStartIndex?.includes(tree.classId));
+  const showAscendancy = Boolean(ascendancyStart && classStart);
+  let dx = 0;
+  let dy = 0;
+  if (showAscendancy) {
+    dx = -ascendancyStart.x - (ascendancy.offsetX ?? -classStart.x * .9);
+    dy = -ascendancyStart.y - (ascendancy.offsetY ?? -classStart.y * .9);
+  }
+  const nodes = rawNodes.filter(node => Number.isFinite(node.x) &&
+    (!node.ascendancyId || (showAscendancy && node.ascendancyId === ascendancy.id)))
+    .map(node => {
+      const isAscendancy = Boolean(node.ascendancyId);
+      return {
+        id: node.skill,
+        x: node.x + (isAscendancy ? dx : 0),
+        y: node.y + (isAscendancy ? dy : 0),
+        name: node.name,
+        stats: node.stats,
+        icon: iconFrame(node, source),
+        notable: Boolean(node.isKeystone || node.isNotable || node.isJewelSocket),
+        major: Boolean(node.isKeystone || node.isMastery || node.isAscendancyStart || node.classStartIndex),
+      };
+    });
+  const visible = new Set(nodes.map(node => node.id));
+  if ((tree.allocatedNodes ?? []).some(id => !visible.has(id))) return;
+
+  const edges = [];
+  for (const edge of data.edges) {
+    const { from, to } = edge;
+    if (!visible.has(from) || !visible.has(to)) continue;
+    const start = data.nodes[from];
+    const end = data.nodes[to];
+    if (start.ascendancyId !== end.ascendancyId) {
+      const isEntrance = showAscendancy && (from === classStart.skill && to === ascendancyStart.skill ||
+        to === classStart.skill && from === ascendancyStart.skill);
+      if (isEntrance) edges.push([from, to]);
+      continue;
+    }
+    const orbit = Number.isFinite(edge.orbitX) && Number.isFinite(edge.orbitY)
+      ? { x: edge.orbitX, y: edge.orbitY }
+      : edge.orbit === 0 && start.group === end.group && start.orbit === end.orbit
+        ? data.groups[start.group]
+        : undefined;
+    const offset = start.ascendancyId;
+    edges.push(orbit
+      ? [from, to, orbit.x + (offset ? dx : 0), orbit.y + (offset ? dy : 0)]
+      : [from, to]);
+  }
+  return {
+    nodes,
+    edges,
+    atlases: treeAtlases,
+    classStart: classStart?.skill,
+    ascendancyStart: showAscendancy ? ascendancyStart.skill : undefined,
+  };
+}
+
+function section(text, key, depth) {
+  const indent = '\t'.repeat(depth);
+  return text.match(new RegExp('^' + indent + key + '=\\{\\r?\\n([\\s\\S]*?)^' + indent + '\\},?\\r?$', 'm'))?.[1] ?? '';
+}
+
+function records(text, depth) {
+  const indent = '\t'.repeat(depth);
+  return text.matchAll(new RegExp('^' + indent + '\\[(\\d+)\\]=\\{\\r?\\n([\\s\\S]*?)^' + indent + '\\},?\\r?$', 'gm'));
+}
+
+function numberField(text, key, depth) {
+  const match = text.match(new RegExp('^' + '\t'.repeat(depth) + key + '=(-?[\\d.]+(?:[eE][+-]?\\d+)?)', 'm'));
+  return match ? Number(match[1]) : undefined;
+}
+
+function stringField(text, key, depth) {
+  const value = text.match(new RegExp('^' + '\t'.repeat(depth) + key + '="((?:[^"\\\\]|\\\\.)*)"', 'm'))?.[1];
+  return value?.replace(/\\(["\\])/g, '$1').replace(/\\n/g, '\n');
+}
+
+function numericList(text) {
+  return [...text.matchAll(/\[(\d+)\]=(-?[\d.]+)/g)].reduce((values, [, index, value]) => {
+    values[Number(index) - 1] = Number(value);
+    return values;
+  }, []);
+}
+
+async function parseTree(engineDir, version) {
+  const text = await readFile(join(engineDir, 'PoE2', 'TreeData', version, 'tree.lua'), 'utf8');
+  const radii = numericList(section(text, 'orbitRadii', 2));
+  const angles = new Map([...records(section(text, 'orbitAnglesByOrbit', 2), 3)]
+    .map(([, id, body]) => [Number(id) - 1, numericList(body)]));
+  const groups = new Map([...records(section(text, 'groups', 1), 2)]
+    .map(([, id, body]) => [Number(id), [numberField(body, 'x', 3), numberField(body, 'y', 3)]]));
+  const nodes = [];
+
+  for (const [, id, body] of records(section(text, 'nodes', 1), 2)) {
+    const group = groups.get(numberField(body, 'group', 3));
+    const orbit = numberField(body, 'orbit', 3);
+    const angle = angles.get(orbit)?.[numberField(body, 'orbitIndex', 3)];
+    if (!group?.every(Number.isFinite) || !Number.isFinite(angle) || !Number.isFinite(radii[orbit])) continue;
+    nodes.push({
+      id: Number(id),
+      x: Math.round(group[0] + Math.sin(angle) * radii[orbit]),
+      y: Math.round(group[1] - Math.cos(angle) * radii[orbit]),
+      name: stringField(body, 'name', 3),
+      ascendancy: stringField(body, 'ascendancyName', 3),
+      notable: /^\t{3}(?:isNotable|isKeystone|isJewelSocket)=true/m.test(body),
+      stats: [...section(body, 'stats', 3).matchAll(/\[\d+\]="((?:[^"\\]|\\.)*)"/g)]
+        .map(match => match[1].replace(/\\(["\\])/g, '$1').replace(/\\n/g, '\n')),
+      connections: [...section(body, 'connections', 3).matchAll(/^\t{5}id=(\d+),?/gm)].map(match => Number(match[1])),
+    });
+  }
+
+  if (!nodes.length) throw new Error('无法读取此版本的天赋图坐标。');
+  return nodes;
+}
+
+export async function getTree(engineDir, version, tree) {
+  if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
+  if (version === '0_5') {
+    officialExport ??= readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url))
+      .then(bytes => JSON.parse(gunzipSync(bytes)))
+      .catch(() => null);
+    const source = await officialExport;
+    const graph = source && buildOfficialTree(source, tree);
+    if (graph) return graph;
+  }
+  const key = join(engineDir, version);
+  if (!cache.has(key)) {
+    cache.set(key, parseTree(engineDir, version).catch(error => {
+      cache.delete(key);
+      throw error;
+    }));
+  }
+  const nodes = (await cache.get(key)).filter(node => !node.ascendancy || node.ascendancy === tree.ascendClassName);
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const edges = new Map();
+  for (const node of nodes) {
+    for (const id of node.connections) {
+      if (!byId.has(id) || byId.get(id).ascendancy !== node.ascendancy) continue;
+      const from = Math.min(node.id, id);
+      const to = Math.max(node.id, id);
+      edges.set(from + '/' + to, [from, to]);
+    }
+  }
+  return { nodes, edges: [...edges.values()] };
+}

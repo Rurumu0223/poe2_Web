@@ -1,0 +1,31 @@
+# POE2 配装查看器
+
+本地网页配装查看器。通过 [pob4agents2](https://github.com/exilemoulei/pob4agents/tree/poe2-v0.1.12/poe2) 导入、计算和读取配装，由网页展示结果。
+
+## 已归档的功能
+
+- 导入 PoB2 分享码、支持的角色或配装链接，以及 XML 或 TXT 文件。
+- 查看装备图标、词条、武器组、技能石和可缩放的天赋盘。
+- 分别加载当前角色与参照配装，左右并排显示装备，中间显示属性和差值。
+- 从 PoB2 读取属性来源。悬停查看装备、天赋和其他来源，点击属性数值固定提示。悬停固定提示中的装备会高亮对应装备格。
+- 展示 PoB2 未模拟的核心机制提示与对比限制。
+
+## 在 Windows 上启动
+
+把仓库放在本机 `pob4agents2` 的同级目录，使 `../pob4agents2/bin/pob2.exe` 和 `../pob4agents2/runtime` 可用。需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.1.12` 验证。
+
+双击 `start.cmd`，或在仓库目录运行 `node server.mjs`，然后打开[本机页面](http://127.0.0.1:4387/)。
+
+## 代码入口
+
+| 文件 | 用途 |
+| --- | --- |
+| `dist/index.html`、`dist/styles.css`、`dist/app.js` | 角色详情、配装对比和装备联动 |
+| `server.mjs` | 本地 HTTP 服务、配装导入与 PoB2 调用 |
+| `stat-sources.mjs` | PoB2 面板来源明细及装备槽位映射 |
+| `tree.mjs`、`dist/tree/` | 天赋节点布局、连线与图标 |
+| `art.mjs` | 装备与技能图标查找和本地缓存 |
+
+当前和参照配装槽保存在本机 PoB2 运行目录。仓库包含网页代码和天赋静态资源，装备与技能图标缓存在本机的 `.art-cache/`。
+
+天赋 0.5 版坐标和图标来自 [Grinding Gear Games 的 0.5.2 天赋树导出](https://github.com/grindinggear/poe2-skilltree-export/tree/1e9eb2d8c1946398c3aaaacfbaead5c75c0d1fa6)，装备与技能图标来自 [PoE2DB](https://poe2db.tw/)。
