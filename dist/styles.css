@@ -187,7 +187,7 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .tree-key { position: absolute; left: 13px; bottom: 12px; display: flex; gap: 12px; color: var(--text); background: #121c1feb; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; pointer-events: none; font-size: .76rem; }
 .tree-key span { display: inline-flex; align-items: center; gap: 6px; }
 .tree-key i { width: 16px; height: 3px; background: #e4bb69; border-radius: 5px; }
-#tree-reference-key i { height: 2px; background: #f09aa4; }
+#tree-reference-key i { height: 2px; background: #e47785; }
 .tree-empty { position: absolute; inset: 12% 7%; pointer-events: none; color: var(--muted); font-size: .85rem; line-height: 1.5; }
 .tree-details { min-width: 0; height: var(--tree-height); border-left: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 14px; }
 .tree-detail-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }
@@ -207,13 +207,13 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .tree-stat-button:hover, .tree-stat-button:focus-visible { background: #293d41; }
 .tree-stat-selected { background: #233237; }
 .tree-current-value { color: #f0cf8a; }
-.tree-reference-value { color: #f5aeb6; }
+.tree-reference-value { color: #ee929d; }
 .tree-delta-value { color: #d7ecdf; }
 .tree-sources { flex: 0 0 150px; min-height: 0; display: flex; flex-direction: column; margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
 .tree-sources h4 { margin: 0 0 6px; font-size: .81rem; line-height: 1.4; overflow-wrap: anywhere; }
 .tree-source-list { flex: 1; min-height: 0; display: flex; align-items: start; gap: 8px; overflow: auto; scrollbar-gutter: stable; }
 .tree-source-side { flex: 1; min-width: 0; color: #f0cf8a; font-size: .75rem; }
-.tree-source-side[data-side="1"] { color: #f5aeb6; }
+.tree-source-side[data-side="1"] { color: #ee929d; }
 .tree-source-side strong { display: block; margin-bottom: 4px; }
 .tree-source-button { display: block; width: 100%; padding: 5px 7px; margin: 0 0 4px; border: 1px solid #37454a; border-radius: 5px; text-align: left; overflow-wrap: anywhere; background: #20292e; color: inherit; }
 .tree-source-button:hover:not(:disabled), .tree-source-button:focus-visible { border-color: currentColor; background: #2a373b; }
