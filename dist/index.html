@@ -133,7 +133,11 @@
         <div class="tree-layout">
           <div class="canvas-wrap">
             <canvas id="tree-canvas" aria-label="天赋图，拖动平移、滚轮缩放，亮色节点为已分配天赋"></canvas>
-            <span id="tree-key" class="tree-key"><span><i></i>当前路线</span><span id="tree-reference-key" hidden><i></i>参照路线</span></span>
+            <span id="tree-key" class="tree-key">
+              <span><i></i>当前路线</span>
+              <span id="tree-reference-key" hidden><i></i>参照路线</span>
+              <span id="tree-shared-key" hidden><i></i>共同路线</span>
+            </span>
             <p id="tree-empty" class="tree-empty" hidden>当前引擎版本缺少图形坐标，仍可查看右侧节点。</p>
           </div>
           <aside class="tree-details" aria-labelledby="tree-benefit-heading">

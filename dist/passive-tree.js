@@ -128,16 +128,20 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     } else path.lineTo(tx, ty);
   }
 
-  function stroke(path, color, width) {
+  function stroke(path, color, width, dash) {
     context.strokeStyle = color;
     context.lineWidth = width;
+    if (dash) context.setLineDash(dash);
     context.stroke(path);
+    if (dash) context.setLineDash([]);
   }
 
   function drawEdges(width, height) {
     const inactive = new Path2D();
     const routes = [new Path2D(), new Path2D()];
     const accents = [new Path2D(), new Path2D()];
+    const shared = new Path2D();
+    const sharedAccent = new Path2D();
     for (const edge of graph.edges) {
       const [x, y] = transform(edge.start);
       const [tx, ty] = transform(edge.end);
@@ -147,20 +151,24 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
       const [left, right] = edge.modes;
       if (!left && !right) appendEdge(inactive, edge, x, y, tx, ty);
       if (left) appendEdge(routes[0], edge, x, y, tx, ty);
-      if (right) appendEdge(routes[1], edge, x, y, tx, ty);
-      highlightedEdges.forEach((keys, side) => { if (keys.has(edge.key)) appendEdge(accents[side], edge, x, y, tx, ty); });
+      if (right) appendEdge(left ? shared : routes[1], edge, x, y, tx, ty);
+      if (highlightedEdges[0].has(edge.key)) appendEdge(accents[0], edge, x, y, tx, ty);
+      if (highlightedEdges[1].has(edge.key)) appendEdge(left && right ? sharedAccent : accents[1], edge, x, y, tx, ty);
     }
     const widthCurrent = comparing ? cap(camera.zoom * 37, 4.2, 6) : cap(camera.zoom * 24, 1.6, 3.5);
     const widthReference = widthCurrent / 2;
     const widths = [widthCurrent, widthReference];
     const accentWidths = [widthCurrent + 1.2, widthReference + .6];
+    const sharedDash = [widthCurrent * 1.25, widthCurrent * .9];
     stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
     routes.forEach((path, side) => {
       stroke(path, routeColors[side], widths[side]);
+      if (side === 1) stroke(shared, routeColors[side], widths[side], sharedDash);
       context.save();
       context.shadowBlur = side === 0 ? 8 : 3;
       context.shadowColor = highlightColors[side];
       stroke(accents[side], highlightColors[side], accentWidths[side]);
+      if (side === 1) stroke(sharedAccent, highlightColors[side], accentWidths[side], sharedDash);
       context.restore();
     });
   }
@@ -464,6 +472,7 @@ export function setupPassiveTree({ $, make, showTooltip, hideTooltip }) {
     });
     $('tree-empty').hidden = graph.nodes.length > 0;
     $('tree-reference-key').hidden = !graphTrees[1];
+    $('tree-shared-key').hidden = !graph.edges.some(({ modes }) => modes[0] && modes[1]);
     $('tree-key').firstElementChild.hidden = !graphTrees[0];
     $('tree-reset').textContent = compare ? '聚焦加点' : '聚焦职业';
     $('tree-modes').hidden = !(compare && current && next[1]);
