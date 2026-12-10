@@ -34,6 +34,9 @@ if (existsSync(join(root, 'l10n', 'trade2-mapping.json.gz'))) {
 if (existsSync(join(root, 'l10n', 'uniques-index.json.gz'))) {
   copyFileSync(join(root, 'l10n', 'uniques-index.json.gz'), join(l10nOut, 'uniques-index.json.gz'));
 }
+if (existsSync(join(root, 'l10n', 'bases-index.json.gz'))) {
+  copyFileSync(join(root, 'l10n', 'bases-index.json.gz'), join(l10nOut, 'bases-index.json.gz'));
+}
 
 // 2. assets package (for Release tag: assets-latest)
 const assetsOut = join(outRoot, 'assets');

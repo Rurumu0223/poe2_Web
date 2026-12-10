@@ -895,11 +895,11 @@ function resolveSingleBaseSlug(db, { slug, baseName }) {
   return null;
 }
 
-export function resolveSlugsForTradeTarget({ rootDir, dataDir = rootDir, installRoot }, { slug, baseName, limitBaseType = false, category = null } = {}) {
+export function resolveSlugsForTradeTarget({ rootDir, dataDir = rootDir, installRoot }, { slug, baseName, limitBaseType = false, lockPoolSlug = false, category = null } = {}) {
   const db = loadDatabase(rootDir, installRoot, dataDir);
   if (!db) return [];
   const exactSlug = resolveSingleBaseSlug(db, { slug, baseName });
-  if (limitBaseType && exactSlug) return [exactSlug];
+  if ((limitBaseType || lockPoolSlug) && exactSlug) return [exactSlug];
   if (category && categoryToSlugs[category]) {
     const valid = categoryToSlugs[category].filter(s => Boolean(db.rawClasses[s]));
     if (valid.length) return valid;
@@ -927,6 +927,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   slug = null,
   baseName = null,
   limitBaseType = false,
+  lockPoolSlug = false,
   category = null,
   enText = '',
   domain = 'explicit',
@@ -936,7 +937,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     return { poolChecked: false, available: true, slugs: [], affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
   }
   const db = loadDatabase(rootDir, installRoot, dataDir);
-  const slugs = resolveSlugsForTradeTarget({ rootDir, dataDir, installRoot }, { slug, baseName, limitBaseType, category });
+  const slugs = resolveSlugsForTradeTarget({ rootDir, dataDir, installRoot }, { slug, baseName, limitBaseType, lockPoolSlug, category });
   if (!db || !slugs.length || !enText) {
     return { poolChecked: false, available: true, slugs, affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
   }

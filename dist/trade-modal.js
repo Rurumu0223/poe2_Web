@@ -10,6 +10,15 @@ const TRADE_UI = {
     unverifiedBadge: '預留 · 入口+清單',
     category: '裝備類別',
     limitBase: '限定此底材',
+    baseBrowserOpen: '按基底分類選底材 ▾',
+    baseBrowserClose: '收起底材清單 ▴',
+    baseBrowserTitle: cat => cat ? `${cat} 底材分類清單` : '全裝備底材分類清單',
+    baseBrowserCount: (shown, total) => shown === total ? `共 ${total} 種底材` : `篩出 ${shown} / ${total} 種底材`,
+    baseFilterPlaceholder: '篩選底材名（支援繁中 / 簡中 / English）…',
+    baseAllSub: n => `全部 (${n})`,
+    baseApplyPool: label => `僅鎖「${label}」詞池（不限單底材）`,
+    baseEmpty: '沒有符合條件的底材。',
+    baseStats: { es: '護盾', ev: '閃避', ar: '護甲', blk: '格擋', sp: '精魂', dmg: '物傷' },
     uniqueLocked: '傳奇暗金',
     clearUniqueBtn: '切回常規裝備',
     uniquePickerLabel: '切換/檢索暗金',
@@ -116,6 +125,15 @@ const TRADE_UI = {
     unverifiedBadge: '预留 · 入口+清单',
     category: '装备类别',
     limitBase: '限定此底材',
+    baseBrowserOpen: '按基底分类选底材 ▾',
+    baseBrowserClose: '收起底材清单 ▴',
+    baseBrowserTitle: cat => cat ? `${cat} 底材分类清单` : '全装备底材分类清单',
+    baseBrowserCount: (shown, total) => shown === total ? `共 ${total} 种底材` : `筛出 ${shown} / ${total} 种底材`,
+    baseFilterPlaceholder: '筛选底材名（支持简中 / 繁中 / English）…',
+    baseAllSub: n => `全部 (${n})`,
+    baseApplyPool: label => `仅锁「${label}」词池（不限单底材）`,
+    baseEmpty: '没有符合条件的底材。',
+    baseStats: { es: '护盾', ev: '闪避', ar: '护甲', blk: '格挡', sp: '精魂', dmg: '物伤' },
     uniqueLocked: '传奇暗金',
     clearUniqueBtn: '切回常规装备',
     uniquePickerLabel: '切换/检索暗金',
@@ -222,6 +240,15 @@ const TRADE_UI = {
     unverifiedBadge: 'Portal + Checklist',
     category: 'Category',
     limitBase: 'Restrict to this Base Type',
+    baseBrowserOpen: 'Browse Bases by Type ▾',
+    baseBrowserClose: 'Hide Base Browser ▴',
+    baseBrowserTitle: cat => cat ? `${cat} Base Types` : 'All Equipment Base Types',
+    baseBrowserCount: (shown, total) => shown === total ? `${total} bases` : `${shown} / ${total} bases`,
+    baseFilterPlaceholder: 'Filter base name (EN / 简中 / 繁中)…',
+    baseAllSub: n => `All (${n})`,
+    baseApplyPool: label => `Lock "${label}" Pool Only`,
+    baseEmpty: 'No matching base types found.',
+    baseStats: { es: 'ES', ev: 'EV', ar: 'AR', blk: 'Block', sp: 'Spirit', dmg: 'Phys' },
     uniqueLocked: 'Unique Item',
     clearUniqueBtn: 'Switch to Rare/Normal',
     uniquePickerLabel: 'Switch / Search Unique',
@@ -381,6 +408,9 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   let compileTimer = null;
   let searchTimer = null;
   let uniqueSearchTimer = null;
+  let baseBrowserOpen = false;
+  let activeBaseSubType = '';
+  let baseCatalogData = null;
   let customRowCounter = 1;
   const groupHeaderCounters = new Map();
 
@@ -493,6 +523,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     $('trade-relax-80').textContent = t.relax80;
     $('trade-clear-stats').textContent = t.clearAll;
     $('trade-clear-unique').textContent = t.clearUniqueBtn;
+    $('trade-open-base-browser').textContent = baseBrowserOpen ? t.baseBrowserClose : t.baseBrowserOpen;
+    $('trade-base-filter').placeholder = t.baseFilterPlaceholder;
     $('trade-unique-picker-label').textContent = t.uniquePickerLabel;
     $('trade-unique-search').placeholder = t.uniqueSearchPlaceholder;
     $('trade-stat-search').placeholder = t.searchPlaceholder;
@@ -1084,6 +1116,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
           category: draft.category,
           baseName: draft.baseName,
           limitBaseType: draft.limitBaseType,
+          lockPoolSlug: Boolean(draft.lockPoolSlug),
           slug: draft.source?.slug || null,
           autoDisableForeign,
           stats: draft.stats,
@@ -1303,6 +1336,149 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     }
   }
 
+  function selectBaseItem(base) {
+    if (!draft || !base) return;
+    draft.isUnique = false;
+    draft.uniqueName = null;
+    draft.category = base.category || draft.category;
+    draft.baseName = base.name;
+    draft.limitBaseType = true;
+    draft.lockPoolSlug = false;
+    draft.source = {
+      ...(draft.source ?? {}),
+      slug: base.slug || null,
+      rarity: draft.source?.rarity === 'UNIQUE' ? 'RARE' : (draft.source?.rarity || 'RARE'),
+      bases: base.names,
+      names: base.names,
+    };
+    $('trade-category').value = draft.category || '';
+    $('trade-limit-base').checked = true;
+    reevaluateDraftStats(true);
+    renderBaseBrowserGrid();
+  }
+
+  function renderBaseBrowserGrid() {
+    if (!baseCatalogData) return;
+    const l = lang();
+    const t = ui();
+    const catObj = meta?.categories?.find(c => c.id === draft?.category);
+    const catLabel = catObj ? (catObj.labels?.[l] || catObj.labels.en) : '';
+    $('trade-base-browser-title').textContent = t.baseBrowserTitle(catLabel);
+
+    const subWrap = $('trade-base-subtypes');
+    const subs = baseCatalogData.subTypes ?? [];
+    const subButtons = [];
+    const allBtn = make('button', 'trade-base-sub-pill' + (!activeBaseSubType ? ' is-active' : ''), t.baseAllSub(baseCatalogData.categoryTotal));
+    allBtn.type = 'button';
+    allBtn.dataset.sub = 'all';
+    allBtn.addEventListener('click', () => {
+      activeBaseSubType = '';
+      loadBaseBrowser();
+    });
+    subButtons.push(allBtn);
+
+    for (const s of subs) {
+      if (subs.length === 1 && s.id === 'default') continue;
+      const btn = make('button', 'trade-base-sub-pill' + (activeBaseSubType === s.id ? ' is-active' : ''), `${s.labels?.[l] || s.id} · ${s.count}`);
+      btn.type = 'button';
+      btn.dataset.sub = s.id;
+      btn.addEventListener('click', () => {
+        activeBaseSubType = s.id;
+        loadBaseBrowser();
+      });
+      subButtons.push(btn);
+    }
+    subWrap.replaceChildren(...subButtons);
+
+    const applyPoolBtn = $('trade-apply-subtype-pool');
+    const activeSubObj = subs.find(s => s.id === activeBaseSubType);
+    if (activeSubObj?.slug) {
+      applyPoolBtn.hidden = false;
+      applyPoolBtn.textContent = t.baseApplyPool(activeSubObj.labels?.[l] || activeSubObj.id);
+      applyPoolBtn.onclick = () => {
+        if (!draft) return;
+        draft.isUnique = false;
+        draft.uniqueName = null;
+        draft.baseName = null;
+        draft.limitBaseType = false;
+        draft.lockPoolSlug = true;
+        draft.source = { ...(draft.source ?? {}), slug: activeSubObj.slug };
+        $('trade-limit-base').checked = false;
+        reevaluateDraftStats(true);
+        renderBaseBrowserGrid();
+      };
+    } else {
+      applyPoolBtn.hidden = true;
+    }
+
+    const items = baseCatalogData.items ?? [];
+    $('trade-base-browser-count').textContent = t.baseBrowserCount(items.length, baseCatalogData.categoryTotal);
+
+    const gridEl = $('trade-base-grid');
+    if (!items.length) {
+      gridEl.replaceChildren(make('p', 'trade-empty-stats', t.baseEmpty));
+      return;
+    }
+
+    gridEl.replaceChildren(...items.map(b => {
+      const card = make('button', 'trade-base-card');
+      card.type = 'button';
+      card.dataset.sub = b.subType || 'default';
+      if (!draft?.isUnique && draft?.limitBaseType && draft?.baseName === b.name) {
+        card.classList.add('is-selected');
+      }
+
+      const top = make('div', 'trade-base-card-top');
+      const primary = b.names?.[l] || b.name;
+      top.append(make('strong', '', primary));
+      if (b.lvl > 0) top.append(make('span', 'trade-base-lvl', `Lv ${b.lvl}`));
+      card.append(top);
+
+      if (primary !== b.name) {
+        card.append(make('div', 'trade-base-en', b.name));
+      }
+
+      const statsRow = make('div', 'trade-base-stats');
+      if (b.es) statsRow.append(make('span', 'trade-base-stat is-es', `${t.baseStats.es} ${b.es}`));
+      if (b.ev) statsRow.append(make('span', 'trade-base-stat is-ev', `${t.baseStats.ev} ${b.ev}`));
+      if (b.ar) statsRow.append(make('span', 'trade-base-stat is-ar', `${t.baseStats.ar} ${b.ar}`));
+      if (b.blk) statsRow.append(make('span', 'trade-base-stat is-blk', `${t.baseStats.blk} ${b.blk}%`));
+      if (b.sp) statsRow.append(make('span', 'trade-base-stat is-sp', `${t.baseStats.sp} ${b.sp}`));
+      if (b.dmg) statsRow.append(make('span', 'trade-base-stat is-dmg', `${t.baseStats.dmg} ${b.dmg}`));
+      if (statsRow.childNodes.length) card.append(statsRow);
+
+      if (b.imp) {
+        card.append(make('div', 'trade-base-imp', b.imp));
+      }
+
+      card.addEventListener('click', () => selectBaseItem(b));
+      return card;
+    }));
+  }
+
+  async function loadBaseBrowser() {
+    if (!draft) return;
+    try {
+      const params = new URLSearchParams();
+      if (draft.category) params.set('category', draft.category);
+      if (activeBaseSubType) params.set('subType', activeBaseSubType);
+      const q = $('trade-base-filter')?.value?.trim() || '';
+      if (q) params.set('q', q);
+      baseCatalogData = await api('/api/trade/bases?' + params.toString());
+      renderBaseBrowserGrid();
+    } catch { /* ignore */ }
+  }
+
+  function setBaseBrowserOpen(open) {
+    baseBrowserOpen = Boolean(open);
+    const panel = $('trade-base-browser');
+    const toggle = $('trade-open-base-browser');
+    panel.hidden = !baseBrowserOpen;
+    toggle.setAttribute('aria-expanded', String(baseBrowserOpen));
+    toggle.textContent = baseBrowserOpen ? ui().baseBrowserClose : ui().baseBrowserOpen;
+    if (baseBrowserOpen) loadBaseBrowser();
+  }
+
   function applyRelax(pct) {
     if (!draft) return;
     const ratio = pct / 100;
@@ -1337,6 +1513,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   $('trade-category').addEventListener('change', () => {
     if (!draft) return;
     draft.category = $('trade-category').value || null;
+    draft.lockPoolSlug = false;
+    activeBaseSubType = '';
     if (draft.isUnique) {
       // Switching category exits unique mode and auto-dims exclusive unique mods
       draft.isUnique = false;
@@ -1348,18 +1526,26 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       $('trade-limit-base').checked = false;
     }
     reevaluateDraftStats(true);
+    if (baseBrowserOpen) loadBaseBrowser();
+  });
+  $('trade-open-base-browser').addEventListener('click', () => setBaseBrowserOpen(!baseBrowserOpen));
+  $('trade-close-base-browser').addEventListener('click', () => setBaseBrowserOpen(false));
+  $('trade-base-filter').addEventListener('input', () => {
+    if (baseBrowserOpen) loadBaseBrowser();
   });
   $('trade-clear-unique').addEventListener('click', () => {
     if (!draft) return;
     draft.isUnique = false;
     draft.uniqueName = null;
     draft.limitBaseType = false;
+    draft.lockPoolSlug = false;
     $('trade-limit-base').checked = false;
     reevaluateDraftStats(true);
   });
   $('trade-limit-base').addEventListener('change', () => {
     if (!draft) return;
     draft.limitBaseType = $('trade-limit-base').checked;
+    if (draft.limitBaseType) draft.lockPoolSlug = false;
     reevaluateDraftStats(true);
   });
   $('trade-ilvl').addEventListener('input', () => {
@@ -1504,6 +1690,10 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         body: JSON.stringify({ item, side, slotKey, realm, league }),
       });
       compiled = null;
+      activeBaseSubType = '';
+      baseCatalogData = null;
+      $('trade-base-filter').value = '';
+      setBaseBrowserOpen(false);
       $('trade-unique-search').value = '';
       $('trade-unique-results').hidden = true;
       $('trade-stat-search').value = '';
@@ -1525,6 +1715,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     populateMetaSelects();
     renderItemBanner();
     renderStatsList();
+    if (baseBrowserOpen) renderBaseBrowserGrid();
     runCompile();
   }
 

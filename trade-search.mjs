@@ -68,12 +68,129 @@ const DOMAIN_LABELS = {
 
 const mappingCache = new Map();
 const uniquesIndexCache = new Map();
+const basesIndexCache = new Map();
 let liveLeagueCache = { fetchedAt: 0, realms: {} };
+
+const BASE_SUBTYPE_META = {
+  int: { order: 1, labels: { tw: '能量護盾 (INT)', cn: '能量护盾 (INT)', en: 'Energy Shield' } },
+  dex: { order: 2, labels: { tw: '閃避 (DEX)', cn: '闪避 (DEX)', en: 'Evasion' } },
+  str: { order: 3, labels: { tw: '護甲 (STR)', cn: '护甲 (STR)', en: 'Armour' } },
+  dex_int: { order: 4, labels: { tw: '閃避 + 護盾', cn: '闪避 + 护盾', en: 'Evasion / ES' } },
+  str_int: { order: 5, labels: { tw: '護甲 + 護盾', cn: '护甲 + 护盾', en: 'Armour / ES' } },
+  str_dex: { order: 6, labels: { tw: '護甲 + 閃避', cn: '护甲 + 闪避', en: 'Armour / Evasion' } },
+  str_dex_int: { order: 7, labels: { tw: '全防禦 (三屬性)', cn: '全防御 (三属性)', en: 'Armour / EV / ES' } },
+  life: { order: 8, labels: { tw: '生命藥劑', cn: '生命药剂', en: 'Life Flask' } },
+  mana: { order: 9, labels: { tw: '魔力藥劑', cn: '魔力药剂', en: 'Mana Flask' } },
+  default: { order: 10, labels: { tw: '通用基底', cn: '通用基底', en: 'Standard' } },
+};
 
 export function reloadTradeMapping() {
   mappingCache.clear();
   uniquesIndexCache.clear();
+  basesIndexCache.clear();
   liveLeagueCache = { fetchedAt: 0, realms: {} };
+}
+
+function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
+  const key = `${baseRoot ?? ''}|${dataDir ?? ''}`;
+  if (basesIndexCache.has(key)) return basesIndexCache.get(key);
+
+  const candidates = [
+    dataDir ? join(dataDir, '.l10n-cache', 'bases-index.json.gz') : null,
+    baseRoot ? join(baseRoot, 'l10n', 'bases-index.json.gz') : null,
+  ].filter(Boolean);
+
+  let payload = null;
+  for (const p of candidates) {
+    if (!existsSync(p)) continue;
+    try {
+      const parsed = JSON.parse(gunzipSync(readFileSync(p)).toString('utf8'));
+      if (parsed && Array.isArray(parsed.bases) && parsed.bases.length > 0) {
+        payload = parsed;
+        break;
+      }
+    } catch { /* fall through */ }
+  }
+
+  if (!payload) {
+    const empty = { bases: [], categoryCounts: {} };
+    basesIndexCache.set(key, empty);
+    return empty;
+  }
+
+  const categoryCounts = {};
+  const bases = payload.bases.map(b => {
+    categoryCounts[b.cat] = (categoryCounts[b.cat] || 0) + 1;
+    return {
+      name: b.n,
+      names: { en: b.n, tw: b.tw || b.n, cn: b.cn || b.tw || b.n },
+      category: b.cat,
+      subType: b.sub || 'default',
+      slug: b.slug || null,
+      lvl: b.lvl ?? 0,
+      ar: b.ar ?? null,
+      ev: b.ev ?? null,
+      es: b.es ?? null,
+      blk: b.blk ?? null,
+      sp: b.sp ?? null,
+      dmg: b.dmg ?? null,
+      aps: b.aps ?? null,
+      crit: b.crit ?? null,
+      imp: b.imp ?? null,
+      searchBlob: [b.n, b.tw, b.cn, b.imp].filter(Boolean).join(' ').toLowerCase(),
+    };
+  });
+
+  const compiled = {
+    indexVersion: payload.indexVersion || '1.0.0',
+    baseCount: bases.length,
+    categoryCounts,
+    bases,
+  };
+  basesIndexCache.set(key, compiled);
+  return compiled;
+}
+
+export function queryTradeBases(ctx, { category = null, subType = null, query = '' } = {}) {
+  const idx = loadBasesIndex(ctx);
+  const raw = String(query ?? '').trim().toLowerCase();
+  const inCat = category ? idx.bases.filter(b => b.category === category) : idx.bases;
+
+  const subMap = new Map();
+  for (const b of inCat) {
+    const prev = subMap.get(b.subType);
+    if (!prev) {
+      const meta = BASE_SUBTYPE_META[b.subType] || BASE_SUBTYPE_META.default;
+      subMap.set(b.subType, {
+        id: b.subType,
+        order: meta.order,
+        labels: meta.labels,
+        count: 1,
+        slug: b.slug || null,
+      });
+    } else {
+      prev.count++;
+    }
+  }
+  const subTypes = [...subMap.values()]
+    .sort((a, b) => a.order - b.order)
+    .map(({ order, ...rest }) => rest);
+
+  let filtered = subType ? inCat.filter(b => b.subType === subType) : inCat;
+  if (raw) {
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    filtered = filtered.filter(b => tokens.every(tok => b.searchBlob.includes(tok)));
+  }
+
+  return {
+    totalCatalog: idx.baseCount,
+    category: category || null,
+    categoryTotal: inCat.length,
+    categoryCounts: idx.categoryCounts,
+    subTypes,
+    matchedCount: filtered.length,
+    items: filtered.map(({ searchBlob, ...rest }) => rest),
+  };
 }
 
 function loadUniquesIndex({ baseRoot, dataDir = baseRoot } = {}) {
@@ -740,6 +857,7 @@ function buildRowTierLadder(row, target, ctx = {}) {
       slug: target?.slug || null,
       baseName: target?.baseName || null,
       limitBaseType: Boolean(target?.limitBaseType),
+      lockPoolSlug: Boolean(target?.lockPoolSlug),
       category: target?.category || null,
       enText,
       domain: row?.domain || 'explicit',
@@ -771,14 +889,15 @@ export function evaluateTradeStats(spec, ctx = {}) {
   const category = spec?.category || null;
   const baseName = spec?.baseName || null;
   const limitBaseType = Boolean(spec?.limitBaseType);
+  const lockPoolSlug = Boolean(spec?.lockPoolSlug);
   const slug = spec?.slug || spec?.source?.slug || null;
   const autoDisableForeign = spec?.autoDisableForeign !== false;
-  const target = { isUnique, uniqueName, category, baseName, limitBaseType, slug };
+  const target = { isUnique, uniqueName, category, baseName, limitBaseType, lockPoolSlug, slug };
   const poolSlugs = isUnique
     ? []
     : resolveSlugsForTradeTarget(
         { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot },
-        { slug, baseName, limitBaseType, category },
+        { slug, baseName, limitBaseType, lockPoolSlug, category },
       );
 
   const rows = Array.isArray(spec?.stats) ? spec.stats : [];
@@ -1206,6 +1325,7 @@ export function compileTradeLink(spec, ctx = {}) {
     category: spec?.category || null,
     baseName: spec?.baseName || null,
     limitBaseType: Boolean(spec?.limitBaseType),
+    lockPoolSlug: Boolean(spec?.lockPoolSlug),
     slug: spec?.slug || spec?.source?.slug || null,
   };
   let enabledPrefixCount = 0;

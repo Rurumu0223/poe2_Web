@@ -437,6 +437,7 @@
             <input id="trade-limit-base" type="checkbox">
             <span id="trade-limit-base-label">限定此底材</span>
           </label>
+          <button class="button trade-base-browser-toggle" id="trade-open-base-browser" type="button" aria-expanded="false">按基底分类选底材 ▾</button>
           <button class="button trade-clear-unique-btn" id="trade-clear-unique" type="button" hidden>切回常规装备</button>
         </div>
         <div class="trade-mode-group">
@@ -453,6 +454,22 @@
           </label>
         </div>
       </div>
+
+      <section class="trade-base-browser" id="trade-base-browser" hidden>
+        <div class="trade-base-browser-head">
+          <div class="trade-base-browser-title-wrap">
+            <strong id="trade-base-browser-title">按基底分类浏览底材</strong>
+            <span class="trade-base-browser-count" id="trade-base-browser-count"></span>
+          </div>
+          <div class="trade-base-browser-tools">
+            <input id="trade-base-filter" class="trade-base-filter" type="search" autocomplete="off" placeholder="筛选底材名（中/繁/英）…">
+            <button class="button" id="trade-apply-subtype-pool" type="button" hidden>仅锁此类词池</button>
+            <button class="button icon-button trade-del-btn" id="trade-close-base-browser" type="button" aria-label="收起">×</button>
+          </div>
+        </div>
+        <div class="trade-base-subtypes" id="trade-base-subtypes"></div>
+        <div class="trade-base-grid" id="trade-base-grid"></div>
+      </section>
 
       <div class="trade-unique-picker-wrap">
         <span class="trade-unique-picker-label" id="trade-unique-picker-label">切换/检索暗金</span>

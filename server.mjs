@@ -17,7 +17,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeUniqueTemplate, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeUniqueTemplate, queryTradeBases, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -726,6 +726,12 @@ const server = createServer(async (request, response) => {
         { baseRoot, dataDir: dataRoot, installRoot },
         { query, domain, limit, category, baseName, limitBaseType, slug, isUnique },
       ));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/bases') {
+      const category = url.searchParams.get('category') || null;
+      const subType = url.searchParams.get('subType') || null;
+      const query = url.searchParams.get('q') ?? '';
+      return sendJson(response, 200, queryTradeBases({ baseRoot, dataDir: dataRoot }, { category, subType, query }));
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/uniques/search') {
       const query = url.searchParams.get('q') ?? '';
