@@ -779,7 +779,14 @@ test('Codex 4d5ea05 final regressions: renamed passive draft rejection and tree-
       },
     },
   }))));
-  const engineDir = join(baseRoot, '..', 'pob4agents2', 'runtime', 'engine');
+  const engineDir = join(tmpData, 'synthetic-engine');
+  const engineDataDir = join(engineDir, 'PoE2', 'Data');
+  await mkdir(engineDataDir, { recursive: true });
+  await writeFile(join(engineDataDir, 'ModItem.lua'), [
+    'return {',
+    '\t["FireResist1"] = { type = "Suffix", affix = "of the Whelpling", "+(6-10)% to Fire Resistance", statOrder = { 1014 }, level = 1, group = "FireResistance", weightKey = { "ring", "default" }, weightVal = { 1, 0 }, modTags = { "fire_resistance" }, tradeHashes = { [3372524247] = { "+(6-10)% to Fire Resistance" }, } },',
+    '}',
+  ].join('\n'), 'utf8');
   const modsBytes = readFileSync(join(baseRoot, 'l10n', 'poe2db-mods.json.gz'));
   const marketBytes = readFileSync(join(baseRoot, 'l10n', 'trade2-mapping.json.gz'));
   const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, baseRoot, dataDir: tmpData });

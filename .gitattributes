@@ -1,0 +1,20 @@
+# Pin LF line endings for hash-verified JSON manifests/rules and source files
+# so Windows checkouts with core.autocrlf=true keep deterministic SHA-256 hashes.
+l10n/*.json text eol=lf
+assets/*.json text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary archives & media
+*.gz binary
+*.zip binary
+*.webp binary
+*.png binary
+*.jpg binary
+*.ico binary
