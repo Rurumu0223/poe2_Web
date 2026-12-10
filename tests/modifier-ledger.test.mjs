@@ -972,3 +972,82 @@ test('Codex c2fb014 edge cases: mainSkill resolution without supportBindings and
     assert.deepEqual(computeModifierDelta(refSpell, curSpell, failedRefLedger, curLedger, allOn), { text: '—', tone: 'stat-neutral' });
   }
 });
+
+test('Codex 0f442fa edge case: partial missing passive nodes mark tree incomplete and pause global deltas', () => {
+  const sample = makeSampleBuild({ withPobSources: false });
+  const curLedger = buildModifierLedger(sample, { side: 'current', weaponSet: 1 });
+  assert.equal(curLedger.context.treeAvailable, true);
+  assert.equal(curLedger.context.missingTreeNodeCount, 0);
+
+  const allOn = { equipment: true, tree: true, jewel: true };
+  const treeOff = { equipment: true, tree: false, jewel: true };
+
+  // 1. Reference has allocatedNodes [101, 102, 103] (not empty tree.nodes), but 102 and 103 are missing from tree.nodes
+  const partialRef = structuredClone(sample);
+  partialRef.tree.allocatedNodes = [101, 102, 103];
+  partialRef.tree.nodes = partialRef.tree.nodes.filter(n => n.id === 101);
+  const partialRefLedger = buildModifierLedger(partialRef, { side: 'reference', weaponSet: 1 });
+  assert.equal(partialRefLedger.context.treeAvailable, false);
+  assert.equal(partialRefLedger.context.missingTreeNodeCount, 2);
+
+  // Known node 101 still contributes 60% in partial display, NEVER zeroed out
+  const refSpell = filterLedgerRow(partialRefLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), allOn);
+  assert.equal(refSpell.filteredGroups.tree.value, 60);
+  assert.equal(refSpell.filteredValue, 410); // 300 gear + 60 partial tree + 50 jewel
+
+  // Global deltas pause ('—') while Tree switch is ON, never showing fake +140% (550 vs 410)
+  const curSpell = filterLedgerRow(curLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), allOn);
+  assert.deepEqual(computeModifierDelta(curSpell, refSpell, curLedger, partialRefLedger, allOn), { text: '—', tone: 'stat-neutral' });
+  assert.deepEqual(computeModifierDelta(curSpell, refSpell, curLedger, partialRefLedger), { text: '—', tone: 'stat-neutral' });
+
+  // Symmetry check when current build has partial missing nodes
+  assert.deepEqual(computeModifierDelta(refSpell, curSpell, partialRefLedger, curLedger, allOn), { text: '—', tone: 'stat-neutral' });
+
+  // Tree-only stats (Int from 201, Kelari mechanic) also pause ('—') when missing nodes could have granted them
+  const curInt = filterLedgerRow(curLedger.rows.find(r => r.statKey === 'Int'), allOn);
+  const refInt = filterLedgerRow(partialRefLedger.rows.find(r => r.statKey === 'Int'), allOn);
+  assert.deepEqual(computeModifierDelta(curInt, refInt, curLedger, partialRefLedger, allOn), { text: '—', tone: 'stat-neutral' });
+
+  // Local equipment & panel_reference rows stay comparable even while partial passive tree is incomplete
+  const curLocalPhys = filterLedgerRow(curLedger.rows.find(r => r.scope.locality === 'local_weapon'), allOn);
+  const refLocalPhys = filterLedgerRow(partialRefLedger.rows.find(r => r.scope.locality === 'local_weapon'), allOn);
+  assert.equal(computeModifierDelta(curLocalPhys, refLocalPhys, curLedger, partialRefLedger, allOn).text, '0');
+
+  const curEhp = filterLedgerRow(curLedger.rows.find(r => r.statKey === 'TotalEHP'), allOn);
+  const refEhp = filterLedgerRow(partialRefLedger.rows.find(r => r.statKey === 'TotalEHP'), allOn);
+  assert.equal(computeModifierDelta(curEhp, refEhp, curLedger, partialRefLedger, allOn).text, '0');
+
+  // Turning OFF Tree filter restores exact Equipment + Jewel deltas immediately
+  const curSpellNoTree = filterLedgerRow(curLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), treeOff);
+  const refSpellNoTree = filterLedgerRow(partialRefLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), treeOff);
+  assert.equal(computeModifierDelta(curSpellNoTree, refSpellNoTree, curLedger, partialRefLedger, treeOff).text, '0');
+
+  // 2. Weapon-set isolation: missing node 107 (mode = 2) only invalidates Weapon Set II, leaving Weapon Set I complete
+  const set2PartialBuild = structuredClone(sample);
+  set2PartialBuild.tree.nodes = set2PartialBuild.tree.nodes.filter(n => n.id !== 107);
+  const set1Ledger = buildModifierLedger(set2PartialBuild, { side: 'reference', weaponSet: 1 });
+  const set2Ledger = buildModifierLedger(set2PartialBuild, { side: 'reference', weaponSet: 2 });
+  assert.equal(set1Ledger.context.treeAvailable, true);
+  assert.equal(set1Ledger.context.missingTreeNodeCount, 0);
+  assert.equal(set2Ledger.context.treeAvailable, false);
+  assert.equal(set2Ledger.context.missingTreeNodeCount, 1);
+  assert.equal(
+    computeModifierDelta(curSpell, filterLedgerRow(set1Ledger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), allOn), curLedger, set1Ledger, allOn).text,
+    '0',
+  );
+  assert.deepEqual(
+    computeModifierDelta(curSpell, filterLedgerRow(set2Ledger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), allOn), curLedger, set2Ledger, allOn),
+    { text: '—', tone: 'stat-neutral' },
+  );
+
+  // 3. Nodes resolved via overrides, ascendancyNotables/keystones, or classStart/ascendancyStart stay complete without tree.nodes
+  const resolvedAltBuild = structuredClone(sample);
+  resolvedAltBuild.tree.classStart = 9991;
+  resolvedAltBuild.tree.allocatedNodes = [9991, 8881, 201];
+  resolvedAltBuild.tree.nodes = [];
+  resolvedAltBuild.tree.keystones = [{ nodeId: 8881, name: 'Test Keystone', stats: ['+10 to Dexterity'] }];
+  resolvedAltBuild.tree.overrides = { 201: { name: 'Override Node', stats: ['+15 to Intelligence'] } };
+  const resolvedAltLedger = buildModifierLedger(resolvedAltBuild, { side: 'reference', weaponSet: 1 });
+  assert.equal(resolvedAltLedger.context.treeAvailable, true);
+  assert.equal(resolvedAltLedger.context.missingTreeNodeCount, 0);
+});

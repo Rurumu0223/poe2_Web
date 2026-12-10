@@ -781,6 +781,7 @@ export function computeLedgerRevision(ledger) {
     weaponSet: ledger.context?.weaponSet ?? 1,
     treeVersion: ledger.context?.treeVersion ?? null,
     treeAvailable: ledger.context?.treeAvailable !== false,
+    missingTreeNodeCount: ledger.context?.missingTreeNodeCount ?? 0,
     engineRevision: ledger.context?.engineRevision ?? null,
     rows: (ledger.rows ?? []).map(r => [
       r.rowKey,
@@ -1108,31 +1109,48 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
   // 3. Allocated Passive Tree Sources (filtered by weaponSet mode, no T-tier!)
   const tree = buildData?.tree;
   let treeAvailable = false;
+  let missingTreeNodeCount = 0;
   if (tree && typeof tree === 'object' && Array.isArray(tree.allocatedNodes)) {
-    if (tree.allocatedNodes.length === 0) {
-      treeAvailable = true;
-    } else if (Array.isArray(tree.nodes) && tree.nodes.length > 0) {
-      treeAvailable = true;
-    } else {
-      const overrides = tree.overrides && typeof tree.overrides === 'object' ? tree.overrides : null;
-      treeAvailable = Boolean(overrides && tree.allocatedNodes.every(id => Array.isArray(overrides[Number(id)]?.stats)));
-    }
-  }
-  if (tree && Array.isArray(tree.allocatedNodes)) {
     const graphNodeById = new Map((tree.nodes ?? []).map(n => [Number(n.id), n]));
+    const namedById = new Map(
+      [...(tree.ascendancyNotables ?? []), ...(tree.keystones ?? [])]
+        .filter(n => Number.isInteger(Number(n?.nodeId)))
+        .map(n => [Number(n.nodeId), n]),
+    );
+    const startIds = new Set(
+      [Number(tree.classStart), Number(tree.ascendancyStart)].filter(Number.isInteger),
+    );
     const seenNodeIds = new Set();
+    const missingTreeNodeIds = [];
+    let malformedNodeCount = 0;
     for (const rawId of tree.allocatedNodes) {
       const nodeId = Number(rawId);
-      if (!Number.isInteger(nodeId) || seenNodeIds.has(nodeId)) continue;
+      if (!Number.isInteger(nodeId)) {
+        malformedNodeCount += 1;
+        continue;
+      }
+      if (seenNodeIds.has(nodeId)) continue;
       seenNodeIds.add(nodeId);
       const mode = Number(tree.weaponSetState?.nodeModes?.[nodeId]) || 0;
       if (mode !== 0 && mode !== activeWeaponSet) continue;
 
       const graphNode = graphNodeById.get(nodeId) ?? null;
+      const override = tree.overrides?.[nodeId] ?? null;
+      const named = namedById.get(nodeId) ?? null;
+      const hasResolvedDefinition = Boolean(
+        graphNode
+        || (override && (Array.isArray(override.stats) || Array.isArray(override.statsZh)))
+        || (named && Array.isArray(named.stats))
+        || startIds.has(nodeId),
+      );
+      if (!hasResolvedDefinition) {
+        missingTreeNodeIds.push(nodeId);
+        continue;
+      }
+
       const detailsTw = nodeDetails(tree, graphNode, nodeId, 'tw');
       const detailsCn = nodeDetails(tree, graphNode, nodeId, 'cn');
       const detailsEn = nodeDetails(tree, graphNode, nodeId, 'en');
-      const override = tree.overrides?.[nodeId] ?? null;
       const jewelRef = override?.jewelNodeId
         ? jewelByNodeId.get(Number(override.jewelNodeId)) ?? null
         : null;
@@ -1187,6 +1205,8 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
         }
       }
     }
+    missingTreeNodeCount = missingTreeNodeIds.length + malformedNodeCount;
+    treeAvailable = missingTreeNodeCount === 0;
   }
 
   // 4. Attach PoB2 Supplementary Details to the 15 Panel Rows (strictly without double-counting!)
@@ -1251,6 +1271,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
       gamePatch,
       treeVersion,
       treeAvailable,
+      missingTreeNodeCount,
       engineRevision: pobMatchesWeaponSet ? (pobStatSources?.engineRevision ?? null) : null,
       pobBreakdownAvailable: Boolean(pobMatchesWeaponSet && pobStatSources?.stats && Object.keys(pobStatSources.stats).length),
       pobWeaponSet: pobStatSources?.weaponSet ?? null,

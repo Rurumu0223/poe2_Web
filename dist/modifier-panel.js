@@ -41,7 +41,9 @@ const UI_TEXT = {
     deltaTitle: '差值來源對比',
     missingZeroNote: '該側無此詞條來源',
     treeUnavailableNote: '天賦資料讀取失敗，未計入天賦貢獻',
+    treePartialNote: n => `部分天賦節點缺失（${n} 個），未計入完整天賦貢獻`,
     treeDeltaPausedNote: '天賦讀取失敗，全域詞條差值已暫停（關閉天賦篩選後可比對裝備與珠寶）',
+    treePartialDeltaPausedNote: n => `部分天賦節點缺失（${n} 個），全域詞條差值已暫停（關閉天賦篩選後可比對裝備與珠寶）`,
     treeOnlyUnavailable: '天賦資料讀取失敗，無法統計天賦來源。',
   },
   cn: {
@@ -83,7 +85,9 @@ const UI_TEXT = {
     deltaTitle: '差值来源对比',
     missingZeroNote: '该侧无此词条来源',
     treeUnavailableNote: '天赋数据读取失败，未计入天赋贡献',
+    treePartialNote: n => `部分天赋节点缺失（${n} 个），未计入完整天赋贡献`,
     treeDeltaPausedNote: '天赋读取失败，全局词条差值已暂停（关闭天赋筛选后可比对装备与珠宝）',
+    treePartialDeltaPausedNote: n => `部分天赋节点缺失（${n} 个），全局词条差值已暂停（关闭天赋筛选后可比对装备与珠宝）`,
     treeOnlyUnavailable: '天赋数据读取失败，无法统计天赋来源。',
   },
   en: {
@@ -125,7 +129,9 @@ const UI_TEXT = {
     deltaTitle: 'Comparison Sources',
     missingZeroNote: 'No source on this side',
     treeUnavailableNote: 'Passive tree failed to load; tree contributions omitted',
+    treePartialNote: n => `Partial passive tree (${n} missing node(s)); tree sum incomplete`,
     treeDeltaPausedNote: 'Passive tree unavailable; global deltas paused (turn off Tree filter to compare gear & jewels)',
+    treePartialDeltaPausedNote: n => `Partial passive tree (${n} missing node(s)); global deltas paused (turn off Tree filter to compare gear & jewels)`,
     treeOnlyUnavailable: 'Passive tree data failed to load; tree sources are unavailable.',
   },
 };
@@ -607,10 +613,11 @@ export function setupModifierPanel({
       && filteredRow.kind !== 'panel_reference'
       && sideLedger?.context?.treeAvailable === false
     ) {
+      const missingCount = Number(sideLedger?.context?.missingTreeNodeCount) || 0;
       sections.push({
         title: t.groupTree,
         tone: 'tree',
-        entries: [{ label: t.treeUnavailableNote }],
+        entries: [{ label: missingCount > 0 ? t.treePartialNote(missingCount) : t.treeUnavailableNote }],
       });
     }
     return {
@@ -752,8 +759,12 @@ export function setupModifierPanel({
     const curTreeUnavailable = curLedger.context?.treeAvailable === false;
     const refTreeUnavailable = Boolean(comparing && refLedger?.context?.treeAvailable === false);
     const treeMissingWithTreeOn = Boolean(activeSources.tree && (curTreeUnavailable || refTreeUnavailable));
+    const missingNodeCount = (curTreeUnavailable ? (Number(curLedger.context?.missingTreeNodeCount) || 0) : 0)
+      + (refTreeUnavailable ? (Number(refLedger?.context?.missingTreeNodeCount) || 0) : 0);
     const treeNotice = treeMissingWithTreeOn
-      ? (comparing ? t.treeDeltaPausedNote : t.treeUnavailableNote)
+      ? (missingNodeCount > 0
+        ? (comparing ? t.treePartialDeltaPausedNote(missingNodeCount) : t.treePartialNote(missingNodeCount))
+        : (comparing ? t.treeDeltaPausedNote : t.treeUnavailableNote))
       : null;
     summaryBar.textContent = treeNotice
       ? `${t.summary(pairedRows.length, totalSourcesShown)} · ${treeNotice}`
