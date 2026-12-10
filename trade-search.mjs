@@ -97,14 +97,15 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   if (gemLinks && typeof gemLinks === 'object') {
     for (const [gemId, meta] of Object.entries(gemLinks)) {
       const matched = byName.get(meta.name.toLowerCase()) || byName.get(foldAccentKey(meta.name)) || null;
+      const canonicalName = matched?.name || meta.name;
       byGemId.set(gemId, {
         gemId,
-        name: meta.name,
+        name: canonicalName,
         slug: meta.poe2dbSlug || matched?.slug || null,
         poe2dbSlug: meta.poe2dbSlug || matched?.slug || null,
         tradeCategory: meta.tradeCategory || null,
         tradeOptionIds: meta.tradeOptionIds || null,
-        names: matched?.names ?? { en: meta.name, tw: meta.name, cn: meta.name },
+        names: matched?.names ?? { en: canonicalName, tw: canonicalName, cn: canonicalName },
       });
     }
   }
@@ -1453,10 +1454,19 @@ export function buildTradeDraftFromGem(gem, {
   const realmCfg = realmAdapter.config;
   const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
 
-  const rawEn = String(gem?.nameSpec || gem?.name || gem?.names?.en || '').trim();
+  const rawCandidates = [gem?.names?.en, gem?.nameSpec, gem?.name]
+    .map(s => String(s ?? '').trim())
+    .filter(Boolean);
+  const rawEn = rawCandidates[0] || '';
   const byIdHit = gem?.gemId ? catalog.byGemId.get(gem.gemId) : null;
-  const hit = byIdHit || catalog.byName.get(rawEn.toLowerCase()) || catalog.byName.get(foldAccentKey(rawEn)) || null;
-  const gemName = hit?.name || rawEn || null;
+  const byNameHit = rawCandidates
+    .map(c => catalog.byName.get(c.toLowerCase()) || catalog.byName.get(foldAccentKey(c)))
+    .find(Boolean) || null;
+  const hit = byIdHit || byNameHit || null;
+  // Preserve official Trade2/PoE2DB canonical spelling (e.g. accented "Oisín's Oath") and never overwrite a valid tradeable name with an ASCII engine alias.
+  const gemName = (byNameHit && (!byIdHit || foldAccentKey(byNameHit.name) === foldAccentKey(byIdHit.name)))
+    ? byNameHit.name
+    : (hit?.name || rawEn || null);
   const isSupport = Boolean(gem?.support) || hit?.tradeCategory === 'gem.supportgem';
   const category = hit?.tradeCategory || (isSupport ? 'gem.supportgem' : 'gem.activegem');
   const levelNum = Number(gem?.level);
@@ -1528,10 +1538,25 @@ export function buildTradeDraftFromPassive(node, {
   const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
 
   const nodeId = Number(node?.id);
-  const verified = Number.isFinite(nodeId) ? db.passiveLinks?.[String(nodeId)] : null;
-  const optionIds = Array.isArray(node?.tradeOptionIds) && node.tradeOptionIds.length
-    ? node.tradeOptionIds
-    : (verified?.tradeOptionIds ?? []);
+  const hasValidNodeId = Number.isSafeInteger(nodeId) && nodeId > 0;
+  const verified = hasValidNodeId ? (db.passiveLinks?.[String(nodeId)] ?? null) : null;
+  const belongsToThisNode = (id) => {
+    if (typeof id !== 'string') return false;
+    const direct = id.match(/^(?:enchant|explicit|fractured)\.stat_(?:2954116742|2422708892)\|(\d+)$/);
+    if (direct) return hasValidNodeId && direct[1] === String(nodeId);
+    if (id.startsWith('explicit.stat_3831171903|')) {
+      const targetName = verified?.name || node?.name;
+      const entry = db.byId.get(id);
+      return Boolean(targetName && entry && foldAccentKey(entry.texts.en) === foldAccentKey(targetName));
+    }
+    return false;
+  };
+  const verifiedIds = Array.isArray(verified?.tradeOptionIds) ? verified.tradeOptionIds.filter(belongsToThisNode) : [];
+  const clientIds = Array.isArray(node?.tradeOptionIds) ? node.tradeOptionIds.filter(belongsToThisNode) : [];
+  // Authoritative server passiveLinks always take precedence; unverified client tradeOptionIds from another node are rejected.
+  const optionIds = verifiedIds.length
+    ? (clientIds.length ? clientIds.filter(id => verifiedIds.includes(id)) : verifiedIds)
+    : (!verified ? clientIds : []);
 
   const enchantAnoint = optionIds.find(id => id.startsWith('enchant.stat_2954116742|'));
   const explicitAnoint = optionIds.find(id => id.startsWith('explicit.stat_2954116742|'));

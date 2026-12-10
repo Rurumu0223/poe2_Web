@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { ANALYSIS_RESULT_JSON_SCHEMA, RESULT_SCHEMA_VERSION, validateAnalysisResult } from '../agents/protocol.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
 import { importTradeWishlistBatch } from '../trade-wishlist.mjs';
-import { getVerifiedFourDomainLinks } from '../trade-affix-links.mjs';
+import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
+import { getTradeDataStatus } from '../updater.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
 const dataDir = join(baseRoot, 'tests', 'isolated-data');
@@ -411,4 +413,73 @@ test('Codex review regressions: fractured domain safety, granted skills, re-hydr
     assert.equal(wlItem.compiled.ready, false, `Invalid spec must never enter wishlist as ready:true (${wlItem.label})`);
     assert.equal(wlItem.compiled.tradeUrl, null);
   }
+});
+
+test('Codex 0a9ab98 regressions: passive nodeId binding, canonical gem Trade2 name, and Gems.lua/tree staleness detection', async t => {
+  // 1. [P1] Passive draft must never emit another node's Trade2 option stat
+  const mismatchedKnown = buildTradeDraftFromPassive({
+    id: 56265,
+    name: 'Throatseeker',
+    tradeOptionIds: ['enchant.stat_2954116742|44566'], // Lightning Rod (foreign node!)
+  }, { mode: 'anoint', ctx, league: 'Standard' });
+  assert.equal(mismatchedKnown.stats[0].statId, 'enchant.stat_2954116742|56265');
+
+  assert.throws(() => buildTradeDraftFromPassive({
+    id: 11111,
+    name: 'Small Passive',
+    tradeOptionIds: ['enchant.stat_2954116742|56265'],
+  }, { mode: 'anoint', ctx, league: 'Standard' }), /没有对应/);
+
+  // 2. [P2] Gem draft must preserve canonical Official Trade2 item names (including accented names)
+  const oisinAccented = buildTradeDraftFromGem({
+    gemId: 'Metadata/Items/Gems/SkillGemOisinsOathSupport',
+    nameSpec: "Oisín's Oath",
+    name: "Oisin's Oath",
+    support: true,
+  }, { ctx, league: 'Standard' });
+  assert.equal(oisinAccented.gemName, "Oisín's Oath");
+  assert.equal(oisinAccented.category, 'gem.supportgem');
+
+  const oisinAscii = buildTradeDraftFromGem({
+    gemId: 'Metadata/Items/Gems/SkillGemOisinsOathSupport',
+    nameSpec: "Oisin's Oath",
+    support: true,
+  }, { ctx, league: 'Standard' });
+  assert.equal(oisinAscii.gemName, "Oisín's Oath");
+
+  const morrigan = buildTradeDraftFromGem({
+    gemId: 'Metadata/Items/Gems/SkillGemMorrigansInsightSupport',
+    name: "Morrigan's Insight",
+    support: true,
+  }, { ctx, league: 'Standard' });
+  assert.equal(morrigan.gemName, "Mórrigan's Insight");
+
+  // 3. [P2] Engine Gems.lua changes must change inspectTradeEngine().sha256
+  const tmpEngine = await mkdtemp(join(tmpdir(), 'poe2-eng-hash-'));
+  t.after(() => rm(tmpEngine, { recursive: true, force: true }));
+  const dataSub = join(tmpEngine, 'PoE2', 'Data');
+  await mkdir(dataSub, { recursive: true });
+  await writeFile(join(dataSub, 'ModItem.lua'), 'return {}');
+  await writeFile(join(dataSub, 'Gems.lua'), 'return { ["a"] = { name = "A" } }');
+  const eng1 = await inspectTradeEngine(tmpEngine);
+  await writeFile(join(dataSub, 'Gems.lua'), 'return { ["a"] = { name = "A-v2" } }');
+  const eng2 = await inspectTradeEngine(tmpEngine);
+  assert.ok(eng1?.sha256 && eng2?.sha256);
+  assert.notEqual(eng1.sha256, eng2.sha256, 'Gems.lua modification must invalidate engine sha256');
+
+  // 4. [P2] Cached passive tree data.json.gz changes must invalidate verified link packages & report incompatible
+  const tmpData = await mkdtemp(join(tmpdir(), 'poe2-tree-stale-'));
+  t.after(() => rm(tmpData, { recursive: true, force: true }));
+  const cachedTreeDir = join(tmpData, '.assets-cache', 'tree', '0_5');
+  await mkdir(cachedTreeDir, { recursive: true });
+  await writeFile(join(cachedTreeDir, 'data.json.gz'), gzipSync(Buffer.from(JSON.stringify({ data: { nodes: {} } }))));
+
+  const staleCtx = { rootDir: baseRoot, baseRoot, dataDir: tmpData };
+  const inputs = readTradeAffixInputs(staleCtx);
+  assert.ok(inputs.links?.payload.sources?.tree?.sha256, 'Built-in trade-affix-links must stamp sources.tree.sha256');
+  assert.equal(getVerifiedFourDomainLinks(staleCtx), null, 'Changed tree data.json.gz must invalidate getVerifiedFourDomainLinks');
+  assert.equal(getVerifiedTradeAffixLinks(staleCtx, inputs.market.sha256), null, 'Changed tree data.json.gz must invalidate getVerifiedTradeAffixLinks');
+  const status = await getTradeDataStatus(staleCtx, { remote: false });
+  assert.equal(status.links.compatible, false);
+  assert.equal(status.tree.usedByLinks, false);
 });

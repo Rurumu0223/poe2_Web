@@ -207,7 +207,12 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir } 
     const rawName = entry.name || entry.nameZh;
     const rawStats = entry.stats ?? [];
     const nodeId = idOverride ?? entry.id ?? entry.nodeId ?? null;
-    const verified = nodeId != null ? verifiedPassives?.[String(nodeId)] : null;
+    const rawVerified = nodeId != null ? verifiedPassives?.[String(nodeId)] : null;
+    const isRenamedOverride = Boolean(
+      idOverride != null && rawVerified?.name && entry.name
+      && String(entry.name).trim().toLowerCase() !== String(rawVerified.name).trim().toLowerCase(),
+    );
+    const verified = isRenamedOverride ? null : rawVerified;
     const l10n = translatePassiveNode(engineDir, installRoot, rawName, rawStats, {
       rootDir: baseRoot,
       dataDir,

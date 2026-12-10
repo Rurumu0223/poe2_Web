@@ -26,15 +26,19 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
     return override?.names?.[lang] || named?.names?.[lang] || graphNode?.names?.[lang]
       || startName || override?.nameZh || override?.name || named?.nameZh || graphNode?.name || named?.name;
   };
+  const isRenamedOverride = Boolean(
+    override?.name && graphNode?.name
+    && override.name.trim().toLowerCase() !== graphNode.name.trim().toLowerCase(),
+  );
   return {
     id,
     name: passiveText(pickNodeName()) || '天赋 ' + id,
     stats: stats.map(passiveText).filter(Boolean),
     translated: translated.map(passiveText),
     weaponMode: Number(tree?.weaponSetState?.nodeModes?.[id]) || 0,
-    dbUrls: override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null,
-    poe2dbSlug: override?.poe2dbSlug ?? named?.poe2dbSlug ?? graphNode?.poe2dbSlug ?? null,
-    tradeOptionIds: override?.tradeOptionIds ?? named?.tradeOptionIds ?? graphNode?.tradeOptionIds ?? null,
+    dbUrls: isRenamedOverride ? (override?.dbUrls ?? null) : (override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null),
+    poe2dbSlug: isRenamedOverride ? (override?.poe2dbSlug ?? null) : (override?.poe2dbSlug ?? named?.poe2dbSlug ?? graphNode?.poe2dbSlug ?? null),
+    tradeOptionIds: isRenamedOverride ? (override?.tradeOptionIds ?? null) : (override?.tradeOptionIds ?? named?.tradeOptionIds ?? graphNode?.tradeOptionIds ?? null),
     isKeystone: Boolean(graphNode?.isKeystone),
   };
 }

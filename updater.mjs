@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { reloadArtIndex } from './art.mjs';
+import { clearGemPackCache } from './l10n.mjs';
 import { clearAffixCache, getL10nStatus } from './mod-affixes.mjs';
 import { smartFetch } from './net-fetch.mjs';
 import { probePoe2dbPatch, probePoe2dbSamples, syncL10nToDir } from './scripts/sync-poe2db.mjs';
@@ -14,7 +15,7 @@ import { buildTrade2Mapping, probeTrade2Stats } from './scripts/sync-trade2-mapp
 import { buildUniquesIndex } from './scripts/build-uniques-index.mjs';
 import { buildBasesIndex } from './scripts/build-bases-index.mjs';
 import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
-import { buildTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { buildTradeAffixLinks, inspectTradeEngine, inspectTreeData, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
 import { reloadTradeMapping, validateMappingPayload } from './trade-search.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
 import { reloadTreeData } from './tree.mjs';
@@ -439,9 +440,11 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
     remote ? probeTrade2Stats(inputs.market?.payload.stats).catch(() => null) : null,
   ]);
   const sources = inputs.links?.payload.sources;
-  const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256);
+  const treeMatches = !sources?.tree?.sha256 || Boolean(inputs.tree && sources.tree.sha256 === inputs.tree.sha256);
+  const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256 && treeMatches);
   return {
     engine: engine && { ...engine, usedByLinks: engine.sha256 === sources?.engine?.sha256 },
+    tree: inputs.tree && { sha256: inputs.tree.sha256, usedByLinks: treeMatches },
     poe2db: inputs.mods && { source: inputs.mods.source, patch: inputs.mods.payload.patch, updatedAt: inputs.mods.payload.updatedAt, upstreamPatch, samples },
     market: inputs.market && { source: inputs.market.payload.source, version: inputs.market.payload.mappingVersion, updatedAt: inputs.market.payload.updatedAt, count: inputs.market.payload.stats.length, remote: marketRemote },
     release: release && { state: release.state, version: release.remoteVersion, changedCompanions: release.changedCompanions ?? [], message: release.message },
@@ -569,9 +572,12 @@ async function updateL10nFiles(ctx, mode, job) {
     }
     const modsBytes = files.get(MODS_FILE);
     const marketBytes = files.get(TRADE_MAPPING_FILE);
+    const currentTree = inspectTreeData({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
     let linkData = files.has(TRADE_LINKS_FILE) ? decodeL10nFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)) : null;
+    const treeCompatible = !linkData?.sources?.tree?.sha256 || Boolean(currentTree && linkData.sources.tree.sha256 === currentTree.sha256);
     const compatible = linkData && linkData.sources.mods?.sha256 === sha256Buffer(modsBytes)
-      && linkData.sources.market?.sha256 === sha256Buffer(marketBytes);
+      && linkData.sources.market?.sha256 === sha256Buffer(marketBytes)
+      && treeCompatible;
     if (downloadedLinks && !compatible) throw new Error('发布的关联包与词库版本不一致，已保留原词库。');
     const engine = await inspectTradeEngine(ctx.engineDir);
     if (mode === 'local' && !engine) throw new Error('请先配置已初始化的 PoB2 引擎，再重建关联。');
@@ -601,7 +607,9 @@ async function updateL10nFiles(ctx, mode, job) {
     if (files.has('trade-rules.json')) companions['trade-rules.json'].version = decodeL10nFile('trade-rules.json', files.get('trade-rules.json')).rulesVersion;
     files.set('l10n-manifest.json', Buffer.from(JSON.stringify({
       schema: 1, kind: 'l10n', patch: mods.patch, updatedAt: mods.updatedAt,
-      slugCount: Object.keys(mods.classes).length, gemCount: Object.keys(mods.gems ?? {}).length,
+      slugCount: Object.keys(mods.classes).length,
+      gemCount: Object.keys(mods.gems ?? {}).length,
+      passiveCount: Object.keys(mods.passives ?? {}).length,
       file: MODS_FILE, size: modsBytes.length, sha256: sha256Buffer(modsBytes), companions,
     }, null, 2)));
     job.phase = 'apply';
@@ -609,6 +617,8 @@ async function updateL10nFiles(ctx, mode, job) {
     job.message = '正在切换已校验的数据版本…';
     await activateL10nFiles(ctx.dataDir, files);
     clearAffixCache();
+    clearGemPackCache();
+    reloadTreeData();
     reloadTradeMapping();
     return { updateMethod, marketNote, links: linkData?.coverage ?? null, ...getL10nStatus(ctx.baseRoot, ctx.installRoot, ctx.dataDir) };
   });
@@ -737,6 +747,7 @@ export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release'
 
         reloadArtIndex();
         reloadTreeData();
+        reloadTradeMapping();
         job.status = 'done';
         job.phase = 'done';
         job.percent = 100;

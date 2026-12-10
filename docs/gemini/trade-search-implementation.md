@@ -224,4 +224,8 @@
    - 新增 `buildTradeDraftFromPassive()` 与 `POST /api/trade/draft-passive`，支持 `anoint`（涂油项链 `accessory.amulet`）、`megalomaniac`（妄想症）、`from_nothing`（无中生有）与 `keystone_item` 自动生成预填市集筛选。
    - `compileTradeLink()` 识别管道固定选项词条（`id.includes('|') && !en.includes('#')`），仅提交 `{ id }`（加权模式附带 `weight`），前端弹窗以 `.trade-fixed-opt-pill`（「固定选项」）替代无意义的最小/最大值输入框。
    - 天赋树来源列表（`#tree-source-list`）与点击钉住的天赋画布悬浮卡新增编年史书本外链（`📖`）与涂油/无中生有购物车快捷按钮（`🛒`）。
-   - `node --test tests/*.test.mjs` 全部 **23 / 23** 用例通过，浏览器端到端验证 0 报错。
+   - **Codex 0a9ab98 复核修复（v1.8.2）**：
+     - `buildTradeDraftFromPassive` 以服务端核验表 `db.passiveLinks[String(nodeId)]` 为权威来源，校验所有管道 ID 后缀必须等于目标 `nodeId`（基石赋予词条校验名称一致），并同步在 `tree.mjs` / `dist/passive-data.js` 屏蔽永恒珠宝改名覆盖节点的原节点涂油入口；
+     - 宝石关联与 `buildTradeDraftFromGem` 保留官方 Trade2 / 编年史规范拼写（如 `Oisín's Oath`、`Mórrigan's Insight`），不再用 `Gems.lua` ASCII 别名覆盖正确的官方商品名；
+     - `trade-affix-links.mjs` 将 `PoE2/Data/Gems.lua` 纳入 `sources.engine.sha256`，新增 `sources.tree.sha256`（对应 `data.json.gz`），`getVerifiedFourDomainLinks` 与 `getVerifiedTradeAffixLinks` 同步校验 `mods` / `market` / `tree` 三重哈希；`updater.mjs` 在 `l10n` 更新后同步调用 `clearGemPackCache()` 与 `reloadTreeData()`，在 `assets` 更新后同步调用 `reloadTradeMapping()`。
+   - `node --test tests/*.test.mjs` 全部 **25 / 25** 用例通过。

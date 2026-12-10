@@ -62,9 +62,11 @@ async function readEngineFiles(engineDir) {
     const children = await readdir(join(dir, subdir)).catch(() => []);
     return children.filter(name => name.endsWith('.lua')).map(name => join(dir, subdir, name));
   }))).flat();
+  const gemsFile = join(dir, 'Gems.lua');
+  const extraEngineFiles = existsSync(gemsFile) ? [gemsFile] : [];
   const localeFiles = ['zh-rTW', 'zh-rCN'].flatMap(lang => ['items.json', 'uniques.json']
     .map(file => join(engineDir, 'Data', 'poe2', lang, file))).filter(existsSync);
-  const paths = [...names.map(name => join(dir, name)), ...[...catalogs, ...localeFiles].sort()];
+  const paths = [...names.map(name => join(dir, name)), ...[...extraEngineFiles, ...catalogs, ...localeFiles].sort()];
   const buffers = await Promise.all(paths.map(path => readFile(path)));
   const files = names.map((name, i) => [name, buffers[i]]);
   const sha256 = hashData(JSON.stringify(buffers.map(hashData)));
@@ -221,8 +223,12 @@ function buildGemLinks({ engineDir, mods, market }) {
     if (dbHit?.slug) linkedPoE2DB++;
     if (optIds?.length) linkedTradeOption++;
 
+    // Prefer PoE2DB/Official Trade2 canonical spelling (e.g. "Oisín's Oath", "Mórrigan's Insight") when accent-equivalent to Gems.lua.
+    const canonicalName = (dbHit?.enName && foldAccentKey(dbHit.enName) === foldAccentKey(g.name))
+      ? dbHit.enName
+      : g.name;
     const entry = {
-      name: g.name,
+      name: canonicalName,
       tradeCategory: g.tradeCategory,
     };
     if (g.gameId) entry.gameId = g.gameId;
@@ -238,7 +244,7 @@ function buildGemLinks({ engineDir, mods, market }) {
   };
 }
 
-function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+export function inspectTreeData({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
   const candidates = [
     dataDir && join(dataDir, '.assets-cache', 'tree', '0_5', 'data.json.gz'),
     baseRoot && join(baseRoot, 'assets', 'tree', '0_5', 'data.json.gz'),
@@ -247,19 +253,32 @@ function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = 
   for (const file of candidates) {
     if (!existsSync(file)) continue;
     try {
-      const parsed = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8'));
-      const rawNodes = parsed?.data?.nodes;
-      if (rawNodes && typeof rawNodes === 'object') {
-        return Object.values(rawNodes).filter(n => n && Number.isFinite(Number(n.skill)));
-      }
+      const bytes = readFileSync(file);
+      return { path: file, bytes, sha256: hashData(bytes) };
     } catch { /* try next */ }
   }
-  return [];
+  return null;
+}
+
+function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+  const info = inspectTreeData({ baseRoot, dataDir });
+  if (!info) return { nodes: [], sha256: null };
+  try {
+    const parsed = JSON.parse(gunzipSync(info.bytes).toString('utf8'));
+    const rawNodes = parsed?.data?.nodes;
+    if (rawNodes && typeof rawNodes === 'object') {
+      return {
+        nodes: Object.values(rawNodes).filter(n => n && Number.isFinite(Number(n.skill))),
+        sha256: info.sha256,
+      };
+    }
+  } catch { /* fall through */ }
+  return { nodes: [], sha256: null };
 }
 
 function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, mods, market }) {
-  const treeNodes = loadTreeNodesForLinks({ baseRoot, dataDir });
-  if (!treeNodes.length) return { passives: {}, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
+  const { nodes: treeNodes, sha256: treeSha256 } = loadTreeNodesForLinks({ baseRoot, dataDir });
+  if (!treeNodes.length) return { passives: {}, treeSha256: null, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
 
   const dbByKey = new Map();
   for (const [enName, meta] of Object.entries(mods?.passives ?? {})) {
@@ -335,6 +354,7 @@ function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, mods, m
 
   return {
     passives,
+    treeSha256,
     coverage: { total: totalNotableOrKeystone, linkedPoE2DB, linkedTradeOption },
   };
 }
@@ -408,6 +428,7 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, 
       engine: { sha256: engine.sha256 },
       mods: { sha256: hashData(modsBytes), patch: mods.patch ?? null, updatedAt: mods.updatedAt ?? null },
       market: { sha256: hashData(marketBytes), version: market.mappingVersion ?? null, updatedAt: market.updatedAt ?? null, source: market.source ?? null },
+      ...(passiveResult.treeSha256 ? { tree: { sha256: passiveResult.treeSha256 } } : {}),
     },
     aliases: Object.fromEntries([...aliases].map(([id, values]) => [id, [...values].sort()])),
   };
@@ -439,6 +460,9 @@ export function validateTradeAffixLinks(payload) {
         && part.ranges.every(range => Array.isArray(range) && range.length === 2 && range.every(Number.isFinite))))
     && payload.aliases && Object.values(payload.aliases).every(value => Array.isArray(value) && value.every(alias => typeof alias === 'string'));
   if (!baseValid) return false;
+  if (payload.sources?.tree != null) {
+    if (!/^[0-9a-f]{64}$/.test(payload.sources.tree?.sha256)) return false;
+  }
   if (payload.gems != null) {
     if (typeof payload.gems !== 'object' || Array.isArray(payload.gems)) return false;
     for (const entry of Object.values(payload.gems)) {
@@ -458,11 +482,21 @@ export function validateTradeAffixLinks(payload) {
   return true;
 }
 
+function isTreeSourceCompatible(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+  const expectedTreeSha = payload?.sources?.tree?.sha256;
+  if (!expectedTreeSha) return true;
+  const currentTree = inspectTreeData({ baseRoot, dataDir });
+  return Boolean(currentTree && currentTree.sha256 === expectedTreeSha);
+}
+
 export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
   const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified?.payload) return null;
   const mods = readData(baseRoot, dataDir, MODS_FILE);
-  if (mods && verified.payload.sources?.mods?.sha256 && mods.sha256 !== verified.payload.sources.mods.sha256) return null;
+  if (!mods || mods.sha256 !== verified.payload.sources?.mods?.sha256) return null;
+  const market = readData(baseRoot, dataDir, TRADE_MAPPING_FILE);
+  if (!market || market.sha256 !== verified.payload.sources?.market?.sha256) return null;
+  if (!isTreeSourceCompatible(verified.payload, { baseRoot, dataDir })) return null;
   return verified.payload;
 }
 
@@ -471,12 +505,17 @@ export function readTradeAffixInputs({ baseRoot, dataDir = baseRoot } = {}) {
     mods: readData(baseRoot, dataDir, MODS_FILE),
     market: readData(baseRoot, dataDir, TRADE_MAPPING_FILE),
     links: readData(baseRoot, dataDir, TRADE_LINKS_FILE),
+    tree: inspectTreeData({ baseRoot, dataDir }),
   };
 }
 
 export function getVerifiedTradeAffixLinks(ctx, marketSha256) {
-  const verified = readData(ctx.baseRoot, ctx.dataDir ?? ctx.baseRoot, TRADE_LINKS_FILE);
+  const baseRoot = ctx.baseRoot;
+  const dataDir = ctx.dataDir ?? ctx.baseRoot;
+  const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified || verified.payload.sources.market.sha256 !== marketSha256) return null;
-  const mods = readData(ctx.baseRoot, ctx.dataDir ?? ctx.baseRoot, MODS_FILE);
-  return mods?.sha256 === verified.payload.sources.mods.sha256 ? verified.payload : null;
+  const mods = readData(baseRoot, dataDir, MODS_FILE);
+  if (!mods || mods.sha256 !== verified.payload.sources.mods.sha256) return null;
+  if (!isTreeSourceCompatible(verified.payload, { baseRoot, dataDir })) return null;
+  return verified.payload;
 }
