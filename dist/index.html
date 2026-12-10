@@ -374,6 +374,121 @@
       <div id="history-list" class="history-list"></div>
     </div>
   </dialog>
+
+  <dialog id="trade-dialog" class="trade-dialog" aria-labelledby="trade-title">
+    <div class="trade-dialog-body">
+      <div class="dialog-title">
+        <div>
+          <p class="eyebrow" id="trade-eyebrow">官方正规市集快速筛选（不经第三方代查）</p>
+          <h2 id="trade-title">构造市集筛选条件</h2>
+          <p class="trade-item-summary" id="trade-item-summary"></p>
+        </div>
+        <button id="close-trade" class="button icon-button" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="trade-controls-grid">
+        <label class="trade-field">
+          <span><em id="trade-lbl-realm">目标服务区</em> <i class="setup-badge" id="trade-realm-badge"></i></span>
+          <select id="trade-realm"></select>
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-league">赛季</span>
+          <select id="trade-league"></select>
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-category">装备类别</span>
+          <select id="trade-category"></select>
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-status">挂单类型</span>
+          <select id="trade-status-opt">
+            <option value="securable">一口价 (Securable)</option>
+            <option value="available">全部可交易</option>
+          </select>
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-ilvl">物品等级 ≥</span>
+          <input id="trade-ilvl" type="number" min="1" max="100" placeholder="不限">
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-corrupted">腐化状态</span>
+          <select id="trade-corrupted">
+            <option value="any">不限</option>
+            <option value="false">未腐化</option>
+            <option value="true">已腐化</option>
+          </select>
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-price">价格上限</span>
+          <input id="trade-price" type="number" min="0" step="any" placeholder="不限">
+        </label>
+        <label class="trade-field">
+          <span id="trade-lbl-currency">通货</span>
+          <select id="trade-currency"></select>
+        </label>
+      </div>
+
+      <div class="trade-subbar">
+        <label class="trade-checkbox" id="trade-limit-base-wrap">
+          <input id="trade-limit-base" type="checkbox">
+          <span id="trade-limit-base-label">限定此底材</span>
+        </label>
+        <div class="trade-mode-group">
+          <label class="trade-inline-field">
+            <span id="trade-lbl-mode">词条匹配方式</span>
+            <select id="trade-mode">
+              <option value="and">全部满足 (AND)</option>
+              <option value="count">至少满足 N 条 (COUNT)</option>
+            </select>
+          </label>
+          <label class="trade-inline-field" id="trade-count-wrap" hidden>
+            <span>N ≥</span>
+            <input id="trade-count-min" type="number" min="1" max="20" value="1">
+          </label>
+        </div>
+      </div>
+
+      <section class="trade-affix-section">
+        <div class="trade-affix-head">
+          <h3 id="trade-affix-heading">筛选词条与数值范围</h3>
+          <div class="trade-relax-actions">
+            <button class="button" id="trade-relax-100" type="button">按原值 100%</button>
+            <button class="button" id="trade-relax-90" type="button">放宽 90%</button>
+            <button class="button" id="trade-relax-80" type="button">放宽 80%</button>
+            <button class="button" id="trade-clear-stats" type="button">清空词条</button>
+          </div>
+        </div>
+        <div class="trade-search-wrap">
+          <input id="trade-stat-search" class="trade-stat-search" type="search" autocomplete="off" placeholder="搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、电抗、护盾）…">
+          <div id="trade-search-results" class="trade-search-results" hidden></div>
+        </div>
+        <div id="trade-stats-list" class="trade-stats-list"></div>
+      </section>
+
+      <div id="trade-unresolved-box" class="trade-unresolved-box" hidden>
+        <div class="trade-unresolved-head">
+          <strong id="trade-unresolved-title"></strong>
+          <button class="button" id="trade-drop-unresolved" type="button">移除以上无法带入词条</button>
+        </div>
+        <ul id="trade-unresolved-list"></ul>
+      </div>
+
+      <p id="trade-warnings" class="notice" role="status" hidden></p>
+
+      <section class="trade-preview-section">
+        <div class="trade-preview-head">
+          <h3 id="trade-preview-heading">即将送出的筛选预览</h3>
+          <small id="trade-mapping-meta"></small>
+        </div>
+        <pre id="trade-preview-text" class="trade-preview-text"></pre>
+      </section>
+
+      <div class="trade-footer">
+        <button class="button" id="trade-copy-btn" type="button">复制筛选清单</button>
+        <button class="button primary" id="trade-open-btn" type="button">在官方市集搜索 ↗</button>
+      </div>
+    </div>
+  </dialog>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 </body>
 </html>

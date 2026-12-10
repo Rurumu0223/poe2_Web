@@ -9,6 +9,7 @@ import { reloadArtIndex } from './art.mjs';
 import { clearAffixCache, getL10nStatus } from './mod-affixes.mjs';
 import { smartFetch } from './net-fetch.mjs';
 import { syncL10nToDir } from './scripts/sync-poe2db.mjs';
+import { reloadTradeMapping } from './trade-search.mjs';
 import { reloadTreeData } from './tree.mjs';
 
 const run = promisify(execFile);
@@ -481,6 +482,7 @@ export function startUpdateJob(target, ctx, { onAppUpdated } = {}) {
         }
 
         clearAffixCache();
+        reloadTradeMapping();
         const refreshed = getL10nStatus(baseRoot, installRoot, dataDir);
         job.status = 'done';
         job.phase = 'done';

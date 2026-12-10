@@ -53,6 +53,7 @@ function normalizeAffixRecord(record, lang = 'all') {
     text: record.text ?? lines.join(' / '),
     lines,
     linesByLang,
+    values: Array.isArray(record.values) ? record.values : [],
     dbUrl: record.dbUrl ?? record.dbUrls?.tw ?? null,
   };
 }

@@ -664,6 +664,18 @@ function resolveLocalizedLines(texts, match, engineDir, installRoot) {
   return { tw, cn, en };
 }
 
+function extractLineNumbers(lines) {
+  const nums = [];
+  for (const line of lines ?? []) {
+    const clean = String(line ?? '').replace(/\[([^|\]]+)\|([^\]]+)\]/g, '$2').replace(/\[([^\]]+)\]/g, '$1');
+    for (const m of clean.matchAll(/(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?![A-Za-z0-9_])/g)) {
+      const n = Number(m[0]);
+      if (Number.isFinite(n)) nums.push(n);
+    }
+  }
+  return nums;
+}
+
 function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot }) {
   const entry = match?.entry;
   const tagKeys = buildTagKeys(rawTags, texts, match, isImplicit);
@@ -673,6 +685,9 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     en: tagKeys.map(k => tagI18n[k].en),
   };
   const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot);
+  const values = Array.isArray(match?.values) && match.values.length
+    ? match.values.map(Number).filter(Number.isFinite)
+    : extractLineNumbers(texts);
 
   const showTier = Boolean(entry && entry.tierCount > 1 && entry.pool !== 'corrupted' && entry.pool !== 'corruption_upgrade');
   const tier = showTier ? entry.tier : null;
@@ -689,6 +704,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     text: texts.join(' / '),
     lines: texts,
     linesByLang,
+    values,
     affixType,
     pool: entry?.pool ?? null,
     tagKeys,

@@ -17,6 +17,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
+import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, getTradeMeta, searchTradeStats } from './trade-search.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -126,7 +127,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -143,6 +144,7 @@ const staticFiles = new Map([
   ['/passive-data.js', ['dist', 'passive-data.js', 'text/javascript; charset=utf-8']],
   ['/passive-tree.js', ['dist', 'passive-tree.js', 'text/javascript; charset=utf-8']],
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
+  ['/trade-modal.js', ['dist', 'trade-modal.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -706,6 +708,47 @@ const server = createServer(async (request, response) => {
       const updated = await deleteHistoryEntry(runtime, input.id);
       if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
       return sendJson(response, 200, updated);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/meta') {
+      const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';
+      return sendJson(response, 200, await getTradeMeta({ baseRoot, dataDir: dataRoot, installRoot }, { refreshLeagues }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/stats/search') {
+      const query = url.searchParams.get('q') ?? '';
+      const domain = url.searchParams.get('domain') ?? '';
+      const limit = Number(url.searchParams.get('limit') || 30);
+      return sendJson(response, 200, searchTradeStats({ baseRoot, dataDir: dataRoot, installRoot }, { query, domain, limit }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/draft') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '市集草稿请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      if (!input?.item || typeof input.item !== 'object') throw new HttpError(400, '缺少装备数据 item。');
+      const draft = buildTradeDraftFromItem(input.item, {
+        side: input.side || 'current',
+        slotKey: input.slotKey || null,
+        realm: input.realm || 'intl',
+        league: input.league || null,
+        relaxPct: input.relaxPct ?? 100,
+        ctx: { baseRoot, dataDir: dataRoot, installRoot },
+      });
+      return sendJson(response, 200, draft);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/link') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '市集链接请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      return sendJson(response, 200, compileTradeLink(input, { baseRoot, dataDir: dataRoot, installRoot }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/batch') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '批量市集请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      if (!Array.isArray(input?.items)) throw new HttpError(400, '批量请求必须提供 items 数组。');
+      return sendJson(response, 200, compileTradeBatch(input, { baseRoot, dataDir: dataRoot, installRoot }));
     }
     if (request.method === 'GET' && url.pathname === '/api/agent/adapters') {
       return sendJson(response, 200, await probeAllAdapters());

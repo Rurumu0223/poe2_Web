@@ -2,6 +2,7 @@ import { passiveText } from './passive-data.js';
 import { setupPassiveTree } from './passive-tree.js';
 import { setupJewelComparison, socketedJewels } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
+import { setupTradeModal } from './trade-modal.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -64,8 +65,10 @@ const uiText = {
     maxRoll: '滿',
     dbSite: '流放編年史',
     dbShort: '編年史',
-    pinHint: '點擊固定提示後可點擊書本圖示查流放編年史',
-    pinnedHint: '已固定 · 點擊書本圖示打開流放編年史',
+    tradeShort: '在市集搜尋',
+    tradeTip: '以當前裝備詞綴構造官方市集篩選條件',
+    pinHint: '點擊固定提示後可查流放編年史或在市集搜尋',
+    pinnedHint: '已固定 · 可點擊編年史或在市集搜尋',
     refreshSlug: '刷新此類詞庫',
     refreshingSlug: '刷新中…',
     viewOnDb: '在流放編年史查看',
@@ -89,8 +92,10 @@ const uiText = {
     maxRoll: '满',
     dbSite: '流放编年史',
     dbShort: '编年史',
-    pinHint: '点击固定提示后可点击书本图标查流放编年史',
-    pinnedHint: '已固定 · 点击书本图标打开流放编年史',
+    tradeShort: '在市集搜索',
+    tradeTip: '以当前装备词缀构造官方市集筛选条件',
+    pinHint: '点击固定提示后可查流放编年史或在市集搜索',
+    pinnedHint: '已固定 · 可点击编年史或在市集搜索',
     refreshSlug: '刷新此类词库',
     refreshingSlug: '刷新中…',
     viewOnDb: '在流放编年史查看',
@@ -114,8 +119,10 @@ const uiText = {
     maxRoll: 'Max',
     dbSite: 'PoE2DB',
     dbShort: 'PoE2DB',
-    pinHint: 'Click to pin tooltip, then click book icons to open PoE2DB',
-    pinnedHint: 'Pinned · Click book icons to open PoE2DB',
+    tradeShort: 'Trade2',
+    tradeTip: 'Build official Trade2 search filters from this item',
+    pinHint: 'Click to pin tooltip, then open PoE2DB or Trade2',
+    pinnedHint: 'Pinned · Open PoE2DB or Trade2 filter builder',
     refreshSlug: 'Refresh class mods',
     refreshingSlug: 'Refreshing…',
     viewOnDb: 'View on PoE2DB',
@@ -301,9 +308,25 @@ function showTooltip(details, x, y) {
   tooltip.classList.toggle('scrollable', Boolean(pinned));
   const head = make('div', 'tooltip-head');
   head.append(make('h3', '', details.title));
+  const headActions = make('div', 'tooltip-head-actions');
+  if (details.tradeItem) {
+    const tradeBtn = make('button', 'trade-trigger-btn', ui.tradeShort);
+    tradeBtn.type = 'button';
+    tradeBtn.title = ui.tradeTip;
+    tradeBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      hideTooltip();
+      tradeModal.openForItem(details.tradeItem, {
+        side: details.tradeSide || 'current',
+        slotKey: details.tradeSlotKey || null,
+      });
+    });
+    headActions.append(tradeBtn);
+  }
   const titleUrl = pickDbUrl(details.dbUrls, details.dbUrl);
   const titleDbLink = makeDbLink(titleUrl, details.dbLabel || (`${ui.viewOnDb} ${details.title}`));
-  if (titleDbLink) head.append(titleDbLink);
+  if (titleDbLink) headActions.append(titleDbLink);
+  if (headActions.childNodes.length) head.append(headActions);
   tooltip.replaceChildren(head);
   if (details.subtitle) tooltip.append(make('p', 'detail', details.subtitle));
   if (details.properties?.length) {
@@ -426,7 +449,7 @@ function localProperty(line) {
   return labels[name] ? labels[name] + ' ' + line.slice(index + 1).trim() : line;
 }
 
-function makeGear(item, label, area, slotKey) {
+function makeGear(item, label, area, slotKey, isReference = false) {
   const tile = make('button', 'gear-tile ' + area);
   tile.type = 'button';
   if (!item) {
@@ -455,6 +478,9 @@ function makeGear(item, label, area, slotKey) {
     dbUrls: item.affixData?.dbUrls,
     dbUrl: item.affixData?.dbUrl,
     dbLabel: `${ui.viewOnDb} ${item.rarity === 'UNIQUE' ? name : (base || name)}`,
+    tradeItem: item,
+    tradeSide: isReference ? 'reference' : 'current',
+    tradeSlotKey: slotKey,
   });
   return tile;
 }
@@ -466,12 +492,12 @@ function renderEquipment(data = build, isReference = false) {
   const items = new Map(data.equipment.items.map(item => [item.id, item]));
   const gear = gearSlots.map(([name, label, area]) => {
     const lookup = name.startsWith('Weapon ') && set === 2 ? name + ' Swap' : name;
-    return makeGear(items.get(slots.get(lookup)?.selItemId), label, area, lookup);
+    return makeGear(items.get(slots.get(lookup)?.selItemId), label, area, lookup, isReference);
   });
   $(isReference ? 'reference-grid' : 'gear-grid').replaceChildren(...gear);
   const extras = [...slots.values()].filter(slot => slot.isFlask || /^Charm \d+$/i.test(slot.name));
   const supplementary = extras.map(slot => makeGear(items.get(slot.selItemId),
-    slot.name.replace(/^Flask /i, '药剂 ').replace(/^Charm /i, '护符 '), '', slot.name));
+    slot.name.replace(/^Flask /i, '药剂 ').replace(/^Charm /i, '护符 '), '', slot.name, isReference));
   $(isReference ? 'reference-accessories' : 'accessories').replaceChildren(...supplementary);
   const prefix = isReference ? 'ref-' : '';
   for (const [id, index] of [['set-one', 1], ['set-two', 2]]) {
@@ -816,6 +842,7 @@ function showSkillView(tiled) {
   if (tiled) renderSkillTiles();
 }
 
+const tradeModal = setupTradeModal({ api, make, getLang: () => itemLang, onNotice: notice });
 const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang: () => itemLang });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   make, art, makeDbLink, localProperty, describeOnHover, hideTooltip,
@@ -824,6 +851,7 @@ const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   getItemTitle: itemTitle,
   getItemBase: itemBase,
   pickDbUrl,
+  openTradeSearch: (item, side, slotKey) => tradeModal.openForItem(item, { side, slotKey }),
   canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
 });
 
@@ -1394,6 +1422,7 @@ function applyItemLang(lang, rerender = true) {
     if (comparing) renderSkillComparisonArea();
     renderTree(true);
   }
+  tradeModal.rerenderLang();
 }
 
 async function refreshL10nStatus() {
