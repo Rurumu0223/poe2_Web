@@ -11,6 +11,13 @@ const TRADE_UI = {
     unsavedBadge: '● 有未儲存修改',
     savingBtn: '儲存中…',
     autoSavedNotice: name => name ? `已自動儲存修改至預購清單「${name}」` : '已自動儲存修改至預購清單',
+    closeConfirmTitle: '確認關閉市集篩選視窗？',
+    closeConfirmDirtyDesc: '目前預購清單條目有尚未儲存的修改，要儲存後關閉還是直接放棄修改？',
+    closeConfirmDesc: '點擊外部遮罩層不會直接關閉視窗，避免誤觸遺失目前的篩選設定。確認要關閉嗎？',
+    closeConfirmStay: '繼續編輯',
+    closeConfirmDiscardDirty: '放棄並關閉',
+    closeConfirmOk: '確認關閉',
+    closeConfirmSaveClose: '儲存並關閉',
     addedToWishlist: '已加入預購清單 ✓',
     updatedWishlist: '已更新預購清單 ✓',
     wishlistLabelPlaceholder: '預購清單備註名（可留空自動命名）',
@@ -178,6 +185,13 @@ const TRADE_UI = {
     unsavedBadge: '● 有未保存修改',
     savingBtn: '保存中…',
     autoSavedNotice: name => name ? `已自动保存修改至预购清单「${name}」` : '已自动保存修改至预购清单',
+    closeConfirmTitle: '确认关闭市集筛选窗口？',
+    closeConfirmDirtyDesc: '当前预购清单条目有尚未保存的修改，要保存后关闭还是直接放弃修改？',
+    closeConfirmDesc: '点击外部遮罩层不会直接关闭窗口，避免误触丢失当前的筛选设置。确认要关闭吗？',
+    closeConfirmStay: '继续编辑',
+    closeConfirmDiscardDirty: '放弃并关闭',
+    closeConfirmOk: '确认关闭',
+    closeConfirmSaveClose: '保存并关闭',
     addedToWishlist: '已加入预购清单 ✓',
     updatedWishlist: '已更新预购清单 ✓',
     wishlistLabelPlaceholder: '预购清单备注名（可留空自动命名）',
@@ -345,6 +359,13 @@ const TRADE_UI = {
     unsavedBadge: '● Unsaved Changes',
     savingBtn: 'Saving…',
     autoSavedNotice: name => name ? `Auto-saved changes to "${name}"` : 'Auto-saved changes to shopping list',
+    closeConfirmTitle: 'Close Trade2 Filter?',
+    closeConfirmDirtyDesc: 'You have unsaved changes to this wishlist item. Save before closing or discard?',
+    closeConfirmDesc: 'Clicking the backdrop asks for confirmation so you do not lose your current filters by mistake. Close this dialog?',
+    closeConfirmStay: 'Keep Editing',
+    closeConfirmDiscardDirty: 'Discard & Close',
+    closeConfirmOk: 'Close',
+    closeConfirmSaveClose: 'Save & Close',
     addedToWishlist: 'Added to List ✓',
     updatedWishlist: 'Saved Changes ✓',
     wishlistLabelPlaceholder: 'Custom wishlist name (optional)',
@@ -2126,8 +2147,52 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     }
   }
 
+  const closeConfirmEl = $('trade-close-confirm');
+  const closeConfirmTitleEl = $('trade-close-confirm-title');
+  const closeConfirmDescEl = $('trade-close-confirm-desc');
+  const closeConfirmStayBtn = $('trade-confirm-stay');
+  const closeConfirmDiscardBtn = $('trade-confirm-discard');
+  const closeConfirmSaveBtn = $('trade-confirm-save-close');
+  let backdropPointerDown = false;
+
+  function hideCloseConfirm() {
+    if (closeConfirmEl) closeConfirmEl.hidden = true;
+  }
+
+  function openCloseConfirm() {
+    if (!closeConfirmEl || isSavingWishlist) return;
+    const t = ui();
+    const hasUnsavedWishlist = Boolean(editingWishlistId && isDirty);
+    if (closeConfirmTitleEl) closeConfirmTitleEl.textContent = t.closeConfirmTitle;
+    if (closeConfirmDescEl) closeConfirmDescEl.textContent = hasUnsavedWishlist ? t.closeConfirmDirtyDesc : t.closeConfirmDesc;
+    if (closeConfirmStayBtn) closeConfirmStayBtn.textContent = t.closeConfirmStay;
+    if (closeConfirmDiscardBtn) closeConfirmDiscardBtn.textContent = hasUnsavedWishlist ? t.closeConfirmDiscardDirty : t.closeConfirmOk;
+    if (closeConfirmSaveBtn) {
+      closeConfirmSaveBtn.textContent = t.closeConfirmSaveClose;
+      closeConfirmSaveBtn.hidden = !hasUnsavedWishlist;
+    }
+    closeConfirmEl.hidden = false;
+    closeConfirmStayBtn?.focus();
+  }
+
+  closeConfirmStayBtn?.addEventListener('click', () => hideCloseConfirm());
+  closeConfirmEl?.addEventListener('click', event => {
+    if (event.target === closeConfirmEl) hideCloseConfirm();
+  });
+  closeConfirmDiscardBtn?.addEventListener('click', () => {
+    hideCloseConfirm();
+    isDirty = false;
+    syncDirtyUI();
+    if (dialog.open) dialog.close();
+  });
+  closeConfirmSaveBtn?.addEventListener('click', async () => {
+    hideCloseConfirm();
+    await persistWishlist({ closeAfter: true, autoSaved: true });
+  });
+
   async function handleRequestClose() {
     if (isSavingWishlist) return;
+    hideCloseConfirm();
     if (editingWishlistId && isDirty) {
       await persistWishlist({ closeAfter: true, autoSaved: true });
       return;
@@ -2137,6 +2202,11 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
 
   $('close-trade').addEventListener('click', () => { handleRequestClose(); });
   dialog.addEventListener('cancel', event => {
+    if (closeConfirmEl && !closeConfirmEl.hidden) {
+      event.preventDefault();
+      hideCloseConfirm();
+      return;
+    }
     if (isSavingWishlist || (editingWishlistId && isDirty)) {
       event.preventDefault();
       handleRequestClose();
@@ -2144,6 +2214,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    hideCloseConfirm();
+    backdropPointerDown = false;
     evaluateSeq++;
     evaluationPending = false;
     pendingTarget = null;
@@ -2452,11 +2524,23 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     searchTimer = setTimeout(() => runStatSearch(searchInput.value), 160);
   });
 
+  dialog.addEventListener('pointerdown', event => {
+    backdropPointerDown = (event.target === dialog);
+  });
+
   dialog.addEventListener('click', event => {
     if (event.target === dialog) {
-      handleRequestClose();
+      const startedOnBackdrop = backdropPointerDown;
+      backdropPointerDown = false;
+      if (!startedOnBackdrop) return;
+      if (closeConfirmEl && !closeConfirmEl.hidden) {
+        closeConfirmStayBtn?.focus();
+        return;
+      }
+      openCloseConfirm();
       return;
     }
+    backdropPointerDown = false;
     if (!event.target.closest('.trade-unique-search-wrap')) $('trade-unique-results').hidden = true;
     if (!event.target.closest('.trade-gem-search-wrap')) {
       const gr = $('trade-gem-results');

@@ -440,9 +440,17 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .tooltip-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .trade-trigger-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 5px; border: 1px solid #4d6b5d; background: #183229; color: #9ae5c8; font-size: .74rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .trade-trigger-btn:hover { border-color: var(--accent); background: #22463a; color: #eafff6; }
-.trade-dialog { width: min(940px, calc(100vw - 24px)); height: min(86vh, 840px); max-height: calc(100vh - 28px); overflow: hidden; padding: 0; border: 1px solid #354549; border-radius: 14px; background: #11171a; color: var(--ink); box-shadow: 0 22px 60px rgba(0, 0, 0, .65); }
+.trade-dialog { width: min(1160px, calc(100vw - 32px)); max-width: calc(100vw - 32px); height: calc(100vh - 32px); max-height: calc(100vh - 32px); overflow: hidden; padding: 0; border: 1px solid #354549; border-radius: 14px; background: #11171a; color: var(--ink); box-shadow: 0 22px 60px rgba(0, 0, 0, .65); }
 .trade-dialog::backdrop { background: rgba(6, 10, 12, .72); backdrop-filter: blur(2px); }
-.trade-dialog-body { box-sizing: border-box; height: 100%; padding: 18px 20px 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; scrollbar-gutter: stable; }
+.trade-dialog-body { box-sizing: border-box; height: 100%; padding: 18px 22px 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; scrollbar-gutter: stable; }
+.trade-close-confirm { position: absolute; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(6, 10, 12, .74); backdrop-filter: blur(2px); }
+.trade-close-confirm[hidden] { display: none; }
+.trade-close-confirm-card { width: min(430px, 100%); padding: 18px 20px; border-radius: 12px; border: 1px solid #486266; background: #141d21; box-shadow: 0 18px 48px rgba(0, 0, 0, .72); display: flex; flex-direction: column; gap: 11px; }
+.trade-close-confirm-card h3 { margin: 0; font-size: .98rem; color: #ebf7f2; }
+.trade-close-confirm-card p { margin: 0; font-size: .83rem; line-height: 1.55; color: #adc4bf; }
+.trade-close-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.trade-confirm-discard { border-color: #6b3c3c; background: #2d181a; color: #f6b9bc; }
+.trade-confirm-discard:hover { border-color: #a65258; background: #412023; color: #ffe0e2; }
 .trade-item-summary-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .trade-item-summary { margin: 0; font-size: .85rem; color: #9adbc3; }
 .trade-item-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -552,7 +560,7 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-search-slot-pill.is-foreign-unique { border-color: #6e4527; background: #261810; color: #e2a774; }
 .trade-search-option small { color: #8ea7a4; font-size: .74rem; padding-left: 2px; }
 .trade-search-empty { padding: 10px 12px; color: var(--muted); font-size: .82rem; }
-.trade-stats-list { display: flex; flex-direction: column; gap: 10px; max-height: 360px; overflow-y: auto; padding-right: 2px; }
+.trade-stats-list { display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
 .trade-empty-stats { margin: 4px 0; color: var(--muted); font-size: .83rem; }
 .trade-group-card { flex-shrink: 0; border-radius: 10px; border: 1px solid #263438; background: #0d1417; overflow: hidden; border-left: 3px solid #486066; }
 .trade-group-card[data-group="unique"] { border-color: #5e381d; border-left-color: #df8949; background: #17110d; }
