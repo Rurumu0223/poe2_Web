@@ -16,7 +16,8 @@ const TRADE_UI = {
     baseBrowserCount: (shown, total) => shown === total ? `共 ${total} 種底材` : `篩出 ${shown} / ${total} 種底材`,
     baseFilterPlaceholder: '篩選底材名（支援繁中 / 簡中 / English）…',
     baseAllSub: n => `全部 (${n})`,
-    baseApplyPool: label => `僅鎖「${label}」詞池（不限單底材）`,
+    baseApplyPool: label => `僅按「${label}」本地校驗 T 級（官方仍搜全類）`,
+    compilingBtn: '更新篩選中…',
     baseEmpty: '沒有符合條件的底材。',
     baseStats: { es: '護盾', ev: '閃避', ar: '護甲', blk: '格擋', sp: '精魂', dmg: '物傷' },
     uniqueLocked: '傳奇暗金',
@@ -85,7 +86,8 @@ const TRADE_UI = {
     slotCounter: (n, max) => `已選 ${n} / ${max}`,
     slotOverflow: '超槽位提示',
     poolScopeUnique: name => `傳奇暗金：${name}（含預設浮動區間）`,
-    poolScopeBase: s => `詞池鎖定：${s}（底材限定）`,
+    poolScopeBase: s => `詞池鎖定：${s}（官方限定此底材）`,
+    poolScopeLocalOnly: s => `僅本地詞池校驗：${s}（官方搜全類）`,
     poolScopeSingle: s => `詞池範圍：${s}`,
     poolScopeCat: (cat, n) => `詞池範圍：${cat}（${n} 類底材聯集）`,
     poolScopeNone: '未指定部位（不限詞池）',
@@ -142,7 +144,8 @@ const TRADE_UI = {
     baseBrowserCount: (shown, total) => shown === total ? `共 ${total} 种底材` : `筛出 ${shown} / ${total} 种底材`,
     baseFilterPlaceholder: '筛选底材名（支持简中 / 繁中 / English）…',
     baseAllSub: n => `全部 (${n})`,
-    baseApplyPool: label => `仅锁「${label}」词池（不限单底材）`,
+    baseApplyPool: label => `仅按「${label}」本地校验 T 级（官方仍搜全类）`,
+    compilingBtn: '更新筛选中…',
     baseEmpty: '没有符合条件的底材。',
     baseStats: { es: '护盾', ev: '闪避', ar: '护甲', blk: '格挡', sp: '精魂', dmg: '物伤' },
     uniqueLocked: '传奇暗金',
@@ -211,7 +214,8 @@ const TRADE_UI = {
     slotCounter: (n, max) => `已选 ${n} / ${max}`,
     slotOverflow: '超槽位提示',
     poolScopeUnique: name => `传奇暗金：${name}（含默认浮动区间）`,
-    poolScopeBase: s => `词池锁定：${s}（底材限定）`,
+    poolScopeBase: s => `词池锁定：${s}（官方限定此底材）`,
+    poolScopeLocalOnly: s => `仅本地词池校验：${s}（官方搜全类）`,
     poolScopeSingle: s => `词池范围：${s}`,
     poolScopeCat: (cat, n) => `词池范围：${cat}（${n} 类底材并集）`,
     poolScopeNone: '未指定部位（不限词池）',
@@ -268,7 +272,8 @@ const TRADE_UI = {
     baseBrowserCount: (shown, total) => shown === total ? `${total} bases` : `${shown} / ${total} bases`,
     baseFilterPlaceholder: 'Filter base name (EN / 简中 / 繁中)…',
     baseAllSub: n => `All (${n})`,
-    baseApplyPool: label => `Lock "${label}" Pool Only`,
+    baseApplyPool: label => `Eval "${label}" Pool Only (Official Searches Full Category)`,
+    compilingBtn: 'Updating Query…',
     baseEmpty: 'No matching base types found.',
     baseStats: { es: 'ES', ev: 'EV', ar: 'AR', blk: 'Block', sp: 'Spirit', dmg: 'Phys' },
     uniqueLocked: 'Unique Item',
@@ -337,7 +342,8 @@ const TRADE_UI = {
     slotCounter: (n, max) => `${n} / ${max} selected`,
     slotOverflow: 'Over slot count',
     poolScopeUnique: name => `Unique: ${name} (with roll ranges)`,
-    poolScopeBase: s => `Mod Pool: ${s} (Base Locked)`,
+    poolScopeBase: s => `Mod Pool: ${s} (Official Base Locked)`,
+    poolScopeLocalOnly: s => `Local Pool Eval: ${s} (Official Full Category)`,
     poolScopeSingle: s => `Mod Pool: ${s}`,
     poolScopeCat: (cat, n) => `Mod Pool: ${cat} (${n} base classes)`,
     poolScopeNone: 'Any Slot (Unchecked Pool)',
@@ -438,6 +444,9 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   let meta = null;
   let draft = null;
   let compiled = null;
+  let compileSeq = 0;
+  let compiledSeq = 0;
+  let evaluateSeq = 0;
   let compileTimer = null;
   let searchTimer = null;
   let uniqueSearchTimer = null;
@@ -522,7 +531,12 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     for (const side of ['prefix', 'suffix']) {
       const counterEl = groupHeaderCounters.get(side);
       if (!counterEl) continue;
-      const count = draft.stats.filter(r => r.enabled && getRowGroup(r) === side).length;
+      const units = new Set(
+        draft.stats
+          .filter(r => r.enabled && getRowGroup(r) === side)
+          .map(r => r.hybridGroupId || r.rowId),
+      );
+      const count = units.size;
       const overflow = !draft.isUnique && isAnd && count > maxPerSide;
       counterEl.textContent = overflow
         ? `${t.slotCounter(count, maxPerSide)} · ${t.slotOverflow}`
@@ -662,7 +676,9 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       scopeText = t.poolScopeUnique(uDisplay);
       scopeCls = 'trade-meta-pill is-unique-pool';
     } else if (draft.poolSlugs?.length === 1) {
-      scopeText = draft.limitBaseType ? t.poolScopeBase(draft.poolSlugs[0]) : t.poolScopeSingle(draft.poolSlugs[0]);
+      if (draft.limitBaseType) scopeText = t.poolScopeBase(draft.poolSlugs[0]);
+      else if (draft.lockPoolSlug) scopeText = t.poolScopeLocalOnly(draft.poolSlugs[0]);
+      else scopeText = t.poolScopeSingle(draft.poolSlugs[0]);
     } else if (draft.poolSlugs?.length > 1) {
       const catObj = meta?.categories?.find(c => c.id === draft.category);
       const catLabel = catObj?.labels?.[l] || draft.category || '';
@@ -1162,17 +1178,24 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const warnList = $('trade-unresolved-list');
     const extraWarn = $('trade-warnings');
     const openBtn = $('trade-open-btn');
+    const copyBtn = $('trade-copy-btn');
 
     clearIssueHover();
 
-    if (!compiled) {
-      previewEl.textContent = '';
-      feasBox.hidden = true;
-      warnBox.hidden = true;
-      extraWarn.hidden = true;
+    if (!compiled || compiledSeq !== compileSeq) {
+      if (!compiled) {
+        previewEl.textContent = '';
+        feasBox.hidden = true;
+        warnBox.hidden = true;
+        extraWarn.hidden = true;
+      }
+      openBtn.textContent = t.compilingBtn;
       openBtn.disabled = true;
+      copyBtn.disabled = true;
       return;
     }
+
+    copyBtn.disabled = false;
 
     previewEl.textContent = compiled.copyChecklist || '';
 
@@ -1220,29 +1243,53 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     openBtn.disabled = Boolean(compiled.requiresConfirmation);
   }
 
-  async function runCompile() {
+  function invalidateCompiled() {
+    compileSeq++;
+    compiled = null;
+    const openBtn = $('trade-open-btn');
+    const copyBtn = $('trade-copy-btn');
+    if (openBtn) {
+      openBtn.disabled = true;
+      openBtn.textContent = ui().compilingBtn;
+    }
+    if (copyBtn) copyBtn.disabled = true;
+    return compileSeq;
+  }
+
+  async function runCompile(expectedSeq = null) {
     if (!draft) return;
+    const seq = expectedSeq ?? invalidateCompiled();
     try {
-      compiled = await api('/api/trade/link', {
+      const result = await api('/api/trade/link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...draft, lang: lang() }),
       });
+      // Discard stale out-of-order responses so old conditions can never overwrite newer edits
+      if (seq !== compileSeq) return;
+      compiled = result;
+      compiledSeq = seq;
       renderCompiledPreview();
     } catch (error) {
+      if (seq !== compileSeq) return;
+      compiled = null;
       $('trade-warnings').hidden = false;
       $('trade-warnings').textContent = error.message;
       $('trade-open-btn').disabled = true;
+      $('trade-copy-btn').disabled = true;
     }
   }
 
   function scheduleCompile() {
     clearTimeout(compileTimer);
-    compileTimer = setTimeout(runCompile, 120);
+    const seq = invalidateCompiled();
+    compileTimer = setTimeout(() => runCompile(seq), 120);
   }
 
   async function reevaluateDraftStats(autoDisableForeign = true) {
     if (!draft) return;
+    const myEvalSeq = ++evaluateSeq;
+    invalidateCompiled();
     try {
       const evaluated = await api('/api/trade/evaluate', {
         method: 'POST',
@@ -1259,10 +1306,13 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
           stats: draft.stats,
         }),
       });
+      if (myEvalSeq !== evaluateSeq) return;
       draft.poolSlugs = evaluated.poolSlugs ?? [];
       draft.maxAffixPerSide = evaluated.maxAffixPerSide ?? (draft.category === 'jewel' ? 2 : 3);
       if (Array.isArray(evaluated.stats)) draft.stats = evaluated.stats;
-    } catch { /* keep existing ladders on transient error */ }
+    } catch {
+      if (myEvalSeq !== evaluateSeq) return;
+    }
     renderItemBanner();
     renderStatsList();
     scheduleCompile();
@@ -1799,7 +1849,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   });
 
   $('trade-copy-btn').addEventListener('click', async () => {
-    if (!compiled?.copyChecklist) return;
+    if (!compiled?.copyChecklist || compiledSeq !== compileSeq) return;
     try {
       await navigator.clipboard.writeText(compiled.copyChecklist);
       const btn = $('trade-copy-btn');
@@ -1811,7 +1861,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   });
 
   $('trade-open-btn').addEventListener('click', () => {
-    if (!compiled?.tradeUrl || compiled.requiresConfirmation) return;
+    if (!compiled?.tradeUrl || compiledSeq !== compileSeq || compiled.requiresConfirmation) return;
     window.open(compiled.tradeUrl, '_blank', 'noopener,noreferrer');
   });
 

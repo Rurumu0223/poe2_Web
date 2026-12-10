@@ -129,3 +129,17 @@
 1. **装备成品面板筛选（`equipment_filters`）**：独立于词条筛选区，补充官方的成品总护盾 / 总护甲 / 总闪避 / 格挡 / 精魂、武器总 DPS / 物理 DPS / 元素 DPS / 攻速 / 暴击与符文孔数筛选（明确区分「含白板底材与品质的成品面板」与「单条词缀数值筛选」）。
 2. **台服 / 国服预填实测开放**：待台服 (`tw`) 与国服 (`cn`) 官方页面实测通过后，仅更新 `l10n/trade-rules.json` 对应适配器配置即可平滑开放。
 3. **与智能体换装清单联动**：后续接入 Codex / DSH / Antigravity 智能体分析产出时，可直接将期望装备列表送入 `POST /api/trade/batch` 批量生成多件装备的市集筛选草稿与直达链接。
+
+---
+
+## 10. 审查加固记录（针对 `71e85bb..4411af2` 全部 7 项审查意见）
+
+已逐项修复并全部通过自动化复现回归测试与浏览器实测：
+
+1. **[P1] 复合词缀按行精准拆分与实测数值保留**：`trade-search.mjs` 中多行复合词缀若整体无单一官方 Trade2 词条对应，自动按行拆为独立子项并各自提取精确数值（不再只留首行或对不同属性求均值；单行非区间多数值改为提示玩家确认）；同源拆分项通过 `hybridGroupId` 在前后端统一按 1 个前缀/后缀槽位计数。
+2. **[P1] 消除快改快点打开旧链接竞态**：`dist/trade-modal.js` 引入单调递增 `compileSeq` / `evaluateSeq`，任意修改瞬间失活旧链接并禁用「在官方市集搜索」与「复制筛选清单」（显示 `更新筛选中…`），同时丢弃迟到的旧响应。
+3. **[P2] 明确区分「仅本地词池校验」与「官方搜索范围」**：按钮、顶部胶囊、预览清单与提示条均明确标注 `仅本地词池校验：<slug>（官方搜全类）`，避免误以为官方查询已按防御类型过滤。
+4. **[P2] COUNT 模式预览与查询完全对齐**：预览、摘要与 `queryPayload` 统一消费校验后的 `effectiveGroupType` 与 `effectiveCountMin`；当 `countMin > 有效词条数` 时同步收窄并显式提示，当有效词条数为 `0` 时自动回退为仅按底材/类别搜索而不产出空 `COUNT >= 1` 查询。
+5. **[P2] 批量编译单条容错隔离**：`compileTradeBatch()` 逐条 `try/catch`，非法条目返回 `ok: false` 与具体 `error`，合法条目照常产出链接，`summary` 新增 `failedCount`。
+6. **[P2] 市集规则与索引伴生包独立更新检测**：`l10n/l10n-manifest.json` 与 `scripts/build-releases.mjs` 写入 4 个伴生文件（`trade-rules.json` / `trade2-mapping.json.gz` / `uniques-index.json.gz` / `bases-index.json.gz`）的 `sha256` 与 `rulesVersion`；`updater.mjs` 同步比对 `companions` 哈希并直接探测远端 `trade-rules.json`，即使原词库包哈希未变也能准确识别更新。
+7. **[P2] 规则深层字段校验与原子回退**：`trade-rules.mjs` 补齐嵌套数组/对象字段类型校验并将编译逻辑纳入 `try/catch` 候选循环内，任意字段类型错误均安全回退至随包内置规则或兜底规则。

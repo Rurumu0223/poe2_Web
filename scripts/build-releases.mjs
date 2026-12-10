@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -26,20 +27,28 @@ function zipDirectory(sourceDir, zipPath) {
 // 1. l10n package (for Release tag: l10n-latest)
 const l10nOut = join(outRoot, 'l10n');
 mkdirSync(l10nOut, { recursive: true });
-copyFileSync(join(root, 'l10n', 'l10n-manifest.json'), join(l10nOut, 'l10n-manifest.json'));
 copyFileSync(join(root, 'l10n', 'poe2db-mods.json.gz'), join(l10nOut, 'poe2db-mods.json.gz'));
-if (existsSync(join(root, 'l10n', 'trade-rules.json'))) {
-  copyFileSync(join(root, 'l10n', 'trade-rules.json'), join(l10nOut, 'trade-rules.json'));
+const companionFiles = ['trade-rules.json', 'trade2-mapping.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
+const companionsMeta = {};
+for (const fileName of companionFiles) {
+  const srcPath = join(root, 'l10n', fileName);
+  if (!existsSync(srcPath)) continue;
+  copyFileSync(srcPath, join(l10nOut, fileName));
+  const buf = readFileSync(srcPath);
+  const meta = {
+    size: buf.length,
+    sha256: createHash('sha256').update(buf).digest('hex'),
+  };
+  if (fileName === 'trade-rules.json') {
+    try {
+      const parsed = JSON.parse(buf.toString('utf8'));
+      if (parsed?.rulesVersion) meta.version = parsed.rulesVersion;
+    } catch { /* ignore */ }
+  }
+  companionsMeta[fileName] = meta;
 }
-if (existsSync(join(root, 'l10n', 'trade2-mapping.json.gz'))) {
-  copyFileSync(join(root, 'l10n', 'trade2-mapping.json.gz'), join(l10nOut, 'trade2-mapping.json.gz'));
-}
-if (existsSync(join(root, 'l10n', 'uniques-index.json.gz'))) {
-  copyFileSync(join(root, 'l10n', 'uniques-index.json.gz'), join(l10nOut, 'uniques-index.json.gz'));
-}
-if (existsSync(join(root, 'l10n', 'bases-index.json.gz'))) {
-  copyFileSync(join(root, 'l10n', 'bases-index.json.gz'), join(l10nOut, 'bases-index.json.gz'));
-}
+const l10nManifestOut = { ...l10nManifest, companions: companionsMeta };
+writeFileSync(join(l10nOut, 'l10n-manifest.json'), JSON.stringify(l10nManifestOut, null, 2) + '\n', 'utf8');
 
 // 2. assets package (for Release tag: assets-latest)
 const assetsOut = join(outRoot, 'assets');

@@ -7,5 +7,24 @@
   "gemCount": 790,
   "file": "poe2db-mods.json.gz",
   "size": 1041968,
-  "sha256": "1f29ecc5f881a5081dfc924e538af9b5a500e6cd3588d58dcfd97e3017d5a228"
+  "sha256": "1f29ecc5f881a5081dfc924e538af9b5a500e6cd3588d58dcfd97e3017d5a228",
+  "companions": {
+    "trade-rules.json": {
+      "size": 10896,
+      "sha256": "cc9a1893d974e74f1fa8101a83ca499ae9ed2fa4b017598eed159c477f2f81e9",
+      "version": "1.0.0"
+    },
+    "trade2-mapping.json.gz": {
+      "size": 279067,
+      "sha256": "d16bd98304f65c8507fe1ab0a9fd9583668bbd4dfeb64369f8954a29868572c1"
+    },
+    "uniques-index.json.gz": {
+      "size": 133111,
+      "sha256": "96add76f9fb021db33a9f4497dabea6bcfc2895a38b81ffb4c8e17c67dfc992c"
+    },
+    "bases-index.json.gz": {
+      "size": 30574,
+      "sha256": "5b7826d5210dc7633f788dba87a9eb35df542e87b42fa54cbb6cd5792c806f61"
+    }
+  }
 }

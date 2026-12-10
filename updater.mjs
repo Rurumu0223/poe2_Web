@@ -14,6 +14,31 @@ import { reloadTreeData } from './tree.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
+const L10N_COMPANION_FILES = ['trade-rules.json', 'trade2-mapping.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
+
+function sha256Buffer(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function inspectLocalCompanions(baseRoot, dataDir) {
+  const result = {};
+  for (const fileName of L10N_COMPANION_FILES) {
+    const cachePath = join(dataDir, '.l10n-cache', fileName);
+    const builtinPath = join(baseRoot, 'l10n', fileName);
+    const chosen = existsSync(cachePath) ? [cachePath, 'cache'] : (existsSync(builtinPath) ? [builtinPath, 'builtin'] : null);
+    if (!chosen) continue;
+    try {
+      const buf = readFileSync(chosen[0]);
+      const entry = { sha256: sha256Buffer(buf), size: buf.length, source: chosen[1] };
+      if (fileName === 'trade-rules.json') {
+        const parsed = JSON.parse(buf.toString('utf8'));
+        if (parsed?.rulesVersion) entry.version = parsed.rulesVersion;
+      }
+      result[fileName] = entry;
+    } catch { /* ignore unreadable companion */ }
+  }
+  return result;
+}
 
 function updateRepo() {
   return process.env.POE2_UPDATE_REPO?.trim() || 'Rurumu0223/poe2_Web';
@@ -69,6 +94,7 @@ export function getLocalPackageVersions({ rootDir, baseRoot = rootDir, dataDir =
   const l10nBuiltinManifest = readJsonSafe(join(baseRoot, 'l10n', 'l10n-manifest.json'));
   const l10nStatus = getL10nStatus(baseRoot, installRoot, dataDir);
   const l10nManifest = (l10nStatus.source === 'cache' ? l10nCacheManifest : l10nBuiltinManifest) || l10nCacheManifest || l10nBuiltinManifest || {};
+  const l10nCompanions = inspectLocalCompanions(baseRoot, dataDir);
 
   const assetsCacheManifest = readJsonSafe(join(dataDir, '.assets-cache', 'assets-manifest.json'));
   const assetsBuiltinManifest = readJsonSafe(join(baseRoot, 'assets', 'assets-manifest.json'));
@@ -85,6 +111,8 @@ export function getLocalPackageVersions({ rootDir, baseRoot = rootDir, dataDir =
     l10n: {
       version: l10nStatus.patch || l10nManifest.patch || '1.0.0',
       sha256: l10nManifest.sha256 || null,
+      rulesVersion: l10nCompanions['trade-rules.json']?.version || null,
+      companions: l10nCompanions,
       slugCount: l10nStatus.slugCount ?? l10nManifest.slugCount ?? 0,
       updatedAt: l10nStatus.updatedAt || l10nManifest.updatedAt || null,
       source: l10nStatus.source || 'builtin',
@@ -234,26 +262,71 @@ async function probeRemoteL10n(localL10n) {
     const localVer = normVer(localL10n.version);
     const samePatch = remoteVer === localVer;
     const sameHash = !res.data.sha256 || !localL10n.sha256 || res.data.sha256 === localL10n.sha256;
-    const isClear = samePatch && sameHash;
     const fileName = res.data.file || 'poe2db-mods.json.gz';
+    const remoteBase = remoteSource === 'github-main'
+      ? `https://raw.githubusercontent.com/${repo}/main/l10n/`
+      : base;
+
+    const changedCompanions = [];
+    const remoteCompanions = res.data.companions && typeof res.data.companions === 'object' ? res.data.companions : null;
+    if (remoteCompanions) {
+      for (const [compName, compMeta] of Object.entries(remoteCompanions)) {
+        const localComp = localL10n.companions?.[compName];
+        const remoteCompSha = compMeta?.sha256 || null;
+        const remoteCompVer = compMeta?.version || null;
+        if ((remoteCompSha && localComp?.sha256 && remoteCompSha !== localComp.sha256)
+          || (remoteCompSha && !localComp)
+          || (remoteCompVer && localComp?.version && normVer(remoteCompVer) !== normVer(localComp.version))) {
+          changedCompanions.push(compName);
+        }
+      }
+    }
+
+    // Even if a mirror updates trade-rules.json independently without bumping l10n-manifest.json, probe trade-rules.json directly
+    let remoteRulesVersion = remoteCompanions?.['trade-rules.json']?.version || null;
+    if (!changedCompanions.includes('trade-rules.json')) {
+      try {
+        const rulesRes = await smartFetch(remoteBase + 'trade-rules.json', { timeoutMs: 5000, retries: 0, headers: githubHeaders() });
+        if (rulesRes?.ok && rulesRes.body?.length) {
+          const parsedRules = JSON.parse(rulesRes.body.toString('utf8'));
+          const remoteRulesSha = sha256Buffer(rulesRes.body);
+          if (parsedRules?.rulesVersion) remoteRulesVersion = parsedRules.rulesVersion;
+          const localRules = localL10n.companions?.['trade-rules.json'];
+          if ((localRules?.sha256 && remoteRulesSha !== localRules.sha256)
+            || (!localRules)
+            || (remoteRulesVersion && localRules?.version && normVer(remoteRulesVersion) !== normVer(localRules.version))) {
+            changedCompanions.push('trade-rules.json');
+          }
+        }
+      } catch { /* older releases may not publish trade-rules.json separately */ }
+    }
+
+    const isClear = samePatch && sameHash && changedCompanions.length === 0;
+    const message = isClear
+      ? '与远端汉化词库完全一致'
+      : (!samePatch || !sameHash)
+        ? `远端词库已更新（v${remoteVer}${changedCompanions.length ? `，含 ${changedCompanions.join('、')}` : ''}）`
+        : `远端市集规则/索引已更新（${changedCompanions.join('、')}${remoteRulesVersion ? ` · 规则 v${remoteRulesVersion}` : ''}）`;
+
     return {
       target: 'l10n',
       label: '汉化词库包',
       localVersion: localL10n.version,
+      localRulesVersion: localL10n.rulesVersion || null,
       localSha: localL10n.sha256 ? localL10n.sha256.slice(0, 8) : null,
       localSource: localL10n.source,
       remoteVersion: remoteVer,
+      remoteRulesVersion,
       remoteSha: res.data.sha256 ? res.data.sha256.slice(0, 8) : null,
       remoteSource,
+      changedCompanions,
       state: isClear ? 'clear' : 'outdated',
       canAutoUpdate: true,
-      downloadUrl: remoteSource === 'github-main'
-        ? `https://raw.githubusercontent.com/${repo}/main/l10n/${fileName}`
-        : base + fileName,
+      downloadUrl: remoteBase + fileName,
       sha256: res.data.sha256 || null,
       manifest: res.data,
       releaseUrl,
-      message: isClear ? '与远端汉化词库完全一致' : `远端词库已更新（v${remoteVer}）`,
+      message,
     };
   }
 
@@ -449,13 +522,17 @@ export function startUpdateJob(target, ctx, { onAppUpdated } = {}) {
                 writeFile(join(cacheDir, 'poe2db-mods.json.gz'), res.body),
                 writeFile(join(cacheDir, 'l10n-manifest.json'), JSON.stringify(manifestToWrite, null, 2) + '\n', 'utf8'),
               ]);
-              // Sync optional companion trade rules & indices from the same l10n release (best-effort, non-blocking)
+              // Sync optional companion trade rules & indices from the same l10n release (best-effort, hash-verified when manifest specifies sha256)
               const baseReleaseUrl = probe.downloadUrl.replace(/\/[^/]+$/, '/');
-              const companions = ['trade-rules.json', 'trade2-mapping.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
-              await Promise.all(companions.map(async fileName => {
+              const expectedCompanions = probe.manifest?.companions && typeof probe.manifest.companions === 'object'
+                ? probe.manifest.companions
+                : {};
+              await Promise.all(L10N_COMPANION_FILES.map(async fileName => {
                 try {
                   const compRes = await smartFetch(baseReleaseUrl + fileName, { timeoutMs: 20_000, retries: 0, headers: githubHeaders() });
                   if (!compRes?.ok || !compRes.body?.length) return;
+                  const expectedSha = expectedCompanions[fileName]?.sha256;
+                  if (expectedSha && sha256Buffer(compRes.body) !== expectedSha) return;
                   if (fileName.endsWith('.gz')) JSON.parse(gunzipSync(compRes.body).toString('utf8'));
                   else JSON.parse(compRes.body.toString('utf8'));
                   await writeFile(join(cacheDir, fileName), compRes.body);

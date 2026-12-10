@@ -553,6 +553,12 @@ function preferredDomainsForAffix(affix, rules) {
   return map.default ?? ['explicit', 'desecrated', 'fractured', 'implicit'];
 }
 
+function isDamageRangeLine(text) {
+  const s = String(text ?? '');
+  return /\badds\s+[+-]?\d+(?:\.\d+)?\s+to\s+[+-]?\d+(?:\.\d+)?\b/i.test(s)
+    || /[+-]?\d+(?:\.\d+)?\s+to\s+[+-]?\d+(?:\.\d+)?\s+(?:physical|fire|cold|lightning|chaos|elemental)\s+damage/i.test(s);
+}
+
 function matchAffixToTradeStats(db, affix, categoryId, rules) {
   const lines = Array.isArray(affix?.lines) && affix.lines.length
     ? affix.lines
@@ -562,10 +568,7 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
     : extractNumbers(lines);
 
   const joined = lines.join(' ');
-  const candidatesToTry = [normalizeSkeleton(joined)];
-  if (lines.length > 1) {
-    for (const line of lines) candidatesToTry.push(normalizeSkeleton(line));
-  }
+  const fullSkel = normalizeSkeleton(joined);
 
   const domains = preferredDomainsForAffix(affix, rules);
   const localGroup = rules?.categoryById?.get(categoryId)?.localGroup ?? 'global';
@@ -577,15 +580,7 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
   const preferLocalForThisMod = (localGroup === 'armour' && isArmourLocalText)
     || (localGroup === 'weapon' && isWeaponLocalText);
 
-  let matchedEntries = [];
-  for (const skel of candidatesToTry) {
-    if (!skel) continue;
-    const rawHits = db.bySkeleton.get(skel);
-    if (rawHits?.length) {
-      matchedEntries = rawHits;
-      break;
-    }
-  }
+  const matchedEntries = fullSkel ? (db.bySkeleton.get(fullSkel) ?? []) : [];
 
   if (!matchedEntries.length) {
     return {
@@ -654,10 +649,10 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
   };
 }
 
-function suggestInitialMin(actualValues) {
+function suggestInitialMin(actualValues, lineText = '') {
   if (!Array.isArray(actualValues) || !actualValues.length) return null;
   if (actualValues.length === 1) return actualValues[0];
-  if (actualValues.length === 2) {
+  if (actualValues.length === 2 && isDamageRangeLine(lineText)) {
     return Math.round(((actualValues[0] + actualValues[1]) / 2) * 10) / 10;
   }
   return null;
@@ -1041,17 +1036,24 @@ export function buildTradeDraftFromItem(item, {
         { slug, baseName, limitBaseType, category },
       );
 
-  const stats = orderedAffixes.map((affix, idx) => {
-    const matched = matchAffixToTradeStats(db, affix, category, rules);
-    const rawMin = suggestInitialMin(matched.actualValues);
+  const buildDraftRow = (affix, matched, rowId, { isHybridPart = false, hybridGroupId = null } = {}) => {
+    const lineText = (Array.isArray(affix.lines) && affix.lines.length ? affix.lines.join(' ') : (affix.text || ''));
+    const multiNonRange = matched.actualValues.length > 1 && !isDamageRangeLine(lineText);
+    const rawMin = suggestInitialMin(matched.actualValues, lineText);
     const min = rawMin != null && ratio !== 1 ? Math.floor(rawMin * ratio) : rawMin;
     const isRune = (affix.tagKeys ?? []).includes('rune') || affix.affixType === 'rune';
-    const enabled = !isUnique && matched.matchStatus === 'matched' && !isRune;
+    // When a single line has multiple non-range numbers and Trade2 numeric semantics cannot be inferred, prompt user explicitly instead of guessing
+    let matchStatus = matched.matchStatus;
+    let reason = matched.reason;
+    if (matchStatus === 'matched' && multiNonRange) {
+      reason = '该词条包含多个数值，官方市集单一数值筛选语义需由玩家确认后手动填写下限。';
+    }
+    const enabled = !isUnique && matchStatus === 'matched' && !isRune && !multiNonRange;
     const displayByLang = affix.linesByLang
       ? {
-          tw: (affix.linesByLang.tw ?? []).join(' / '),
-          cn: (affix.linesByLang.cn ?? []).join(' / '),
-          en: (affix.linesByLang.en ?? []).join(' / '),
+          tw: (affix.linesByLang.tw ?? []).filter(Boolean).join(' / '),
+          cn: (affix.linesByLang.cn ?? []).filter(Boolean).join(' / '),
+          en: (affix.linesByLang.en ?? []).filter(Boolean).join(' / '),
         }
       : {
           tw: matched.officialTexts?.tw || affix.text || '',
@@ -1060,22 +1062,24 @@ export function buildTradeDraftFromItem(item, {
         };
 
     const baseRow = {
-      rowId: `mod_${idx + 1}`,
+      rowId,
       enabled,
       group: affix._group,
       affixType: affix.affixType ?? affix._group,
+      isHybridPart: isHybridPart || undefined,
+      hybridGroupId: hybridGroupId || undefined,
       originUnique: isUnique ? uniqueName : null,
       defaultOnUnique: isUnique,
       tagKeys: Array.isArray(affix.tagKeys) ? affix.tagKeys : [],
       tier: affix.tier ?? null,
       tierCount: affix.tierCount ?? null,
       tierLabel: affix.tierNote || affix.tierLabel || (affix.tier ? `T${affix.tier}` : null),
-      rangeText: affix.rangeText ?? null,
+      rangeText: isHybridPart ? null : (affix.rangeText ?? null),
       modId: affix.modId ?? null,
       statId: matched.statId,
       domain: matched.domain,
-      matchStatus: matched.matchStatus,
-      reason: matched.reason,
+      matchStatus,
+      reason,
       candidates: matched.candidates,
       actualValues: matched.actualValues,
       min,
@@ -1086,7 +1090,42 @@ export function buildTradeDraftFromItem(item, {
     const tierLadder = buildRowTierLadder(baseRow, target, ctx);
     const group = classifyTradeRowGroup(baseRow, tierLadder, isUnique);
     return { ...baseRow, group, tierLadder };
-  });
+  };
+
+  const stats = [];
+  let rowSeq = 1;
+  for (const [idx, affix] of orderedAffixes.entries()) {
+    const rawLines = Array.isArray(affix?.lines) && affix.lines.length
+      ? affix.lines
+      : (affix?.text ? [affix.text] : []);
+    const fullMatch = matchAffixToTradeStats(db, affix, category, rules);
+
+    if (rawLines.length > 1 && fullMatch.matchStatus === 'unmatched') {
+      // Hybrid multi-line affix: split cleanly per line so each line retains its own exact value and Trade2 stat ID!
+      const hybridGroupId = `hyb_${idx + 1}`;
+      for (let k = 0; k < rawLines.length; k++) {
+        const lineEn = rawLines[k];
+        const perLineValues = extractNumbers([lineEn]);
+        const subAffix = {
+          ...affix,
+          text: lineEn,
+          lines: [lineEn],
+          values: perLineValues,
+          linesByLang: affix.linesByLang
+            ? {
+                tw: [affix.linesByLang.tw?.[k] || lineEn],
+                cn: [affix.linesByLang.cn?.[k] || affix.linesByLang.tw?.[k] || lineEn],
+                en: [affix.linesByLang.en?.[k] || lineEn],
+              }
+            : null,
+        };
+        const subMatch = matchAffixToTradeStats(db, subAffix, category, rules);
+        stats.push(buildDraftRow(subAffix, subMatch, `mod_${rowSeq++}`, { isHybridPart: true, hybridGroupId }));
+      }
+    } else {
+      stats.push(buildDraftRow(affix, fullMatch, `mod_${rowSeq++}`));
+    }
+  }
 
   return {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
@@ -1250,7 +1289,19 @@ function buildCopyChecklist(spec, appliedStats, realmCfg, rules, lang = 'cn') {
   } else {
     const catObj = rules.categoryById.get(spec.category);
     if (spec.limitBaseType && spec.baseName) lines.push(`${L.base}：${spec.baseName}`);
-    else if (catObj) lines.push(`${L.cat}：${catObj.labels[lang] || catObj.labels.en} (${catObj.id})`);
+    else if (catObj) {
+      const catLine = `${L.cat}：${catObj.labels[lang] || catObj.labels.en} (${catObj.id})`;
+      if (spec.lockPoolSlug && spec.slug) {
+        const note = lang === 'en'
+          ? ` [Official searches full category; local tier pool: ${spec.slug}]`
+          : lang === 'tw'
+            ? `（官方搜全類別；僅本地按 ${spec.slug} 詞池校驗 T 級）`
+            : `（官方搜全类别；仅本地按 ${spec.slug} 词池校验 T 级）`;
+        lines.push(catLine + note);
+      } else {
+        lines.push(catLine);
+      }
+    }
   }
   if (spec.minIlvl != null && spec.minIlvl !== '') lines.push(`${L.ilvl}：>= ${spec.minIlvl}`);
   if (spec.corrupted === 'true') lines.push(`${L.corr}：${L.corrYes}`);
@@ -1303,8 +1354,8 @@ export function compileTradeLink(spec, ctx = {}) {
     lockPoolSlug: Boolean(spec?.lockPoolSlug),
     slug: spec?.slug || spec?.source?.slug || null,
   };
-  let enabledPrefixCount = 0;
-  let enabledSuffixCount = 0;
+  const enabledPrefixKeys = new Set();
+  const enabledSuffixKeys = new Set();
 
   for (const row of enabledStats) {
     const minVal = row.min !== null && row.min !== undefined && row.min !== '' ? Number(row.min) : null;
@@ -1355,8 +1406,9 @@ export function compileTradeLink(spec, ctx = {}) {
     const ladder = row.tierLadder ?? buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
     const resolvedGroup = classifyTradeRowGroup({ ...row, domain: entry.domain }, ladder, target.isUnique);
     if (!target.isUnique && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {
-      if (resolvedGroup === 'prefix') enabledPrefixCount++;
-      else if (resolvedGroup === 'suffix') enabledSuffixCount++;
+      const slotUnitKey = row.hybridGroupId || row.rowId || entry.id;
+      if (resolvedGroup === 'prefix') enabledPrefixKeys.add(slotUnitKey);
+      else if (resolvedGroup === 'suffix') enabledSuffixKeys.add(slotUnitKey);
     }
     const rowLabel = row.textByLang?.[lang] || entry.texts?.[lang] || entry.texts.en;
     evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
@@ -1378,14 +1430,58 @@ export function compileTradeLink(spec, ctx = {}) {
     });
   }
 
-  const groupType = spec?.statGroupType === 'count' ? 'count' : 'and';
+  const enabledPrefixCount = enabledPrefixKeys.size;
+  const enabledSuffixCount = enabledSuffixKeys.size;
+
+  const requestedGroupType = spec?.statGroupType === 'count' ? 'count' : 'and';
+  const requestedCountMin = Math.max(1, Math.floor(Number(spec?.countMin) || 1));
+  let effectiveGroupType = requestedGroupType;
+  let effectiveCountMin = null;
+
+  if (requestedGroupType === 'count') {
+    if (appliedStats.length === 0) {
+      effectiveGroupType = 'and';
+      effectiveCountMin = null;
+      warnings.push(
+        lang === 'en'
+          ? 'COUNT mode has 0 active valid stat filters; switched to base/category-only search (no empty COUNT group emitted).'
+          : lang === 'tw'
+            ? 'COUNT 模式下目前沒有已勾選的有效詞條，已自動改為僅按底材 / 類別搜尋（不會送出空 COUNT 條件）。'
+            : 'COUNT 模式下当前没有已勾选的有效词条，已自动改为仅按底材 / 类别搜索（不会送出空 COUNT 条件）。',
+      );
+    } else if (requestedCountMin > appliedStats.length) {
+      effectiveCountMin = appliedStats.length;
+      warnings.push(
+        lang === 'en'
+          ? `COUNT min (${requestedCountMin}) exceeds active valid stats (${appliedStats.length}); adjusted to COUNT >= ${effectiveCountMin} in both preview and official query.`
+          : lang === 'tw'
+            ? `COUNT 要求至少滿足 ${requestedCountMin} 條，但目前僅有 ${appliedStats.length} 條有效詞條，已同步調整為至少滿足 ${effectiveCountMin} 條（預覽與實際查詢一致）。`
+            : `COUNT 要求至少满足 ${requestedCountMin} 条，但当前仅有 ${appliedStats.length} 条有效词条，已同步调整为至少满足 ${effectiveCountMin} 条（预览与实际查询一致）。`,
+      );
+    } else {
+      effectiveCountMin = requestedCountMin;
+    }
+  }
+
+  if (!target.isUnique && target.lockPoolSlug && !target.limitBaseType && target.slug) {
+    const catObj = rules.categoryById.get(target.category);
+    const catLabel = catObj?.labels?.[lang] || target.category || '';
+    warnings.push(
+      lang === 'en'
+        ? `Local tier pool is narrowed to "${target.slug}", but the official Trade2 query still searches the full "${catLabel}" category. Pick a specific base type to restrict official search.`
+        : lang === 'tw'
+          ? `目前僅在本地按「${target.slug}」詞池校驗 T 級，官方市集仍按「${catLabel}」全類別搜尋；如需限制官方搜尋底材，請在底材清單中點選具體底材。`
+          : `当前仅在本地按「${target.slug}」词池校验 T 级，官方市集仍按「${catLabel}」全类别搜索；如需限制官方搜索底材，请在底材清单中点选具体底材。`,
+    );
+  }
+
   const maxAffixPerSide = getMaxAffixPerSide(spec?.category, rules);
   const feasibilityIssues = runFeasibilityPipeline({
     rules,
     spec,
     target,
     lang,
-    groupType,
+    groupType: effectiveGroupType,
     maxAffixPerSide,
     enabledPrefixCount,
     enabledSuffixCount,
@@ -1425,12 +1521,11 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const statGroup = {
-    type: groupType,
+    type: effectiveGroupType,
     filters: appliedStats.map(s => s.filterObj),
   };
-  if (groupType === 'count') {
-    const countMin = Math.max(1, Math.min(appliedStats.length || 1, Number(spec?.countMin) || 1));
-    statGroup.value = { min: countMin };
+  if (effectiveGroupType === 'count' && effectiveCountMin != null) {
+    statGroup.value = { min: effectiveCountMin };
   }
 
   const innerQuery = {
@@ -1461,7 +1556,13 @@ export function compileTradeLink(spec, ctx = {}) {
     warnings.push(`${realmCfg.label?.cn || realmCfg.id} 尚未完成官方页面预填实测，已提供官方市集入口与可复制筛选清单。`);
   }
 
-  const copyChecklist = buildCopyChecklist({ ...spec, league }, appliedStats, realmCfg, rules, lang);
+  const copyChecklist = buildCopyChecklist(
+    { ...spec, league, slug: target.slug, statGroupType: effectiveGroupType, countMin: effectiveCountMin },
+    appliedStats,
+    realmCfg,
+    rules,
+    lang,
+  );
 
   return {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
@@ -1482,12 +1583,13 @@ export function compileTradeLink(spec, ctx = {}) {
       uniqueName: spec?.uniqueName || null,
       baseType: innerQuery.type || null,
       category: spec?.category || null,
+      localPoolSlug: target.lockPoolSlug ? target.slug : null,
       minIlvl: Number.isFinite(minIlvl) ? Math.floor(minIlvl) : null,
       corrupted: spec?.corrupted ?? 'any',
       priceMax: Number.isFinite(priceMax) ? priceMax : null,
       currency: Number.isFinite(priceMax) ? (spec?.currency || 'divine') : null,
-      statGroupType: groupType,
-      countMin: statGroup.value?.min ?? null,
+      statGroupType: effectiveGroupType,
+      countMin: effectiveCountMin,
       prefixCount: enabledPrefixCount,
       suffixCount: enabledSuffixCount,
       maxAffixPerSide,
@@ -1515,44 +1617,72 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
   const items = Array.isArray(batchSpec?.items) ? batchSpec.items : [];
 
   const results = items.map((entry, index) => {
-    const isFilterSpec = entry?.schemaVersion === TRADE_FILTER_SCHEMA_VERSION || Array.isArray(entry?.stats);
-    const draft = isFilterSpec
-      ? { realm, league, currency, ...entry, lang: entry.lang || lang }
-      : buildTradeDraftFromItem(entry?.item ?? entry, {
-          side: entry?.side || 'current',
-          slotKey: entry?.slotKey || entry?.item?.slotKey || null,
-          realm,
-          league,
-          relaxPct: entry?.relaxPct ?? relaxPct,
-          ctx,
-        });
+    const fallbackId = entry?.id || entry?.item?.id || `batch_${index + 1}`;
+    const fallbackSlot = entry?.slotKey || entry?.item?.slotKey || null;
+    const fallbackLabel = entry?.label || entry?.uniqueName || entry?.baseName || entry?.item?.title || entry?.item?.baseName || entry?.category || `装备 #${index + 1}`;
+    try {
+      const isFilterSpec = entry?.schemaVersion === TRADE_FILTER_SCHEMA_VERSION || Array.isArray(entry?.stats);
+      const draft = isFilterSpec
+        ? { realm, league, currency, ...entry, lang: entry.lang || lang }
+        : buildTradeDraftFromItem(entry?.item ?? entry, {
+            side: entry?.side || 'current',
+            slotKey: entry?.slotKey || entry?.item?.slotKey || null,
+            realm: entry?.realm || realm,
+            league: entry?.league || league,
+            relaxPct: entry?.relaxPct ?? relaxPct,
+            ctx,
+          });
 
-    if (entry?.priceMax != null && draft.priceMax == null) draft.priceMax = entry.priceMax;
-    if (entry?.currency) draft.currency = entry.currency;
-    if (allowDropUnresolved) draft.allowDropUnresolved = true;
+      if (entry?.priceMax != null && draft.priceMax == null) draft.priceMax = entry.priceMax;
+      if (entry?.currency) draft.currency = entry.currency;
+      if (allowDropUnresolved) draft.allowDropUnresolved = true;
 
-    const linkResult = compileTradeLink({ ...draft, lang }, ctx);
-    return {
-      index,
-      id: entry?.id || draft.source?.itemId || `batch_${index + 1}`,
-      slotKey: entry?.slotKey || draft.source?.slotKey || null,
-      label: entry?.label || draft.uniqueName || draft.baseName || draft.category || `装备 #${index + 1}`,
-      draft,
-      linkResult,
-    };
+      const linkResult = compileTradeLink({ ...draft, lang }, ctx);
+      return {
+        index,
+        ok: true,
+        error: null,
+        id: entry?.id || draft.source?.itemId || fallbackId,
+        slotKey: entry?.slotKey || draft.source?.slotKey || fallbackSlot,
+        label: entry?.label || draft.uniqueName || draft.baseName || draft.category || fallbackLabel,
+        draft,
+        linkResult,
+      };
+    } catch (error) {
+      const msg = error?.message || '该条目筛选编译失败。';
+      return {
+        index,
+        ok: false,
+        error: msg,
+        id: fallbackId,
+        slotKey: fallbackSlot,
+        label: fallbackLabel,
+        draft: null,
+        linkResult: {
+          ready: false,
+          error: msg,
+          unresolvedFilters: [],
+          feasibilityIssues: [],
+          warnings: [msg],
+        },
+      };
+    }
   });
 
-  const readyCount = results.filter(r => r.linkResult.ready).length;
+  const readyCount = results.filter(r => r.ok && r.linkResult?.ready).length;
+  const failedCount = results.filter(r => !r.ok).length;
+  const firstOkLeague = results.find(r => r.ok && r.linkResult?.league)?.linkResult?.league;
   return {
     schemaVersion: TRADE_BATCH_SCHEMA_VERSION,
     mappingVersion: db.mappingVersion,
     gamePatch: db.gamePatch,
     generatedAt: new Date().toISOString(),
     realm,
-    league: results[0]?.linkResult?.league || league || 'Standard',
+    league: firstOkLeague || league || 'Standard',
     summary: {
       total: results.length,
       readyCount,
+      failedCount,
       needsAttentionCount: results.length - readyCount,
     },
     items: results,

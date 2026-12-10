@@ -80,49 +80,51 @@ function buildKeywordRegex(list) {
   return new RegExp(`\\b(?:${clean.map(escapeRegex).join('|')})\\b`, 'i');
 }
 
+function isPlainObject(v) {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function isStringArray(v) {
+  return Array.isArray(v) && v.every(item => typeof item === 'string');
+}
+
 function validateRulesPayload(raw) {
-  return Boolean(
-    raw
-    && typeof raw === 'object'
-    && raw.schema === 1
-    && Array.isArray(raw.categories)
-    && raw.categories.length > 0
-    && raw.realmAdapters
-    && raw.affixRules,
-  );
-}
-
-export function reloadTradeRules() {
-  rulesCache.clear();
-}
-
-export function loadTradeRules({ rootDir, baseRoot, dataDir } = {}) {
-  const resolvedBase = baseRoot || rootDir || __dirname;
-  const resolvedData = dataDir || resolvedBase;
-  const key = `${resolvedBase}|${resolvedData}`;
-  if (rulesCache.has(key)) return rulesCache.get(key);
-
-  const candidates = [
-    [join(resolvedData, '.l10n-cache', 'trade-rules.json'), 'cache'],
-    [join(resolvedBase, 'l10n', 'trade-rules.json'), 'builtin'],
-    [join(__dirname, 'l10n', 'trade-rules.json'), 'module-builtin'],
-  ];
-
-  let raw = null;
-  let source = 'fallback';
-  for (const [filePath, tag] of candidates) {
-    if (!existsSync(filePath)) continue;
-    try {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-      if (validateRulesPayload(parsed)) {
-        raw = parsed;
-        source = tag;
-        break;
-      }
-    } catch { /* fall through to next valid rules file */ }
+  if (!isPlainObject(raw) || raw.schema !== 1) return false;
+  if (!Array.isArray(raw.categories) || !raw.categories.length) return false;
+  if (!raw.categories.every(c => isPlainObject(c) && typeof c.id === 'string' && c.id && isPlainObject(c.labels) && (c.slugs === undefined || isStringArray(c.slugs)))) {
+    return false;
   }
-  if (!raw) raw = SAFE_FALLBACK_RULES;
+  if (!isPlainObject(raw.realmAdapters) || !Object.keys(raw.realmAdapters).length) return false;
+  for (const cfg of Object.values(raw.realmAdapters)) {
+    if (!isPlainObject(cfg) || typeof cfg.webBaseUrl !== 'string' || !cfg.webBaseUrl) return false;
+  }
+  if (raw.currencies !== undefined && (!Array.isArray(raw.currencies) || !raw.currencies.every(c => isPlainObject(c) && typeof c.id === 'string'))) {
+    return false;
+  }
+  if (raw.domainLabels !== undefined && !isPlainObject(raw.domainLabels)) return false;
+  if (raw.baseSubTypes !== undefined && !isPlainObject(raw.baseSubTypes)) return false;
+  if (!isPlainObject(raw.affixRules)) return false;
+  const ar = raw.affixRules;
+  if (ar.baseNameStripPrefixes !== undefined && !isStringArray(ar.baseNameStripPrefixes)) return false;
+  if (ar.nonExplicitRollDomains !== undefined && !isStringArray(ar.nonExplicitRollDomains)) return false;
+  if (ar.explicitPoolOrder !== undefined && !isStringArray(ar.explicitPoolOrder)) return false;
+  if (ar.domainPriorityByTag !== undefined) {
+    if (!isPlainObject(ar.domainPriorityByTag)) return false;
+    for (const v of Object.values(ar.domainPriorityByTag)) {
+      if (!isStringArray(v)) return false;
+    }
+  }
+  if (ar.localStatKeywords !== undefined) {
+    if (!isPlainObject(ar.localStatKeywords)) return false;
+    for (const key of ['armour', 'weapon', 'weaponExclude']) {
+      if (ar.localStatKeywords[key] !== undefined && !isStringArray(ar.localStatKeywords[key])) return false;
+    }
+  }
+  if (ar.feasibilityChecks !== undefined && !isPlainObject(ar.feasibilityChecks)) return false;
+  return true;
+}
 
+function compileRulesPayload(raw, source) {
   const affixRules = {
     ...SAFE_FALLBACK_RULES.affixRules,
     ...(raw.affixRules ?? {}),
@@ -141,7 +143,7 @@ export function loadTradeRules({ rootDir, baseRoot, dataDir } = {}) {
   const stripList = (affixRules.baseNameStripPrefixes ?? []).map(escapeRegex).filter(Boolean);
   const baseNameStripRegex = stripList.length ? new RegExp(`^(?:${stripList.join('|')})\\s+`, 'i') : null;
 
-  const compiled = {
+  return {
     source,
     raw,
     rulesVersion: raw.rulesVersion || '1.0.0',
@@ -162,6 +164,38 @@ export function loadTradeRules({ rootDir, baseRoot, dataDir } = {}) {
     weaponLocalRegex: buildKeywordRegex(affixRules.localStatKeywords?.weapon),
     weaponExcludeRegex: buildKeywordRegex(affixRules.localStatKeywords?.weaponExclude),
   };
+}
+
+export function reloadTradeRules() {
+  rulesCache.clear();
+}
+
+export function loadTradeRules({ rootDir, baseRoot, dataDir } = {}) {
+  const resolvedBase = baseRoot || rootDir || __dirname;
+  const resolvedData = dataDir || resolvedBase;
+  const key = `${resolvedBase}|${resolvedData}`;
+  if (rulesCache.has(key)) return rulesCache.get(key);
+
+  const candidates = [
+    [join(resolvedData, '.l10n-cache', 'trade-rules.json'), 'cache'],
+    [join(resolvedBase, 'l10n', 'trade-rules.json'), 'builtin'],
+    [join(__dirname, 'l10n', 'trade-rules.json'), 'module-builtin'],
+  ];
+
+  let compiled = null;
+  for (const [filePath, tag] of candidates) {
+    if (!existsSync(filePath)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+      if (!validateRulesPayload(parsed)) continue;
+      // Compile inside try/catch so any malformed nested structure falls back cleanly to builtin/fallback
+      compiled = compileRulesPayload(parsed, tag);
+      break;
+    } catch { /* fall through to next valid rules file */ }
+  }
+  if (!compiled) {
+    compiled = compileRulesPayload(SAFE_FALLBACK_RULES, 'fallback');
+  }
 
   rulesCache.set(key, compiled);
   return compiled;
