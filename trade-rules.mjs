@@ -326,7 +326,7 @@ export function runFeasibilityPipeline({
     }
   }
 
-  if (checks.enableAffixOverflow !== false && !target.isUnique && groupType === 'and') {
+  if (checks.enableAffixOverflow !== false && !target.isUnique && (groupType === 'and' || enabledPrefixCount > maxAffixPerSide || enabledSuffixCount > maxAffixPerSide)) {
     if (enabledPrefixCount > maxAffixPerSide) {
       issues.unshift({
         code: 'prefix_overflow',

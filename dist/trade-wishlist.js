@@ -27,6 +27,11 @@ const WISHLIST_UI = {
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} 條待確認`,
     feasWarn: n => `${n} 條提示`,
+    modeChipWeight: (v2, min) => `${v2 ? '加權V2' : '加權'}${min != null ? ` ≥${min}` : ''}`,
+    modeChipCount: min => `至少 ${min || 1} 條`,
+    modeChipNot: '排除模式',
+    rolePrefixAnd: '[必選] ',
+    rolePrefixNot: '[排除] ',
     footHint: '點擊裝備編輯並自動儲存 · 點右側購物車直達市集',
   },
   cn: {
@@ -57,6 +62,11 @@ const WISHLIST_UI = {
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} 条待确认`,
     feasWarn: n => `${n} 条提示`,
+    modeChipWeight: (v2, min) => `${v2 ? '加权V2' : '加权'}${min != null ? ` ≥${min}` : ''}`,
+    modeChipCount: min => `至少 ${min || 1} 条`,
+    modeChipNot: '排除模式',
+    rolePrefixAnd: '[必选] ',
+    rolePrefixNot: '[排除] ',
     footHint: '点击装备编辑并自动保存 · 点右侧购物车直达市集',
   },
   en: {
@@ -87,6 +97,11 @@ const WISHLIST_UI = {
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} unresolved`,
     feasWarn: n => `${n} hints`,
+    modeChipWeight: (v2, min) => `${v2 ? 'Weight V2' : 'Weighted'}${min != null ? ` ≥${min}` : ''}`,
+    modeChipCount: min => `Count ≥${min || 1}`,
+    modeChipNot: 'NOT',
+    rolePrefixAnd: '[AND] ',
+    rolePrefixNot: '[NOT] ',
     footHint: 'Click item to edit (auto-saves) · Click cart to jump to Trade2',
   },
 };
@@ -289,6 +304,13 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
       if (sum.priceMax != null) {
         metaRow.append(make('span', 'trade-wl-meta-chip is-price', `${t.pricePrefix} ${sum.priceMax} ${sum.currency || ''}`));
       }
+      if (sum.statGroupType === 'weight' || sum.statGroupType === 'weight2') {
+        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipWeight(sum.statGroupType === 'weight2', sum.weightMin)));
+      } else if (sum.statGroupType === 'count') {
+        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipCount(sum.countMin)));
+      } else if (sum.statGroupType === 'not') {
+        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipNot));
+      }
       if (comp.unresolvedCount > 0) {
         metaRow.append(make('span', 'trade-wl-meta-chip is-warn', t.unresolvedWarn(comp.unresolvedCount)));
       }
@@ -303,10 +325,12 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
       } else {
         for (const s of appliedStats.slice(0, 3)) {
           const bounds = [];
+          if (s.weight != null) bounds.push(`×${s.weight}`);
           if (s.min != null) bounds.push(`≥${s.min}`);
           if (s.max != null) bounds.push(`≤${s.max}`);
           const text = s.texts?.[l] || s.texts?.en || s.id;
-          statsEl.append(make('div', 'trade-wl-stat-line', `${text}${bounds.length ? ` (${bounds.join(', ')})` : ''}`));
+          const prefix = s.effectiveGroup === 'not' ? t.rolePrefixNot : (s.groupRole === 'and' && sum.statGroupType !== 'and' ? t.rolePrefixAnd : '');
+          statsEl.append(make('div', 'trade-wl-stat-line', `${prefix}${text}${bounds.length ? ` (${bounds.join(', ')})` : ''}`));
         }
         if (appliedStats.length > 3) {
           statsEl.append(make('span', 'trade-wl-stat-more', t.moreStats(appliedStats.length - 3)));

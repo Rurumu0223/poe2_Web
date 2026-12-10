@@ -486,8 +486,18 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-unique-en { color: #9a8d82; font-size: .76rem; }
 .trade-checkbox { display: inline-flex; align-items: center; gap: 7px; font-size: .84rem; color: #d5e8e1; cursor: pointer; }
 .trade-mode-group { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.trade-inline-bounds { display: inline-flex; align-items: center; gap: 6px; }
 .trade-inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--muted); }
 .trade-inline-field input { width: 58px; }
+.trade-weight-bar { padding: 9px 12px; border-radius: 9px; border: 1px solid #5c4b25; background: linear-gradient(180deg, rgba(46, 37, 17, .65) 0%, rgba(22, 19, 12, .85) 100%); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.trade-weight-inputs { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.trade-weight-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; border: 1px solid #8a6c31; background: #2c2210; color: #f6d88a; font-size: .76rem; font-weight: 700; }
+.trade-weight-inputs input { width: 76px; padding: 4px 7px; border-radius: 6px; border: 1px solid #6b562b; background: #0e0c08; color: #f8e2a6; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.trade-weight-est { font-size: .76rem; color: #a7e4cc; font-variant-numeric: tabular-nums; }
+.trade-weight-tools { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trade-weight-tools .button { padding: 3px 9px; font-size: .74rem; border-color: #6b5832; background: #261f12; color: #f1d48a; }
+.trade-weight-tools .button:hover:not(:disabled) { border-color: #dfbe72; background: #3b2f19; color: #fff4d6; }
+.trade-weight-hint { flex: 1 0 100%; margin: 0; font-size: .73rem; color: #cbb98c; line-height: 1.45; }
 .trade-affix-section { display: flex; flex-direction: column; gap: 10px; }
 .trade-affix-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .trade-affix-head h3, .trade-preview-head h3 { margin: 0; font-size: .94rem; color: #e9f4ef; }
@@ -583,8 +593,16 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-stat-warn { font-size: .74rem; color: #f0c975; }
 .trade-ambiguous-wrap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .75rem; color: #f0c975; margin-top: 2px; }
 .trade-ambiguous-select { max-width: 100%; padding: 3px 6px; border-radius: 5px; border: 1px solid #6e572b; background: #14120d; color: #f4dfab; font-size: .76rem; }
-.trade-stat-bounds { display: inline-flex; align-items: center; gap: 5px; padding-top: 1px; }
-.trade-num-input { width: 72px; padding: 5px 7px; border-radius: 6px; border: 1px solid #2c3b3f; background: #0a1012; color: var(--ink); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.trade-stat-bounds { display: inline-flex; align-items: center; gap: 5px; padding-top: 1px; flex-wrap: wrap; justify-content: flex-end; }
+.trade-role-pill { padding: 3px 7px; border-radius: 5px; border: 1px solid #304246; background: #131e21; color: #9ab5b0; font-size: .7rem; font-weight: 650; cursor: pointer; transition: border-color 120ms ease, background 120ms ease, color 120ms ease; }
+.trade-role-pill:hover { border-color: var(--accent); color: #e8fff8; }
+.trade-role-pill[data-role="weight"], .trade-role-pill[data-role="weight2"] { border-color: #6e582c; background: #261e10; color: #f2d488; }
+.trade-role-pill[data-role="and"][data-custom="1"] { border-color: #2f7d69; background: #15362e; color: #9cf0d5; }
+.trade-role-pill[data-role="not"] { border-color: #8f3e45; background: #33161a; color: #ffadb5; }
+.trade-weight-inline { display: inline-flex; align-items: center; gap: 3px; padding: 0 5px 0 6px; border-radius: 6px; border: 1px solid #755d2b; background: #1c160c; color: #f3d589; font-size: .76rem; font-weight: 700; }
+.trade-weight-x { color: #d8b560; user-select: none; }
+.trade-weight-input { width: 52px; padding: 4px 3px; border: 0; background: transparent; color: #fbe5a9; font-size: .8rem; font-variant-numeric: tabular-nums; outline: none; }
+.trade-num-input { width: 68px; padding: 5px 7px; border-radius: 6px; border: 1px solid #2c3b3f; background: #0a1012; color: var(--ink); font-size: .82rem; font-variant-numeric: tabular-nums; }
 .trade-stat-row.is-over-cap .trade-num-input:first-of-type { border-color: #9e7832; background: #1e170d; color: #f7db94; }
 .trade-dash { color: var(--muted); }
 .trade-del-btn { width: 26px; height: 26px; padding: 0; font-size: .95rem; }
@@ -702,6 +720,7 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-wl-meta { display: flex; flex-wrap: wrap; gap: 4px; }
 .trade-wl-meta-chip { padding: 1px 5px; border-radius: 4px; font-size: .68rem; border: 1px solid #2b3b40; background: #0d1417; color: #9db6b2; font-variant-numeric: tabular-nums; }
 .trade-wl-meta-chip.is-price { border-color: #705828; background: #282010; color: #f2d282; font-weight: 650; }
+.trade-wl-meta-chip.is-mode { border-color: #3a5e6e; background: #132530; color: #9ad8f4; font-weight: 650; }
 .trade-wl-meta-chip.is-warn { border-color: #8a5628; background: #2a1b10; color: #f4be84; }
 .trade-wl-meta-chip.is-hint { border-color: #6c572b; background: #231d11; color: #e5cb8a; }
 .trade-wl-stats { display: flex; flex-direction: column; gap: 2px; padding: 5px 7px; border-radius: 6px; background: rgba(0, 0, 0, .24); border: 1px solid #1d282b; }

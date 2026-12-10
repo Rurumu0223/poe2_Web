@@ -46,6 +46,26 @@ const TRADE_UI = {
     matchMode: '詞條匹配方式',
     modeAnd: '全部滿足 (AND)',
     modeCount: '至少滿足 N 條 (COUNT)',
+    modeWeight: '加權求和 (Weighted Sum)',
+    modeWeight2: '加權求和 V2 (Weighted Sum V2)',
+    modeNot: '排除 (NOT)',
+    sortLabel: '排序',
+    sortPriceAsc: '價格由低到高',
+    sortPriceDesc: '價格由高到低',
+    sortWeightDesc: '按加權分由高到低',
+    weightBadge: isV2 => isV2 ? 'Σ 加權求和 V2' : 'Σ 加權求和',
+    weightMinLbl: '總分 ≥',
+    weightMaxLbl: '≤',
+    weightEst: val => val > 0 ? `目前估算 ≈ ${val}` : '填入權重或數值後自動估算',
+    weightFill90: '按 90% 填總分',
+    weightClearMins: '清空單條下限',
+    weightHintV1: 'V1 規則：單條若填了「最小/最大」，該詞條仍須單獨達標；若只想按總分篩選（如三抗任選），點右側「清空單條下限」。',
+    weightHintV2: 'V2 規則：單條上下限僅作軟約束，只要所有詞條的 Σ(數值 × 權重) 達到總分即命中（支援負權重扣分）。',
+    weightPlaceholder: '權重',
+    roleMain: m => (m === 'weight' || m === 'weight2') ? '加權' : (m === 'count' ? '計數' : (m === 'not' ? '排除' : '必選')),
+    roleAnd: '必選',
+    roleNot: '排除',
+    roleCycleTip: '點擊切換此詞條分組角色（跟隨主組 / 獨立必選 AND / 獨立排除 NOT）',
     statusMode: '掛單類型',
     statusSecurable: '一口價 (Securable)',
     statusAvailable: '全部可交易',
@@ -184,6 +204,26 @@ const TRADE_UI = {
     matchMode: '词条匹配方式',
     modeAnd: '全部满足 (AND)',
     modeCount: '至少满足 N 条 (COUNT)',
+    modeWeight: '加权求和 (Weighted Sum)',
+    modeWeight2: '加权求和 V2 (Weighted Sum V2)',
+    modeNot: '排除 (NOT)',
+    sortLabel: '排序',
+    sortPriceAsc: '价格从低到高',
+    sortPriceDesc: '价格从高到低',
+    sortWeightDesc: '按加权分从高到低',
+    weightBadge: isV2 => isV2 ? 'Σ 加权求和 V2' : 'Σ 加权求和',
+    weightMinLbl: '总分 ≥',
+    weightMaxLbl: '≤',
+    weightEst: val => val > 0 ? `当前估算 ≈ ${val}` : '填入权重或数值后自动估算',
+    weightFill90: '按 90% 填总分',
+    weightClearMins: '清空单条下限',
+    weightHintV1: 'V1 规则：单条若填了「最小/最大」，该词条仍须单独达标；若只想按总分筛选（如三抗任选），点右侧「清空单条下限」。',
+    weightHintV2: 'V2 规则：单条上下限仅作软约束，只要所有词条的 Σ(数值 × 权重) 达到总分即命中（支持负权重扣分）。',
+    weightPlaceholder: '权重',
+    roleMain: m => (m === 'weight' || m === 'weight2') ? '加权' : (m === 'count' ? '计数' : (m === 'not' ? '排除' : '必选')),
+    roleAnd: '必选',
+    roleNot: '排除',
+    roleCycleTip: '点击切换此词条分组角色（跟随主组 / 独立必选 AND / 独立排除 NOT）',
     statusMode: '挂单类型',
     statusSecurable: '一口价 (Securable)',
     statusAvailable: '全部可交易',
@@ -322,6 +362,26 @@ const TRADE_UI = {
     matchMode: 'Stat Group',
     modeAnd: 'Match All (AND)',
     modeCount: 'Count Min N (COUNT)',
+    modeWeight: 'Weighted Sum',
+    modeWeight2: 'Weighted Sum V2',
+    modeNot: 'Not (Exclude)',
+    sortLabel: 'Sort',
+    sortPriceAsc: 'Price: Low → High',
+    sortPriceDesc: 'Price: High → Low',
+    sortWeightDesc: 'Weighted Sum: High → Low',
+    weightBadge: isV2 => isV2 ? 'Σ Weighted Sum V2' : 'Σ Weighted Sum',
+    weightMinLbl: 'Sum ≥',
+    weightMaxLbl: '≤',
+    weightEst: val => val > 0 ? `Est. Score ≈ ${val}` : 'Set weights/values to estimate sum',
+    weightFill90: 'Fill 90% Sum',
+    weightClearMins: 'Clear Row Mins',
+    weightHintV1: 'V1: Individual min/max still strictly apply. Click "Clear Row Mins" to search purely by combined weighted sum (e.g. any resistances).',
+    weightHintV2: 'V2: Individual min/max are soft bounds; items pass once total Σ(value × weight) meets the target sum (negative weights supported).',
+    weightPlaceholder: 'Wt',
+    roleMain: m => (m === 'weight' || m === 'weight2') ? 'Weight' : (m === 'count' ? 'Count' : (m === 'not' ? 'NOT' : 'AND')),
+    roleAnd: 'AND',
+    roleNot: 'NOT',
+    roleCycleTip: 'Click to toggle row group role (Follow Main / Mandatory AND / Exclude NOT)',
     statusMode: 'Listing Type',
     statusSecurable: 'Instant Buyout (Securable)',
     statusAvailable: 'All Available',
@@ -648,10 +708,29 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       corrSel.options[2].textContent = t.corrTrue;
     }
     const modeSel = $('trade-mode');
-    if (modeSel.options.length === 2) {
+    if (modeSel.options.length === 5) {
       modeSel.options[0].textContent = t.modeAnd;
       modeSel.options[1].textContent = t.modeCount;
+      modeSel.options[2].textContent = t.modeWeight;
+      modeSel.options[3].textContent = t.modeWeight2;
+      modeSel.options[4].textContent = t.modeNot;
     }
+    const sortLbl = $('trade-lbl-sort');
+    if (sortLbl) sortLbl.textContent = t.sortLabel;
+    const sortSel = $('trade-sort');
+    if (sortSel && sortSel.options.length === 3) {
+      sortSel.options[0].textContent = t.sortPriceAsc;
+      sortSel.options[1].textContent = t.sortPriceDesc;
+      sortSel.options[2].textContent = t.sortWeightDesc;
+    }
+    const wMinLbl = $('trade-lbl-weight-min');
+    if (wMinLbl) wMinLbl.textContent = t.weightMinLbl;
+    const wMaxLbl = $('trade-lbl-weight-max');
+    if (wMaxLbl) wMaxLbl.textContent = t.weightMaxLbl;
+    const wFill = $('trade-weight-fill-90');
+    if (wFill) wFill.textContent = t.weightFill90;
+    const wClear = $('trade-weight-clear-mins');
+    if (wClear) wClear.textContent = t.weightClearMins;
     const stSel = $('trade-status-opt');
     if (stSel.options.length === 2) {
       stSel.options[0].textContent = t.statusSecurable;
@@ -800,10 +879,54 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     $('trade-ilvl').value = draft.minIlvl ?? '';
     $('trade-corrupted').value = draft.corrupted ?? 'any';
     $('trade-price').value = draft.priceMax ?? '';
-    $('trade-mode').value = draft.statGroupType || 'and';
-    $('trade-count-wrap').hidden = draft.statGroupType !== 'count';
+    const mode = draft.statGroupType || 'and';
+    $('trade-mode').value = mode;
+    $('trade-count-wrap').hidden = mode !== 'count';
     $('trade-count-min').value = draft.countMin ?? 1;
+    const countMaxIn = $('trade-count-max');
+    if (countMaxIn) countMaxIn.value = draft.countMax ?? '';
+    const sortSel = $('trade-sort');
+    if (sortSel) sortSel.value = draft.sort || 'price_asc';
+    const isWeighted = mode === 'weight' || mode === 'weight2';
+    const weightBar = $('trade-weight-bar');
+    if (weightBar) {
+      weightBar.hidden = !isWeighted;
+      if (isWeighted) {
+        $('trade-weight-badge').textContent = t.weightBadge(mode === 'weight2');
+        $('trade-weight-min').value = draft.weightMin ?? '';
+        $('trade-weight-max').value = draft.weightMax ?? '';
+        $('trade-weight-hint').textContent = mode === 'weight2' ? t.weightHintV2 : t.weightHintV1;
+        updateWeightBarEstimate();
+      }
+    }
     $('trade-status-opt').value = draft.statusOption || 'securable';
+  }
+
+  function computeEstimatedWeightSum() {
+    if (!draft) return 0;
+    const mode = draft.statGroupType || 'and';
+    if (mode !== 'weight' && mode !== 'weight2') return 0;
+    let sum = 0;
+    for (const row of draft.stats) {
+      if (!row || row.enabled === false) continue;
+      if (row.groupRole === 'and' || row.groupRole === 'not') continue;
+      const w = (row.weight !== null && row.weight !== undefined && row.weight !== '') ? Number(row.weight) : 1;
+      if (!Number.isFinite(w)) continue;
+      const baseVal = (row.min !== null && row.min !== undefined && row.min !== '' && Number.isFinite(Number(row.min)))
+        ? Number(row.min)
+        : (Array.isArray(row.actualValues) && row.actualValues.length ? Number(row.actualValues[0]) : 0);
+      if (Number.isFinite(baseVal)) sum += baseVal * w;
+    }
+    return Math.round(sum * 100) / 100;
+  }
+
+  function updateWeightBarEstimate() {
+    const estEl = $('trade-weight-est');
+    const fillBtn = $('trade-weight-fill-90');
+    if (!estEl) return;
+    const est = computeEstimatedWeightSum();
+    estEl.textContent = ui().weightEst(est);
+    if (fillBtn) fillBtn.disabled = !(est > 0);
   }
 
   function updateRowLiveUi(row, refs) {
@@ -940,6 +1063,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       row.enabled = check.checked;
       el.classList.toggle('is-disabled', !row.enabled);
       updateGroupCounters();
+      updateWeightBarEstimate();
       scheduleCompile();
     });
 
@@ -1043,6 +1167,58 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     }
 
     const bounds = make('div', 'trade-stat-bounds');
+
+    // Per-row role toggle pill: Follow Main / Mandatory AND / Exclude NOT
+    const mainMode = draft?.statGroupType || 'and';
+    const rowRole = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
+    const effectiveRowGroup = rowRole === 'main' ? mainMode : rowRole;
+    const isWeightedRow = effectiveRowGroup === 'weight' || effectiveRowGroup === 'weight2';
+
+    const roleBtn = make('button', 'trade-role-pill');
+    roleBtn.type = 'button';
+    roleBtn.dataset.role = effectiveRowGroup;
+    roleBtn.dataset.custom = rowRole !== 'main' ? '1' : '0';
+    roleBtn.title = t.roleCycleTip;
+    roleBtn.textContent = rowRole === 'and'
+      ? t.roleAnd
+      : (rowRole === 'not' ? t.roleNot : t.roleMain(mainMode));
+    roleBtn.addEventListener('click', () => {
+      const m = draft?.statGroupType || 'and';
+      const cur = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
+      // Cycle through meaningful roles without duplicating the current main mode
+      const order = ['main'];
+      if (m !== 'and') order.push('and');
+      if (m !== 'not') order.push('not');
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      row.groupRole = next;
+      renderStatsList();
+      updateWeightBarEstimate();
+      scheduleCompile();
+    });
+
+    let weightWrap = null;
+    if (isWeightedRow) {
+      weightWrap = make('label', 'trade-weight-inline');
+      weightWrap.append(make('span', 'trade-weight-x', '×'));
+      const weightIn = make('input', 'trade-weight-input');
+      weightIn.type = 'number';
+      weightIn.step = 'any';
+      weightIn.placeholder = t.weightPlaceholder;
+      weightIn.value = row.weight ?? 1;
+      weightIn.addEventListener('input', () => {
+        row.weight = weightIn.value === '' ? null : Number(weightIn.value);
+        if (weightIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
+          row.enabled = true;
+          check.checked = true;
+          el.classList.remove('is-disabled');
+          updateGroupCounters();
+        }
+        updateWeightBarEstimate();
+        scheduleCompile();
+      });
+      weightWrap.append(weightIn);
+    }
+
     const minIn = make('input', 'trade-num-input');
     minIn.type = 'number';
     minIn.step = 'any';
@@ -1060,6 +1236,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     delBtn.addEventListener('click', () => {
       draft.stats = draft.stats.filter(item => item.rowId !== row.rowId);
       renderStatsList();
+      updateWeightBarEstimate();
       scheduleCompile();
     });
 
@@ -1074,6 +1251,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
         updateGroupCounters();
       }
       updateRowLiveUi(row, refs);
+      updateWeightBarEstimate();
       scheduleCompile();
     });
     maxIn.addEventListener('input', () => {
@@ -1088,6 +1266,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     });
 
     updateRowLiveUi(row, refs);
+    bounds.append(roleBtn);
+    if (weightWrap) bounds.append(weightWrap);
     bounds.append(minIn, make('span', 'trade-dash', '–'), maxIn, delBtn);
     el.append(check, body, bounds);
     return el;
@@ -1574,6 +1754,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
             actualValues: [],
             min: null,
             max: null,
+            weight: 1,
+            groupRole: 'main',
             textByLang: item.texts,
             officialTextByLang: item.texts,
             tierLadder: ladder,
@@ -1896,17 +2078,62 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   $('trade-mode').addEventListener('change', () => {
     if (!draft) return;
     draft.statGroupType = $('trade-mode').value;
-    $('trade-count-wrap').hidden = draft.statGroupType !== 'count';
     if (draft.statGroupType === 'count' && !draft.countMin) {
       draft.countMin = Math.max(1, draft.stats.filter(s => s.enabled).length - 1);
-      $('trade-count-min').value = draft.countMin;
     }
+    if (draft.statGroupType === 'weight' || draft.statGroupType === 'weight2') {
+      for (const row of draft.stats) {
+        if (row.weight === undefined || row.weight === null) row.weight = 1;
+      }
+    }
+    renderItemBanner();
+    renderStatsList();
     updateGroupCounters();
     scheduleCompile();
   });
   $('trade-count-min').addEventListener('input', () => {
     if (!draft) return;
     draft.countMin = Math.max(1, Number($('trade-count-min').value) || 1);
+    scheduleCompile();
+  });
+  $('trade-count-max')?.addEventListener('input', () => {
+    if (!draft) return;
+    draft.countMax = $('trade-count-max').value === '' ? null : Math.max(1, Number($('trade-count-max').value) || 1);
+    scheduleCompile();
+  });
+  $('trade-sort')?.addEventListener('change', () => {
+    if (!draft) return;
+    draft.sort = $('trade-sort').value || 'price_asc';
+    scheduleCompile();
+  });
+  $('trade-weight-min')?.addEventListener('input', () => {
+    if (!draft) return;
+    draft.weightMin = $('trade-weight-min').value === '' ? null : Number($('trade-weight-min').value);
+    scheduleCompile();
+  });
+  $('trade-weight-max')?.addEventListener('input', () => {
+    if (!draft) return;
+    draft.weightMax = $('trade-weight-max').value === '' ? null : Number($('trade-weight-max').value);
+    scheduleCompile();
+  });
+  $('trade-weight-fill-90')?.addEventListener('click', () => {
+    if (!draft) return;
+    const est = computeEstimatedWeightSum();
+    if (!(est > 0)) return;
+    draft.weightMin = Math.floor(est * 0.9);
+    $('trade-weight-min').value = String(draft.weightMin);
+    scheduleCompile();
+  });
+  $('trade-weight-clear-mins')?.addEventListener('click', () => {
+    if (!draft) return;
+    for (const row of draft.stats) {
+      if (row.groupRole !== 'and' && row.groupRole !== 'not') {
+        row.min = null;
+        row.max = null;
+      }
+    }
+    renderStatsList();
+    updateWeightBarEstimate();
     scheduleCompile();
   });
   $('trade-status-opt').addEventListener('change', () => {
@@ -2089,6 +2316,10 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
         statusOption: 'securable',
         statGroupType: 'and',
         countMin: null,
+        countMax: null,
+        weightMin: null,
+        weightMax: null,
+        sort: 'price_asc',
         stats: [],
       };
       resetDialogChrome(null, '');

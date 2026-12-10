@@ -449,13 +449,50 @@
             <select id="trade-mode">
               <option value="and">全部满足 (AND)</option>
               <option value="count">至少满足 N 条 (COUNT)</option>
+              <option value="weight">加权求和 (Weighted Sum)</option>
+              <option value="weight2">加权求和 V2 (Weighted Sum V2)</option>
+              <option value="not">排除 (NOT)</option>
             </select>
           </label>
-          <label class="trade-inline-field" id="trade-count-wrap" hidden>
-            <span>N ≥</span>
-            <input id="trade-count-min" type="number" min="1" max="20" value="1">
+          <div class="trade-inline-bounds" id="trade-count-wrap" hidden>
+            <label class="trade-inline-field">
+              <span>N ≥</span>
+              <input id="trade-count-min" type="number" min="1" max="20" value="1">
+            </label>
+            <label class="trade-inline-field">
+              <span>≤</span>
+              <input id="trade-count-max" type="number" min="1" max="20" placeholder="不限">
+            </label>
+          </div>
+          <label class="trade-inline-field">
+            <span id="trade-lbl-sort">排序</span>
+            <select id="trade-sort">
+              <option value="price_asc">价格从低到高</option>
+              <option value="price_desc">价格从高到低</option>
+              <option value="weight_desc">按加权分从高到低</option>
+            </select>
           </label>
         </div>
+      </div>
+
+      <div class="trade-weight-bar" id="trade-weight-bar" hidden>
+        <div class="trade-weight-inputs">
+          <span class="trade-weight-badge" id="trade-weight-badge">Σ 加权求和</span>
+          <label class="trade-inline-field">
+            <span id="trade-lbl-weight-min">总分 ≥</span>
+            <input id="trade-weight-min" type="number" step="any" placeholder="不限">
+          </label>
+          <label class="trade-inline-field">
+            <span id="trade-lbl-weight-max">≤</span>
+            <input id="trade-weight-max" type="number" step="any" placeholder="不限">
+          </label>
+          <span class="trade-weight-est" id="trade-weight-est"></span>
+        </div>
+        <div class="trade-weight-tools">
+          <button class="button" id="trade-weight-fill-90" type="button">按 90% 填总分</button>
+          <button class="button" id="trade-weight-clear-mins" type="button">清空单条下限</button>
+        </div>
+        <p class="trade-weight-hint" id="trade-weight-hint"></p>
       </div>
 
       <section class="trade-base-browser" id="trade-base-browser" hidden>

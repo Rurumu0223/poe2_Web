@@ -1084,6 +1084,8 @@ export function buildTradeDraftFromItem(item, {
       actualValues: matched.actualValues,
       min,
       max: null,
+      weight: 1,
+      groupRole: 'main',
       textByLang: displayByLang,
       officialTextByLang: matched.officialTexts ?? null,
     };
@@ -1157,6 +1159,10 @@ export function buildTradeDraftFromItem(item, {
     statusOption: 'securable',
     statGroupType: 'and',
     countMin: null,
+    countMax: null,
+    weightMin: null,
+    weightMax: null,
+    sort: 'price_asc',
     stats,
   };
 }
@@ -1274,12 +1280,68 @@ export function searchTradeStats(ctx, {
   };
 }
 
-function buildCopyChecklist(spec, appliedStats, realmCfg, rules, lang = 'cn') {
+function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
   const L = {
-    tw: { realm: '目標服', league: '賽季', unique: '傳奇暗金', base: '底材', cat: '類別', ilvl: '物品等級', corr: '腐化狀態', corrYes: '已腐化', corrNo: '未腐化', price: '價格上限', and: '詞條條件（全部滿足）：', count: n => `詞條條件（至少滿足 ${n} 條）：`, min: '最小', max: '最大' },
-    cn: { realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别', ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限', and: '词条条件（全部满足）：', count: n => `词条条件（至少满足 ${n} 条）：`, min: '最小', max: '最大' },
-    en: { realm: 'Realm', league: 'League', unique: 'Unique', base: 'Base', cat: 'Category', ilvl: 'Item Level', corr: 'Corrupted', corrYes: 'Yes', corrNo: 'No', price: 'Max Price', and: 'Stat Filters (Match All):', count: n => `Stat Filters (Count >= ${n}):`, min: 'min', max: 'max' },
-  }[lang] || { realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别', ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限', and: '词条条件（全部满足）：', count: n => `词条条件（至少满足 ${n} 条）：`, min: '最小', max: '最大' };
+    tw: {
+      realm: '目標服', league: '賽季', unique: '傳奇暗金', base: '底材', cat: '類別',
+      ilvl: '物品等級', corr: '腐化狀態', corrYes: '已腐化', corrNo: '未腐化', price: '價格上限',
+      sort: '排序方式',
+      sortLabels: { price_asc: '價格由低到高', price_desc: '價格由高到低', weight_desc: '按加權總分由高到低' },
+      and: '詞條條件（全部滿足 AND）：',
+      mandatoryAnd: '必選詞條組（AND）：',
+      count: (min, max) => max != null ? `詞條條件（滿足 ${min}–${max} 條 COUNT）：` : `詞條條件（至少滿足 ${min} 條 COUNT）：`,
+      weight: (v2, min, max) => {
+        const b = [min != null ? `≥ ${min}` : null, max != null ? `≤ ${max}` : null].filter(Boolean).join(', ');
+        return `詞條條件（${v2 ? '加權求和 V2' : '加權求和'}${b ? ` · 總分 ${b}` : ''}）：`;
+      },
+      not: '排除詞條組（NOT · 不含以下任一條）：',
+      min: '最小', max: '最大', weightLbl: '權重',
+    },
+    cn: {
+      realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别',
+      ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限',
+      sort: '排序方式',
+      sortLabels: { price_asc: '价格从低到高', price_desc: '价格从高到低', weight_desc: '按加权总分从高到低' },
+      and: '词条条件（全部满足 AND）：',
+      mandatoryAnd: '必选词条组（AND）：',
+      count: (min, max) => max != null ? `词条条件（满足 ${min}–${max} 条 COUNT）：` : `词条条件（至少满足 ${min} 条 COUNT）：`,
+      weight: (v2, min, max) => {
+        const b = [min != null ? `≥ ${min}` : null, max != null ? `≤ ${max}` : null].filter(Boolean).join(', ');
+        return `词条条件（${v2 ? '加权求和 V2' : '加权求和'}${b ? ` · 总分 ${b}` : ''}）：`;
+      },
+      not: '排除词条组（NOT · 不含以下任一条）：',
+      min: '最小', max: '最大', weightLbl: '权重',
+    },
+    en: {
+      realm: 'Realm', league: 'League', unique: 'Unique', base: 'Base', cat: 'Category',
+      ilvl: 'Item Level', corr: 'Corrupted', corrYes: 'Yes', corrNo: 'No', price: 'Max Price',
+      sort: 'Sort',
+      sortLabels: { price_asc: 'Price: Low to High', price_desc: 'Price: High to Low', weight_desc: 'Weighted Sum: High to Low' },
+      and: 'Stat Filters (Match All AND):',
+      mandatoryAnd: 'Mandatory Stats (AND):',
+      count: (min, max) => max != null ? `Stat Filters (Count ${min}–${max}):` : `Stat Filters (Count >= ${min}):`,
+      weight: (v2, min, max) => {
+        const b = [min != null ? `>= ${min}` : null, max != null ? `<= ${max}` : null].filter(Boolean).join(', ');
+        return `Stat Filters (${v2 ? 'Weighted Sum V2' : 'Weighted Sum'}${b ? ` · Sum ${b}` : ''}):`;
+      },
+      not: 'Excluded Stats (NOT):',
+      min: 'min', max: 'max', weightLbl: 'w',
+    },
+  }[lang] || {
+    realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别',
+    ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限',
+    sort: '排序方式',
+    sortLabels: { price_asc: '价格从低到高', price_desc: '价格从高到低', weight_desc: '按加权总分从高到低' },
+    and: '词条条件（全部满足 AND）：',
+    mandatoryAnd: '必选词条组（AND）：',
+    count: (min, max) => max != null ? `词条条件（满足 ${min}–${max} 条 COUNT）：` : `词条条件（至少满足 ${min} 条 COUNT）：`,
+    weight: (v2, min, max) => {
+      const b = [min != null ? `≥ ${min}` : null, max != null ? `≤ ${max}` : null].filter(Boolean).join(', ');
+      return `词条条件（${v2 ? '加权求和 V2' : '加权求和'}${b ? ` · 总分 ${b}` : ''}）：`;
+    },
+    not: '排除词条组（NOT · 不含以下任一条）：',
+    min: '最小', max: '最大', weightLbl: '权重',
+  };
 
   const lines = [
     `${L.realm}：${realmCfg.label?.[lang] || realmCfg.id} · ${L.league}：${spec.league}`,
@@ -1310,10 +1372,23 @@ function buildCopyChecklist(spec, appliedStats, realmCfg, rules, lang = 'cn') {
     const cur = rules.currencies.find(c => c.id === spec.currency);
     lines.push(`${L.price}：<= ${spec.priceMax} ${cur?.labels?.[lang] || spec.currency}`);
   }
-  if (appliedStats.length) {
-    lines.push(spec.statGroupType === 'count' ? L.count(spec.countMin || 1) : L.and);
-    for (const s of appliedStats) {
+  if (spec.sort && spec.sort !== 'price_asc') {
+    lines.push(`${L.sort}：${L.sortLabels[spec.sort] || spec.sort}`);
+  }
+  for (const grp of groupedRender) {
+    if (!grp.stats.length) continue;
+    if (grp.type === 'weight' || grp.type === 'weight2') {
+      lines.push(L.weight(grp.type === 'weight2', grp.min, grp.max));
+    } else if (grp.type === 'count') {
+      lines.push(L.count(grp.min || 1, grp.max));
+    } else if (grp.type === 'not') {
+      lines.push(L.not);
+    } else {
+      lines.push(grp.isSecondary ? L.mandatoryAnd : L.and);
+    }
+    for (const s of grp.stats) {
       const bounds = [];
+      if (s.weight != null) bounds.push(`${L.weightLbl} ×${s.weight}`);
       if (s.min != null) bounds.push(`${L.min} ${s.min}`);
       if (s.max != null) bounds.push(`${L.max} ${s.max}`);
       const label = s.texts?.[lang] || s.texts?.en || s.id;
@@ -1357,9 +1432,20 @@ export function compileTradeLink(spec, ctx = {}) {
   const enabledPrefixKeys = new Set();
   const enabledSuffixKeys = new Set();
 
+  const VALID_GROUP_TYPES = new Set(['and', 'count', 'weight', 'weight2', 'not']);
+  const requestedGroupType = VALID_GROUP_TYPES.has(spec?.statGroupType) ? spec.statGroupType : 'and';
+
   for (const row of enabledStats) {
     const minVal = row.min !== null && row.min !== undefined && row.min !== '' ? Number(row.min) : null;
     const maxVal = row.max !== null && row.max !== undefined && row.max !== '' ? Number(row.max) : null;
+    const rowRole = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
+    const effectiveRowGroup = rowRole === 'main' ? requestedGroupType : rowRole;
+    const isWeightedRow = effectiveRowGroup === 'weight' || effectiveRowGroup === 'weight2';
+    const rawWeight = isWeightedRow
+      ? (row.weight !== null && row.weight !== undefined && row.weight !== '' ? Number(row.weight) : 1)
+      : null;
+    const weightVal = rawWeight !== null && Number.isFinite(rawWeight) ? Math.round(rawWeight * 10000) / 10000 : rawWeight;
+
     if (minVal !== null && !Number.isFinite(minVal)) {
       unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '最小值不是有效数字。' });
       continue;
@@ -1370,6 +1456,10 @@ export function compileTradeLink(spec, ctx = {}) {
     }
     if (minVal !== null && maxVal !== null && minVal > maxVal) {
       unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: `最小值 (${minVal}) 大于最大值 (${maxVal})。` });
+      continue;
+    }
+    if (isWeightedRow && (weightVal === null || !Number.isFinite(weightVal))) {
+      unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '加权权重不是有效数字。' });
       continue;
     }
 
@@ -1405,7 +1495,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
     const ladder = row.tierLadder ?? buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
     const resolvedGroup = classifyTradeRowGroup({ ...row, domain: entry.domain }, ladder, target.isUnique);
-    if (!target.isUnique && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {
+    if (!target.isUnique && effectiveRowGroup === 'and' && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {
       const slotUnitKey = row.hybridGroupId || row.rowId || entry.id;
       if (resolvedGroup === 'prefix') enabledPrefixKeys.add(slotUnitKey);
       else if (resolvedGroup === 'suffix') enabledSuffixKeys.add(slotUnitKey);
@@ -1414,6 +1504,7 @@ export function compileTradeLink(spec, ctx = {}) {
     evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
 
     const valueObj = {};
+    if (isWeightedRow) valueObj.weight = weightVal;
     if (minVal !== null) valueObj.min = minVal;
     if (maxVal !== null) valueObj.max = maxVal;
     const filterObj = { id: entry.id };
@@ -1423,9 +1514,12 @@ export function compileTradeLink(spec, ctx = {}) {
       id: entry.id,
       domain: entry.domain,
       group: resolvedGroup,
+      groupRole: rowRole,
+      effectiveGroup: effectiveRowGroup,
       texts: entry.texts,
       min: minVal,
       max: maxVal,
+      weight: isWeightedRow ? weightVal : null,
       filterObj,
     });
   }
@@ -1433,34 +1527,144 @@ export function compileTradeLink(spec, ctx = {}) {
   const enabledPrefixCount = enabledPrefixKeys.size;
   const enabledSuffixCount = enabledSuffixKeys.size;
 
-  const requestedGroupType = spec?.statGroupType === 'count' ? 'count' : 'and';
-  const requestedCountMin = Math.max(1, Math.floor(Number(spec?.countMin) || 1));
+  const mainStats = appliedStats.filter(s => s.groupRole === 'main' || (requestedGroupType === 'and' && s.groupRole === 'and') || (requestedGroupType === 'not' && s.groupRole === 'not'));
+  const secondaryAndStats = requestedGroupType === 'and' ? [] : appliedStats.filter(s => s.groupRole === 'and');
+  const secondaryNotStats = requestedGroupType === 'not' ? [] : appliedStats.filter(s => s.groupRole === 'not');
+
   let effectiveGroupType = requestedGroupType;
   let effectiveCountMin = null;
+  let effectiveCountMax = null;
+  let effectiveWeightMin = null;
+  let effectiveWeightMax = null;
+
+  const statsPayload = [];
+  const groupedRender = [];
 
   if (requestedGroupType === 'count') {
-    if (appliedStats.length === 0) {
-      effectiveGroupType = 'and';
-      effectiveCountMin = null;
+    const reqMin = Math.max(1, Math.floor(Number(spec?.countMin) || 1));
+    const rawMax = spec?.countMax !== null && spec?.countMax !== undefined && spec?.countMax !== '' ? Math.floor(Number(spec.countMax)) : null;
+    if (mainStats.length === 0) {
+      effectiveGroupType = secondaryAndStats.length ? 'and' : 'and';
       warnings.push(
         lang === 'en'
-          ? 'COUNT mode has 0 active valid stat filters; switched to base/category-only search (no empty COUNT group emitted).'
+          ? 'COUNT mode has 0 active valid stat filters; no empty COUNT group emitted.'
           : lang === 'tw'
-            ? 'COUNT 模式下目前沒有已勾選的有效詞條，已自動改為僅按底材 / 類別搜尋（不會送出空 COUNT 條件）。'
-            : 'COUNT 模式下当前没有已勾选的有效词条，已自动改为仅按底材 / 类别搜索（不会送出空 COUNT 条件）。',
-      );
-    } else if (requestedCountMin > appliedStats.length) {
-      effectiveCountMin = appliedStats.length;
-      warnings.push(
-        lang === 'en'
-          ? `COUNT min (${requestedCountMin}) exceeds active valid stats (${appliedStats.length}); adjusted to COUNT >= ${effectiveCountMin} in both preview and official query.`
-          : lang === 'tw'
-            ? `COUNT 要求至少滿足 ${requestedCountMin} 條，但目前僅有 ${appliedStats.length} 條有效詞條，已同步調整為至少滿足 ${effectiveCountMin} 條（預覽與實際查詢一致）。`
-            : `COUNT 要求至少满足 ${requestedCountMin} 条，但当前仅有 ${appliedStats.length} 条有效词条，已同步调整为至少满足 ${effectiveCountMin} 条（预览与实际查询一致）。`,
+            ? 'COUNT 模式下目前沒有已勾選的有效詞條，已自動省略空 COUNT 條件。'
+            : 'COUNT 模式下当前没有已勾选的有效词条，已自动省略空 COUNT 条件。',
       );
     } else {
-      effectiveCountMin = requestedCountMin;
+      if (reqMin > mainStats.length) {
+        effectiveCountMin = mainStats.length;
+        warnings.push(
+          lang === 'en'
+            ? `COUNT min (${reqMin}) exceeds active valid stats (${mainStats.length}); adjusted to COUNT >= ${effectiveCountMin} in both preview and official query.`
+            : lang === 'tw'
+              ? `COUNT 要求至少滿足 ${reqMin} 條，但目前僅有 ${mainStats.length} 條有效詞條，已同步調整為至少滿足 ${effectiveCountMin} 條（預覽與實際查詢一致）。`
+              : `COUNT 要求至少满足 ${reqMin} 条，但当前仅有 ${mainStats.length} 条有效词条，已同步调整为至少满足 ${effectiveCountMin} 条（预览与实际查询一致）。`,
+        );
+      } else {
+        effectiveCountMin = reqMin;
+      }
+      if (rawMax !== null && Number.isFinite(rawMax) && rawMax > 0) {
+        if (rawMax < effectiveCountMin) {
+          unresolvedFilters.push({ rowId: null, text: 'COUNT 上限', reason: `COUNT 最多条数 (${rawMax}) 小于最少条数 (${effectiveCountMin})。` });
+        } else {
+          effectiveCountMax = rawMax;
+        }
+      }
+      const cVal = { min: effectiveCountMin };
+      if (effectiveCountMax != null) cVal.max = effectiveCountMax;
+      statsPayload.push({ type: 'count', value: cVal, filters: mainStats.map(s => s.filterObj) });
+      groupedRender.push({ type: 'count', min: effectiveCountMin, max: effectiveCountMax, stats: mainStats });
     }
+  } else if (requestedGroupType === 'weight' || requestedGroupType === 'weight2') {
+    const rawWMin = spec?.weightMin !== null && spec?.weightMin !== undefined && spec?.weightMin !== '' ? Number(spec.weightMin) : null;
+    const rawWMax = spec?.weightMax !== null && spec?.weightMax !== undefined && spec?.weightMax !== '' ? Number(spec.weightMax) : null;
+    if (rawWMin !== null && !Number.isFinite(rawWMin)) {
+      unresolvedFilters.push({ rowId: null, text: '加权总分下限', reason: '加权总分下限不是有效数字。' });
+    } else if (rawWMin !== null) {
+      effectiveWeightMin = Math.round(rawWMin * 100) / 100;
+    }
+    if (rawWMax !== null && !Number.isFinite(rawWMax)) {
+      unresolvedFilters.push({ rowId: null, text: '加权总分上限', reason: '加权总分上限不是有效数字。' });
+    } else if (rawWMax !== null) {
+      effectiveWeightMax = Math.round(rawWMax * 100) / 100;
+    }
+    if (effectiveWeightMin !== null && effectiveWeightMax !== null && effectiveWeightMin > effectiveWeightMax) {
+      unresolvedFilters.push({ rowId: null, text: '加权总分区间', reason: `加权总分下限 (${effectiveWeightMin}) 大于上限 (${effectiveWeightMax})。` });
+    }
+    if (mainStats.length === 0) {
+      effectiveGroupType = 'and';
+      warnings.push(
+        lang === 'en'
+          ? 'Weighted Sum mode has 0 active weighted stats; no empty weight group emitted.'
+          : lang === 'tw'
+            ? '加權求和模式下目前沒有已勾選的加權詞條，已自動省略空加權條件。'
+            : '加权求和模式下当前没有已勾选的加权词条，已自动省略空加权条件。',
+      );
+    } else {
+      const wVal = {};
+      if (effectiveWeightMin !== null) wVal.min = effectiveWeightMin;
+      if (effectiveWeightMax !== null) wVal.max = effectiveWeightMax;
+      const wGrp = { type: requestedGroupType, filters: mainStats.map(s => s.filterObj) };
+      if (Object.keys(wVal).length) wGrp.value = wVal;
+      // Keep weighted group at index 0 so official sort {"statgroup.0": "desc"} always works!
+      statsPayload.push(wGrp);
+      groupedRender.push({ type: requestedGroupType, min: effectiveWeightMin, max: effectiveWeightMax, stats: mainStats });
+    }
+  } else if (requestedGroupType === 'not') {
+    if (mainStats.length === 0) {
+      effectiveGroupType = 'and';
+      warnings.push(
+        lang === 'en'
+          ? 'NOT mode has 0 active stat filters; no empty NOT group emitted.'
+          : lang === 'tw'
+            ? '排除 (NOT) 模式下目前沒有已勾選的有效詞條，已自動省略空排除條件。'
+            : '排除 (NOT) 模式下当前没有已勾选的有效词条，已自动省略空排除条件。',
+      );
+    } else {
+      statsPayload.push({ type: 'not', filters: mainStats.map(s => s.filterObj) });
+      groupedRender.push({ type: 'not', stats: mainStats });
+    }
+  } else {
+    if (mainStats.length > 0) {
+      statsPayload.push({ type: 'and', filters: mainStats.map(s => s.filterObj) });
+      groupedRender.push({ type: 'and', isSecondary: false, stats: mainStats });
+    }
+  }
+
+  if (secondaryAndStats.length > 0) {
+    statsPayload.push({ type: 'and', filters: secondaryAndStats.map(s => s.filterObj) });
+    groupedRender.push({ type: 'and', isSecondary: true, stats: secondaryAndStats });
+  }
+  if (secondaryNotStats.length > 0) {
+    statsPayload.push({ type: 'not', filters: secondaryNotStats.map(s => s.filterObj) });
+    groupedRender.push({ type: 'not', isSecondary: true, stats: secondaryNotStats });
+  }
+  if (statsPayload.length === 0) {
+    statsPayload.push({ type: 'and', filters: [] });
+  }
+
+  const hasWeightedAt0 = statsPayload[0]?.type === 'weight' || statsPayload[0]?.type === 'weight2';
+  const requestedSort = ['price_asc', 'price_desc', 'weight_desc'].includes(spec?.sort) ? spec.sort : 'price_asc';
+  let effectiveSort = requestedSort;
+  let sortObj = { price: 'asc' };
+  if (requestedSort === 'weight_desc') {
+    if (hasWeightedAt0) {
+      sortObj = { 'statgroup.0': 'desc' };
+    } else {
+      effectiveSort = 'price_asc';
+      sortObj = { price: 'asc' };
+      warnings.push(
+        lang === 'en'
+          ? 'Weighted sort requires an active Weighted Sum group; fell back to Price: Low to High.'
+          : lang === 'tw'
+            ? '「按加權分由高到低」僅在存在有效加權詞條組時生效，已自動回退為「價格由低到高」。'
+            : '「按加权分从高到低」仅在存在有效加权词条组时生效，已自动回退为「价格从低到高」。',
+      );
+    }
+  } else if (requestedSort === 'price_desc') {
+    sortObj = { price: 'desc' };
   }
 
   if (!target.isUnique && target.lockPoolSlug && !target.limitBaseType && target.slug) {
@@ -1520,17 +1724,9 @@ export function compileTradeLink(spec, ctx = {}) {
     setFilter('trade_filters', 'price', { option: currency, max: priceMax });
   }
 
-  const statGroup = {
-    type: effectiveGroupType,
-    filters: appliedStats.map(s => s.filterObj),
-  };
-  if (effectiveGroupType === 'count' && effectiveCountMin != null) {
-    statGroup.value = { min: effectiveCountMin };
-  }
-
   const innerQuery = {
     status: { option: spec?.statusOption === 'available' ? 'available' : (realmCfg.defaultStatusOption || 'securable') },
-    stats: [statGroup],
+    stats: statsPayload,
   };
 
   if (spec?.isUnique && spec?.uniqueName) {
@@ -1546,7 +1742,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
   const queryPayload = {
     query: innerQuery,
-    sort: { price: 'asc' },
+    sort: sortObj,
   };
 
   const { portalUrl, prefillUrl, tradeUrl } = realmAdapter.buildUrls(league, queryPayload);
@@ -1557,8 +1753,8 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const copyChecklist = buildCopyChecklist(
-    { ...spec, league, slug: target.slug, statGroupType: effectiveGroupType, countMin: effectiveCountMin },
-    appliedStats,
+    { ...spec, league, slug: target.slug, statGroupType: effectiveGroupType, countMin: effectiveCountMin, countMax: effectiveCountMax, weightMin: effectiveWeightMin, weightMax: effectiveWeightMax, sort: effectiveSort },
+    groupedRender,
     realmCfg,
     rules,
     lang,
@@ -1590,10 +1786,15 @@ export function compileTradeLink(spec, ctx = {}) {
       currency: Number.isFinite(priceMax) ? (spec?.currency || 'divine') : null,
       statGroupType: effectiveGroupType,
       countMin: effectiveCountMin,
+      countMax: effectiveCountMax,
+      weightMin: effectiveWeightMin,
+      weightMax: effectiveWeightMax,
+      sort: effectiveSort,
+      statGroupCount: statsPayload.length,
       prefixCount: enabledPrefixCount,
       suffixCount: enabledSuffixCount,
       maxAffixPerSide,
-      stats: appliedStats.map(({ id, domain, group, texts, min, max }) => ({ id, domain, group, texts, min, max })),
+      stats: appliedStats.map(({ id, domain, group, groupRole, effectiveGroup, texts, min, max, weight }) => ({ id, domain, group, groupRole, effectiveGroup, texts, min, max, weight })),
     },
     unresolvedFilters,
     feasibilityIssues,
