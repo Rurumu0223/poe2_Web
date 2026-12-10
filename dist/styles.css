@@ -737,14 +737,14 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-rail-empty-slot { width: 44px; height: 44px; flex-shrink: 0; border-radius: 9px; border: 1px dashed #33464b; background: rgba(18, 28, 31, .65); color: #6e8a85; display: grid; place-items: center; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }
 .trade-rail-empty-slot:hover { border-color: var(--accent); color: var(--accent); background: #172b28; }
 
-.trade-rail-slot, .trade-wl-icon-slot { position: relative; flex-shrink: 0; display: grid; place-items: center; padding: 3px; border-radius: 9px; border: 1px solid #6b6138; background: radial-gradient(ellipse at 50% 35%, #464431, #1e221d 84%); transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease; }
+.trade-rail-slot, .trade-wl-icon-slot { position: relative; flex-shrink: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 3px; border-radius: 9px; border: 1px solid #6b6138; background: radial-gradient(ellipse at 50% 35%, #464431, #1e221d 84%); transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease; }
 .trade-rail-slot { width: 44px; height: 44px; }
-.trade-wl-icon-slot { width: 48px; height: 48px; }
+.trade-wl-icon-slot { width: 48px; height: 48px; overflow: hidden; }
 .trade-rail-slot[data-rarity="unique"], .trade-wl-icon-slot[data-rarity="unique"] { border-color: #9e6a3d; background: radial-gradient(ellipse at 50% 35%, #553c29, #231a15 84%); }
 .trade-rail-slot[data-rarity="gem"], .trade-wl-icon-slot[data-rarity="gem"] { border-color: #2f8b79; background: radial-gradient(ellipse at 50% 35%, #1d4e46, #102120 84%); }
 .trade-rail-slot[data-rarity="magic"], .trade-wl-icon-slot[data-rarity="magic"] { border-color: #4f6496; background: radial-gradient(ellipse at 50% 35%, #303d59, #1b2230 84%); }
 .trade-rail-slot[data-rarity="normal"], .trade-wl-icon-slot[data-rarity="normal"] { border-color: #47585d; background: radial-gradient(ellipse at 50% 35%, #323e42, #1b2225 84%); }
-.trade-rail-slot img, .trade-wl-icon-slot img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .65)); pointer-events: none; }
+.trade-rail-slot img, .trade-wl-icon-slot img { width: 100%; height: 100%; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .65)); pointer-events: none; }
 .trade-rail-slot:hover, .trade-rail-slot:focus-visible { border-color: var(--accent); transform: scale(1.06); box-shadow: 0 0 12px rgba(140, 215, 186, .35); outline: none; }
 .trade-rail-slot.is-purchased { opacity: .45; filter: grayscale(.6); }
 
