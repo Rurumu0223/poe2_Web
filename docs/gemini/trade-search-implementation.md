@@ -9,34 +9,44 @@
 
 本版实现基于现有 `poe2_Web` 装备/宝珠解析与双层解耦快照体系，提供**全中文可视化市集筛选器 + 官方 Trade2 预填搜索链接生成**，不抓取或自动化交易，首版验收聚焦**国际服 (`intl`)**，架构预留 **台服 (`tw`)** 与 **国服 (`cn`)**。
 
-* **网页入口**：在当前配装、参照配装的装备详情提示卡头部及天赋宝珠卡片中，与「打开编年史」并列新增 **「在市集搜索」** 入口。
+* **网页入口**：在当前配装、参照配装的装备详情提示卡头部及天赋宝珠卡片中，与流放编年史图书馆图标并列新增同款线性风格的 **购物车图标市集入口（`.db-link.trade-link`）**。
 * **界面语言与目标服独立**：弹窗所有界面文案、装备名、底材、词条均随顶栏 `繁中 / 简中 / EN` 实时切换；目标服默认为国际服（`prefillVerified: true`），台服/国服预留并明确标注为入口+可复制筛选清单。
 * **中英双语 + 别名检索**：内置词条检索器（`GET /api/trade/stats/search`）同时索引英文、繁中、简中与玩家常用别名（如 `跑速`、`电抗`、`护盾`、`Movement Speed`、`Energy Shield`），任何界面语言下输入中文或游戏内英文均可直接命中官方 Trade2 `stat_id`。
+* **规则与引擎解耦原则**：所有具备版本/赛季时效性的规则（服务区预填状态、通货、31 类装备与 81 类 PoE2DB 词池映射、前后缀上限、底材清洗前缀、词池优先级、校验开关）全部外置在 `l10n/trade-rules.json` 与 4 个离线数据包中，支持 `.l10n-cache/` 热更新与零重启热重载。
 
 ---
 
-## 2. 新增与改动文件
+## 2. 新增与改动文件总览
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `l10n/trade2-mapping.json.gz` | 随包内置官方三语 Trade2 映射包（272.5 KB，收录 8,237 条全 10 域词条、别名与三服赛季元数据）；支持 `.l10n-cache/trade2-mapping.json.gz` 热更新与格式校验回退 |
-| `scripts/sync-trade2-mapping.mjs` | 从 GGG 官方公开静态接口拉取 `intl`/`tw` 全量 stats 与 leagues 并结合 `pob4agents2` `cn_stats` 与繁简表生成映射包 |
-| `trade-search.mjs` | 独立市集筛选构造、词条自动匹配（含 Local/Global 消歧、域优先级、实测值提取、歧义与未匹配显式拦截）、单件/批量链接编译器 |
-| `mod-affixes.mjs`、`analysis-snapshot.mjs` | 增量补充每条词缀的实测数值数组 `values: number[]`（严格区分于 `tier` / `rangeText` / `rollPct`） |
-| `dist/trade-modal.js`、`dist/index.html`、`dist/styles.css`、`dist/app.js`、`dist/jewel-compare.js` | 网页「官方市集快速筛选器」弹窗与装备/宝珠入口集成 |
-| `server.mjs`、`updater.mjs`、`scripts/build-releases.mjs` | 挂载 `/api/trade/*` 接口、词库更新同步刷新映射缓存、同步打包 `trade2-mapping.json.gz` |
+| `l10n/trade-rules.json` | 外置时效性规则配置（服务区适配器参数、通货、31 类装备与 PoE2DB 词池映射、单边前后缀上限、底材前缀清洗、词池优先级与软校验开关），支持 `.l10n-cache/trade-rules.json` 热覆盖 |
+| `l10n/trade2-mapping.json.gz` | 随包内置官方三语 Trade2 映射包（272.5 KB，收录 8,237 条全 10 域词条、别名与三服赛季元数据）；支持 `.l10n-cache/` 热更新与格式校验回退 |
+| `l10n/uniques-index.json.gz` | 随包内置全量暗金词条索引（130 KB，收录 433 件暗金默认基底/词条与 `(min–max)` 浮动区间、615 个独占 `stat_id` 归属反查表） |
+| `l10n/bases-index.json.gz` | 随包内置全量底材分类索引（29.9 KB，收录 994 种可交易 PoE2 底材、护盾/闪避/护甲/混合防御子分类、白板数值与需求等级） |
+| `scripts/sync-trade2-mapping.mjs`、`scripts/build-uniques-index.mjs`、`scripts/build-bases-index.mjs` | 分别用于同步 GGG 官方三语词条/赛季、由 `pob4agents2` 编译暗金词条索引、编译底材分类索引的独立构建脚本 |
+| `trade-rules.mjs` | 独立规则加载与校验器、服务区 URL 适配器工厂（`getRealmAdapter`）与可插拔软校验管线（`registerFeasibilityRule` / `runFeasibilityPipeline`） |
+| `trade-search.mjs` | 无硬编码业务编排引擎（词条匹配、Local/Global 消歧、单件/批量链接编译、暗金检索与模板带入、跨装备专属词条置灰、底材分类查询） |
+| `mod-affixes.mjs`、`analysis-snapshot.mjs` | 增量补充每条词缀的实测数值数组 `values: number[]`，并暴露按部位/底材查询完整 T 级阶梯与多行复合上限的 `resolveSlugsForTradeTarget` / `lookupStatTierLadder` |
+| `dist/trade-modal.js`、`dist/index.html`、`dist/styles.css`、`dist/app.js`、`dist/jewel-compare.js` | 网页「官方市集快速筛选器」弹窗（分组着色、实时 T 级阶梯、`T?` 软提示、提示项悬停/点击定位闪烁、暗金切换置灰、按基底分类选底材抽屉）与购物车入口图标 |
+| `server.mjs`、`updater.mjs`、`scripts/build-releases.mjs` | 挂载 `/api/trade/*` 全套开放接口、词库更新同步拉取全部伴生规则/索引包并热重载、`l10n` 发布包统一打包 |
 
 ---
 
-## 3. 开放 Schema 与批量接口规范
+## 3. 开放 Schema 与完整接口规范
 
 所有接口均以开放、无 UI 依赖的结构化 Schema 设计，供网页弹窗与后续智能体（Codex / DSH / Antigravity）及批量换装清单直接复用：
 
 | 方法与路径 | 说明 |
 | :--- | :--- |
-| `GET /api/trade/meta` | 返回映射版本、三服配置与赛季列表（支持 `?refreshLeagues=1`）、装备类别与通货三语表 |
-| `GET /api/trade/stats/search?q=...` | 中/繁/英/别名多语言实时词条检索；支持附带 `category`/`baseName`/`limitBaseType`/`slug`/`isUnique` 参数返回每条词条在当前部位的 `slotInfo` 与 `tierLadder`（当前部位可用词条优先排序） |
-| `POST /api/trade/evaluate` | 当用户切换装备类别或「限定此底材」时，按 PoE2DB 81 个底材词池批量重算所有词条的 `tierLadder`、前后缀归属 `group`、`poolSlugs` 与单边最大词缀数 `maxAffixPerSide` |
+| `GET /api/trade/meta` | 返回 `rulesVersion`、`mappingVersion`、`dataBundle`（4 个数据包版本与条目数）、三服配置与赛季列表（支持 `?refreshLeagues=1`）、装备类别、通货与域标签三语表 |
+| `GET /api/trade/rules` | 只读查看当前生效的 `trade-rules.json` 完整规则与来源（`cache` / `builtin`） |
+| `POST /api/trade/reload` | 零重启热重载 `trade-rules.json` 与全部 `l10n` 缓存索引，返回刷新后的 `meta` |
+| `GET /api/trade/bases?category=...&subType=...&q=...` | 按装备类别、护盾/闪避/护甲/混合防御子分类及关键词查询底材，返回各子分类实时底材数、白板数值与需求等级 |
+| `GET /api/trade/uniques/search?q=...` | 三语（简中/繁中/英文）检索 433 件传奇暗金 |
+| `GET /api/trade/uniques/detail?name=...` | 返回指定暗金的完整默认基底、默认词条列表与精确 `(min–max)` 浮动区间 |
+| `GET /api/trade/stats/search?q=...` | 中/繁/英/别名多语言实时词条检索；附带 `category`/`baseName`/`limitBaseType`/`slug`/`isUnique` 参数时返回每条词条在当前部位的 `slotInfo`、`tierLadder` 及暗金独占归属 |
+| `POST /api/trade/evaluate` | 当用户切换装备类别、底材或暗金时，批量重算所有词条的 `tierLadder`、前后缀归属 `group`、`poolSlugs`、单边上限 `maxAffixPerSide` 与他件暗金专属词条置灰标记（`foreignUnique`） |
 | `POST /api/trade/draft` | 由单件装备生成可编辑草稿（`poe2-trade-filter/1.0`），含每条词缀的 `actualValues`、`statId`、`matchStatus`、`candidates`、`group` 与 `tierLadder` |
 | `POST /api/trade/link` | 将 `poe2-trade-filter/1.0` 编译为官方 Trade2 `queryPayload`、`tradeUrl`、`appliedSummary`、`unresolvedFilters`、`feasibilityIssues`、`copyChecklist` |
 | `POST /api/trade/batch` | **批量装备清单接口（`poe2-trade-batch/1.0`）**：一次传入多件装备或筛选结构，返回每件装备独立的 `draft` 与 `linkResult` 列表 |
@@ -63,7 +73,7 @@
    * `mod-affixes.mjs` 新增 `resolveSlugsForTradeTarget` 与 `lookupStatTierLadder`（支持全 15 类显性/ crafting 词池及多行复合词缀 `hybridMax` / `combinedMaxRoll` 上限计算）。
    * 用户在 `最小` 框中实时键入数值时，行内徽章原地刷新为对应 `T1`（金）/ `T2–T3`（青）/ `T4+`（灰）及区间与所需 `iLvl`（输入框不失焦）；点击行内 `T1–TN 阶梯` 可展开各档区间直接点击填入。
 3. **部位绑定上限与防搜空气校验（`feasibilityIssues`）**：
-   * **超上限拦截**：填写下限超过当前部位单条 T1 与复合词缀理论上限时（如鞋子跑速填 `99`、戒指生命填 `130`、法杖法伤填 `300`），行内与顶部防搜空气横幅立即红框告警，并提供行内/全局 **「设为 T1 上限」** 一键修正按钮；若数值介于单条 T1 与复合上限之间（如法杖法伤 `150`），则精准提示 **「复合叠加区间」** 而非误报。
+   * **超上限提示**：填写下限超过当前部位单条 T1 与复合词缀理论上限时（如鞋子跑速填 `99`、戒指生命填 `130`、法杖法伤填 `300`），行内与底部横幅即时提示，并提供行内/全局 **「设为上限」** 一键修正按钮（已在 v1.2 演进为暖琥珀色 **`T?`** 软提示，永不阻断输入与搜索）；若数值介于单条 T1 与复合上限之间（如法杖法伤 `150`），则精准提示 **「复合叠加区间」** 而非误报。
    * **跨部位词池校验**：切换装备类别或从下拉检索跨部位词条时，自动调用 `POST /api/trade/evaluate` 与带部位参数的检索接口；不在当前部位词池中的词条立即标示 **「此部位无常规词池」**。
    * **前后缀槽位溢出校验**：`AND` 模式下勾选前缀或后缀超过部位上限（常规装备 3 / 珠宝 2）时，分组计数器变红并告警，提供 **「改用 COUNT 模式」** 一键切换。
    * **传奇暗金豁免**：传奇装备自动跳过常规词池校验并以铜橙色卡片展示专属词条，零误报。
@@ -111,3 +121,11 @@
 * **台服 / 国服完成预填实测**：修改 `l10n/trade-rules.json` 中对应服的 `prefillVerified: true` 与 `queryMode: "prefill_q"`，热重载即生效。
 * **新赛季新增词池 / 新底材前缀 / 调整槽位上限**：编辑 `l10n/trade-rules.json` 的 `affixRules.explicitPoolOrder` / `baseNameStripPrefixes` / `categories[].maxAffixPerSide`。
 * **编年史 / GGG 官方词条与赛季更新**：运行 `scripts/sync-poe2db.mjs`、`scripts/sync-trade2-mapping.mjs`、`scripts/build-uniques-index.mjs`、`scripts/build-bases-index.mjs`，通过 `scripts/build-releases.mjs` 打包 `l10n` 发布即可由客户端一键热更新。
+
+---
+
+## 9. 后续演进方向（预留）
+
+1. **装备成品面板筛选（`equipment_filters`）**：独立于词条筛选区，补充官方的成品总护盾 / 总护甲 / 总闪避 / 格挡 / 精魂、武器总 DPS / 物理 DPS / 元素 DPS / 攻速 / 暴击与符文孔数筛选（明确区分「含白板底材与品质的成品面板」与「单条词缀数值筛选」）。
+2. **台服 / 国服预填实测开放**：待台服 (`tw`) 与国服 (`cn`) 官方页面实测通过后，仅更新 `l10n/trade-rules.json` 对应适配器配置即可平滑开放。
+3. **与智能体换装清单联动**：后续接入 Codex / DSH / Antigravity 智能体分析产出时，可直接将期望装备列表送入 `POST /api/trade/batch` 批量生成多件装备的市集筛选草稿与直达链接。
