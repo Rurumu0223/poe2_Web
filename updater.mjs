@@ -602,7 +602,7 @@ async function updateL10nFiles(ctx, mode, job) {
       if (verified?.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
       files.set(TRADE_LINKS_FILE, rebuilt.bytes);
       linkData = rebuilt.payload;
-    } else if (!compatible) {
+    } else if (!modsAndMarketCompatible) {
       files.delete(TRADE_LINKS_FILE);
       linkData = null;
     }

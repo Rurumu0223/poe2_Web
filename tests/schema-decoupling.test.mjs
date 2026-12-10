@@ -15,7 +15,7 @@ import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { activateL10nFiles, L10N_FILES, TRADE_LINKS_FILE } from '../l10n-store.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
 import { importTradeWishlistBatch, refreshTradeWishlistAll } from '../trade-wishlist.mjs';
-import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
+import { buildTradeAffixLinks, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
 import { getTradeDataStatus, startUpdateJob } from '../updater.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -481,8 +481,14 @@ test('Codex 0a9ab98 regressions: passive nodeId binding, canonical gem Trade2 na
   const staleCtx = { rootDir: baseRoot, baseRoot, dataDir: tmpData };
   const inputs = readTradeAffixInputs(staleCtx);
   assert.ok(inputs.links?.payload.sources?.tree?.sha256, 'Built-in trade-affix-links must stamp sources.tree.sha256');
-  assert.equal(getVerifiedFourDomainLinks(staleCtx), null, 'Changed tree data.json.gz must invalidate getVerifiedFourDomainLinks');
-  assert.equal(getVerifiedTradeAffixLinks(staleCtx, inputs.market.sha256), null, 'Changed tree data.json.gz must invalidate getVerifiedTradeAffixLinks');
+  const degradedFour = getVerifiedFourDomainLinks(staleCtx);
+  assert.equal(degradedFour.passivesCompatible, false, 'Changed tree data.json.gz must strip passives');
+  assert.deepEqual(degradedFour.passives, {});
+  assert.equal(Object.keys(degradedFour.links).length, Object.keys(inputs.links.payload.links).length, 'Gear affix links must remain available when only tree changed');
+  assert.ok(Object.keys(degradedFour.gems).length > 900, 'Gem links must remain available when only tree changed');
+  const degradedTrade = getVerifiedTradeAffixLinks(staleCtx, inputs.market.sha256);
+  assert.equal(degradedTrade.passivesCompatible, false);
+  assert.deepEqual(degradedTrade.passives, {});
   const status = await getTradeDataStatus(staleCtx, { remote: false });
   assert.equal(status.links.compatible, false);
   assert.equal(status.tree.usedByLinks, false);
@@ -624,8 +630,11 @@ test('Codex final boundary regressions: renamed override sources, legacy passive
   await activateL10nFiles(tmpCache, files);
   const legacyCtx = { rootDir: baseRoot, baseRoot, dataDir: tmpCache };
   const legacyInputs = readTradeAffixInputs(legacyCtx);
-  assert.equal(getVerifiedFourDomainLinks(legacyCtx), null, 'Passives pack missing sources.tree.sha256 must be rejected');
-  assert.equal(getVerifiedTradeAffixLinks(legacyCtx, legacyInputs.market.sha256), null);
+  const legacyFour = getVerifiedFourDomainLinks(legacyCtx);
+  assert.equal(legacyFour.passivesCompatible, false, 'Passives pack missing sources.tree.sha256 must strip passives');
+  assert.deepEqual(legacyFour.passives, {});
+  assert.equal(Object.keys(legacyFour.links).length, Object.keys(legacyInputs.links.payload.links).length, 'Gear affix links stay preserved on tree-only mismatch');
+  assert.deepEqual(getVerifiedTradeAffixLinks(legacyCtx, legacyInputs.market.sha256).passives, {});
   const legacyStatus = await getTradeDataStatus(legacyCtx, { remote: false });
   assert.equal(legacyStatus.links.compatible, false);
   assert.equal(legacyStatus.tree.usedByLinks, false);
@@ -734,4 +743,46 @@ test('Codex 796bb96 regressions: dropped-all-stats batch block, renamed override
   const job = startUpdateJob('l10n', { rootDir: baseRoot, baseRoot, dataDir: tmpDir });
   for (let i = 0; i < 150 && !['done', 'error'].includes(job.status); i++) await delay(30);
   assert.equal(job.status, 'done', `Expected l10n release update to succeed even after newer tree asset, got error: ${job.error}`);
+
+  // [P2] Even without PoB2 engine, gear & gem links MUST remain available after tree-first l10n update (only passives stripped!)
+  const afterUpdateCtx = { rootDir: baseRoot, baseRoot, dataDir: tmpDir };
+  const afterFour = getVerifiedFourDomainLinks(afterUpdateCtx);
+  assert.ok(afterFour && Object.keys(afterFour.links).length > 600, 'Gear affix links must survive tree-mismatch release update without engine');
+  assert.ok(Object.keys(afterFour.gems).length > 900, 'Gem links must survive tree-mismatch release update without engine');
+  assert.deepEqual(afterFour.passives, {}, 'Stale passives must stay stripped until tree matches or engine rebuilds');
+});
+
+test('Codex 4d5ea05 final regressions: renamed passive draft rejection and tree-rename stat text verification on rebuild', async t => {
+  // 1. [P1] Direct draft-passive call for a renamed override node must be rejected (never search original node!)
+  for (const renamedNode of [
+    { id: 56265, name: 'Conquered Notable' },
+    { id: 56265, name: '被征服天赋' },
+    { id: 56265, name: 'Throatseeker', overrideRenamed: true },
+    { id: 56265, name: '割喉者', names: { en: 'Conquered Notable', tw: '被征服天賦' } },
+  ]) {
+    assert.throws(() => buildTradeDraftFromPassive(renamedNode, { mode: 'anoint', ctx, league: 'Standard' }), /改写|不一致/);
+  }
+  // Genuine Throatseeker (English or matching Chinese) still compiles cleanly
+  assert.equal(buildTradeDraftFromPassive({ id: 56265, name: 'Throatseeker' }, { mode: 'anoint', ctx, league: 'Standard' }).stats[0].statId, 'enchant.stat_2954116742|56265');
+  assert.equal(buildTradeDraftFromPassive({ id: 56265, name: '割喉者' }, { mode: 'anoint', ctx, league: 'Standard' }).stats[0].statId, 'enchant.stat_2954116742|56265');
+
+  // 2. [P2] Rebuilding links after a tree renames node 56265 must NOT bind old "Allocates Throatseeker" stat to the renamed node!
+  const tmpData = await mkdtemp(join(tmpdir(), 'poe2-tree-rename-rebuild-'));
+  t.after(() => rm(tmpData, { recursive: true, force: true }));
+  const treeDir = join(tmpData, '.assets-cache', 'tree', '0_5');
+  await mkdir(treeDir, { recursive: true });
+  await writeFile(join(treeDir, 'data.json.gz'), gzipSync(Buffer.from(JSON.stringify({
+    data: {
+      nodes: {
+        56265: { skill: 56265, name: 'Completely Renamed Notable', isNotable: true },
+        32349: { skill: 32349, name: "Giant's Blood", isKeystone: true },
+      },
+    },
+  }))));
+  const engineDir = join(baseRoot, '..', 'pob4agents2', 'runtime', 'engine');
+  const modsBytes = readFileSync(join(baseRoot, 'l10n', 'poe2db-mods.json.gz'));
+  const marketBytes = readFileSync(join(baseRoot, 'l10n', 'trade2-mapping.json.gz'));
+  const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, baseRoot, dataDir: tmpData });
+  assert.equal(rebuilt.payload.passives['56265']?.tradeOptionIds, undefined, 'Renamed tree node must NOT bind stale Trade2 stat from old name');
+  assert.ok(rebuilt.payload.passives['32349']?.tradeOptionIds?.includes('explicit.stat_2422708892|32349'), 'Unchanged Keystone still links cleanly');
 });

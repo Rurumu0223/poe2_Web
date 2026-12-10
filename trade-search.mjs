@@ -1549,7 +1549,27 @@ export function buildTradeDraftFromPassive(node, {
 
   const nodeId = Number(node?.id);
   const hasValidNodeId = Number.isSafeInteger(nodeId) && nodeId > 0;
+  if (node?.overrideRenamed === true || node?.isRenamedOverride === true) {
+    throw new Error('该天赋已被宝珠改写，无法按原天赋在市集检索。');
+  }
   const verified = hasValidNodeId ? (db.passiveLinks?.[String(nodeId)] ?? null) : null;
+  if (verified?.name) {
+    const candidateEn = node?.rawName || node?.names?.en
+      || (typeof node?.name === 'string' && node.name.trim() && !/[\u4e00-\u9fff]/.test(node.name) ? node.name : null);
+    if (candidateEn && foldAccentKey(candidateEn) !== foldAccentKey(verified.name)) {
+      throw new Error('该天赋名称与官方原节点不一致（可能已被宝珠改写），已阻止按原节点生成市集搜索。');
+    }
+    if (!candidateEn && typeof node?.name === 'string' && node.name.trim()) {
+      const zhName = node.name.trim();
+      const knownTexts = (verified.tradeOptionIds ?? [])
+        .map(id => db.byId.get(id)?.texts)
+        .filter(Boolean)
+        .flatMap(t => [t.tw, t.cn].filter(Boolean));
+      if (knownTexts.length && !knownTexts.some(text => text.includes(zhName))) {
+        throw new Error('该天赋名称与官方原节点不一致（可能已被宝珠改写），已阻止按原节点生成市集搜索。');
+      }
+    }
+  }
   const belongsToThisNode = (id) => {
     if (typeof id !== 'string') return false;
     const direct = id.match(/^(?:enchant|explicit|fractured)\.stat_(?:2954116742|2422708892)\|(\d+)$/);

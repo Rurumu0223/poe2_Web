@@ -294,15 +294,22 @@ function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, mods, m
   // - explicit.stat_3831171903|<idx>     (Keystone granted by item, matched by exact Keystone name)
   const optsByNodeId = new Map();
   const keystoneStatByName = new Map();
-  const pushOpt = (nodeIdStr, statId) => {
-    if (!optsByNodeId.has(nodeIdStr)) optsByNodeId.set(nodeIdStr, new Set());
-    optsByNodeId.get(nodeIdStr).add(statId);
+  const pushOpt = (nodeIdStr, statId, statPassiveName) => {
+    if (!optsByNodeId.has(nodeIdStr)) optsByNodeId.set(nodeIdStr, []);
+    optsByNodeId.get(nodeIdStr).push({ id: statId, passiveName: statPassiveName });
   };
   for (const stat of market?.stats ?? []) {
     if (!stat?.id) continue;
-    const direct = stat.id.match(/^(?:enchant|explicit|fractured)\.stat_(?:2954116742|2422708892)\|(\d+)$/);
-    if (direct) {
-      pushOpt(direct[1], stat.id);
+    const allocMatch = stat.id.match(/^(?:enchant|explicit|fractured)\.stat_2954116742\|(\d+)$/);
+    if (allocMatch) {
+      const passiveName = String(stat.en ?? '').match(/^Allocates\s+(.+)$/i)?.[1]?.trim() ?? null;
+      if (passiveName) pushOpt(allocMatch[1], stat.id, passiveName);
+      continue;
+    }
+    const radiusMatch = stat.id.match(/^explicit\.stat_2422708892\|(\d+)$/);
+    if (radiusMatch) {
+      const passiveName = String(stat.en ?? '').match(/^Passives in Radius of\s+(.+?)\s+can be Allocated/i)?.[1]?.trim() ?? null;
+      if (passiveName) pushOpt(radiusMatch[1], stat.id, passiveName);
       continue;
     }
     if (stat.id.startsWith('explicit.stat_3831171903|') && stat.en) {
@@ -329,10 +336,16 @@ function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, mods, m
         : node.isNotable
           ? 'notable'
           : null;
-    const dbHit = node.name ? dbByKey.get(foldAccentKey(node.name)) : null;
-    const optSet = new Set(optsByNodeId.get(idStr) ?? []);
-    if (node.isKeystone && node.name) {
-      for (const sid of keystoneStatByName.get(foldAccentKey(node.name)) ?? []) optSet.add(sid);
+    const nodeNameKey = node.name ? foldAccentKey(node.name) : '';
+    const dbHit = nodeNameKey ? dbByKey.get(nodeNameKey) : null;
+    const optSet = new Set();
+    for (const candidate of optsByNodeId.get(idStr) ?? []) {
+      if (nodeNameKey && candidate.passiveName && foldAccentKey(candidate.passiveName) === nodeNameKey) {
+        optSet.add(candidate.id);
+      }
+    }
+    if (node.isKeystone && nodeNameKey) {
+      for (const sid of keystoneStatByName.get(nodeNameKey) ?? []) optSet.add(sid);
     }
     const tradeOptionIds = [...optSet].sort();
 
@@ -490,6 +503,14 @@ function isTreeSourceCompatible(payload, { baseRoot = MODULE_ROOT, dataDir = bas
   return Boolean(currentTree && currentTree.sha256 === expectedTreeSha);
 }
 
+function applyTreeCompatibility(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+  if (isTreeSourceCompatible(payload, { baseRoot, dataDir })) {
+    return { ...payload, passivesCompatible: true };
+  }
+  // Tree changed (or legacy pack lacks tree sha256): strip only stale passives while preserving verified gear & gem links.
+  return { ...payload, passives: {}, passivesCompatible: false };
+}
+
 export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
   const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified?.payload) return null;
@@ -497,8 +518,7 @@ export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = b
   if (!mods || mods.sha256 !== verified.payload.sources?.mods?.sha256) return null;
   const market = readData(baseRoot, dataDir, TRADE_MAPPING_FILE);
   if (!market || market.sha256 !== verified.payload.sources?.market?.sha256) return null;
-  if (!isTreeSourceCompatible(verified.payload, { baseRoot, dataDir })) return null;
-  return verified.payload;
+  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir });
 }
 
 export function readTradeAffixInputs({ baseRoot, dataDir = baseRoot } = {}) {
@@ -517,6 +537,5 @@ export function getVerifiedTradeAffixLinks(ctx, marketSha256) {
   if (!verified || verified.payload.sources.market.sha256 !== marketSha256) return null;
   const mods = readData(baseRoot, dataDir, MODS_FILE);
   if (!mods || mods.sha256 !== verified.payload.sources.mods.sha256) return null;
-  if (!isTreeSourceCompatible(verified.payload, { baseRoot, dataDir })) return null;
-  return verified.payload;
+  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir });
 }
