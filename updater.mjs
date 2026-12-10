@@ -13,7 +13,7 @@ import { probePoe2dbPatch, probePoe2dbSamples, syncL10nToDir } from './scripts/s
 import { buildTrade2Mapping, probeTrade2Stats } from './scripts/sync-trade2-mapping.mjs';
 import { buildUniquesIndex } from './scripts/build-uniques-index.mjs';
 import { buildBasesIndex } from './scripts/build-bases-index.mjs';
-import { activeL10nDir, activateL10nFiles, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
+import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
 import { buildTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
 import { reloadTradeMapping, validateMappingPayload } from './trade-search.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
@@ -309,9 +309,10 @@ async function probeRemoteL10n(localL10n) {
     }
 
     const isClear = samePatch && sameHash && changedCompanions.length === 0;
-    const localNewer = samePatch && !sameHash && Date.parse(localL10n.updatedAt) > Date.parse(res.data.updatedAt);
+    const patchComparison = compareL10nPatches(localL10n.version, res.data.patch);
+    const localNewer = patchComparison > 0 || (samePatch && !sameHash && Date.parse(localL10n.updatedAt) > Date.parse(res.data.updatedAt));
     const message = localNewer
-      ? '本机编年史词库的采集时间较新，已保留本机版本。'
+      ? '本机编年史词库较新，已保留本机版本。'
       : isClear
       ? '与远端汉化词库完全一致'
       : (!samePatch || !sameHash)

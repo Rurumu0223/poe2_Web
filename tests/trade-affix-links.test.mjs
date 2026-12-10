@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { activeL10nDir, activateL10nFiles, l10nFileCandidates, L10N_FILES, MODS_FILE } from '../l10n-store.mjs';
+import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE } from '../l10n-store.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { mergeItemLanguages, mergeSlugLanguages } from '../scripts/sync-poe2db.mjs';
 import { affixLinkKey, getVerifiedTradeAffixLinks, readTradeAffixInputs } from '../trade-affix-links.mjs';
@@ -20,6 +20,13 @@ const dataDir = join(baseRoot, 'tests', 'isolated-data');
 const ctx = { baseRoot, dataDir };
 const fireId = 'explicit.stat_3372524247';
 const mods = JSON.parse(gunzipSync(readFileSync(join(baseRoot, 'l10n', 'poe2db-mods.json.gz'))));
+
+test('patch priority keeps lettered hotfixes newer than their base version', () => {
+  assert.ok(compareL10nPatches('v1.0.1b', '1.0.1') > 0);
+  assert.ok(compareL10nPatches('1.0.1b', '1.0.1a') > 0);
+  assert.ok(compareL10nPatches('1.0.1b', '1.0.2') < 0);
+  assert.equal(compareL10nPatches(null, '1.0.1b'), null);
+});
 
 test('PoE2DB locale records use shared IDs after reordering and reject ambiguous positional fallback', () => {
   const row = (name, str, hover) => ({ Name: name, str, hover, ModGenerationTypeID: 2, Level: 1, ModFamilyList: ['same-family'] });

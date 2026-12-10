@@ -30,13 +30,16 @@ function readManifest(dir) {
   }
 }
 
-function cmpPatch(a, b) {
-  const pa = String(a ?? '0.0.0').replace(/^v/i, '').split('.').map(n => Number(n) || 0);
-  const pb = String(b ?? '0.0.0').replace(/^v/i, '').split('.').map(n => Number(n) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+export function compareL10nPatches(a, b) {
+  const parse = value => /^v?(\d+)\.(\d+)\.(\d+)([a-z]?)$/i.exec(String(value ?? '').trim().toLowerCase());
+  const left = parse(a);
+  const right = parse(b);
+  if (!left || !right) return null;
+  for (let part = 1; part <= 3; part++) {
+    const diff = Number(left[part]) - Number(right[part]);
+    if (diff) return diff;
   }
-  return 0;
+  return left[4].localeCompare(right[4], 'en');
 }
 
 export function shouldPreferBuiltinL10n(baseRoot, dataDir) {
@@ -51,8 +54,8 @@ export function shouldPreferBuiltinL10n(baseRoot, dataDir) {
   if (!builtinMan) return false;
   if (!cacheMan) return existsSync(join(builtinDir, TRADE_LINKS_FILE));
 
-  const patchCmp = cmpPatch(builtinMan.patch, cacheMan.patch);
-  if (patchCmp !== 0) return patchCmp > 0;
+  const patchCmp = compareL10nPatches(builtinMan.patch, cacheMan.patch);
+  if (patchCmp) return patchCmp > 0;
 
   const builtinTime = Date.parse(builtinMan.updatedAt || '');
   const cacheTime = Date.parse(cacheMan.updatedAt || '');
