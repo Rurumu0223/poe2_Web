@@ -330,20 +330,20 @@ export function renderSkillComparison(container, current, reference, { make, art
     const origin = make('small', '', active.origin + (active.copies > 1 ? ' · ×' + active.copies : ''));
     if (!title.dataset.enOriginal) title.title = title.textContent;
     origin.title = origin.textContent;
-    picker.append(title, make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
+    picker.append(title);
     const tradeBtn = makeGemTradeButton?.(active.gem, sideIndex === 0 ? 'current' : 'reference');
     const copyBtn = activeEn && activeEn !== title.textContent ? makeInlineCopyButton?.(activeEn) : null;
+    const headWrap = make('div', 'compare-skill-head-row');
+    const titleWrap = make('div', 'compare-skill-title-wrap name-copy-wrap');
+    titleWrap.append(picker, ...(copyBtn ? [copyBtn] : []));
+    headWrap.append(titleWrap, ...(tradeBtn ? [tradeBtn] : []));
+    const meta = make('div', 'compare-skill-meta');
+    meta.append(make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
     const gems = make('div', 'gem-row');
     const activeIcon = gemIcon(active.gem, active, side);
     const supportIcons = supports.map(pair => gemIcon(pair[sideIndex], null, side));
     gems.append(activeIcon, ...supportIcons);
-    if (tradeBtn || copyBtn) {
-      const headWrap = make('div', 'compare-skill-head-row');
-      headWrap.append(picker, ...[copyBtn, tradeBtn].filter(Boolean));
-      card.append(headWrap, gems);
-    } else {
-      card.append(picker, gems);
-    }
+    card.append(headWrap, meta, gems);
     card.addEventListener('click', select);
     return { card, picker, activeIcon, supports: supportIcons };
   }

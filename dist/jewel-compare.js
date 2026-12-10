@@ -168,21 +168,26 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       const name = getItemTitle ? getItemTitle(item) : jewelName(item);
       const base = getItemBase ? getItemBase(item) : baseName(item);
       const rLabel = ui?.rarity?.[item.rarity] ?? rarityNames[item.rarity];
-      const picker = make('button', 'jewel-picker');
-      picker.type = 'button';
+      const head = make('div', 'jewel-head');
       const icon = make('span', 'jewel-icon');
       icon.setAttribute('aria-hidden', 'true');
       icon.append(art(jewelIconNames(item), 'gear-art', '珠'));
-      const label = make('span', 'jewel-name');
+      const labelCol = make('div', 'jewel-name');
       const enTitle = item.names?.en || item.title || item.name || item.baseName || '';
       const enBase = item.bases?.en || item.baseName || '';
       const copyEnText = item.rarity === 'UNIQUE' ? (enTitle || enBase) : (enBase || enTitle);
+      const titleRow = make('div', 'jewel-title-wrap name-copy-wrap');
+      const picker = make('button', 'jewel-picker');
+      picker.type = 'button';
       const nameStrong = make('strong', '', name);
       if (enTitle && enTitle !== name) nameStrong.dataset.enOriginal = enTitle;
+      picker.append(nameStrong);
+      const inlineCopy = copyEnText && makeInlineCopyButton ? makeInlineCopyButton(copyEnText) : null;
+      titleRow.append(picker, ...(inlineCopy ? [inlineCopy] : []));
       const baseSmall = make('small', '', [rLabel, base].filter(Boolean).join(' · '));
       if (enBase && enBase !== base) baseSmall.dataset.enOriginal = enBase;
-      label.append(nameStrong, baseSmall);
-      picker.append(icon, label);
+      labelCol.append(titleRow, baseSmall);
+      head.append(icon, labelCol);
       const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
         ? `${item.affixData.prefixCount}${ui?.prefixShort ?? '前'} ${item.affixData.suffixCount}${ui?.suffixShort ?? '后'}` : '';
       const dbUrl = pickDbUrl ? pickDbUrl(item.affixData?.dbUrls, item.affixData?.dbUrl) : item.affixData?.dbUrl;
@@ -235,11 +240,7 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       }
       const dbLink = makeDbLink?.(dbUrl, dbLabel, ui?.dbShort ?? '編年史');
       if (dbLink) actions.append(dbLink);
-      card.append(picker, actions);
-      if (copyEnText && makeInlineCopyButton) {
-        const inlineCopy = makeInlineCopyButton(copyEnText);
-        if (inlineCopy) actions.prepend(inlineCopy);
-      }
+      card.append(head, actions);
       cards[side].set(jewel.nodeId, card);
       return card;
     }
