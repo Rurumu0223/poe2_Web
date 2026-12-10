@@ -506,13 +506,14 @@ export function renderSkillComparison(container, current, reference, { make, art
     const chosenName = gemLabel(chosenGem);
     const chosenEn = chosenGem?.names?.en || chosenGem?.nameSpec || chosenGem?.name || '';
     if (chosenEn && chosenEn !== chosenName) {
+      const wrap = make('span', 'name-copy-wrap');
       const span = make('span', '', chosenName);
       span.dataset.enOriginal = chosenEn;
       span.dataset.enCopyable = '1';
-      const nodes = [span];
+      wrap.append(span);
       const copyBtn = makeInlineCopyButton?.(chosenEn);
-      if (copyBtn) nodes.push(copyBtn);
-      heading.replaceChildren(...nodes);
+      if (copyBtn) wrap.append(copyBtn);
+      heading.replaceChildren(wrap);
     } else {
       heading.textContent = chosenName;
     }

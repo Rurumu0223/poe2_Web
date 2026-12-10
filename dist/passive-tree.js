@@ -94,7 +94,7 @@ function routeTo(id, parents) {
   return route;
 }
 
-export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, makeCopyButton, pickDbUrl, getLang }) {
+export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, makeInlineCopyButton, pickDbUrl, getLang }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
   const loadedImages = new Map();
@@ -451,10 +451,6 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const tradeOptionIds = source.node.tradeOptionIds ?? null;
     const dbUrl = dbUrls && pickDbUrl ? pickDbUrl(dbUrls) : null;
     const actions = [];
-    if (source.node.rawName && source.node.rawName !== name && makeCopyButton) {
-      const cBtn = makeCopyButton(source.node.rawName);
-      if (cBtn) actions.push(cBtn);
-    }
     if (tradeOptionIds?.length && makePassiveTradeButton) {
       const tBtn = makePassiveTradeButton({
         id: source.node.id,
@@ -470,11 +466,16 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       const link = makeDbLink(dbUrl, `在流放编年史查看 ${name}`);
       if (link) actions.push(link);
     }
-    if (!actions.length) return button;
+    const copyBtn = source.node.rawName && source.node.rawName !== name ? makeInlineCopyButton?.(source.node.rawName) : null;
+    if (!actions.length && !copyBtn) return button;
     const row = make('div', 'tree-source-row');
-    const actionWrap = make('div', 'tree-source-actions');
-    actionWrap.append(...actions);
-    row.append(button, actionWrap);
+    row.append(button);
+    if (copyBtn) row.append(copyBtn);
+    if (actions.length) {
+      const actionWrap = make('div', 'tree-source-actions');
+      actionWrap.append(...actions);
+      row.append(actionWrap);
+    }
     return row;
   }
 

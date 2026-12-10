@@ -288,7 +288,8 @@ enPopover.hidden = true;
 document.body.append(enPopover);
 let enPopoverAnchor = null;
 let enPopoverCurrentText = '';
-let enPopoverHideTimer = null;
+let enPopoverHoldTimer = null;
+let enPopoverFadeTimer = null;
 let enPopoverToastTimer = null;
 let enPopoverHovering = false;
 let enPopoverSelecting = false;
@@ -319,16 +320,29 @@ function placeEnPopover(anchor) {
 }
 
 function cancelHideEnPopover() {
-  clearTimeout(enPopoverHideTimer);
-  enPopoverHideTimer = null;
+  clearTimeout(enPopoverHoldTimer);
+  clearTimeout(enPopoverFadeTimer);
+  enPopoverHoldTimer = null;
+  enPopoverFadeTimer = null;
+  enPopover.classList.remove('is-fading');
 }
 
-function scheduleHideEnPopover(delayMs = 220) {
-  cancelHideEnPopover();
-  enPopoverHideTimer = setTimeout(() => {
-    if (enPopoverHovering || enPopoverSelecting) return;
-    hideEnPopover();
-  }, delayMs);
+function scheduleHideEnPopover(holdMs = 180, fadeMs = 740) {
+  if (enPopoverHovering || enPopoverSelecting || enPopover.hidden) return;
+  if (enPopoverHoldTimer || enPopoverFadeTimer) return;
+  enPopoverHoldTimer = setTimeout(() => {
+    enPopoverHoldTimer = null;
+    if (enPopoverHovering || enPopoverSelecting || enPopover.hidden) return;
+    enPopover.classList.add('is-fading');
+    enPopoverFadeTimer = setTimeout(() => {
+      enPopoverFadeTimer = null;
+      if (enPopoverHovering || enPopoverSelecting) {
+        enPopover.classList.remove('is-fading');
+        return;
+      }
+      hideEnPopover();
+    }, fadeMs);
+  }, holdMs);
 }
 
 function showEnPopover(anchor, text, { copied = false } = {}) {
@@ -362,11 +376,11 @@ function showEnPopoverCopied(anchor, text) {
   enPopoverToastTimer = setTimeout(() => {
     if (enPopoverAnchor === anchor && !enPopoverHovering && !enPopoverSelecting) {
       enPopover.classList.remove('is-copied');
-      hideEnPopover();
+      scheduleHideEnPopover(80, 620);
     } else if (enPopoverAnchor === anchor) {
       showEnPopover(anchor, text, { copied: false });
     }
-  }, 1400);
+  }, 1200);
 }
 
 function hideEnPopover() {
@@ -385,16 +399,17 @@ enPopover.addEventListener('pointerenter', () => {
 });
 enPopover.addEventListener('pointerleave', () => {
   enPopoverHovering = false;
-  if (!enPopoverSelecting) scheduleHideEnPopover(180);
+  if (!enPopoverSelecting) scheduleHideEnPopover(120, 680);
 });
 enPopover.addEventListener('pointerdown', event => {
   event.stopPropagation();
   enPopoverSelecting = true;
+  cancelHideEnPopover();
 });
 document.addEventListener('pointerup', () => {
   if (!enPopoverSelecting) return;
   enPopoverSelecting = false;
-  if (!enPopoverHovering) scheduleHideEnPopover(260);
+  if (!enPopoverHovering) scheduleHideEnPopover(180, 680);
 });
 
 document.addEventListener('pointerover', event => {
@@ -406,13 +421,13 @@ document.addEventListener('pointerover', event => {
   }
   const target = event.target?.closest?.('[data-en-original]');
   if (!target) {
-    if (enPopoverAnchor && !enPopoverHovering && !enPopoverSelecting) scheduleHideEnPopover(180);
+    if (enPopoverAnchor && !enPopoverHovering && !enPopoverSelecting) scheduleHideEnPopover(180, 740);
     return;
   }
   const enText = target.dataset.enOriginal?.trim();
   if (!enText) return;
   if (itemLang === 'en' && target.dataset.enAlways !== '1') {
-    if (!enPopoverHovering) hideEnPopover();
+    if (!enPopoverHovering) scheduleHideEnPopover(80, 500);
     return;
   }
   cancelHideEnPopover();
@@ -425,7 +440,7 @@ document.addEventListener('pointerout', event => {
   if (enPopover.contains(event.relatedTarget)) return;
   const related = event.relatedTarget?.closest?.('[data-en-original]');
   if (related === enPopoverAnchor) return;
-  if (!related) scheduleHideEnPopover(220);
+  if (!related) scheduleHideEnPopover(180, 740);
 });
 
 document.addEventListener('scroll', () => {
@@ -669,17 +684,19 @@ function showTooltip(details, x, y) {
   tooltip.classList.toggle('item-tooltip', Boolean(details.affixData));
   tooltip.classList.toggle('scrollable', Boolean(pinned));
   const head = make('div', 'tooltip-head');
+  const titleWrap = make('div', 'tooltip-title-wrap');
   const titleEl = make('h3', '', details.title);
   if (details.titleEn && details.titleEn !== details.title) {
     titleEl.dataset.enOriginal = details.titleEn;
     titleEl.dataset.enCopyable = '1';
   }
-  head.append(titleEl);
-  const headActions = make('div', 'tooltip-head-actions');
+  titleWrap.append(titleEl);
   if (details.copyEnText) {
-    const copyBtn = makeCopyButton(details.copyEnText);
-    if (copyBtn) headActions.append(copyBtn);
+    const copyBtn = makeInlineCopyButton(details.copyEnText);
+    if (copyBtn) titleWrap.append(copyBtn);
   }
+  head.append(titleWrap);
+  const headActions = make('div', 'tooltip-head-actions');
   if (details.tradeItem) {
     const tradeBtn = makeTradeButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
     if (tradeBtn) headActions.append(tradeBtn);
@@ -700,15 +717,17 @@ function showTooltip(details, x, y) {
     details.subtitleParts.filter(Boolean).forEach((part, idx) => {
       if (idx) subEl.append(document.createTextNode(' · '));
       if (typeof part === 'object' && part.text) {
-        const span = make('span', part.en && part.en !== part.text ? 'en-orig-target' : '', part.text);
         if (part.en && part.en !== part.text) {
+          const wrap = make('span', 'name-copy-wrap');
+          const span = make('span', 'en-orig-target', part.text);
           span.dataset.enOriginal = part.en;
           span.dataset.enCopyable = '1';
-        }
-        subEl.append(span);
-        if (part.en && part.en !== part.text) {
+          wrap.append(span);
           const copyBtn = makeInlineCopyButton(part.en);
-          if (copyBtn) subEl.append(copyBtn);
+          if (copyBtn) wrap.append(copyBtn);
+          subEl.append(wrap);
+        } else {
+          subEl.append(make('span', '', part.text));
         }
       } else {
         subEl.append(document.createTextNode(String(part)));
@@ -724,15 +743,17 @@ function showTooltip(details, x, y) {
       if (prop && typeof prop === 'object' && prop.text) {
         const p = make('p', 'properties');
         if (prop.prefix) p.append(document.createTextNode(prop.prefix + ' '));
-        const valSpan = make('span', prop.en && prop.en !== prop.text ? 'en-orig-target' : '', prop.text);
         if (prop.en && prop.en !== prop.text) {
+          const wrap = make('span', 'name-copy-wrap');
+          const valSpan = make('span', 'en-orig-target', prop.text);
           valSpan.dataset.enOriginal = prop.en;
           valSpan.dataset.enCopyable = '1';
-        }
-        p.append(valSpan);
-        if (prop.en && prop.en !== prop.text) {
+          wrap.append(valSpan);
           const copyBtn = makeInlineCopyButton(prop.en);
-          if (copyBtn) p.append(copyBtn);
+          if (copyBtn) wrap.append(copyBtn);
+          p.append(wrap);
+        } else {
+          p.append(make('span', '', prop.text));
         }
         tooltip.append(p);
       } else {
@@ -768,12 +789,14 @@ function showTooltip(details, x, y) {
         labelCell.append(pill);
       }
       if (entry.labelEn && entry.labelEn !== entry.label) {
+        const wrap = make('span', 'name-copy-wrap');
         const lblSpan = make('span', 'en-orig-target', entry.label);
         lblSpan.dataset.enOriginal = entry.labelEn;
         lblSpan.dataset.enCopyable = '1';
-        labelCell.append(lblSpan);
+        wrap.append(lblSpan);
         const copyBtn = makeInlineCopyButton(entry.labelEn);
-        if (copyBtn) labelCell.append(copyBtn);
+        if (copyBtn) wrap.append(copyBtn);
+        labelCell.append(wrap);
       } else {
         labelCell.append(document.createTextNode(entry.label));
       }
@@ -1196,17 +1219,18 @@ function renderStats() {
   const selected = mainSkillInfo(build);
   const statCtx = $('stat-context');
   if (selected.label) {
-    const nameSpan = make('span', '', selected.label);
     if (selected.en && selected.en !== selected.label) {
+      const wrap = make('span', 'name-copy-wrap');
+      const nameSpan = make('span', '', selected.label);
       nameSpan.dataset.enOriginal = selected.en;
       nameSpan.dataset.enCopyable = '1';
-    }
-    const nodes = [document.createTextNode('本机 PoB2 · '), nameSpan];
-    if (selected.en && selected.en !== selected.label) {
+      wrap.append(nameSpan);
       const copyBtn = makeInlineCopyButton(selected.en);
-      if (copyBtn) nodes.push(copyBtn);
+      if (copyBtn) wrap.append(copyBtn);
+      statCtx.replaceChildren(document.createTextNode('本机 PoB2 · '), wrap);
+    } else {
+      statCtx.textContent = '本机 PoB2 · ' + selected.label;
     }
-    statCtx.replaceChildren(...nodes);
   } else {
     statCtx.textContent = '本机 PoB2 计算';
   }
@@ -1355,12 +1379,12 @@ const passiveTree = setupPassiveTree({
   isTooltipPinned: () => Boolean(pinned),
   makeDbLink,
   makePassiveTradeButton,
-  makeCopyButton,
+  makeInlineCopyButton,
   pickDbUrl,
   getLang: () => itemLang,
 });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
-  make, art, makeDbLink, makeTradeButton, makeCopyButton, localProperty, describeOnHover, hideTooltip,
+  make, art, makeDbLink, makeTradeButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
   getLang: () => itemLang,
   getUi: currentUi,
   getItemTitle: itemTitle,
@@ -1387,13 +1411,14 @@ function render(data) {
   const titleEn = info.ascendClassName || info.className || '';
   const profileTitleEl = $('profile-title');
   if (titleEn && titleEn !== titleText) {
+    const wrap = make('span', 'name-copy-wrap');
     const titleSpan = make('span', '', titleText);
     titleSpan.dataset.enOriginal = titleEn;
     titleSpan.dataset.enCopyable = '1';
-    const nodes = [titleSpan];
+    wrap.append(titleSpan);
     const copyBtn = makeInlineCopyButton(titleEn);
-    if (copyBtn) nodes.push(copyBtn);
-    profileTitleEl.replaceChildren(...nodes);
+    if (copyBtn) wrap.append(copyBtn);
+    profileTitleEl.replaceChildren(wrap);
   } else {
     profileTitleEl.textContent = titleText;
   }
@@ -1405,7 +1430,7 @@ function render(data) {
   if (classText && classText !== titleText) {
     const classEn = info.className || '';
     if (classEn && classEn !== classText) {
-      const wrap = make('span', '');
+      const wrap = make('span', 'name-copy-wrap');
       const clsSpan = make('span', '', classText);
       clsSpan.dataset.enOriginal = classEn;
       clsSpan.dataset.enCopyable = '1';

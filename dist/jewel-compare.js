@@ -75,7 +75,7 @@ export function jewelBenefitRows(jewels, lang = 'tw') {
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
 
-export function setupJewelComparison(container, { make, art, makeDbLink, makeTradeButton, makeCopyButton, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, openTradeSearch, canFocusNode, focusNode }) {
+export function setupJewelComparison(container, { make, art, makeDbLink, makeTradeButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, openTradeSearch, canFocusNode, focusNode }) {
   let rendered;
 
   function render(current, reference, comparing, socketed, force = false) {
@@ -220,8 +220,6 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
         focusNode(jewel.nodeId, side);
       });
       actions.append(location);
-      const copyBtn = copyEnText ? makeCopyButton?.(copyEnText) : null;
-      if (copyBtn) actions.append(copyBtn);
       if (makeTradeButton) {
         const tradeBtn = makeTradeButton(item, side === 1 ? 'reference' : 'current', 'Jewel ' + jewel.nodeId, ui?.tradeShort ?? '市集');
         if (tradeBtn) actions.append(tradeBtn);
@@ -238,6 +236,10 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       const dbLink = makeDbLink?.(dbUrl, dbLabel, ui?.dbShort ?? '編年史');
       if (dbLink) actions.append(dbLink);
       card.append(picker, actions);
+      if (copyEnText && makeInlineCopyButton) {
+        const inlineCopy = makeInlineCopyButton(copyEnText);
+        if (inlineCopy) actions.prepend(inlineCopy);
+      }
       cards[side].set(jewel.nodeId, card);
       return card;
     }
