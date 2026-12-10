@@ -159,10 +159,11 @@
      - `POST /api/trade/wishlist/update`：快速勾选/取消「已购」状态、修改名称或备注。
      - `POST /api/trade/wishlist/delete`：按单条 `id` 删除、`clearPurchased` 清已购或 `clearAll` 清空。
      - `POST /api/trade/wishlist/refresh`：一键按最新规则/赛季重编清单内全部条目的官方市集链接。
-2. **解耦式空白手动模式与清单回填编辑（`dist/trade-modal.js`）**：
-   - 新增 `openBlank({ category, openBasePicker })`：不依赖任何本地配装快照，直接以空白状态打开 `#trade-dialog`（自由选部位/底材分类/暗金/词条/价格区间）。
-   - 新增 `openFromSpec(spec, { wishlistId, label })`：从右侧预购清单点击「编辑」即可回填完整筛选条件，底部按钮自动切换为「保存清单修改」。
-   - `#trade-dialog` 底部新增自定义名称输入框 `#trade-wishlist-label` 与「加入预购清单」按钮 `#trade-save-wishlist-btn`。
-3. **右侧悬浮入口与预购清单侧边栏（`dist/trade-wishlist.js` + `dist/index.html` + `dist/styles.css`）**：
-   - 页面右侧常驻双悬浮入口 `#trade-wishlist-dock`：**「🛒 预购清单（待购计数）」** 与 **「＋ 手动筛选」**（宽屏贴右侧居中，中窄屏 `<= 1520px` 自动避让至右下角防止遮挡角色面板数值）。
-   - 点击「预购清单」展开右侧滑入式抽屉 `#trade-wishlist-drawer`：展示所有预购装备卡片（来源徽标 `手动 / 当前配装 / 参照配装 / 批量导入`、暗金橙色边框区分、区服/赛季/预算/告警摘要、前 3 条词缀预览、已购勾选划除线、一键「编辑」与「去市集 ↗」直达官方页），顶部工具栏提供「＋ 手动新建筛选」「刷新链接」「复制全部」「清已购」「清空」三语完整适配。
+   - **真实图标与稀有度元数据**：`trade-wishlist.mjs` 内置全部 32 个 Trade2 大类的已核验本地图标映射（`CATEGORY_DEFAULT_ICONS`），按「暗金名 → 底材名 → 大类默认图标」逐级解析并持久化 `iconName` / `fallbackIconName` / `rarity`，离线复用 `/api/icon?name=...` 秒开渲染。
+2. **解耦式空白手动模式与关闭自动保存闭环（`dist/trade-modal.js`）**：
+   - 新增 `openBlank({ category, openBasePicker })`：不依赖任何本地配装快照，默认以「不限类别」空白状态打开 `#trade-dialog`（自由检索全类暗金、按基底分类选底材或添加任意中英文词条与价格区间）。
+   - 新增 `openFromSpec(spec, { wishlistId, label })`：点击清单内装备图标或卡片直接打开编辑并回填全部条件；引入脏状态追踪（`isDirty` + 顶部 `● 有未保存修改` 徽标），底部提供「放弃修改」与「保存并关闭」按钮；修改后直接点击 `×`、点遮罩或按 `Esc` 关闭时**自动保存写回该装备条目**并即时刷新官方市集链接与右侧侧边栏。
+3. **右侧方案 A 装备图标竖条与展开详情抽屉（`dist/trade-wishlist.js` + `dist/index.html` + `dist/styles.css`）**：
+   - 桌面端页面右侧预留 64px 通道（`body { padding-right: 64px; }`），彻底消除窄屏遮挡角色面板数值问题。
+   - **收起态（64px 竖条）**：顶部 `‹` 展开箭头 + 待购件数圆标，中间直接竖排展示所有预购装备的 **44×44 正方形真实 PoE2 图标槽**（按暗金橙/黄装金/蓝装蓝边框区分，右下角显示紧凑预算角标如 `25D` 或已购 `✓`，点击任意图标直接进筛选器编辑），底部为 `＋ 手动` 直开按钮。
+   - **展开态（408px 详情抽屉）**：顶部 `›` 收起箭头 + 待购统计 + `+ 手动筛选` 与批量工具条（`刷新链接 / 复制全部 / 清已购 / 清空`）；每张卡片左侧显示 **48×48 正方形真实装备图标**，点击卡片主体直接进入编辑，**右侧独立放置与装备栏同款的金色小购物车图标按钮**一键直达官方 Trade2 搜索页（外加已购勾选与移出按钮）。

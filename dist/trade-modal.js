@@ -6,7 +6,11 @@ const TRADE_UI = {
     sourceReference: '參照配裝',
     sourceManual: '手動自由篩選',
     addToWishlist: '加入預購清單',
-    updateWishlist: '儲存清單修改',
+    updateWishlist: '儲存並關閉',
+    discardChanges: '放棄修改',
+    unsavedBadge: '● 有未儲存修改',
+    savingBtn: '儲存中…',
+    autoSavedNotice: name => name ? `已自動儲存修改至預購清單「${name}」` : '已自動儲存修改至預購清單',
     addedToWishlist: '已加入預購清單 ✓',
     updatedWishlist: '已更新預購清單 ✓',
     wishlistLabelPlaceholder: '預購清單備註名（可留空自動命名）',
@@ -140,7 +144,11 @@ const TRADE_UI = {
     sourceReference: '参照配装',
     sourceManual: '手动自由筛选',
     addToWishlist: '加入预购清单',
-    updateWishlist: '保存清单修改',
+    updateWishlist: '保存并关闭',
+    discardChanges: '放弃修改',
+    unsavedBadge: '● 有未保存修改',
+    savingBtn: '保存中…',
+    autoSavedNotice: name => name ? `已自动保存修改至预购清单「${name}」` : '已自动保存修改至预购清单',
     addedToWishlist: '已加入预购清单 ✓',
     updatedWishlist: '已更新预购清单 ✓',
     wishlistLabelPlaceholder: '预购清单备注名（可留空自动命名）',
@@ -274,7 +282,11 @@ const TRADE_UI = {
     sourceReference: 'Reference Build',
     sourceManual: 'Manual Filter',
     addToWishlist: 'Add to Shopping List',
-    updateWishlist: 'Save List Changes',
+    updateWishlist: 'Save & Close',
+    discardChanges: 'Discard',
+    unsavedBadge: '● Unsaved Changes',
+    savingBtn: 'Saving…',
+    autoSavedNotice: name => name ? `Auto-saved changes to "${name}"` : 'Auto-saved changes to shopping list',
     addedToWishlist: 'Added to List ✓',
     updatedWishlist: 'Saved Changes ✓',
     wishlistLabelPlaceholder: 'Custom wishlist name (optional)',
@@ -473,7 +485,36 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   let baseCatalogData = null;
   let customRowCounter = 1;
   let editingWishlistId = null;
+  let isDirty = false;
+  let suppressDirty = false;
+  let isSavingWishlist = false;
   const groupHeaderCounters = new Map();
+
+  function syncDirtyUI() {
+    const t = ui();
+    const dirtyBadge = $('trade-dirty-badge');
+    if (dirtyBadge) {
+      dirtyBadge.textContent = t.unsavedBadge;
+      dirtyBadge.hidden = !(editingWishlistId && isDirty);
+    }
+    const discardBtn = $('trade-discard-wishlist-btn');
+    if (discardBtn) {
+      discardBtn.textContent = t.discardChanges;
+      discardBtn.hidden = !editingWishlistId;
+    }
+    const saveBtn = $('trade-save-wishlist-btn');
+    if (saveBtn && !isSavingWishlist) {
+      saveBtn.textContent = editingWishlistId ? t.updateWishlist : t.addToWishlist;
+    }
+  }
+
+  function markDirty() {
+    if (suppressDirty || !editingWishlistId) return;
+    if (!isDirty) {
+      isDirty = true;
+      syncDirtyUI();
+    }
+  }
 
   const ui = () => TRADE_UI[getLang?.()] || TRADE_UI.cn;
   const lang = () => getLang?.() || 'tw';
@@ -598,8 +639,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     $('trade-copy-btn').textContent = t.copyBtn;
     const wlLabelIn = $('trade-wishlist-label');
     if (wlLabelIn) wlLabelIn.placeholder = t.wishlistLabelPlaceholder;
-    const wlSaveBtn = $('trade-save-wishlist-btn');
-    if (wlSaveBtn) wlSaveBtn.textContent = editingWishlistId ? t.updateWishlist : t.addToWishlist;
+    syncDirtyUI();
 
     const corrSel = $('trade-corrupted');
     if (corrSel.options.length === 3) {
@@ -1308,6 +1348,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   }
 
   function scheduleCompile() {
+    markDirty();
     clearTimeout(compileTimer);
     const seq = invalidateCompiled();
     compileTimer = setTimeout(() => runCompile(seq), 120);
@@ -1708,7 +1749,77 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   }
 
   // Event bindings
-  $('close-trade').addEventListener('click', () => dialog.close());
+  async function persistWishlist({ closeAfter = false, autoSaved = false } = {}) {
+    if (!draft || isSavingWishlist) return false;
+    const btn = $('trade-save-wishlist-btn');
+    const labelIn = $('trade-wishlist-label');
+    const customLabel = labelIn?.value?.trim() || null;
+    const wasEditing = Boolean(editingWishlistId);
+    isSavingWishlist = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = ui().savingBtn;
+    }
+    try {
+      const res = await api('/api/trade/wishlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingWishlistId,
+          label: customLabel,
+          spec: draft,
+          lang: lang(),
+        }),
+      });
+      if (res?.item?.id) editingWishlistId = res.item.id;
+      isDirty = false;
+      isSavingWishlist = false;
+      syncDirtyUI();
+      onWishlistChange?.(res.wishlist, res.item, { openDrawer: !wasEditing && !autoSaved });
+      if (closeAfter) {
+        if (btn) btn.disabled = false;
+        if (dialog.open) dialog.close();
+        if (autoSaved) onNotice?.(ui().autoSavedNotice(res.item?.label || customLabel || ''));
+        return true;
+      }
+      if (btn) {
+        btn.textContent = wasEditing ? ui().updatedWishlist : ui().addedToWishlist;
+        setTimeout(() => {
+          btn.disabled = false;
+          syncDirtyUI();
+        }, 1100);
+      }
+      return true;
+    } catch (error) {
+      isSavingWishlist = false;
+      if (btn) btn.disabled = false;
+      syncDirtyUI();
+      onNotice?.(error.message || '保存预购清单失败。');
+      return false;
+    }
+  }
+
+  async function handleRequestClose() {
+    if (editingWishlistId && isDirty) {
+      await persistWishlist({ closeAfter: true, autoSaved: true });
+      return;
+    }
+    if (dialog.open) dialog.close();
+  }
+
+  $('close-trade').addEventListener('click', () => { handleRequestClose(); });
+  dialog.addEventListener('cancel', event => {
+    if (editingWishlistId && isDirty) {
+      event.preventDefault();
+      handleRequestClose();
+    }
+  });
+  $('trade-wishlist-label')?.addEventListener('input', () => markDirty());
+  $('trade-discard-wishlist-btn')?.addEventListener('click', () => {
+    isDirty = false;
+    syncDirtyUI();
+    if (dialog.open) dialog.close();
+  });
   $('trade-realm').addEventListener('change', () => {
     if (!draft || !meta) return;
     draft.realm = $('trade-realm').value;
@@ -1871,6 +1982,10 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   });
 
   dialog.addEventListener('click', event => {
+    if (event.target === dialog) {
+      handleRequestClose();
+      return;
+    }
     if (!event.target.closest('.trade-unique-search-wrap')) $('trade-unique-results').hidden = true;
     if (!event.target.closest('.trade-search-wrap:not(.trade-unique-search-wrap)')) $('trade-search-results').hidden = true;
   });
@@ -1892,39 +2007,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     window.open(compiled.tradeUrl, '_blank', 'noopener,noreferrer');
   });
 
-  $('trade-save-wishlist-btn')?.addEventListener('click', async () => {
-    if (!draft) return;
-    const btn = $('trade-save-wishlist-btn');
-    const labelIn = $('trade-wishlist-label');
-    const customLabel = labelIn?.value?.trim() || null;
-    const wasEditing = Boolean(editingWishlistId);
-    btn.disabled = true;
-    try {
-      const res = await api('/api/trade/wishlist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: editingWishlistId,
-          label: customLabel,
-          spec: draft,
-          lang: lang(),
-        }),
-      });
-      if (res?.item?.id) editingWishlistId = res.item.id;
-      onWishlistChange?.(res.wishlist, res.item, { openDrawer: true });
-      btn.textContent = wasEditing ? ui().updatedWishlist : ui().addedToWishlist;
-      setTimeout(() => {
-        btn.textContent = editingWishlistId ? ui().updateWishlist : ui().addToWishlist;
-        btn.disabled = false;
-      }, 1200);
-    } catch (error) {
-      btn.disabled = false;
-      onNotice?.(error.message || '保存预购清单失败。');
-    }
+  $('trade-save-wishlist-btn')?.addEventListener('click', () => {
+    persistWishlist({ closeAfter: Boolean(editingWishlistId), autoSaved: false });
   });
 
   function resetDialogChrome(wishlistId = null, initialLabel = '') {
     editingWishlistId = wishlistId;
+    isDirty = false;
+    isSavingWishlist = false;
     compiled = null;
     activeBaseSubType = '';
     baseCatalogData = null;
@@ -1936,6 +2026,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     $('trade-search-results').hidden = true;
     const labelIn = $('trade-wishlist-label');
     if (labelIn) labelIn.value = initialLabel || '';
+    syncDirtyUI();
   }
 
   async function openForItem(item, { side = 'current', slotKey = null } = {}) {
@@ -2029,7 +2120,12 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       renderItemBanner();
       renderStatsList();
       if (!dialog.open) dialog.showModal();
-      await reevaluateDraftStats(false);
+      suppressDirty = true;
+      try {
+        await reevaluateDraftStats(false);
+      } finally {
+        suppressDirty = false;
+      }
     } catch (error) {
       onNotice?.(error.message || '无法加载该预购清单筛选条件。');
     }

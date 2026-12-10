@@ -888,7 +888,7 @@ tradeWishlist = setupTradeWishlist({
   make,
   getLang: () => itemLang,
   onNotice: notice,
-  onOpenBlank: () => tradeModal.openBlank({ category: 'armour.boots' }),
+  onOpenBlank: () => tradeModal.openBlank({ category: '' }),
   onEditItem: item => tradeModal.openFromSpec(item.spec, { wishlistId: item.id, label: item.customLabel ? item.label : '' }),
 });
 tradeWishlist.load();

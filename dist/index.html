@@ -380,7 +380,10 @@
       <div class="dialog-title">
         <div>
           <p class="eyebrow" id="trade-eyebrow">官方正规市集快速筛选（不经第三方代查）</p>
-          <h2 id="trade-title">构造市集筛选条件</h2>
+          <div class="trade-title-row">
+            <h2 id="trade-title">构造市集筛选条件</h2>
+            <span class="trade-dirty-badge" id="trade-dirty-badge" hidden>● 有未保存修改</span>
+          </div>
           <div class="trade-item-summary-wrap">
             <p class="trade-item-summary" id="trade-item-summary"></p>
             <div class="trade-item-pills" id="trade-item-pills"></div>
@@ -529,6 +532,7 @@
       <div class="trade-footer">
         <div class="trade-footer-save">
           <input id="trade-wishlist-label" class="trade-wl-label-input" type="text" maxlength="64" placeholder="预购清单备注名（可留空自动命名）">
+          <button class="button trade-discard-wl-btn" id="trade-discard-wishlist-btn" type="button" hidden>放弃修改</button>
           <button class="button trade-save-wl-btn" id="trade-save-wishlist-btn" type="button">加入预购清单</button>
         </div>
         <div class="trade-footer-actions">
@@ -539,38 +543,45 @@
     </div>
   </dialog>
 
-  <div class="trade-wishlist-dock" id="trade-wishlist-dock" aria-label="市集预购清单与手动筛选入口">
-    <button class="trade-dock-btn is-primary" id="trade-dock-toggle" type="button" aria-expanded="false" aria-controls="trade-wishlist-drawer" title="展开/收起右侧市集预购清单">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="20" r="1.3"></circle><circle cx="18" cy="20" r="1.3"></circle><path d="M2.5 3h2.4l2.2 11a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.95-1.55L21 7H6"></path></svg>
-      <span id="trade-dock-wishlist-label">预购清单</span>
-      <span class="trade-dock-count" id="trade-dock-count">0</span>
-    </button>
-    <button class="trade-dock-btn" id="trade-dock-manual" type="button" title="不依赖当前配装，直接手动构造官方市集筛选条件">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-      <span id="trade-dock-manual-label">手动筛选</span>
-    </button>
-  </div>
-
   <div class="trade-wishlist-backdrop" id="trade-wishlist-backdrop" hidden></div>
-  <aside class="trade-wishlist-drawer" id="trade-wishlist-drawer" aria-labelledby="trade-wl-title" hidden>
-    <div class="trade-wl-head">
-      <div>
-        <p class="eyebrow" id="trade-wl-eyebrow">解耦市集工具 · 支持手动与批量导入</p>
-        <h2 id="trade-wl-title">市集预购清单</h2>
-        <p class="trade-wl-sub" id="trade-wl-sub">尚未加入预购目标</p>
-      </div>
-      <button class="button icon-button" id="trade-wl-close" type="button" aria-label="收起预购清单">×</button>
+  <aside class="trade-wishlist-rail" id="trade-wishlist-drawer" aria-label="市集预购清单侧边栏">
+    <!-- Collapsed 64px Icon Strip (Scheme A) -->
+    <div class="trade-wl-collapsed" id="trade-wl-collapsed">
+      <button class="trade-rail-toggle" id="trade-dock-toggle" type="button" aria-expanded="false" aria-controls="trade-wishlist-drawer" title="展开查看预购清单详情">
+        <span class="trade-rail-arrow" aria-hidden="true">‹</span>
+        <span class="trade-dock-count" id="trade-dock-count">0</span>
+        <span class="trade-rail-mini-label" id="trade-dock-wishlist-label">清单</span>
+      </button>
+      <div class="trade-rail-icons" id="trade-wl-rail-icons" aria-label="预购装备缩略列表"></div>
+      <button class="trade-rail-manual" id="trade-dock-manual" type="button" title="不依赖当前配装，直接手动构造官方市集筛选条件">
+        <span class="trade-rail-plus" aria-hidden="true">＋</span>
+        <span class="trade-rail-mini-label" id="trade-dock-manual-label">手动</span>
+      </button>
     </div>
-    <div class="trade-wl-toolbar">
-      <button class="button primary trade-wl-new-btn" id="trade-wl-new-btn" type="button">+ 手动新建筛选</button>
-      <div class="trade-wl-toolbar-sub">
-        <button class="button" id="trade-wl-refresh-btn" type="button" disabled>刷新链接</button>
-        <button class="button" id="trade-wl-copy-all-btn" type="button" disabled>复制全部</button>
-        <button class="button" id="trade-wl-clear-done-btn" type="button" disabled>清已购</button>
-        <button class="button" id="trade-wl-clear-all-btn" type="button" disabled>清空</button>
+
+    <!-- Expanded Detail Panel (Scheme A) -->
+    <div class="trade-wl-expanded" id="trade-wl-expanded" hidden>
+      <div class="trade-wl-head">
+        <div class="trade-wl-head-left">
+          <button class="trade-rail-collapse-btn" id="trade-wl-close" type="button" aria-label="收起预购清单" title="收起为图标竖条">›</button>
+          <div class="trade-wl-head-titles">
+            <h2 id="trade-wl-title">市集预购清单</h2>
+            <p class="trade-wl-sub" id="trade-wl-sub">尚未加入预购目标</p>
+          </div>
+        </div>
+        <button class="button primary trade-wl-new-btn" id="trade-wl-new-btn" type="button">+ 手动筛选</button>
       </div>
+      <div class="trade-wl-toolbar">
+        <div class="trade-wl-toolbar-sub">
+          <button class="button" id="trade-wl-refresh-btn" type="button" disabled>刷新链接</button>
+          <button class="button" id="trade-wl-copy-all-btn" type="button" disabled>复制全部</button>
+          <button class="button" id="trade-wl-clear-done-btn" type="button" disabled>清已购</button>
+          <button class="button" id="trade-wl-clear-all-btn" type="button" disabled>清空</button>
+        </div>
+      </div>
+      <div class="trade-wl-list" id="trade-wl-list"></div>
+      <div class="trade-wl-foot" id="trade-wl-foot">点击装备卡片编辑并自动保存 · 点右侧购物车直达市集</div>
     </div>
-    <div class="trade-wl-list" id="trade-wl-list"></div>
   </aside>
 
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>

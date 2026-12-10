@@ -14,6 +14,54 @@ export const TRADE_WISHLIST_SCHEMA_VERSION = 'poe2-trade-wishlist/1.0';
 const WISHLIST_FILE = '.trade-wishlist.json';
 const MAX_ITEMS = 120;
 
+export const CATEGORY_DEFAULT_ICONS = Object.freeze({
+  'armour.helmet': 'Ancestral Tiara',
+  'armour.chest': 'Feathered Raiment',
+  'armour.gloves': 'Sirenscale Gloves',
+  'armour.boots': 'Sekhema Sandals',
+  'armour.shield': 'Blacksteel Crest Shield',
+  'armour.focus': 'Leyline Focus',
+  'armour.buckler': 'Gutspike Buckler',
+  'armour.quiver': 'Penetrating Quiver',
+  'accessory.amulet': 'Portent Amulet',
+  'accessory.ring': 'Unset Ring',
+  'accessory.belt': 'Heavy Belt',
+  'weapon.wand': 'Twisted Wand',
+  'weapon.staff': 'Dark Staff',
+  'weapon.warstaff': 'Dreaming Quarterstaff',
+  'weapon.sceptre': 'Aromatic Sceptre',
+  'weapon.bow': 'Obliterator Bow',
+  'weapon.crossbow': 'Gemini Crossbow',
+  'weapon.spear': 'Flying Spear',
+  'weapon.onemace': 'Strife Pick',
+  'weapon.twomace': 'Tawhoan Greatclub',
+  'weapon.onesword': 'Messer',
+  'weapon.twosword': 'Flanged Greatblade',
+  'weapon.oneaxe': 'Battle Axe',
+  'weapon.twoaxe': 'Ceremonial Halberd',
+  'weapon.dagger': 'Parrying Dagger',
+  'weapon.claw': 'Armoured Claw',
+  'weapon.flail': 'Tearing Flail',
+  'weapon.talisman': 'Jade Talisman',
+  jewel: 'Sapphire',
+  flask: 'Transcendent Life Flask',
+  charm: 'Cleansing Charm',
+});
+
+export function resolveWishlistIcons(spec) {
+  const catFallback = CATEGORY_DEFAULT_ICONS[spec?.category] || 'Sapphire';
+  const primary = (spec?.isUnique && spec?.uniqueName)
+    ? spec.uniqueName
+    : (spec?.baseName || catFallback);
+  const secondary = (spec?.baseName && spec.baseName !== primary)
+    ? spec.baseName
+    : (catFallback !== primary ? catFallback : 'Sapphire');
+  const rarity = spec?.isUnique
+    ? 'unique'
+    : String(spec?.source?.rarity || 'rare').toLowerCase();
+  return { iconName: primary, fallbackIconName: secondary, rarity };
+}
+
 let writeQueue = Promise.resolve();
 function withLock(task) {
   const next = writeQueue.then(task, task);
@@ -54,7 +102,18 @@ function normalizeStore(raw) {
   return {
     schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
     updatedAt: raw.updatedAt || null,
-    items: raw.items.filter(it => it && typeof it === 'object' && typeof it.id === 'string' && it.spec),
+    items: raw.items
+      .filter(it => it && typeof it === 'object' && typeof it.id === 'string' && it.spec)
+      .map(it => {
+        if (it.iconName && it.fallbackIconName && it.rarity) return it;
+        const visual = resolveWishlistIcons(it.spec);
+        return {
+          ...it,
+          iconName: it.iconName || visual.iconName,
+          fallbackIconName: it.fallbackIconName || visual.fallbackIconName,
+          rarity: it.rarity || visual.rarity,
+        };
+      }),
   };
 }
 
@@ -99,9 +158,13 @@ function summarizeItemForStorage(spec, ctx, lang = 'cn') {
   } catch (err) {
     compileError = err?.message || '编译筛选链接失败';
   }
+  const visual = resolveWishlistIcons(cleanSpec);
   return {
     spec: cleanSpec,
     defaultLabel: deriveLabel(cleanSpec, rules, lang),
+    iconName: visual.iconName,
+    fallbackIconName: visual.fallbackIconName,
+    rarity: visual.rarity,
     compiled: compiled
       ? {
           ready: compiled.ready,
@@ -168,7 +231,7 @@ export async function upsertTradeWishlistItem(ctx, {
       maxAffixPerSide: evaluated.maxAffixPerSide,
       stats: evaluated.stats,
     };
-    const { spec: cleanSpec, defaultLabel, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
+    const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
     const now = new Date().toISOString();
 
     const existingIdx = id ? store.items.findIndex(item => item.id === id) : -1;
@@ -182,6 +245,9 @@ export async function upsertTradeWishlistItem(ctx, {
         note: note !== null ? String(note).trim() : (prev.note || ''),
         purchased: purchased !== null ? Boolean(purchased) : Boolean(prev.purchased),
         sourceTag: sourceTag || prev.sourceTag || 'manual',
+        iconName,
+        fallbackIconName,
+        rarity,
         updatedAt: now,
         spec: cleanSpec,
         compiled,
@@ -195,6 +261,9 @@ export async function upsertTradeWishlistItem(ctx, {
         note: note ? String(note).trim() : '',
         purchased: Boolean(purchased),
         sourceTag: sourceTag || (cleanSpec.source?.itemId ? (cleanSpec.source?.side === 'reference' ? 'reference' : 'current') : 'manual'),
+        iconName,
+        fallbackIconName,
+        rarity,
         createdAt: now,
         updatedAt: now,
         spec: cleanSpec,
@@ -234,7 +303,7 @@ export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
         failed.push({ index: entry.index, id: entry.id, label: entry.label, error: entry.error });
         continue;
       }
-      const { spec: cleanSpec, defaultLabel, compiled } = summarizeItemForStorage(entry.draft, ctx, lang);
+      const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(entry.draft, ctx, lang);
       const item = {
         id: makeItemId(),
         label: entry.label || defaultLabel,
@@ -242,6 +311,9 @@ export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
         note: '',
         purchased: false,
         sourceTag,
+        iconName,
+        fallbackIconName,
+        rarity,
         createdAt: now,
         updatedAt: now,
         spec: cleanSpec,
@@ -337,10 +409,13 @@ export async function refreshTradeWishlistAll(ctx, { lang = 'cn', realm = null, 
         maxAffixPerSide: evaluated.maxAffixPerSide,
         stats: evaluated.stats,
       };
-      const { spec: cleanSpec, defaultLabel, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
+      const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
       return {
         ...item,
         label: item.customLabel ? item.label : defaultLabel,
+        iconName,
+        fallbackIconName,
+        rarity,
         updatedAt: now,
         spec: cleanSpec,
         compiled,
