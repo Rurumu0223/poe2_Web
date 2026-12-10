@@ -33,9 +33,12 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
   return {
     id,
     name: passiveText(pickNodeName()) || '天赋 ' + id,
+    rawName: override?.name || named?.name || graphNode?.name || null,
+    names: isRenamedOverride ? (override?.names ?? null) : (override?.names ?? named?.names ?? graphNode?.names ?? null),
     stats: stats.map(passiveText).filter(Boolean),
     translated: translated.map(passiveText),
     weaponMode: Number(tree?.weaponSetState?.nodeModes?.[id]) || 0,
+    isRenamedOverride,
     dbUrls: isRenamedOverride ? (override?.dbUrls ?? null) : (override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null),
     poe2dbSlug: isRenamedOverride ? (override?.poe2dbSlug ?? null) : (override?.poe2dbSlug ?? named?.poe2dbSlug ?? graphNode?.poe2dbSlug ?? null),
     tradeOptionIds: isRenamedOverride ? (override?.tradeOptionIds ?? null) : (override?.tradeOptionIds ?? named?.tradeOptionIds ?? graphNode?.tradeOptionIds ?? null),

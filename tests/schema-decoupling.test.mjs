@@ -5,10 +5,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { ANALYSIS_RESULT_JSON_SCHEMA, RESULT_SCHEMA_VERSION, validateAnalysisResult } from '../agents/protocol.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
+import { collectTreeNodes, passiveBenefitRows } from '../dist/passive-data.js';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
+import { activateL10nFiles, L10N_FILES, TRADE_LINKS_FILE } from '../l10n-store.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
 import { importTradeWishlistBatch, refreshTradeWishlistAll } from '../trade-wishlist.mjs';
 import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
@@ -428,7 +430,7 @@ test('Codex 0a9ab98 regressions: passive nodeId binding, canonical gem Trade2 na
     id: 11111,
     name: 'Small Passive',
     tradeOptionIds: ['enchant.stat_2954116742|56265'],
-  }, { mode: 'anoint', ctx, league: 'Standard' }), /没有对应/);
+  }, { mode: 'anoint', ctx, league: 'Standard' }), /没有已核验/);
 
   // 2. [P2] Gem draft must preserve canonical Official Trade2 item names (including accented names)
   const oisinAccented = buildTradeDraftFromGem({
@@ -576,4 +578,80 @@ test('Codex adc91af follow-up regressions: empty batch, refresh preserves invali
   assert.equal(boundSnap.passiveTree.allocatedNodes[0].dbUrls, null);
   assert.equal(boundSnap.passiveTree.allocatedNodes[0].tradeOptionIds, null);
   assert.equal(boundSnap.passiveTree.notables[0].poe2dbId, null);
+});
+
+test('Codex final boundary regressions: renamed override sources, legacy passive cache without tree sha, stale passive draft, and inactive batch targets', async t => {
+  // 1. [P1] Renamed override passive node in passiveBenefitRows must NOT inherit original node dbUrls/tradeOptionIds
+  const mockTree = {
+    allocatedNodes: [56265],
+    overrides: {
+      56265: { name: 'Conquered Notable', stats: ['+25 to Maximum Life'], names: { en: 'Conquered Notable', tw: '被征服天賦', cn: '被征服天赋' } },
+    },
+    nodes: [{
+      id: 56265,
+      name: 'Throatseeker',
+      names: { en: 'Throatseeker', tw: '割喉者', cn: '割喉者' },
+      stats: ['+30% to Critical Damage Bonus'],
+      dbUrls: { tw: 'https://poe2db.tw/tw/Throatseeker', cn: 'https://poe2db.tw/cn/Throatseeker', en: 'https://poe2db.tw/us/Throatseeker' },
+      poe2dbSlug: 'Throatseeker',
+      tradeOptionIds: ['enchant.stat_2954116742|56265'],
+    }],
+  };
+  const alloc = collectTreeNodes(mockTree, 'tw');
+  const rows = passiveBenefitRows(alloc, new Map(), { lang: 'tw' });
+  assert.equal(rows.length, 1);
+  const srcNode = rows[0].sources[0][0].node;
+  assert.equal(srcNode.isRenamedOverride, true);
+  assert.equal(srcNode.dbUrls, null);
+  assert.equal(srcNode.poe2dbSlug, null);
+  assert.equal(srcNode.tradeOptionIds, null);
+
+  // 2. [P2] Legacy cached trade-affix-links containing passives WITHOUT sources.tree.sha256 must fail compatibility!
+  const tmpCache = await mkdtemp(join(tmpdir(), 'poe2-legacy-tree-links-'));
+  t.after(() => rm(tmpCache, { recursive: true, force: true }));
+  const files = new Map();
+  const builtinManifest = JSON.parse(readFileSync(join(baseRoot, 'l10n', 'l10n-manifest.json'), 'utf8'));
+  const legacyLinksObj = JSON.parse(gunzipSync(readFileSync(join(baseRoot, 'l10n', TRADE_LINKS_FILE))).toString('utf8'));
+  delete legacyLinksObj.sources.tree;
+  const legacyLinksGz = gzipSync(Buffer.from(JSON.stringify(legacyLinksObj)));
+  for (const name of L10N_FILES) {
+    if (name === TRADE_LINKS_FILE) files.set(name, legacyLinksGz);
+    else if (name === 'l10n-manifest.json') files.set(name, Buffer.from(JSON.stringify({ ...builtinManifest, updatedAt: '2099-01-01T00:00:00.000Z' })));
+    else files.set(name, readFileSync(join(baseRoot, 'l10n', name)));
+  }
+  await activateL10nFiles(tmpCache, files);
+  const legacyCtx = { rootDir: baseRoot, baseRoot, dataDir: tmpCache };
+  const legacyInputs = readTradeAffixInputs(legacyCtx);
+  assert.equal(getVerifiedFourDomainLinks(legacyCtx), null, 'Passives pack missing sources.tree.sha256 must be rejected');
+  assert.equal(getVerifiedTradeAffixLinks(legacyCtx, legacyInputs.market.sha256), null);
+  const legacyStatus = await getTradeDataStatus(legacyCtx, { remote: false });
+  assert.equal(legacyStatus.links.compatible, false);
+  assert.equal(legacyStatus.tree.usedByLinks, false);
+
+  // 3. [P2] Once passive links are invalidated, buildTradeDraftFromPassive must reject stale client tradeOptionIds
+  assert.throws(() => buildTradeDraftFromPassive({
+    id: 56265,
+    name: 'Throatseeker',
+    tradeOptionIds: ['enchant.stat_2954116742|56265'],
+  }, { mode: 'anoint', ctx: legacyCtx, league: 'Standard' }), /已核验/);
+
+  // 4. [P1] Batch & protocol must reject specs whose only conditions are disabled/inactive
+  const inactiveSpecs = [
+    { schemaVersion: 'poe2-trade-filter/1.0', stats: [{ statId: 'explicit.stat_3372524247', enabled: false }] },
+    { schemaVersion: 'poe2-trade-filter/1.0', baseName: 'Iron Ring', limitBaseType: false, stats: [] },
+    { schemaVersion: 'poe2-trade-filter/1.0', uniqueName: 'Headhunter', isUnique: false, stats: [] },
+    { schemaVersion: 'poe2-trade-filter/1.0', gemName: 'Frost Bomb', isGem: false, stats: [] },
+  ];
+  const inactiveBatch = compileTradeBatch({ items: inactiveSpecs }, ctx);
+  assert.equal(inactiveBatch.summary.failedCount, inactiveSpecs.length);
+  assert.equal(inactiveBatch.summary.readyCount, 0);
+  for (const spec of inactiveSpecs) {
+    const check = validateAnalysisResult({
+      schemaVersion: RESULT_SCHEMA_VERSION,
+      taskId: 'task_inactive_01',
+      summary: 'test',
+      items: [{ id: 'i1', category: 'equipment', priority: 'high', title: 't', explanation: 'e', tradeSpecs: [spec] }],
+    }, 'task_inactive_01');
+    assert.equal(check.valid, false, `Inactive tradeSpec must fail protocol validation: ${JSON.stringify(spec)}`);
+  }
 });

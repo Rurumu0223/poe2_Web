@@ -194,9 +194,9 @@ function validateTradeSpec(spec, prefix, errors) {
   });
   const hasTarget = Boolean(
     (typeof spec.category === 'string' && spec.category.trim())
-    || (typeof spec.uniqueName === 'string' && spec.uniqueName.trim())
-    || (typeof spec.gemName === 'string' && spec.gemName.trim())
-    || (typeof spec.baseName === 'string' && spec.baseName.trim())
+    || (spec.isUnique === true && typeof spec.uniqueName === 'string' && spec.uniqueName.trim())
+    || (spec.isGem === true && typeof spec.gemName === 'string' && spec.gemName.trim())
+    || (spec.limitBaseType === true && typeof spec.baseName === 'string' && spec.baseName.trim())
     || enabledStatCount > 0,
   );
   if (!hasTarget) {

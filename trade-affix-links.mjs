@@ -483,8 +483,9 @@ export function validateTradeAffixLinks(payload) {
 }
 
 function isTreeSourceCompatible(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+  const hasPassives = Boolean(payload?.passives && Object.keys(payload.passives).length);
   const expectedTreeSha = payload?.sources?.tree?.sha256;
-  if (!expectedTreeSha) return true;
+  if (!expectedTreeSha) return !hasPassives;
   const currentTree = inspectTreeData({ baseRoot, dataDir });
   return Boolean(currentTree && currentTree.sha256 === expectedTreeSha);
 }

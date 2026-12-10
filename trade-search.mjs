@@ -1562,11 +1562,10 @@ export function buildTradeDraftFromPassive(node, {
     return false;
   };
   const verifiedIds = Array.isArray(verified?.tradeOptionIds) ? verified.tradeOptionIds.filter(belongsToThisNode) : [];
-  const clientIds = Array.isArray(node?.tradeOptionIds) ? node.tradeOptionIds.filter(belongsToThisNode) : [];
-  // Authoritative server passiveLinks always take precedence; unverified client tradeOptionIds from another node are rejected.
-  const optionIds = verifiedIds.length
-    ? (clientIds.length ? clientIds.filter(id => verifiedIds.includes(id)) : verifiedIds)
-    : (!verified ? clientIds : []);
+  if (!verifiedIds.length) {
+    throw new Error('该天赋节点当前没有已核验的官方市集涂油/珠宝检索项，请先更新或重建关联词库。');
+  }
+  const optionIds = verifiedIds;
 
   const enchantAnoint = optionIds.find(id => id.startsWith('enchant.stat_2954116742|'));
   const explicitAnoint = optionIds.find(id => id.startsWith('explicit.stat_2954116742|'));
@@ -2477,16 +2476,16 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
         || (entry?.spec && typeof entry.spec === 'object'),
       );
       if (isFilterSpec) {
-        const hasTarget = Boolean(
+        const hasEffectiveTarget = Boolean(
           (typeof unwrapped.category === 'string' && unwrapped.category.trim())
-          || (typeof unwrapped.uniqueName === 'string' && unwrapped.uniqueName.trim())
-          || (typeof unwrapped.gemName === 'string' && unwrapped.gemName.trim())
-          || (typeof unwrapped.baseName === 'string' && unwrapped.baseName.trim())
-          || (Array.isArray(unwrapped.stats) && unwrapped.stats.length > 0)
+          || (unwrapped.isUnique === true && typeof unwrapped.uniqueName === 'string' && unwrapped.uniqueName.trim())
+          || (unwrapped.isGem === true && typeof unwrapped.gemName === 'string' && unwrapped.gemName.trim())
+          || (unwrapped.limitBaseType === true && typeof unwrapped.baseName === 'string' && unwrapped.baseName.trim())
+          || (Array.isArray(unwrapped.stats) && unwrapped.stats.some(row => !row || typeof row !== 'object' || Array.isArray(row) || row.enabled !== false))
           || (unwrapped.stats !== undefined && !Array.isArray(unwrapped.stats)),
         );
-        if (!hasTarget) {
-          throw new Error('批量筛选条目缺少检索目标（category / uniqueName / gemName / baseName / stats 至少需填一项）。');
+        if (!hasEffectiveTarget) {
+          throw new Error('批量筛选条目缺少生效的检索目标（category / 启用暗金 / 启用宝石 / 限定底材 / 已勾选词条至少需有一项生效）。');
         }
       } else {
         const rawItem = unwrapped?.item ?? unwrapped;

@@ -440,7 +440,10 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
     remote ? probeTrade2Stats(inputs.market?.payload.stats).catch(() => null) : null,
   ]);
   const sources = inputs.links?.payload.sources;
-  const treeMatches = !sources?.tree?.sha256 || Boolean(inputs.tree && sources.tree.sha256 === inputs.tree.sha256);
+  const hasPassives = Boolean(inputs.links?.payload?.passives && Object.keys(inputs.links.payload.passives).length);
+  const treeMatches = sources?.tree?.sha256
+    ? Boolean(inputs.tree && sources.tree.sha256 === inputs.tree.sha256)
+    : !hasPassives;
   const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256 && treeMatches);
   return {
     engine: engine && { ...engine, usedByLinks: engine.sha256 === sources?.engine?.sha256 },
@@ -574,7 +577,10 @@ async function updateL10nFiles(ctx, mode, job) {
     const marketBytes = files.get(TRADE_MAPPING_FILE);
     const currentTree = inspectTreeData({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
     let linkData = files.has(TRADE_LINKS_FILE) ? decodeL10nFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)) : null;
-    const treeCompatible = !linkData?.sources?.tree?.sha256 || Boolean(currentTree && linkData.sources.tree.sha256 === currentTree.sha256);
+    const hasPassives = Boolean(linkData?.passives && Object.keys(linkData.passives).length);
+    const treeCompatible = linkData?.sources?.tree?.sha256
+      ? Boolean(currentTree && linkData.sources.tree.sha256 === currentTree.sha256)
+      : !hasPassives;
     const compatible = linkData && linkData.sources.mods?.sha256 === sha256Buffer(modsBytes)
       && linkData.sources.market?.sha256 === sha256Buffer(marketBytes)
       && treeCompatible;

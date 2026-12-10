@@ -444,19 +444,18 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     button.addEventListener('blur', clearPreview);
     button.addEventListener('click', () => focusNode(source.node.id, side));
 
-    const graphNode = graph.nodeMap.get(source.node.id);
-    const dbUrls = source.node.dbUrls || graphNode?.dbUrls || null;
-    const tradeOptionIds = source.node.tradeOptionIds || graphNode?.tradeOptionIds || null;
+    const dbUrls = source.node.dbUrls ?? null;
+    const tradeOptionIds = source.node.tradeOptionIds ?? null;
     const dbUrl = dbUrls && pickDbUrl ? pickDbUrl(dbUrls) : null;
     const actions = [];
     if (tradeOptionIds?.length && makePassiveTradeButton) {
       const tBtn = makePassiveTradeButton({
         id: source.node.id,
-        name: graphNode?.name || source.node.name,
-        names: graphNode?.names || null,
-        poe2dbSlug: source.node.poe2dbSlug || graphNode?.poe2dbSlug || null,
+        name: source.node.rawName || source.node.name,
+        names: source.node.names ?? null,
+        poe2dbSlug: source.node.poe2dbSlug ?? null,
         tradeOptionIds,
-        isKeystone: Boolean(source.node.isKeystone || graphNode?.isKeystone),
+        isKeystone: Boolean(source.node.isKeystone),
       }, side === 0 ? 'current' : 'reference');
       if (tBtn) actions.push(tBtn);
     }
