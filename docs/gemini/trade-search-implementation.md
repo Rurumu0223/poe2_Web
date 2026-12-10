@@ -209,3 +209,19 @@
    - `#trade-currency` 新增首项 `""`（不限通货），作为默认选项；仅填价格上限且通货为不限时，官方 `trade_filters.filters.price` 仅发 `{ max }` 省略 `option`（走官方等价物自动换算）；都不填则不发价格过滤块；显式选中特定通货时照常发 `{ option, max? }`。
 3. **右侧 64px 竖条快捷按钮垂直居中**：
    - `.trade-wl-collapsed` 改为垂直居中排布（`justify-content: center`），将 `‹ 清单`、装备/宝石缩略图标槽与 `＋ 手动` 集中展示在右侧视觉中轴位置，数量较多时图标列表内部平滑滚动。
+
+---
+
+## 16. 四域三方 ID 统一联动：宝石与天赋接入编年史及市集选项词条（v1.8）
+
+1. **流放编年史目录补全（`scripts/sync-poe2db.mjs`、`l10n/poe2db-mods.json.gz`）**：
+   - 宝石采集修复混合属性宝石的 `class="gemitem"` 解析遗漏并新增 `Lineage_Supports` 谱系辅助页，三语宝石库由 790 颗扩充至 **1,051 颗**。
+   - 新增天赋三语采集 `fetchTriLingualPassives()`（覆盖 `Keystone` / `Notable` / `Ascendancy_class` 共 **1,393 个**真实编年史 slug 与繁/简/英三语名），并支持 `--only catalog` 快速刷新目录。
+2. **四域三方核验关联（`trade-affix-links.mjs`、`l10n/trade-affix-links.json.gz`）**：
+   - 核验发现 PoE2 官方 Trade2 采用管道后缀独立 ID 表达选项型词条，且 `stat_2954116742|<nodeId>`（涂油/妄想症）与 `stat_2422708892|<nodeId>`（无中生有）的数值直接等于官方天赋树 `node.skill`；`explicit.stat_448592698|<idx>` 对应 Prism of Belief 技能等级词条。
+   - 关联文件在兼容旧 `schema: 1` 的基础上扩展 `gems`（`gemId → poe2dbSlug + tradeCategory + tradeOptionIds`）与 `passives`（`nodeId → poe2dbSlug + anointRecipe + tradeOptionIds`），并同步接入 `skill-sources.mjs`、`tree.mjs`、`l10n.mjs`、`trade-search.mjs` 与 `updater.mjs`。
+3. **天赋市集草稿、固定选项词条与前端天赋外链（`trade-search.mjs`、`server.mjs`、`dist/passive-tree.js`、`dist/trade-modal.js`）**：
+   - 新增 `buildTradeDraftFromPassive()` 与 `POST /api/trade/draft-passive`，支持 `anoint`（涂油项链 `accessory.amulet`）、`megalomaniac`（妄想症）、`from_nothing`（无中生有）与 `keystone_item` 自动生成预填市集筛选。
+   - `compileTradeLink()` 识别管道固定选项词条（`id.includes('|') && !en.includes('#')`），仅提交 `{ id }`（加权模式附带 `weight`），前端弹窗以 `.trade-fixed-opt-pill`（「固定选项」）替代无意义的最小/最大值输入框。
+   - 天赋树来源列表（`#tree-source-list`）与点击钉住的天赋画布悬浮卡新增编年史书本外链（`📖`）与涂油/无中生有购物车快捷按钮（`🛒`）。
+   - `node --test tests/*.test.mjs` 全部 **23 / 23** 用例通过，浏览器端到端验证 0 报错。

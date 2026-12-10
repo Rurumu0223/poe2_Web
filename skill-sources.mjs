@@ -1,5 +1,6 @@
 import { connectEngine } from './engine-rpc.mjs';
 import { translateGemName, translateSupportStat } from './l10n.mjs';
+import { getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 
 const supportCache = new Map();
 
@@ -68,6 +69,7 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
     Promise.all([...gems.values()].map(gem => lookupSupport(gem, cli))),
   ]);
   const supportById = new Map(supports.filter(Boolean).map(item => [item.gemId, item]));
+  const verifiedGems = getVerifiedFourDomainLinks({ baseRoot: rootDir, dataDir })?.gems ?? null;
   return {
     ...skills,
     groups: (skills.groups ?? []).map(group => {
@@ -77,7 +79,10 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
         const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
           .find(Boolean);
         const support = supportById.get(gem.gemId);
-        const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier, dataDir);
+        const verified = gem.gemId ? verifiedGems?.[gem.gemId] : null;
+        const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier, dataDir, {
+          verifiedSlug: verified?.poe2dbSlug ?? null,
+        });
         const supportStats = support?.stats;
         const supportEffects = supportStats?.length
           ? supportStats.map(line => translateSupportStat(engineDir, installRoot, line))
@@ -86,7 +91,10 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
           ...gem,
           ...match,
           names: localized.names,
+          poe2dbSlug: verified?.poe2dbSlug || localized.slug || undefined,
           dbUrls: localized.dbUrls,
+          ...(verified?.tradeCategory ? { tradeCategory: verified.tradeCategory } : {}),
+          ...(verified?.tradeOptionIds?.length ? { tradeOptionIds: verified.tradeOptionIds } : {}),
           supportStats,
           supportEffects,
           supportDescription: support?.description,

@@ -238,6 +238,28 @@ function isTradeableGem(gem) {
   return Boolean(gem && !gem.fromItem && !gem.fromNode && !/SkillGemAscendancy/.test(gem.gemId ?? '') && (gem.nameSpec || gem.name || gem.names?.en));
 }
 
+function makePassiveTradeButton(node, side, text = '') {
+  if (!node?.tradeOptionIds?.length) return null;
+  const isKeystone = Boolean(node.isKeystone || node.tradeOptionIds.some(id => id.startsWith('explicit.stat_2422708892|')));
+  const tip = itemLang === 'en'
+    ? (isKeystone ? 'Search From Nothing Jewel on Trade2' : 'Search Anointed Amulet on Trade2')
+    : itemLang === 'tw'
+      ? (isKeystone ? '在官方市集搜尋無中生有珠寶' : '在官方市集搜尋塗油項鍊')
+      : (isKeystone ? '在官方市集搜索无中生有宝珠' : '在官方市集搜索涂油项链');
+  const btn = make('button', text ? 'db-link db-link-labeled trade-link' : 'db-link trade-link');
+  btn.type = 'button';
+  btn.title = tip;
+  btn.setAttribute('aria-label', tip);
+  btn.append(makeTradeIcon());
+  if (text) btn.append(make('span', '', text));
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    hideTooltip();
+    tradeModal.openForPassive(node, { side: side || 'current' });
+  });
+  return btn;
+}
+
 function makeGemTradeButton(gem, side, text = '') {
   if (!isTradeableGem(gem)) return null;
   const ui = currentUi();
@@ -378,6 +400,9 @@ function showTooltip(details, x, y) {
     if (tradeBtn) headActions.append(tradeBtn);
   } else if (details.tradeGem) {
     const tradeBtn = makeGemTradeButton(details.tradeGem, details.tradeSide || 'current');
+    if (tradeBtn) headActions.append(tradeBtn);
+  } else if (details.tradePassive) {
+    const tradeBtn = makePassiveTradeButton(details.tradePassive, details.tradeSide || 'current');
     if (tradeBtn) headActions.append(tradeBtn);
   }
   const titleUrl = pickDbUrl(details.dbUrls, details.dbUrl);
@@ -918,7 +943,18 @@ tradeWishlist = setupTradeWishlist({
   onEditItem: item => tradeModal.openFromSpec(item.spec, { wishlistId: item.id, label: item.customLabel ? item.label : '' }),
 });
 tradeWishlist.load();
-const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang: () => itemLang });
+const passiveTree = setupPassiveTree({
+  $, make, art, showTooltip, hideTooltip,
+  pinTooltip: (key, details, x, y) => {
+    pinned = key;
+    showTooltip(details, x, y);
+  },
+  isTooltipPinned: () => Boolean(pinned),
+  makeDbLink,
+  makePassiveTradeButton,
+  pickDbUrl,
+  getLang: () => itemLang,
+});
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   make, art, makeDbLink, makeTradeButton, localProperty, describeOnHover, hideTooltip,
   getLang: () => itemLang,

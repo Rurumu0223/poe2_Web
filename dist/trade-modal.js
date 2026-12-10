@@ -1321,6 +1321,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       weightWrap.append(weightIn);
     }
 
+    const isFixedOption = Boolean(row.isFixedOption || (row.statId?.includes('|') && !(row.officialTextByLang?.en || '').includes('#')));
     const minIn = make('input', 'trade-num-input');
     minIn.type = 'number';
     minIn.step = 'any';
@@ -1370,7 +1371,11 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     updateRowLiveUi(row, refs);
     bounds.append(roleBtn);
     if (weightWrap) bounds.append(weightWrap);
-    bounds.append(minIn, make('span', 'trade-dash', '–'), maxIn, delBtn);
+    if (isFixedOption) {
+      bounds.append(make('span', 'trade-fixed-opt-pill', l === 'en' ? 'Fixed' : l === 'tw' ? '固定選項' : '固定选项'), delBtn);
+    } else {
+      bounds.append(minIn, make('span', 'trade-dash', '–'), maxIn, delBtn);
+    }
     el.append(check, body, bounds);
     return el;
   }
@@ -2499,6 +2504,29 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     }
   }
 
+  async function openForPassive(node, { side = 'current', mode = 'auto' } = {}) {
+    if (!node) return;
+    try {
+      await ensureMeta(false);
+      const realm = loadSavedRealm();
+      const league = loadSavedLeague(realm);
+      draft = await api('/api/trade/draft-passive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ node, side, mode, realm, league }),
+      });
+      resetDialogChrome(null, '');
+      renderHeaderAndLabels();
+      populateMetaSelects();
+      renderItemBanner();
+      renderStatsList();
+      if (!dialog.open) dialog.showModal();
+      await runCompile();
+    } catch (error) {
+      onNotice?.(error.message || '无法打开天赋市集筛选器。');
+    }
+  }
+
   async function openForGem(gem, { side = 'current' } = {}) {
     if (!gem) return;
     try {
@@ -2610,5 +2638,5 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     runCompile();
   }
 
-  return { openForItem, openForGem, openBlank, openFromSpec, rerenderLang, invalidateMeta: () => { meta = null; } };
+  return { openForItem, openForGem, openForPassive, openBlank, openFromSpec, rerenderLang, invalidateMeta: () => { meta = null; } };
 }

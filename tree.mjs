@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { translatePassiveNode } from './l10n.mjs';
+import { getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 
 const cache = new Map();
 const translatedNodeCache = new Map();
@@ -74,6 +75,10 @@ function buildOfficialTree(source, tree) {
         icon: iconFrame(node, source),
         notable: Boolean(node.isKeystone || node.isNotable || node.isJewelSocket),
         major: Boolean(node.isKeystone || node.isMastery || node.isAscendancyStart || node.classStartIndex),
+        ...(node.isKeystone ? { isKeystone: true } : {}),
+        ...(node.isNotable ? { isNotable: true } : {}),
+        ...(node.isJewelSocket ? { isJewelSocket: true } : {}),
+        ...(Array.isArray(node.recipe) && node.recipe.length ? { recipe: node.recipe } : {}),
       };
     });
   const visible = new Set(nodes.map(node => node.id));
@@ -168,44 +173,67 @@ async function parseTree(engineDir, version) {
   return nodes;
 }
 
-function enrichTreeNodes(nodes, engineDir, installRoot) {
-  if (!engineDir) return nodes;
+function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir } = {}) {
+  if (!engineDir && !baseRoot && !dataDir) return nodes;
+  const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir })?.passives ?? null;
   return nodes.map(node => {
-    const cacheKey = `${engineDir}|${node.id}`;
+    const verified = verifiedPassives?.[String(node.id)] ?? null;
+    const cacheKey = `${engineDir ?? ''}|${baseRoot ?? ''}|${dataDir ?? ''}|${node.id}|${verified?.poe2dbSlug ?? ''}`;
     let l10n = translatedNodeCache.get(cacheKey);
     if (!l10n) {
-      l10n = translatePassiveNode(engineDir, installRoot, node.name, node.stats);
+      l10n = translatePassiveNode(engineDir, installRoot, node.name, node.stats, {
+        rootDir: baseRoot,
+        dataDir,
+        verifiedSlug: verified?.poe2dbSlug ?? null,
+      });
       translatedNodeCache.set(cacheKey, l10n);
     }
+    const slug = verified?.poe2dbSlug || l10n.poe2dbSlug || undefined;
     return {
       ...node,
       names: l10n.names,
       statsByLang: l10n.statsByLang,
+      ...(slug ? { poe2dbId: slug, poe2dbSlug: slug, dbUrls: l10n.dbUrls } : {}),
+      ...(verified?.tradeOptionIds?.length ? { tradeOptionIds: verified.tradeOptionIds } : {}),
     };
   });
 }
 
-function enrichTreeMetadata(tree, engineDir, installRoot) {
-  if (!tree || !engineDir) return {};
-  const enrichMapEntry = (entry) => {
+function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir } = {}) {
+  if (!tree || (!engineDir && !baseRoot && !dataDir)) return {};
+  const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir })?.passives ?? null;
+  const enrichMapEntry = (entry, idOverride) => {
     if (!entry) return entry;
     const rawName = entry.name || entry.nameZh;
     const rawStats = entry.stats ?? [];
-    const l10n = translatePassiveNode(engineDir, installRoot, rawName, rawStats);
+    const nodeId = idOverride ?? entry.id ?? entry.nodeId ?? null;
+    const verified = nodeId != null ? verifiedPassives?.[String(nodeId)] : null;
+    const l10n = translatePassiveNode(engineDir, installRoot, rawName, rawStats, {
+      rootDir: baseRoot,
+      dataDir,
+      verifiedSlug: verified?.poe2dbSlug ?? null,
+    });
     if (entry.nameZh && l10n.names.cn === l10n.names.en) l10n.names.cn = entry.nameZh;
     if (entry.statsZh?.length && l10n.statsByLang.cn.every((s, i) => s === l10n.statsByLang.en[i])) {
       l10n.statsByLang.cn = entry.statsZh;
     }
-    return { ...entry, names: l10n.names, statsByLang: l10n.statsByLang };
+    const slug = verified?.poe2dbSlug || l10n.poe2dbSlug || undefined;
+    return {
+      ...entry,
+      names: l10n.names,
+      statsByLang: l10n.statsByLang,
+      ...(slug ? { poe2dbId: slug, poe2dbSlug: slug, dbUrls: l10n.dbUrls } : {}),
+      ...(verified?.tradeOptionIds?.length ? { tradeOptionIds: verified.tradeOptionIds } : {}),
+    };
   };
   const overrides = tree.overrides
-    ? Object.fromEntries(Object.entries(tree.overrides).map(([id, entry]) => [id, enrichMapEntry(entry)]))
+    ? Object.fromEntries(Object.entries(tree.overrides).map(([id, entry]) => [id, enrichMapEntry(entry, id)]))
     : undefined;
   const ascendancyNotables = Array.isArray(tree.ascendancyNotables)
-    ? tree.ascendancyNotables.map(enrichMapEntry)
+    ? tree.ascendancyNotables.map(entry => enrichMapEntry(entry))
     : undefined;
   const keystones = Array.isArray(tree.keystones)
-    ? tree.keystones.map(enrichMapEntry)
+    ? tree.keystones.map(entry => enrichMapEntry(entry))
     : undefined;
   return {
     ...(overrides ? { overrides } : {}),
@@ -216,7 +244,7 @@ function enrichTreeMetadata(tree, engineDir, installRoot) {
 
 export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
   if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
-  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot);
+  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir });
   if (version === '0_5') {
     const cachedDataPath = dataDir ? join(dataDir, '.assets-cache', 'tree', version, 'data.json.gz') : null;
     const baseDataPath = baseRoot ? join(baseRoot, 'assets', 'tree', version, 'data.json.gz') : null;
@@ -238,7 +266,7 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
     }
     const source = await officialExportCache.get(exportKey);
     const graph = source && buildOfficialTree(source, tree);
-    if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot) };
+    if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot, { baseRoot, dataDir }) };
   }
   const key = join(engineDir, version);
   if (!cache.has(key)) {

@@ -693,7 +693,7 @@ function hydrateAffixList(list, affixLinks) {
   }
 }
 
-function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsByName = null, passiveLinksByNodeId = null, dataVersions = null } = {}) {
+function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, gemsByName = null, passiveLinksByNodeId = null, dataVersions = null } = {}) {
   if (!snapshot || typeof snapshot !== 'object') return snapshot;
   if (dataVersions && snapshot.meta) {
     snapshot.meta.dataVersions = {
@@ -712,12 +712,15 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsByName = null,
     hydrateAffixList(item.affixes.suffixes, affixLinks);
     hydrateAffixList(item.affixes.others, affixLinks);
   }
-  if (gemsByName) {
+  if (gemsById || gemsByName) {
     for (const group of snapshot.skills?.groups ?? []) {
       for (const gem of group.gems ?? []) {
-        const hit = gem.name ? gemsByName.get(String(gem.name).toLowerCase()) : null;
+        const hit = (gem.gemId && gemsById?.get(gem.gemId))
+          || (gem.name && gemsByName?.get(String(gem.name).toLowerCase()))
+          || null;
         if (!hit) continue;
-        if (!gem.poe2dbSlug && hit.slug) gem.poe2dbSlug = hit.slug;
+        if (!gem.poe2dbSlug && (hit.poe2dbSlug || hit.slug)) gem.poe2dbSlug = hit.poe2dbSlug || hit.slug;
+        if (hit.tradeCategory) gem.tradeCategory = hit.tradeCategory;
         if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
           gem.tradeOptionIds = hit.tradeOptionIds;
         }
@@ -725,6 +728,7 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsByName = null,
     }
   }
   if (passiveLinksByNodeId && snapshot.passiveTree?.allocatedNodes) {
+    const hydratedById = new Map();
     for (const node of snapshot.passiveTree.allocatedNodes) {
       const hit = passiveLinksByNodeId.get(Number(node.id));
       if (!hit) continue;
@@ -733,6 +737,14 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsByName = null,
       if (!node.dbUrls && hit.dbUrls) node.dbUrls = hit.dbUrls;
       if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
         node.tradeOptionIds = hit.tradeOptionIds;
+      }
+      hydratedById.set(Number(node.id), node);
+    }
+    for (const list of [snapshot.passiveTree.notables, snapshot.passiveTree.ascendancyNodes]) {
+      if (!Array.isArray(list)) continue;
+      for (const summary of list) {
+        const full = hydratedById.get(Number(summary.id));
+        if (full?.poe2dbId && !summary.poe2dbId) summary.poe2dbId = full.poe2dbId;
       }
     }
   }

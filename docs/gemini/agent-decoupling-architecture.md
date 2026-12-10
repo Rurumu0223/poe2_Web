@@ -159,3 +159,22 @@
 1. **MCP Server 暴露**：直接复用 `build-history.mjs`、`analysis-snapshot.mjs`、`analysis-workspace.mjs` 与独立 PoB2 试算槽，对外提供 `list_builds` / `get_analysis_snapshot` / `run_pob2_whatif` / `submit_analysis_result` 工具。
 2. **适配器实跑联调**：待 Codex App Server / DeepSeek Harness / Antigravity 本地接口参数最终敲定后，仅需在对应 `agents/adapters/*.mjs` 内部补齐请求协议，零改动业务层。
 3. **前端消费层设计**：根据上游能力清单与回写的 `result.json` 锚点，再设计最合适的前端展示交互（不限于发现卡片）。
+
+---
+
+## 7. 四域三方 ID 联动与纯数据层回填（v1.8 升级）
+
+为了将全页面的四大业务域（**装备 + 宝珠 + 技能宝石 + 被动天赋**）统一绑定至 **流放编年史（PoE2DB ID/Slug） ↔ PoB2 引擎 ID ↔ 官方 Trade2 筛选/选项 ID**，已完成两步升级并全面通过回归验收：
+
+1. **Snapshot 纯数据层升级（`analysis-snapshot.mjs`）**：
+   - `poe2-build-snapshot/1.0` 保持零 `trade-search.mjs` 依赖，在四大域均预留标准 ID 槽位：
+     - 装备与宝珠词条：`affixLinkKey`、`tradeStatIds`、`tradeParts`
+     - 技能与辅助宝石：`gemId`、`poe2dbSlug`、`tradeable`、`tradeCategory`（`gem.activegem` / `gem.supportgem` / `gem.metagem`）、`tradeOptionIds`（Prism of Belief 技能等级选项）及结构化 `supportEffects[].key`
+     - 被动天赋节点：`id`（官方树 `node.skill`）、`poe2dbId`、`poe2dbSlug`、`dbUrls`、`isKeystone`、`isJewelSocket`、`tradeOptionIds`（涂油项链 / 妄想症 / 无中生有 / 赋予基石），**绝不混入装备词缀的 `tradeStatIds`**
+     - 顶层 `meta.dataVersions` 记录 `l10nPatch`、`rulesVersion`、`mappingVersion`、`mappingFingerprint`、`affixLinksCreatedAt`
+   - 提供纯函数回填器 `hydrateSnapshotTradeIds(target, hydrationCtx)`，由 `server.mjs` 在产出分析包时自动调用 `trade-search.mjs` 的 `getSnapshotHydrationContext()` 完成四域批量回填。
+2. **分析结果协议升级（`agents/protocol.mjs`）**：
+   - `poe2-analysis-result/1.0` 的 `anchors[]` 正式放行可选四域 ID 锚点 `poe2dbId`、`affixLinkKey`、`tradeStatId`、`tradeOptionId`（支持字符串或整数），并在 `items[]` 中允许可选 `tradeSpecs[]`（`poe2-trade-filter/1.0`），同时保持 `additionalProperties: false` 严格白名单校验。
+3. **四域三方关联数据（`trade-affix-links.json.gz`）**：
+   - 在完全向后兼容既有 `schema: 1` 的前提下，新增 `gems`（**955 / 967** 颗 PoB2 `Gems.lua` 宝石绑定编年史 slug + Trade2 分类，**234** 颗绑定 Prism of Belief `explicit.stat_448592698|<idx>`）与 `passives`（**1,233** 个核心/大点/升华节点绑定编年史 slug，**908** 个节点通过官方 `node.skill` 精确绑定 Trade2 选项 ID：`875` 涂油/妄想症 + `33` 无中生有/基石）。
+   - 全量单元测试覆盖见 `tests/schema-decoupling.test.mjs` 与 `tests/trade-affix-links.test.mjs`。

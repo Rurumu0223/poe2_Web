@@ -32,6 +32,10 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
     stats: stats.map(passiveText).filter(Boolean),
     translated: translated.map(passiveText),
     weaponMode: Number(tree?.weaponSetState?.nodeModes?.[id]) || 0,
+    dbUrls: override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null,
+    poe2dbSlug: override?.poe2dbSlug ?? named?.poe2dbSlug ?? graphNode?.poe2dbSlug ?? null,
+    tradeOptionIds: override?.tradeOptionIds ?? named?.tradeOptionIds ?? graphNode?.tradeOptionIds ?? null,
+    isKeystone: Boolean(graphNode?.isKeystone),
   };
 }
 

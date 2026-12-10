@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
-import { lookupPoE2DBItemNames } from './l10n.mjs';
+import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { getVerifiedTradeAffixLinks, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
@@ -36,10 +36,34 @@ export function reloadTradeMapping() {
   reloadTradeRules();
 }
 
-function loadGemCatalog({ baseRoot, dataDir = baseRoot } = {}) {
+function foldAccentKey(text) {
+  return String(text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   const key = `${baseRoot ?? ''}|${dataDir ?? ''}`;
   if (gemsCatalogCache.has(key)) return gemsCatalogCache.get(key);
   let entries = [];
+  let gemLinks = null;
+  try {
+    gemLinks = loadTradeMapping({ baseRoot, dataDir, installRoot })?.gemLinks ?? null;
+  } catch { /* fallback to mods-only catalog */ }
+
+  const verifiedByFoldedName = new Map();
+  const byGemId = new Map();
+  if (gemLinks && typeof gemLinks === 'object') {
+    for (const [gemId, meta] of Object.entries(gemLinks)) {
+      const folded = foldAccentKey(meta.name);
+      if (folded && !verifiedByFoldedName.has(folded)) verifiedByFoldedName.set(folded, { gemId, ...meta });
+    }
+  }
+
   for (const [file] of l10nFileCandidates(baseRoot, dataDir, MODS_FILE)) {
     if (!existsSync(file)) continue;
     try {
@@ -49,9 +73,13 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot } = {}) {
         const tw = meta?.tw || enName;
         const cn = meta?.cn || tw || enName;
         const slug = meta?.s || enName.replace(/\s+/g, '_');
+        const verified = verifiedByFoldedName.get(foldAccentKey(enName)) || null;
         return {
           name: enName,
-          slug,
+          gemId: verified?.gemId ?? null,
+          slug: verified?.poe2dbSlug || slug,
+          tradeCategory: verified?.tradeCategory ?? null,
+          tradeOptionIds: verified?.tradeOptionIds ?? null,
           names: { en: enName, tw, cn },
           searchHaystack: `${enName} ${tw} ${cn} ${slug}`.toLowerCase(),
         };
@@ -60,8 +88,27 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot } = {}) {
       break;
     } catch { /* try next candidate */ }
   }
-  const byName = new Map(entries.map(e => [e.name.toLowerCase(), e]));
-  const result = { entries, byName };
+  const byName = new Map();
+  for (const e of entries) {
+    byName.set(e.name.toLowerCase(), e);
+    const folded = foldAccentKey(e.name);
+    if (folded && !byName.has(folded)) byName.set(folded, e);
+  }
+  if (gemLinks && typeof gemLinks === 'object') {
+    for (const [gemId, meta] of Object.entries(gemLinks)) {
+      const matched = byName.get(meta.name.toLowerCase()) || byName.get(foldAccentKey(meta.name)) || null;
+      byGemId.set(gemId, {
+        gemId,
+        name: meta.name,
+        slug: meta.poe2dbSlug || matched?.slug || null,
+        poe2dbSlug: meta.poe2dbSlug || matched?.slug || null,
+        tradeCategory: meta.tradeCategory || null,
+        tradeOptionIds: meta.tradeOptionIds || null,
+        names: matched?.names ?? { en: meta.name, tw: meta.name, cn: meta.name },
+      });
+    }
+  }
+  const result = { entries, byName, byGemId };
   gemsCatalogCache.set(key, result);
   return result;
 }
@@ -552,6 +599,8 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     realms: payload.realms,
     maxStatLines,
     affixLinks: links?.links ?? {},
+    gemLinks: links?.gems ?? {},
+    passiveLinks: links?.passives ?? {},
     affixPartsByStat,
     affixLinkCoverage: links?.coverage ?? null,
     affixLinksCreatedAt: links?.createdAt ?? null,
@@ -1405,10 +1454,11 @@ export function buildTradeDraftFromGem(gem, {
   const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
 
   const rawEn = String(gem?.nameSpec || gem?.name || gem?.names?.en || '').trim();
-  const hit = catalog.byName.get(rawEn.toLowerCase()) || null;
+  const byIdHit = gem?.gemId ? catalog.byGemId.get(gem.gemId) : null;
+  const hit = byIdHit || catalog.byName.get(rawEn.toLowerCase()) || catalog.byName.get(foldAccentKey(rawEn)) || null;
   const gemName = hit?.name || rawEn || null;
-  const isSupport = Boolean(gem?.support);
-  const category = isSupport ? 'gem.supportgem' : 'gem.activegem';
+  const isSupport = Boolean(gem?.support) || hit?.tradeCategory === 'gem.supportgem';
+  const category = hit?.tradeCategory || (isSupport ? 'gem.supportgem' : 'gem.activegem');
   const levelNum = Number(gem?.level);
   const qualityNum = Number(gem?.quality);
   const gemLevelMin = (!isSupport && Number.isFinite(levelNum) && levelNum > 1) ? Math.floor(levelNum) : null;
@@ -1461,6 +1511,136 @@ export function buildTradeDraftFromGem(gem, {
     weightMax: null,
     sort: 'price_asc',
     stats: [],
+  };
+}
+
+export function buildTradeDraftFromPassive(node, {
+  mode = 'auto',
+  side = 'current',
+  realm = 'intl',
+  league = null,
+  ctx = {},
+} = {}) {
+  const db = loadTradeMapping(ctx);
+  const rules = loadTradeRules(ctx);
+  const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
+  const realmCfg = realmAdapter.config;
+  const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
+
+  const nodeId = Number(node?.id);
+  const verified = Number.isFinite(nodeId) ? db.passiveLinks?.[String(nodeId)] : null;
+  const optionIds = Array.isArray(node?.tradeOptionIds) && node.tradeOptionIds.length
+    ? node.tradeOptionIds
+    : (verified?.tradeOptionIds ?? []);
+
+  const enchantAnoint = optionIds.find(id => id.startsWith('enchant.stat_2954116742|'));
+  const explicitAnoint = optionIds.find(id => id.startsWith('explicit.stat_2954116742|'));
+  const fromNothingId = optionIds.find(id => id.startsWith('explicit.stat_2422708892|'));
+  const keystoneGrantId = optionIds.find(id => id.startsWith('explicit.stat_3831171903|'));
+
+  let resolvedMode = mode;
+  if (resolvedMode === 'auto') {
+    if (fromNothingId) resolvedMode = 'from_nothing';
+    else if (enchantAnoint) resolvedMode = 'anoint';
+    else if (explicitAnoint) resolvedMode = 'megalomaniac';
+    else if (keystoneGrantId) resolvedMode = 'keystone_item';
+  }
+
+  let statId = null;
+  let category = 'accessory.amulet';
+  let isUnique = false;
+  let uniqueName = null;
+  let baseName = null;
+  if (resolvedMode === 'anoint' && enchantAnoint) {
+    statId = enchantAnoint;
+    category = 'accessory.amulet';
+  } else if (resolvedMode === 'megalomaniac' && explicitAnoint) {
+    statId = explicitAnoint;
+    category = 'jewel';
+    isUnique = true;
+    uniqueName = 'Megalomaniac';
+    baseName = 'Diamond';
+  } else if (resolvedMode === 'from_nothing' && fromNothingId) {
+    statId = fromNothingId;
+    category = 'jewel';
+    isUnique = true;
+    uniqueName = 'From Nothing';
+    baseName = 'Diamond';
+  } else if (resolvedMode === 'keystone_item' && keystoneGrantId) {
+    statId = keystoneGrantId;
+    category = '';
+  }
+
+  if (!statId) {
+    throw new Error('该天赋节点没有对应的官方市集涂油/珠宝检索项。');
+  }
+  const entry = db.byId.get(statId);
+  if (!entry) {
+    throw new Error(`市集词库中未找到天赋选项词条：${statId}`);
+  }
+
+  const nodeName = node?.name || verified?.name || entry.texts.en;
+  const names = {
+    en: isUnique ? uniqueName : `${nodeName} (${resolvedMode === 'anoint' ? 'Anoint Amulet' : 'Passive'})`,
+    tw: isUnique ? (resolvedMode === 'from_nothing' ? '無中生有' : '妄想症') : `塗油項鍊 · ${node?.names?.tw || nodeName}`,
+    cn: isUnique ? (resolvedMode === 'from_nothing' ? '无中生有' : '妄想症') : `涂油项链 · ${node?.names?.cn || nodeName}`,
+  };
+
+  return {
+    schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
+    mappingVersion: db.mappingVersion,
+    source: {
+      side,
+      slotKey: `passive-${resolvedMode}`,
+      itemId: Number.isFinite(nodeId) ? `node:${nodeId}` : statId,
+      slug: node?.poe2dbSlug || verified?.poe2dbSlug || null,
+      rarity: isUnique ? 'UNIQUE' : 'RARE',
+      itemLevel: null,
+      corrupted: false,
+      names,
+      bases: baseName ? { en: baseName, tw: baseName, cn: baseName } : {},
+    },
+    realm: realmCfg.id,
+    league: resolvedLeague,
+    category,
+    poolSlugs: [],
+    maxAffixPerSide: isUnique ? 0 : 3,
+    isUnique,
+    uniqueName,
+    isGem: false,
+    gemName: null,
+    baseName,
+    limitBaseType: false,
+    minIlvl: null,
+    corrupted: 'any',
+    priceMax: null,
+    currency: '',
+    statusOption: 'securable',
+    statGroupType: 'and',
+    countMin: null,
+    countMax: null,
+    weightMin: null,
+    weightMax: null,
+    sort: 'price_asc',
+    stats: [{
+      rowId: `passive_${nodeId || 'opt'}_${resolvedMode}`,
+      enabled: true,
+      matchStatus: 'matched',
+      matchMethod: 'passive-option-id',
+      statId: entry.id,
+      domain: entry.domain,
+      group: entry.domain === 'enchant' ? 'enchant' : 'unique',
+      groupRole: 'main',
+      isFixedOption: !entry.texts.en.includes('#'),
+      textByLang: entry.texts,
+      officialTextByLang: entry.texts,
+      min: null,
+      max: null,
+      weight: null,
+      originalValue: null,
+      candidates: [],
+      ambiguityConfirmed: true,
+    }],
   };
 }
 
@@ -1827,10 +2007,14 @@ export function compileTradeLink(spec, ctx = {}) {
     const rowLabel = row.textByLang?.[lang] || entry.texts?.[lang] || entry.texts.en;
     if (effectiveRowGroup !== 'not') evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
 
+    const isFixedOption = Boolean(entry.id.includes('|') && !entry.texts.en.includes('#'));
     const valueObj = {};
     if (isWeightedRow) valueObj.weight = weightVal;
-    if (minVal !== null) valueObj.min = minVal;
-    if (maxVal !== null) valueObj.max = maxVal;
+    if (!isFixedOption && minVal !== null) valueObj.min = minVal;
+    if (!isFixedOption && maxVal !== null) valueObj.max = maxVal;
+    if (row.option != null && row.option !== '' && Array.isArray(entry.opt) && entry.opt.length) {
+      valueObj.option = row.option;
+    }
     const filterObj = { id: entry.id };
     if (Object.keys(valueObj).length) filterObj.value = valueObj;
 
@@ -1840,10 +2024,12 @@ export function compileTradeLink(spec, ctx = {}) {
       group: resolvedGroup,
       groupRole: rowRole,
       effectiveGroup: effectiveRowGroup,
+      isFixedOption,
       texts: entry.texts,
-      min: minVal,
-      max: maxVal,
+      min: isFixedOption ? null : minVal,
+      max: isFixedOption ? null : maxVal,
       weight: isWeightedRow ? weightVal : null,
+      option: valueObj.option ?? null,
       filterObj,
     });
   }
@@ -2183,7 +2369,12 @@ export function compileTradeLink(spec, ctx = {}) {
       prefixCount: enabledPrefixCount,
       suffixCount: enabledSuffixCount,
       maxAffixPerSide,
-      stats: appliedStats.map(({ id, domain, group, groupRole, effectiveGroup, texts, min, max, weight }) => ({ id, domain, group, groupRole, effectiveGroup, texts, min, max, weight })),
+      stats: appliedStats.map(({ id, domain, group, groupRole, effectiveGroup, isFixedOption, texts, min, max, weight, option }) => ({
+        id, domain, group, groupRole, effectiveGroup,
+        ...(isFixedOption ? { isFixedOption: true } : {}),
+        texts, min, max, weight,
+        ...(option != null ? { option } : {}),
+      })),
     },
     unresolvedFilters,
     feasibilityIssues,
@@ -2288,10 +2479,23 @@ export function getSnapshotHydrationContext(ctx = {}) {
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
   const gemCatalog = loadGemCatalog(ctx);
+  const passiveLinksByNodeId = new Map();
+  for (const [idStr, meta] of Object.entries(db.passiveLinks ?? {})) {
+    const id = Number(idStr);
+    if (!Number.isFinite(id)) continue;
+    const slug = meta?.poe2dbSlug || null;
+    passiveLinksByNodeId.set(id, {
+      poe2dbId: slug,
+      poe2dbSlug: slug,
+      dbUrls: slug ? buildPoE2DBUrls(slug) : null,
+      tradeOptionIds: Array.isArray(meta?.tradeOptionIds) && meta.tradeOptionIds.length ? meta.tradeOptionIds : null,
+    });
+  }
   return {
     affixLinks: db.affixLinks ?? null,
+    gemsById: gemCatalog.byGemId ?? null,
     gemsByName: gemCatalog.byName ?? null,
-    passiveLinksByNodeId: null,
+    passiveLinksByNodeId: passiveLinksByNodeId.size ? passiveLinksByNodeId : null,
     dataVersions: {
       rulesVersion: rules.rulesVersion ?? null,
       mappingVersion: db.mappingVersion ?? null,

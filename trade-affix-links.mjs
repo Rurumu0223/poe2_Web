@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 
+const MODULE_ROOT = dirname(fileURLToPath(import.meta.url));
 const LINK_SCHEMA = 1;
 const modFilePattern = /^Mod(?:Item|Flask|Charm|Jewel|Map|Veiled|Corrupted|ItemExclusive|IncursionLimb)\.lua$/;
 const sourceDomain = { normal: 'explicit', corrupted: 'implicit', corruption_upgrade: 'implicit', desecrated: 'desecrated' };
@@ -132,7 +134,212 @@ function aliasText(text) {
   return String(text ?? '').replace(numberPattern, '').replace(/[+%]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir }) {
+function foldAccentKey(text) {
+  return String(text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function parseEngineGems(engineDir) {
+  const gemsPath = engineDir && join(engineDir, 'PoE2', 'Data', 'Gems.lua');
+  if (!gemsPath || !existsSync(gemsPath)) return [];
+  const raw = readFileSync(gemsPath, 'utf8');
+  const out = [];
+  const blockRe = /\["([^"]+)"\]\s*=\s*\{([\s\S]*?)\n\t\},/g;
+  let match;
+  while ((match = blockRe.exec(raw))) {
+    const gemId = match[1];
+    const body = match[2];
+    const name = body.match(/\bname\s*=\s*"([^"]+)"/)?.[1] ?? null;
+    if (!name) continue;
+    const baseTypeName = body.match(/\bbaseTypeName\s*=\s*"([^"]+)"/)?.[1] ?? null;
+    const gameId = body.match(/\bgameId\s*=\s*"([^"]+)"/)?.[1] ?? null;
+    const variantId = body.match(/\bvariantId\s*=\s*"([^"]+)"/)?.[1] ?? null;
+    const grantedEffectId = body.match(/\bgrantedEffectId\s*=\s*"([^"]+)"/)?.[1] ?? null;
+    const isMeta = /\bmeta\s*=\s*true\b/.test(body);
+    const isSupport = /\bsupport\s*=\s*true\b/.test(body);
+    const tradeCategory = isMeta ? 'gem.metagem' : isSupport ? 'gem.supportgem' : 'gem.activegem';
+    out.push({ gemId, name, baseTypeName, gameId, variantId, grantedEffectId, tradeCategory });
+  }
+  return out;
+}
+
+function buildGemLinks({ engineDir, mods, market }) {
+  const engineGems = parseEngineGems(engineDir);
+  if (!engineGems.length) return { gems: {}, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
+
+  const dbByKey = new Map();
+  for (const [enName, meta] of Object.entries(mods?.gems ?? {})) {
+    const key = foldAccentKey(enName);
+    if (key && !dbByKey.has(key)) dbByKey.set(key, { enName, slug: meta?.s || null });
+  }
+
+  // Prism of Belief & skill-level option stats: explicit.stat_448592698|<idx> ("+# to Level of all <Skill> Skills")
+  const skillOptionByKey = new Map();
+  for (const stat of market?.stats ?? []) {
+    if (!stat?.id || !stat?.en) continue;
+    const m = stat.en.match(/^\+# to Level of all (.+) Skills$/);
+    if (m && stat.id.startsWith('explicit.stat_448592698|')) {
+      const key = foldAccentKey(m[1]);
+      if (!skillOptionByKey.has(key)) skillOptionByKey.set(key, []);
+      const arr = skillOptionByKey.get(key);
+      if (!arr.includes(stat.id)) arr.push(stat.id);
+    }
+  }
+
+  const gems = {};
+  let linkedPoE2DB = 0;
+  let linkedTradeOption = 0;
+  for (const g of engineGems) {
+    const stripTier = s => String(s ?? '').replace(/\s+(?:I|II|III|IV|V)$/, '').trim();
+    const candidates = [
+      g.name,
+      g.baseTypeName,
+      `${g.name} I`,
+      stripTier(g.name),
+      stripTier(g.baseTypeName),
+    ].filter(Boolean);
+
+    let dbHit = null;
+    for (const c of candidates) {
+      dbHit = dbByKey.get(foldAccentKey(c));
+      if (dbHit) break;
+    }
+    let optIds = null;
+    for (const c of [g.name, g.baseTypeName, stripTier(g.name)]) {
+      if (!c) continue;
+      const hit = skillOptionByKey.get(foldAccentKey(c));
+      if (hit?.length) {
+        optIds = [...hit].sort();
+        break;
+      }
+    }
+    if (dbHit?.slug) linkedPoE2DB++;
+    if (optIds?.length) linkedTradeOption++;
+
+    const entry = {
+      name: g.name,
+      tradeCategory: g.tradeCategory,
+    };
+    if (g.gameId) entry.gameId = g.gameId;
+    if (g.variantId) entry.variantId = g.variantId;
+    if (dbHit?.slug) entry.poe2dbSlug = dbHit.slug;
+    if (optIds?.length) entry.tradeOptionIds = optIds;
+    gems[g.gemId] = entry;
+  }
+
+  return {
+    gems,
+    coverage: { total: engineGems.length, linkedPoE2DB, linkedTradeOption },
+  };
+}
+
+function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+  const candidates = [
+    dataDir && join(dataDir, '.assets-cache', 'tree', '0_5', 'data.json.gz'),
+    baseRoot && join(baseRoot, 'assets', 'tree', '0_5', 'data.json.gz'),
+    join(MODULE_ROOT, 'assets', 'tree', '0_5', 'data.json.gz'),
+  ].filter(Boolean);
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8'));
+      const rawNodes = parsed?.data?.nodes;
+      if (rawNodes && typeof rawNodes === 'object') {
+        return Object.values(rawNodes).filter(n => n && Number.isFinite(Number(n.skill)));
+      }
+    } catch { /* try next */ }
+  }
+  return [];
+}
+
+function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, mods, market }) {
+  const treeNodes = loadTreeNodesForLinks({ baseRoot, dataDir });
+  if (!treeNodes.length) return { passives: {}, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
+
+  const dbByKey = new Map();
+  for (const [enName, meta] of Object.entries(mods?.passives ?? {})) {
+    const key = foldAccentKey(enName);
+    if (key && !dbByKey.has(key)) dbByKey.set(key, { enName, slug: meta?.s || null, kind: meta?.k || null });
+  }
+
+  // Trade2 passive-anchored option stats:
+  // - enchant.stat_2954116742|<nodeId>   (Anointed Amulet: Allocates <Notable>)
+  // - explicit.stat_2954116742|<nodeId>  (Megalomaniac: Allocates <Notable>)
+  // - fractured.stat_2954116742|<nodeId> (Fractured Allocates)
+  // - explicit.stat_2422708892|<nodeId>  (From Nothing: Passives in Radius of <Keystone>)
+  // - explicit.stat_3831171903|<idx>     (Keystone granted by item, matched by exact Keystone name)
+  const optsByNodeId = new Map();
+  const keystoneStatByName = new Map();
+  const pushOpt = (nodeIdStr, statId) => {
+    if (!optsByNodeId.has(nodeIdStr)) optsByNodeId.set(nodeIdStr, new Set());
+    optsByNodeId.get(nodeIdStr).add(statId);
+  };
+  for (const stat of market?.stats ?? []) {
+    if (!stat?.id) continue;
+    const direct = stat.id.match(/^(?:enchant|explicit|fractured)\.stat_(?:2954116742|2422708892)\|(\d+)$/);
+    if (direct) {
+      pushOpt(direct[1], stat.id);
+      continue;
+    }
+    if (stat.id.startsWith('explicit.stat_3831171903|') && stat.en) {
+      const k = foldAccentKey(stat.en);
+      if (k) {
+        if (!keystoneStatByName.has(k)) keystoneStatByName.set(k, new Set());
+        keystoneStatByName.get(k).add(stat.id);
+      }
+    }
+  }
+
+  const passives = {};
+  let totalNotableOrKeystone = 0;
+  let linkedPoE2DB = 0;
+  let linkedTradeOption = 0;
+
+  for (const node of treeNodes) {
+    const id = Number(node.skill);
+    const idStr = String(id);
+    const kind = node.isKeystone
+      ? 'keystone'
+      : node.ascendancyId && node.isNotable
+        ? 'ascendancy'
+        : node.isNotable
+          ? 'notable'
+          : null;
+    const dbHit = node.name ? dbByKey.get(foldAccentKey(node.name)) : null;
+    const optSet = new Set(optsByNodeId.get(idStr) ?? []);
+    if (node.isKeystone && node.name) {
+      for (const sid of keystoneStatByName.get(foldAccentKey(node.name)) ?? []) optSet.add(sid);
+    }
+    const tradeOptionIds = [...optSet].sort();
+
+    if (!kind && !dbHit?.slug && !tradeOptionIds.length) continue;
+    if (kind) totalNotableOrKeystone++;
+    if (dbHit?.slug) linkedPoE2DB++;
+    if (tradeOptionIds.length) linkedTradeOption++;
+
+    const entry = {
+      id,
+      name: node.name ?? null,
+      kind: kind ?? dbHit?.kind ?? 'passive',
+    };
+    if (dbHit?.slug) entry.poe2dbSlug = dbHit.slug;
+    if (Array.isArray(node.recipe) && node.recipe.length) entry.anointRecipe = node.recipe;
+    if (tradeOptionIds.length) entry.tradeOptionIds = tradeOptionIds;
+    passives[idStr] = entry;
+  }
+
+  return {
+    passives,
+    coverage: { total: totalNotableOrKeystone, linkedPoE2DB, linkedTradeOption },
+  };
+}
+
+export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, baseRoot = MODULE_ROOT, dataDir = baseRoot }) {
   const mods = JSON.parse(gunzipSync(modsBytes));
   const market = JSON.parse(gunzipSync(marketBytes));
   const engine = await readEngineFiles(engineDir);
@@ -187,8 +394,16 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir }
     }
   }
   if (!coverage.linked) throw new Error('当前三份数据没有可核验的关联，保留上一版映射。');
+
+  const gemResult = buildGemLinks({ engineDir, mods, market });
+  const passiveResult = buildPassiveLinks({ baseRoot, dataDir, mods, market });
+  coverage.gems = gemResult.coverage;
+  coverage.passives = passiveResult.coverage;
+
   const payload = {
     schema: LINK_SCHEMA, createdAt: new Date().toISOString(), coverage, links,
+    ...(Object.keys(gemResult.gems).length ? { gems: gemResult.gems } : {}),
+    ...(Object.keys(passiveResult.passives).length ? { passives: passiveResult.passives } : {}),
     sources: {
       engine: { sha256: engine.sha256 },
       mods: { sha256: hashData(modsBytes), patch: mods.patch ?? null, updatedAt: mods.updatedAt ?? null },
@@ -215,7 +430,7 @@ function readData(baseRoot, dataDir, name) {
 }
 
 export function validateTradeAffixLinks(payload) {
-  return payload?.schema === LINK_SCHEMA && typeof payload.coverage?.linked === 'number'
+  const baseValid = payload?.schema === LINK_SCHEMA && typeof payload.coverage?.linked === 'number'
     && ['engine', 'mods', 'market'].every(source => /^[0-9a-f]{64}$/.test(payload.sources?.[source]?.sha256))
     && payload.links && Object.entries(payload.links).every(([key, link]) => /^[0-9a-f]{32}$/.test(key)
       && typeof link.domain === 'string' && Array.isArray(link.parts) && link.parts.length
@@ -223,6 +438,32 @@ export function validateTradeAffixLinks(payload) {
         && Number.isSafeInteger(part.count) && part.count > 0 && Array.isArray(part.ranges)
         && part.ranges.every(range => Array.isArray(range) && range.length === 2 && range.every(Number.isFinite))))
     && payload.aliases && Object.values(payload.aliases).every(value => Array.isArray(value) && value.every(alias => typeof alias === 'string'));
+  if (!baseValid) return false;
+  if (payload.gems != null) {
+    if (typeof payload.gems !== 'object' || Array.isArray(payload.gems)) return false;
+    for (const entry of Object.values(payload.gems)) {
+      if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || typeof entry.tradeCategory !== 'string') return false;
+      if (entry.poe2dbSlug != null && typeof entry.poe2dbSlug !== 'string') return false;
+      if (entry.tradeOptionIds != null && (!Array.isArray(entry.tradeOptionIds) || !entry.tradeOptionIds.every(v => typeof v === 'string'))) return false;
+    }
+  }
+  if (payload.passives != null) {
+    if (typeof payload.passives !== 'object' || Array.isArray(payload.passives)) return false;
+    for (const [idStr, entry] of Object.entries(payload.passives)) {
+      if (!/^\d+$/.test(idStr) || !entry || typeof entry !== 'object' || !Number.isSafeInteger(entry.id)) return false;
+      if (entry.poe2dbSlug != null && typeof entry.poe2dbSlug !== 'string') return false;
+      if (entry.tradeOptionIds != null && (!Array.isArray(entry.tradeOptionIds) || !entry.tradeOptionIds.every(v => typeof v === 'string'))) return false;
+    }
+  }
+  return true;
+}
+
+export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+  const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
+  if (!verified?.payload) return null;
+  const mods = readData(baseRoot, dataDir, MODS_FILE);
+  if (mods && verified.payload.sources?.mods?.sha256 && mods.sha256 !== verified.payload.sources.mods.sha256) return null;
+  return verified.payload;
 }
 
 export function readTradeAffixInputs({ baseRoot, dataDir = baseRoot } = {}) {

@@ -2,12 +2,12 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.0",
-  "updatedAt": "2026-12-10T06:59:53.670Z",
+  "updatedAt": "2026-12-10T08:38:55.969Z",
   "slugCount": 81,
-  "gemCount": 790,
+  "gemCount": 1051,
   "file": "poe2db-mods.json.gz",
-  "size": 1634016,
-  "sha256": "8a6a9c955137785572ae16978d5b1c2f3626eee1f830c6359931546e534748e6",
+  "size": 1684638,
+  "sha256": "30fccba301b697e46075a00ed0250748f6b9e09cd31f580bc51290aafc27f630",
   "companions": {
     "trade-rules.json": {
       "size": 11601,
@@ -27,8 +27,9 @@
       "sha256": "2d53ad76a8bcd9764a24033d8760cb5aa7c8a5ed196bc3ab9e318247ecd3b2f6"
     },
     "trade-affix-links.json.gz": {
-      "size": 35904,
-      "sha256": "ef73efa10c27fc1053be91fe47c47e6be2f5ea6dae86e47e062bdfa1a1ddd6e5"
+      "size": 107056,
+      "sha256": "b8058944cff09ca2fae1e007b5a63d55ba715c5b70136c08c58229bc40944c23"
     }
-  }
+  },
+  "passiveCount": 1393
 }

@@ -19,7 +19,12 @@ const modPoolKeys = [
   'socketable', 'bonded',
 ];
 
-const gemListSlugs = ['Skill_Gems', 'Support_Gems', 'Spirit_Gems', 'Meta_Gems'];
+const gemListSlugs = ['Skill_Gems', 'Support_Gems', 'Spirit_Gems', 'Meta_Gems', 'Lineage_Supports'];
+const passiveListSpecs = [
+  { slug: 'Keystone', kind: 'keystone' },
+  { slug: 'Notable', kind: 'notable' },
+  { slug: 'Ascendancy_class', kind: 'ascendancy' },
+];
 const artListPages = [
   'https://poe2db.tw/us/Unique_item',
   ...gemListSlugs.map(slug => `https://poe2db.tw/us/${slug}`),
@@ -27,7 +32,7 @@ const artListPages = [
 
 function parseGemListHtml(html, langPrefix) {
   const map = new Map();
-  const re = new RegExp(`class="gem_(?:red|green|blue|white)"[^>]*href="/${langPrefix}/([^"#?]+)"[^>]*>([^<]+)</a>`, 'gi');
+  const re = new RegExp(`class="(?:gem_(?:red|green|blue|white)|gemitem)"[^>]*href="/${langPrefix}/([^"#?]+)"[^>]*>([^<]+)</a>`, 'gi');
   let m;
   while ((m = re.exec(html))) {
     const slug = decodeURIComponent(m[1]).trim();
@@ -37,7 +42,19 @@ function parseGemListHtml(html, langPrefix) {
   return map;
 }
 
-async function fetchTriLingualGems(log = false) {
+export function parsePassiveListHtml(html) {
+  const map = new Map();
+  const re = /<a\b[^>]*class="[^"]*PassiveSkills[^"]*"[^>]*\bhref="(?:\/(?:us|tw|cn)\/)?([^"#?]+)"[^>]*>([^<]+)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const slug = decodeURIComponent(m[1]).trim();
+    const label = decodeEntities(m[2]).trim();
+    if (slug && label && !map.has(slug)) map.set(slug, label);
+  }
+  return map;
+}
+
+export async function fetchTriLingualGems(log = false) {
   const gems = {};
   await runPool(gemListSlugs, 2, async page => {
     try {
@@ -63,6 +80,38 @@ async function fetchTriLingualGems(log = false) {
     }
   });
   return gems;
+}
+
+export async function fetchTriLingualPassives(log = false) {
+  const passives = {};
+  await runPool(passiveListSpecs, 2, async ({ slug: page, kind }) => {
+    try {
+      const [usHtml, twHtml, cnHtml] = await Promise.all([
+        fetchText(`https://poe2db.tw/us/${page}`),
+        fetchText(`https://poe2db.tw/tw/${page}`),
+        fetchText(`https://poe2db.tw/cn/${page}`),
+      ]);
+      const us = parsePassiveListHtml(usHtml);
+      const tw = parsePassiveListHtml(twHtml);
+      const cn = parsePassiveListHtml(cnHtml);
+      for (const [slug, en] of us) {
+        const prev = passives[en];
+        if (!prev) {
+          const entry = { s: slug, k: kind };
+          if (tw.get(slug) && tw.get(slug) !== en) entry.tw = tw.get(slug);
+          if (cn.get(slug) && cn.get(slug) !== en) entry.cn = cn.get(slug);
+          passives[en] = entry;
+        } else {
+          if (!prev.tw && tw.get(slug) && tw.get(slug) !== en) prev.tw = tw.get(slug);
+          if (!prev.cn && cn.get(slug) && cn.get(slug) !== en) prev.cn = cn.get(slug);
+        }
+      }
+      if (log) console.log(`  passive list ${page}: ${us.size} passives`);
+    } catch (error) {
+      if (log) console.error(`  passive list failed ${page}: ${error.message}`);
+    }
+  });
+  return passives;
 }
 
 const htmlEntities = {
@@ -282,7 +331,7 @@ async function fetchUniqueItemNames() {
   return mergeItemLanguages(us, tw, cn);
 }
 
-export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, requireComplete = false, previousGems = {}, previousItems = {} } = {}) {
+export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, requireComplete = false, previousGems = {}, previousItems = {}, previousPassives = {} } = {}) {
   if (!slugs?.length) throw new Error('未找到可用装备大类列表。');
   onProgress?.({ phase: 'probe', completed: 0, total: slugs.length + 2, percent: 2, message: '正在探测流放编年史最新版本…' });
   const patch = await probePoe2dbPatch().catch(() => null);
@@ -318,9 +367,14 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
   }
   if (requireComplete && failed.length) throw new Error(`编年史以下部位同步失败：${failed.join('、')}`);
 
-  onProgress?.({ phase: 'gems', completed: slugs.length, total: slugs.length + 2, percent: 91, message: '正在同步技能与辅助宝石三语词库…' });
-  const [freshGems, uniqueNames] = await Promise.all([fetchTriLingualGems(log), fetchUniqueItemNames()]);
+  onProgress?.({ phase: 'gems', completed: slugs.length, total: slugs.length + 2, percent: 91, message: '正在同步技能宝石与天赋三语词库…' });
+  const [freshGems, freshPassives, uniqueNames] = await Promise.all([
+    fetchTriLingualGems(log),
+    fetchTriLingualPassives(log),
+    fetchUniqueItemNames(),
+  ]);
   const gems = { ...previousGems, ...freshGems };
+  const passives = { ...previousPassives, ...freshPassives };
   const items = { ...previousItems };
   for (const slug of slugs) for (const [id, record] of Object.entries(itemGroups[slug] ?? {})) {
     items[id] = { ...items[id], ...Object.fromEntries(Object.entries(record).filter(([, value]) => value)) };
@@ -335,11 +389,13 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
     sourceSchema: 2,
     patch,
     updatedAt,
-    source: 'poe2db.tw ModsView & Gems (us/tw/cn)',
+    source: 'poe2db.tw ModsView, Gems & Passives (us/tw/cn)',
     slugCount: Object.keys(classes).length,
     gemCount: Object.keys(gems).length,
+    passiveCount: Object.keys(passives).length,
     classes,
     gems,
+    passives,
     items,
   };
 
@@ -354,13 +410,56 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
     updatedAt,
     slugCount: modsPayload.slugCount,
     gemCount: modsPayload.gemCount,
+    passiveCount: modsPayload.passiveCount,
     file: 'poe2db-mods.json.gz',
     size: modsGz.length,
     sha256: createHash('sha256').update(modsGz).digest('hex'),
   };
   await writeFile(join(outDir, 'l10n-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  if (log) console.log(`L10n done! ${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs, ${modsPayload.gemCount} gems)`);
+  if (log) console.log(`L10n done! ${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs, ${modsPayload.gemCount} gems, ${modsPayload.passiveCount} passives)`);
   return { manifest, artMap, patch, updatedAt };
+}
+
+export async function refreshCatalogOnlyToDir(outDir, { log = true } = {}) {
+  const existingPath = join(outDir, 'poe2db-mods.json.gz');
+  if (!existsSync(existingPath)) throw new Error(`找不到现有词库：${existingPath}`);
+  const existing = JSON.parse(gunzipSync(readFileSync(existingPath)).toString('utf8'));
+  const [freshGems, freshPassives] = await Promise.all([
+    fetchTriLingualGems(log),
+    fetchTriLingualPassives(log),
+  ]);
+  const gems = { ...(existing.gems ?? {}), ...freshGems };
+  const passives = { ...(existing.passives ?? {}), ...freshPassives };
+  const updatedAt = new Date().toISOString();
+  const nextPayload = {
+    ...existing,
+    updatedAt,
+    source: 'poe2db.tw ModsView, Gems & Passives (us/tw/cn)',
+    gemCount: Object.keys(gems).length,
+    passiveCount: Object.keys(passives).length,
+    gems,
+    passives,
+  };
+  const modsGz = gzipSync(Buffer.from(JSON.stringify(nextPayload)), { level: 9 });
+  await writeFile(existingPath, modsGz);
+  const manifestPath = join(outDir, 'l10n-manifest.json');
+  const prevManifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+  const manifest = {
+    ...prevManifest,
+    schema: 1,
+    kind: 'l10n',
+    patch: nextPayload.patch ?? prevManifest.patch ?? null,
+    updatedAt,
+    slugCount: nextPayload.slugCount ?? Object.keys(nextPayload.classes ?? {}).length,
+    gemCount: nextPayload.gemCount,
+    passiveCount: nextPayload.passiveCount,
+    file: 'poe2db-mods.json.gz',
+    size: modsGz.length,
+    sha256: createHash('sha256').update(modsGz).digest('hex'),
+  };
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  if (log) console.log(`Catalog refresh done! ${(modsGz.length / 1024).toFixed(1)}KB (${manifest.gemCount} gems, ${manifest.passiveCount} passives)`);
+  return { manifest, updatedAt };
 }
 
 export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch = '1.0.0', log = false } = {}) {
@@ -443,6 +542,10 @@ async function main() {
   }
   let seedArtMap = null;
   let patch = '1.0.0';
+  if (only === 'catalog') {
+    await refreshCatalogOnlyToDir(l10nDir, { log: true });
+    return;
+  }
   if (only === 'all' || only === 'l10n') {
     const res = await syncL10nToDir(l10nDir, { slugs, log: true });
     seedArtMap = res.artMap;

@@ -6,8 +6,19 @@ import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
 const dictCache = new Map();
 const sbiCache = new Map();
 const gemPackCache = new Map();
+const passivePackCache = new Map();
 const itemPackCache = new Map();
 let hanFoldMap;
+
+function foldAccentKey(text) {
+  return String(text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
 const poe2dbOrigins = {
   tw: 'https://poe2db.tw/tw/',
@@ -154,6 +165,7 @@ function loadStatsById(engineDir) {
 
 export function clearGemPackCache() {
   gemPackCache.clear();
+  passivePackCache.clear();
   itemPackCache.clear();
 }
 
@@ -170,7 +182,10 @@ function loadPoE2DBGemPack(rootDir, dataDir = rootDir) {
       const gems = payload?.gems;
       if (gems && typeof gems === 'object' && Object.keys(gems).length) {
         for (const [en, entry] of Object.entries(gems)) {
-          map.set(en.toLowerCase(), { en, ...entry });
+          const rec = { en, ...entry };
+          map.set(en.toLowerCase(), rec);
+          const folded = foldAccentKey(en);
+          if (folded && !map.has(folded)) map.set(folded, rec);
         }
         break;
       }
@@ -178,6 +193,42 @@ function loadPoE2DBGemPack(rootDir, dataDir = rootDir) {
   }
   gemPackCache.set(cacheKey, map);
   return map;
+}
+
+export function loadPoE2DBPassivePack(rootDir, dataDir = rootDir) {
+  const cacheKey = `${rootDir ?? ''}|${dataDir ?? ''}`;
+  if (!rootDir && !dataDir) return null;
+  if (passivePackCache.has(cacheKey)) return passivePackCache.get(cacheKey);
+  const candidates = l10nFileCandidates(rootDir, dataDir, MODS_FILE).map(([path]) => path);
+  const map = new Map();
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      const payload = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8'));
+      const passives = payload?.passives;
+      if (passives && typeof passives === 'object' && Object.keys(passives).length) {
+        for (const [en, entry] of Object.entries(passives)) {
+          const rec = { en, ...entry };
+          map.set(en.toLowerCase(), rec);
+          const folded = foldAccentKey(en);
+          if (folded && !map.has(folded)) map.set(folded, rec);
+        }
+        break;
+      }
+    } catch { /* fall through */ }
+  }
+  passivePackCache.set(cacheKey, map);
+  return map;
+}
+
+export function buildPoE2DBUrls(slug) {
+  if (!slug) return null;
+  const encoded = encodeURIComponent(slug);
+  return {
+    tw: poe2dbOrigins.tw + encoded,
+    cn: poe2dbOrigins.cn + encoded,
+    en: poe2dbOrigins.en + encoded,
+  };
 }
 
 function lookupName(dict, mapName, raw) {
@@ -353,12 +404,15 @@ export function translateStatFallback(engineDir, installRoot, line, lang) {
   return translateSingleLine(engineDir, installRoot, line, lang);
 }
 
-export function translatePassiveNode(engineDir, installRoot, enName, enStats) {
+export function translatePassiveNode(engineDir, installRoot, enName, enStats, { rootDir = null, dataDir = rootDir, verifiedSlug = null } = {}) {
   const twDict = loadLocaleDict(engineDir, 'tw');
   const cnDict = loadLocaleDict(engineDir, 'cn');
   const cleanName = cleanMarkup(enName);
-  let twName = lookupName(twDict, 'passives', cleanName);
-  let cnName = lookupName(cnDict, 'passives', cleanName);
+  const passivePack = (rootDir || dataDir) ? loadPoE2DBPassivePack(rootDir, dataDir) : null;
+  const dbHit = cleanName ? (passivePack?.get(cleanName.toLowerCase()) || passivePack?.get(foldAccentKey(cleanName))) : null;
+
+  let twName = dbHit?.tw || lookupName(twDict, 'passives', cleanName);
+  let cnName = dbHit?.cn || lookupName(cnDict, 'passives', cleanName);
   if (!cnName && twName) cnName = foldToSimplified(twName, installRoot);
   if (!twName && cnName) twName = cnName;
 
@@ -371,13 +425,18 @@ export function translatePassiveNode(engineDir, installRoot, enName, enStats) {
     return s;
   });
 
+  const poe2dbSlug = verifiedSlug || dbHit?.s || null;
+  const dbUrls = poe2dbSlug ? buildPoE2DBUrls(poe2dbSlug) : null;
+
   return {
     names: { tw: twName || cleanName, cn: cnName || cleanName, en: cleanName },
     statsByLang: { tw: twStats, cn: cnStats, en: cleanStats },
+    poe2dbSlug,
+    dbUrls,
   };
 }
 
-export function translateGemName(rootDir, engineDir, installRoot, rawName, fallbackZh, tier, dataDir = rootDir) {
+export function translateGemName(rootDir, engineDir, installRoot, rawName, fallbackZh, tier, dataDir = rootDir, { verifiedSlug = null } = {}) {
   const en = cleanMarkup(rawName);
   if (!en) return { names: { tw: fallbackZh || '', cn: fallbackZh || '', en: '' }, slug: null, dbUrls: null };
   const pack = loadPoE2DBGemPack(rootDir, dataDir);
@@ -385,7 +444,12 @@ export function translateGemName(rootDir, engineDir, installRoot, rawName, fallb
   const cnDict = loadLocaleDict(engineDir, 'cn');
 
   const withTier = tier && !/\s(?:I|II|III|IV|V)$/.test(en) ? `${en} ${tier}` : en;
-  const hit = pack?.get(withTier.toLowerCase()) || pack?.get(en.toLowerCase()) || pack?.get((en + ' I').toLowerCase());
+  const hit = pack?.get(withTier.toLowerCase())
+    || pack?.get(foldAccentKey(withTier))
+    || pack?.get(en.toLowerCase())
+    || pack?.get(foldAccentKey(en))
+    || pack?.get((en + ' I').toLowerCase())
+    || pack?.get(foldAccentKey(en + ' I'));
 
   let tw = hit?.tw || lookupName(twDict, 'gems', withTier) || lookupName(twDict, 'gems', en);
   let cn = hit?.cn || lookupName(cnDict, 'gems', withTier) || lookupName(cnDict, 'gems', en) || (fallbackZh && fallbackZh !== en ? cleanMarkup(fallbackZh) : null);
@@ -394,13 +458,8 @@ export function translateGemName(rootDir, engineDir, installRoot, rawName, fallb
   if (tier && tw && !/\s(?:I|II|III|IV|V)$/.test(tw) && !hit?.tw) tw = `${tw} ${tier}`;
   if (tier && cn && !/\s(?:I|II|III|IV|V)$/.test(cn) && !hit?.cn) cn = `${cn} ${tier}`;
 
-  const slug = hit?.s || withTier.replace(/\s+/g, '_');
-  const encoded = encodeURIComponent(slug);
-  const dbUrls = {
-    tw: poe2dbOrigins.tw + encoded,
-    cn: poe2dbOrigins.cn + encoded,
-    en: poe2dbOrigins.en + encoded,
-  };
+  const slug = verifiedSlug || hit?.s || withTier.replace(/\s+/g, '_');
+  const dbUrls = buildPoE2DBUrls(slug);
   return {
     names: { tw: tw || withTier, cn: cn || withTier, en: withTier },
     slug,

@@ -507,7 +507,7 @@ async function refreshUpstreamL10n(ctx, files, job) {
   const temp = await mkdtemp(join(tmpdir(), 'poe2-l10n-'));
   try {
     const synced = await syncL10nToDir(temp, {
-      slugs: Object.keys(previous.classes), previousGems: previous.gems, previousItems: previous.items, requireComplete: true,
+      slugs: Object.keys(previous.classes), previousGems: previous.gems, previousItems: previous.items, previousPassives: previous.passives, requireComplete: true,
       onProgress: progress => {
         job.phase = 'sync';
         job.percent = Math.min(78, Math.round(progress.percent * 0.8));
@@ -579,7 +579,7 @@ async function updateL10nFiles(ctx, mode, job) {
       job.phase = 'build';
       job.percent = 91;
       job.message = '正在用 PoB2 交易哈希重建词缀、中文别名与官方市集的关联…';
-      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir: ctx.engineDir });
+      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir: ctx.engineDir, baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
       if (rebuilt.payload.sources.engine.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
       files.set('uniques-index.json.gz', buildUniquesIndex({ engineDir: ctx.engineDir, modsBytes, marketBytes }).bytes);
       files.set('bases-index.json.gz', buildBasesIndex({ engineDir: ctx.engineDir }).bytes);

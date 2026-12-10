@@ -18,7 +18,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
@@ -807,6 +807,21 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       return sendJson(response, 200, evaluateTradeStats(input, { baseRoot, dataDir: dataRoot, installRoot }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/draft-passive') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '天赋市集草稿请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      if (!input?.node || typeof input.node !== 'object') throw new HttpError(400, '缺少天赋节点数据 node。');
+      const draft = buildTradeDraftFromPassive(input.node, {
+        mode: input.mode || 'auto',
+        side: input.side || 'current',
+        realm: input.realm || 'intl',
+        league: input.league || null,
+        ctx: { baseRoot, dataDir: dataRoot, installRoot },
+      });
+      return sendJson(response, 200, draft);
     }
     if (request.method === 'POST' && url.pathname === '/api/trade/draft-gem') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {

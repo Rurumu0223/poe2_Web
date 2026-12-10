@@ -94,7 +94,7 @@ function routeTo(id, parents) {
   return route;
 }
 
-export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang }) {
+export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, pickDbUrl, getLang }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
   const loadedImages = new Map();
@@ -443,7 +443,33 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
     button.addEventListener('focus', preview);
     button.addEventListener('blur', clearPreview);
     button.addEventListener('click', () => focusNode(source.node.id, side));
-    return button;
+
+    const graphNode = graph.nodeMap.get(source.node.id);
+    const dbUrls = source.node.dbUrls || graphNode?.dbUrls || null;
+    const tradeOptionIds = source.node.tradeOptionIds || graphNode?.tradeOptionIds || null;
+    const dbUrl = dbUrls && pickDbUrl ? pickDbUrl(dbUrls) : null;
+    const actions = [];
+    if (tradeOptionIds?.length && makePassiveTradeButton) {
+      const tBtn = makePassiveTradeButton({
+        id: source.node.id,
+        name: graphNode?.name || source.node.name,
+        names: graphNode?.names || null,
+        poe2dbSlug: source.node.poe2dbSlug || graphNode?.poe2dbSlug || null,
+        tradeOptionIds,
+        isKeystone: Boolean(source.node.isKeystone || graphNode?.isKeystone),
+      }, side === 0 ? 'current' : 'reference');
+      if (tBtn) actions.push(tBtn);
+    }
+    if (dbUrl && makeDbLink) {
+      const link = makeDbLink(dbUrl, `在流放编年史查看 ${name}`);
+      if (link) actions.push(link);
+    }
+    if (!actions.length) return button;
+    const row = make('div', 'tree-source-row');
+    const actionWrap = make('div', 'tree-source-actions');
+    actionWrap.append(...actions);
+    row.append(button, actionWrap);
+    return row;
   }
 
   function showSources(row) {
@@ -633,8 +659,12 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
     return nearest;
   }
 
-  function inspect(node, event) {
-    if (!node) return hideTooltip();
+  function inspect(node, event, { pin = false } = {}) {
+    if (!node) {
+      if (!isTooltipPinned?.()) hideTooltip();
+      return;
+    }
+    const renderTip = pin && pinTooltip ? (d, x, y) => pinTooltip(`tree-node:${node.id}`, d, x, y) : showTooltip;
     const socket = jewelSockets.get(node.id);
     if (socket) {
       const lang = getLang?.() ?? 'tw';
@@ -660,7 +690,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
         push(groups.others, '');
         return rows.length ? rows : jewelMods(item).map(label => ({ label }));
       };
-      return showTooltip({
+      return renderTip({
         title: '天赋宝珠',
         sections: socket.flatMap((jewel, side) => jewel ? [{
           title: sideLabels[side] + ' · ' + (jewel.item.names?.[lang] ?? jewelName(jewel.item)),
@@ -675,9 +705,20 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
     const other = left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
     const changes = other && String(main.stats) !== String(other.stats);
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
-    showTooltip({
+    const tradePassive = main.tradeOptionIds?.length ? {
+      id: node.id,
+      name: node.name,
+      names: node.names,
+      poe2dbSlug: main.poe2dbSlug,
+      tradeOptionIds: main.tradeOptionIds,
+      isKeystone: main.isKeystone,
+    } : null;
+    renderTip({
       title: main.name,
       subtitle: left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点',
+      dbUrls: main.dbUrls,
+      tradePassive,
+      tradeSide: side === 0 ? 'current' : 'reference',
       mods: changes ? ['当前 · ' + displayStats(main).join(' / '),
         '参照 · ' + displayStats(other).join(' / ')]
         : displayStats(main),
@@ -705,7 +746,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
   canvas.addEventListener('pointermove', event => {
     if (!event.isPrimary) return;
     if (!drag) {
-      if (event.pointerType !== 'touch') inspect(nearNode(event), event);
+      if (event.pointerType !== 'touch' && !isTooltipPinned?.()) inspect(nearNode(event), event);
       return;
     }
     const dx = event.clientX - drag.x;
@@ -726,13 +767,15 @@ export function setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLa
         let side = !left && (right || !graphTrees[0]) ? 1 : 0;
         if (socket) side = socket[1] && (!socket[0] || event.offsetX >= transform(node)[0]) ? 1 : 0;
         focusNode(node.id, side);
-        inspect(node, event);
+        inspect(node, event, { pin: true });
+      } else {
+        hideTooltip();
       }
     }
     drag = null;
   });
   canvas.addEventListener('pointercancel', event => { if (event.isPrimary) drag = null; });
-  canvas.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hideTooltip(); });
+  canvas.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch' && !isTooltipPinned?.()) hideTooltip(); });
   canvas.addEventListener('click', event => event.stopPropagation());
   return { render, canFocusNode, focusNode };
 }

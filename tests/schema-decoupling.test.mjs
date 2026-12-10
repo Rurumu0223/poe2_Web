@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { ANALYSIS_RESULT_JSON_SCHEMA, RESULT_SCHEMA_VERSION, validateAnalysisResult } from '../agents/protocol.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
-import { compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
+import { getVerifiedFourDomainLinks } from '../trade-affix-links.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
 const dataDir = join(baseRoot, 'tests', 'isolated-data');
@@ -166,4 +167,98 @@ test('poe2-analysis-result/1.0 accepts v1.1 four-domain ID anchors and tradeSpec
   const badItem = structuredClone(validResult);
   badItem.items[0].unknownTopKey = 123;
   assert.equal(validateAnalysisResult(badItem, 'task_test_001').valid, false);
+});
+
+test('Step 2 four-domain verified links cover real gems, real passives, fixed-option Trade2 drafts, and real snapshot hydration', () => {
+  const verified = getVerifiedFourDomainLinks(ctx);
+  assert.ok(verified, 'Expected verified trade-affix-links.json.gz');
+  assert.ok(verified.gems && Object.keys(verified.gems).length >= 900, 'Expected >= 900 verified PoB2 gem links');
+  assert.ok(verified.passives && Object.keys(verified.passives).length >= 1200, 'Expected >= 1200 verified tree passive links');
+
+  // 1. Real gem linkage by PoB2 gemId (active + meta + accented lineage support)
+  const iceNova = verified.gems['Metadata/Items/Gems/SkillGemIceNova'];
+  assert.ok(iceNova);
+  assert.equal(iceNova.poe2dbSlug, 'Ice_Nova');
+  assert.equal(iceNova.tradeCategory, 'gem.activegem');
+
+  const gemDraft = buildTradeDraftFromGem({ gemId: 'Metadata/Items/Gems/SkillGemIceNova', name: 'Ice Nova', level: 20, quality: 20 }, { ctx, league: 'Standard' });
+  assert.equal(gemDraft.category, 'gem.activegem');
+  assert.equal(gemDraft.source.slug, 'Ice_Nova');
+
+  const lineage = verified.gems['Metadata/Items/Gems/SkillGemOisinsOathSupport'];
+  assert.ok(lineage?.poe2dbSlug, 'Expected accented Lineage Support Oisin\'s Oath to link to PoE2DB');
+  assert.equal(lineage.tradeCategory, 'gem.supportgem');
+
+  // 2. Real passive linkage by official tree nodeId (Anoint Notable + From Nothing Keystone)
+  const throatseeker = verified.passives['56265'];
+  assert.ok(throatseeker);
+  assert.equal(throatseeker.name, 'Throatseeker');
+  assert.equal(throatseeker.poe2dbSlug, 'Throatseeker');
+  assert.ok(throatseeker.tradeOptionIds.includes('enchant.stat_2954116742|56265'));
+  assert.ok(throatseeker.tradeOptionIds.includes('explicit.stat_2954116742|56265'));
+
+  const anointDraft = buildTradeDraftFromPassive({ id: 56265, name: 'Throatseeker' }, { mode: 'anoint', ctx, league: 'Standard' });
+  assert.equal(anointDraft.category, 'accessory.amulet');
+  assert.equal(anointDraft.stats[0].statId, 'enchant.stat_2954116742|56265');
+  assert.equal(anointDraft.stats[0].isFixedOption, true);
+  const anointCompiled = compileTradeLink(anointDraft, ctx);
+  assert.equal(anointCompiled.ready, true, JSON.stringify(anointCompiled.unresolvedFilters));
+  assert.deepEqual(anointCompiled.queryPayload.query.stats[0].filters, [{ id: 'enchant.stat_2954116742|56265' }]);
+  assert.equal(anointCompiled.appliedSummary.stats[0].isFixedOption, true);
+
+  const giantsBlood = verified.passives['32349'];
+  assert.ok(giantsBlood);
+  assert.equal(giantsBlood.poe2dbSlug, 'Giants_Blood');
+  assert.ok(giantsBlood.tradeOptionIds.includes('explicit.stat_2422708892|32349'));
+
+  const fnDraft = buildTradeDraftFromPassive({ id: 32349, name: "Giant's Blood" }, { mode: 'auto', ctx, league: 'Standard' });
+  assert.equal(fnDraft.isUnique, true);
+  assert.equal(fnDraft.uniqueName, 'From Nothing');
+  const fnCompiled = compileTradeLink(fnDraft, ctx);
+  assert.equal(fnCompiled.ready, true);
+  assert.deepEqual(fnCompiled.queryPayload.query.stats[0].filters, [{ id: 'explicit.stat_2422708892|32349' }]);
+
+  // 3. Real non-mocked snapshot hydration across all 4 domains
+  const realHydration = getSnapshotHydrationContext(ctx);
+  assert.ok(realHydration.gemsById?.size >= 900);
+  assert.ok(realHydration.passiveLinksByNodeId?.size >= 1200);
+  const snap = normalizeBuildSnapshot({
+    slot: 'guide',
+    summary: { build: { level: 95, className: 'Witch' } },
+    equipment: { slots: [], items: [] },
+    skills: {
+      groups: [{
+        index: 1,
+        isMain: true,
+        displayLabel: 'Wave of Frost',
+        gems: [
+          { gemId: 'Metadata/Items/Gems/SkillGemIceNova', skillId: 'IceNova', name: 'Ice Nova', support: false, level: 20, quality: 20 },
+          { gemId: 'Metadata/Items/Gems/SkillGemOisinsOathSupport', skillId: 'OisinsOath', name: "Oisin's Oath", support: true, level: 1, quality: 0 },
+        ],
+      }],
+    },
+    tree: {
+      allocatedNodes: [32349, 56265],
+      keystones: ["Giant's Blood"],
+      nodes: [
+        { id: 32349, name: "Giant's Blood", notable: true, isKeystone: true, stats: [] },
+        { id: 56265, name: 'Throatseeker', notable: true, stats: [] },
+      ],
+    },
+  }, { role: 'current', l10nPatch: '1.0.0' });
+
+  hydrateSnapshotTradeIds(snap, realHydration);
+  assert.equal(snap.skills.groups[0].gems[0].poe2dbSlug, 'Ice_Nova');
+  assert.equal(snap.skills.groups[0].gems[0].tradeCategory, 'gem.activegem');
+  assert.ok(snap.skills.groups[0].gems[1].poe2dbSlug);
+  assert.equal(snap.skills.groups[0].gems[1].tradeCategory, 'gem.supportgem');
+  const gbNode = snap.passiveTree.allocatedNodes.find(n => n.id === 32349);
+  const tsNode = snap.passiveTree.allocatedNodes.find(n => n.id === 56265);
+  assert.equal(gbNode.poe2dbSlug, 'Giants_Blood');
+  assert.ok(gbNode.dbUrls.tw.includes('/tw/Giants_Blood'));
+  assert.ok(gbNode.tradeOptionIds.includes('explicit.stat_2422708892|32349'));
+  assert.equal('tradeStatIds' in gbNode, false);
+  assert.equal(tsNode.poe2dbSlug, 'Throatseeker');
+  assert.ok(tsNode.tradeOptionIds.includes('enchant.stat_2954116742|56265'));
+  assert.equal(snap.passiveTree.notables.find(n => n.id === 56265).poe2dbId, 'Throatseeker');
 });
