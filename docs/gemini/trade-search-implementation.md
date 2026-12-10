@@ -143,3 +143,26 @@
 5. **[P2] 批量编译单条容错隔离**：`compileTradeBatch()` 逐条 `try/catch`，非法条目返回 `ok: false` 与具体 `error`，合法条目照常产出链接，`summary` 新增 `failedCount`。
 6. **[P2] 市集规则与索引伴生包独立更新检测**：`l10n/l10n-manifest.json` 与 `scripts/build-releases.mjs` 写入 4 个伴生文件（`trade-rules.json` / `trade2-mapping.json.gz` / `uniques-index.json.gz` / `bases-index.json.gz`）的 `sha256` 与 `rulesVersion`；`updater.mjs` 同步比对 `companions` 哈希并直接探测远端 `trade-rules.json`，即使原词库包哈希未变也能准确识别更新。
 7. **[P2] 规则深层字段校验与原子回退**：`trade-rules.mjs` 补齐嵌套数组/对象字段类型校验并将编译逻辑纳入 `try/catch` 候选循环内，任意字段类型错误均安全回退至随包内置规则或兜底规则。
+
+---
+
+## 11. 右侧预购清单侧边栏与解耦式手动筛选（v1.5）
+
+为彻底解除「只能通过当前角色装备上的购买菜单打开市集」的耦合限制，并承接后续智能体批量推荐采购清单，新增独立持久化模块与右侧抽屉式侧边栏：
+
+1. **后端持久化与开放批导接口（`trade-wishlist.mjs` + `server.mjs`）**：
+   - 持久化存储于 `<dataDir>/.trade-wishlist.json`（Schema `poe2-trade-wishlist/1.0`，原子写入、串行写锁、上限 120 条；已加入 `.gitignore` 防止误提交运行数据）。
+   - 开放 6 组 REST 接口：
+     - `GET /api/trade/wishlist`：读取预购清单（支持 `?lang=tw|cn|en`）。
+     - `POST /api/trade/wishlist`：新增或按 `id` 更新单条预购（自动执行实时词池/T 级评估与官方 Trade2 链接编译）。
+     - `POST /api/trade/wishlist/batch`：面向智能体/外部工具的批量导入入口（支持 `mode: "append" | "replace"` 与 `sourceTag`，复用 `compileTradeBatch` 单条容错，兼容扁平 spec 与 `{ label, spec }` 嵌套入参）。
+     - `POST /api/trade/wishlist/update`：快速勾选/取消「已购」状态、修改名称或备注。
+     - `POST /api/trade/wishlist/delete`：按单条 `id` 删除、`clearPurchased` 清已购或 `clearAll` 清空。
+     - `POST /api/trade/wishlist/refresh`：一键按最新规则/赛季重编清单内全部条目的官方市集链接。
+2. **解耦式空白手动模式与清单回填编辑（`dist/trade-modal.js`）**：
+   - 新增 `openBlank({ category, openBasePicker })`：不依赖任何本地配装快照，直接以空白状态打开 `#trade-dialog`（自由选部位/底材分类/暗金/词条/价格区间）。
+   - 新增 `openFromSpec(spec, { wishlistId, label })`：从右侧预购清单点击「编辑」即可回填完整筛选条件，底部按钮自动切换为「保存清单修改」。
+   - `#trade-dialog` 底部新增自定义名称输入框 `#trade-wishlist-label` 与「加入预购清单」按钮 `#trade-save-wishlist-btn`。
+3. **右侧悬浮入口与预购清单侧边栏（`dist/trade-wishlist.js` + `dist/index.html` + `dist/styles.css`）**：
+   - 页面右侧常驻双悬浮入口 `#trade-wishlist-dock`：**「🛒 预购清单（待购计数）」** 与 **「＋ 手动筛选」**（宽屏贴右侧居中，中窄屏 `<= 1520px` 自动避让至右下角防止遮挡角色面板数值）。
+   - 点击「预购清单」展开右侧滑入式抽屉 `#trade-wishlist-drawer`：展示所有预购装备卡片（来源徽标 `手动 / 当前配装 / 参照配装 / 批量导入`、暗金橙色边框区分、区服/赛季/预算/告警摘要、前 3 条词缀预览、已购勾选划除线、一键「编辑」与「去市集 ↗」直达官方页），顶部工具栏提供「＋ 手动新建筛选」「刷新链接」「复制全部」「清已购」「清空」三语完整适配。

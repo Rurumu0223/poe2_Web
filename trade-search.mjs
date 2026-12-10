@@ -1621,15 +1621,16 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
     const fallbackSlot = entry?.slotKey || entry?.item?.slotKey || null;
     const fallbackLabel = entry?.label || entry?.uniqueName || entry?.baseName || entry?.item?.title || entry?.item?.baseName || entry?.category || `装备 #${index + 1}`;
     try {
-      const isFilterSpec = entry?.schemaVersion === TRADE_FILTER_SCHEMA_VERSION || Array.isArray(entry?.stats);
+      const unwrapped = entry?.spec && typeof entry.spec === 'object' ? { ...entry.spec, label: entry.label ?? entry.spec.label, id: entry.id ?? entry.spec.id, slotKey: entry.slotKey ?? entry.spec.slotKey } : entry;
+      const isFilterSpec = unwrapped?.schemaVersion === TRADE_FILTER_SCHEMA_VERSION || Array.isArray(unwrapped?.stats);
       const draft = isFilterSpec
-        ? { realm, league, currency, ...entry, lang: entry.lang || lang }
-        : buildTradeDraftFromItem(entry?.item ?? entry, {
-            side: entry?.side || 'current',
-            slotKey: entry?.slotKey || entry?.item?.slotKey || null,
-            realm: entry?.realm || realm,
-            league: entry?.league || league,
-            relaxPct: entry?.relaxPct ?? relaxPct,
+        ? { realm, league, currency, ...unwrapped, lang: unwrapped.lang || lang }
+        : buildTradeDraftFromItem(unwrapped?.item ?? unwrapped, {
+            side: unwrapped?.side || 'current',
+            slotKey: unwrapped?.slotKey || unwrapped?.item?.slotKey || null,
+            realm: unwrapped?.realm || realm,
+            league: unwrapped?.league || league,
+            relaxPct: unwrapped?.relaxPct ?? relaxPct,
             ctx,
           });
 

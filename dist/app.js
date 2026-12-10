@@ -3,6 +3,7 @@ import { setupPassiveTree } from './passive-tree.js';
 import { setupJewelComparison, socketedJewels } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 import { setupTradeModal } from './trade-modal.js';
+import { setupTradeWishlist } from './trade-wishlist.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -874,7 +875,23 @@ function showSkillView(tiled) {
   if (tiled) renderSkillTiles();
 }
 
-const tradeModal = setupTradeModal({ api, make, getLang: () => itemLang, onNotice: notice });
+let tradeWishlist = null;
+const tradeModal = setupTradeModal({
+  api,
+  make,
+  getLang: () => itemLang,
+  onNotice: notice,
+  onWishlistChange: (wishlist, _item, opts) => tradeWishlist?.applyState(wishlist, opts),
+});
+tradeWishlist = setupTradeWishlist({
+  api,
+  make,
+  getLang: () => itemLang,
+  onNotice: notice,
+  onOpenBlank: () => tradeModal.openBlank({ category: 'armour.boots' }),
+  onEditItem: item => tradeModal.openFromSpec(item.spec, { wishlistId: item.id, label: item.customLabel ? item.label : '' }),
+});
+tradeWishlist.load();
 const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang: () => itemLang });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   make, art, makeDbLink, makeTradeButton, localProperty, describeOnHover, hideTooltip,
@@ -1455,6 +1472,7 @@ function applyItemLang(lang, rerender = true) {
     renderTree(true);
   }
   tradeModal.rerenderLang();
+  tradeWishlist?.rerenderLang();
 }
 
 async function refreshL10nStatus() {

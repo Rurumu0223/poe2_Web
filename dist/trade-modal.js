@@ -4,6 +4,12 @@ const TRADE_UI = {
     title: '構造市集篩選條件',
     sourceCurrent: '當前配裝',
     sourceReference: '參照配裝',
+    sourceManual: '手動自由篩選',
+    addToWishlist: '加入預購清單',
+    updateWishlist: '儲存清單修改',
+    addedToWishlist: '已加入預購清單 ✓',
+    updatedWishlist: '已更新預購清單 ✓',
+    wishlistLabelPlaceholder: '預購清單備註名（可留空自動命名）',
     realm: '目標服務區',
     league: '賽季',
     verifiedBadge: '已核驗預填',
@@ -132,6 +138,12 @@ const TRADE_UI = {
     title: '构造市集筛选条件',
     sourceCurrent: '当前配装',
     sourceReference: '参照配装',
+    sourceManual: '手动自由筛选',
+    addToWishlist: '加入预购清单',
+    updateWishlist: '保存清单修改',
+    addedToWishlist: '已加入预购清单 ✓',
+    updatedWishlist: '已更新预购清单 ✓',
+    wishlistLabelPlaceholder: '预购清单备注名（可留空自动命名）',
     realm: '目标服务区',
     league: '赛季',
     verifiedBadge: '已核验预填',
@@ -260,6 +272,12 @@ const TRADE_UI = {
     title: 'Trade2 Filter Builder',
     sourceCurrent: 'Current Build',
     sourceReference: 'Reference Build',
+    sourceManual: 'Manual Filter',
+    addToWishlist: 'Add to Shopping List',
+    updateWishlist: 'Save List Changes',
+    addedToWishlist: 'Added to List ✓',
+    updatedWishlist: 'Saved Changes ✓',
+    wishlistLabelPlaceholder: 'Custom wishlist name (optional)',
     realm: 'Target Realm',
     league: 'League',
     verifiedBadge: 'Prefill Verified',
@@ -437,7 +455,7 @@ function tierTone(tier) {
   return 'mid';
 }
 
-export function setupTradeModal({ api, make, getLang, onNotice }) {
+export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange }) {
   const dialog = document.getElementById('trade-dialog');
   const $ = id => document.getElementById(id);
 
@@ -454,6 +472,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   let activeBaseSubType = '';
   let baseCatalogData = null;
   let customRowCounter = 1;
+  let editingWishlistId = null;
   const groupHeaderCounters = new Map();
 
   const ui = () => TRADE_UI[getLang?.()] || TRADE_UI.cn;
@@ -577,6 +596,10 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     $('trade-stat-search').placeholder = t.searchPlaceholder;
     $('trade-preview-heading').textContent = t.previewHeading;
     $('trade-copy-btn').textContent = t.copyBtn;
+    const wlLabelIn = $('trade-wishlist-label');
+    if (wlLabelIn) wlLabelIn.placeholder = t.wishlistLabelPlaceholder;
+    const wlSaveBtn = $('trade-save-wishlist-btn');
+    if (wlSaveBtn) wlSaveBtn.textContent = editingWishlistId ? t.updateWishlist : t.addToWishlist;
 
     const corrSel = $('trade-corrupted');
     if (corrSel.options.length === 3) {
@@ -693,19 +716,23 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const l = lang();
     const t = ui();
     const src = draft.source ?? {};
-    const sideLabel = src.side === 'reference' ? t.sourceReference : t.sourceCurrent;
+    const sideLabel = src.side === 'reference'
+      ? t.sourceReference
+      : (src.side === 'manual' ? t.sourceManual : t.sourceCurrent);
+    const catObj = meta?.categories?.find(c => c.id === draft.category);
+    const catName = catObj ? (catObj.labels?.[l] || catObj.labels.en) : '';
     const itemName = draft.isUnique
       ? (src.names?.[l] || draft.uniqueName || '—')
-      : (src.names?.[l] || src.bases?.[l] || draft.baseName || '—');
+      : (src.names?.[l] || src.bases?.[l] || draft.baseName || catName || '—');
     const baseDisplay = src.bases?.[l] && src.bases?.[l] !== draft.baseName
       ? `${src.bases[l]} (${draft.baseName || ''})`
-      : (draft.baseName || '—');
+      : (draft.baseName || '');
 
     $('trade-item-summary').textContent = [
       sideLabel,
       src.slotKey || '',
       itemName,
-      draft.isUnique ? baseDisplay : baseDisplay,
+      baseDisplay && baseDisplay !== itemName ? baseDisplay : '',
     ].filter(Boolean).join(' · ');
 
     renderItemPills();
@@ -1865,6 +1892,52 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     window.open(compiled.tradeUrl, '_blank', 'noopener,noreferrer');
   });
 
+  $('trade-save-wishlist-btn')?.addEventListener('click', async () => {
+    if (!draft) return;
+    const btn = $('trade-save-wishlist-btn');
+    const labelIn = $('trade-wishlist-label');
+    const customLabel = labelIn?.value?.trim() || null;
+    const wasEditing = Boolean(editingWishlistId);
+    btn.disabled = true;
+    try {
+      const res = await api('/api/trade/wishlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingWishlistId,
+          label: customLabel,
+          spec: draft,
+          lang: lang(),
+        }),
+      });
+      if (res?.item?.id) editingWishlistId = res.item.id;
+      onWishlistChange?.(res.wishlist, res.item, { openDrawer: true });
+      btn.textContent = wasEditing ? ui().updatedWishlist : ui().addedToWishlist;
+      setTimeout(() => {
+        btn.textContent = editingWishlistId ? ui().updateWishlist : ui().addToWishlist;
+        btn.disabled = false;
+      }, 1200);
+    } catch (error) {
+      btn.disabled = false;
+      onNotice?.(error.message || '保存预购清单失败。');
+    }
+  });
+
+  function resetDialogChrome(wishlistId = null, initialLabel = '') {
+    editingWishlistId = wishlistId;
+    compiled = null;
+    activeBaseSubType = '';
+    baseCatalogData = null;
+    $('trade-base-filter').value = '';
+    setBaseBrowserOpen(false);
+    $('trade-unique-search').value = '';
+    $('trade-unique-results').hidden = true;
+    $('trade-stat-search').value = '';
+    $('trade-search-results').hidden = true;
+    const labelIn = $('trade-wishlist-label');
+    if (labelIn) labelIn.value = initialLabel || '';
+  }
+
   async function openForItem(item, { side = 'current', slotKey = null } = {}) {
     if (!item) return;
     try {
@@ -1876,15 +1949,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, side, slotKey, realm, league }),
       });
-      compiled = null;
-      activeBaseSubType = '';
-      baseCatalogData = null;
-      $('trade-base-filter').value = '';
-      setBaseBrowserOpen(false);
-      $('trade-unique-search').value = '';
-      $('trade-unique-results').hidden = true;
-      $('trade-stat-search').value = '';
-      $('trade-search-results').hidden = true;
+      resetDialogChrome(null, '');
       renderHeaderAndLabels();
       populateMetaSelects();
       renderItemBanner();
@@ -1893,6 +1958,80 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       await runCompile();
     } catch (error) {
       onNotice?.(error.message || '无法打开市集筛选器。');
+    }
+  }
+
+  async function openBlank({ category = '', openBasePicker = false } = {}) {
+    try {
+      await ensureMeta(false);
+      const realm = loadSavedRealm();
+      const realmCfg = meta.realms?.[realm] || meta.realms?.intl || {};
+      const league = loadSavedLeague(realm) || realmCfg.defaultLeague || 'Standard';
+      draft = {
+        schemaVersion: 'poe2-trade-filter/1.0',
+        mappingVersion: meta.mappingVersion,
+        source: {
+          side: 'manual',
+          slotKey: null,
+          itemId: null,
+          slug: null,
+          rarity: 'RARE',
+          itemLevel: null,
+          corrupted: false,
+          names: {},
+          bases: {},
+        },
+        realm: realmCfg.id || realm || 'intl',
+        league,
+        category: category || '',
+        poolSlugs: [],
+        maxAffixPerSide: 3,
+        isUnique: false,
+        uniqueName: null,
+        baseName: null,
+        limitBaseType: false,
+        lockPoolSlug: false,
+        minIlvl: null,
+        corrupted: 'any',
+        priceMax: null,
+        currency: 'divine',
+        statusOption: 'securable',
+        statGroupType: 'and',
+        countMin: null,
+        stats: [],
+      };
+      resetDialogChrome(null, '');
+      renderHeaderAndLabels();
+      populateMetaSelects();
+      renderItemBanner();
+      renderStatsList();
+      if (!dialog.open) dialog.showModal();
+      if (category) {
+        await reevaluateDraftStats(false);
+      } else {
+        await runCompile();
+      }
+      if (openBasePicker) setBaseBrowserOpen(true);
+    } catch (error) {
+      onNotice?.(error.message || '无法打开手动市集筛选器。');
+    }
+  }
+
+  async function openFromSpec(spec, { wishlistId = null, label = '' } = {}) {
+    if (!spec || typeof spec !== 'object') return;
+    try {
+      await ensureMeta(false);
+      draft = JSON.parse(JSON.stringify(spec));
+      draft.stats = Array.isArray(draft.stats) ? draft.stats : [];
+      resetDialogChrome(wishlistId, label);
+      renderHeaderAndLabels();
+      populateMetaSelects();
+      renderItemBanner();
+      renderStatsList();
+      if (!dialog.open) dialog.showModal();
+      await reevaluateDraftStats(false);
+    } catch (error) {
+      onNotice?.(error.message || '无法加载该预购清单筛选条件。');
     }
   }
 
@@ -1906,5 +2045,5 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     runCompile();
   }
 
-  return { openForItem, rerenderLang };
+  return { openForItem, openBlank, openFromSpec, rerenderLang };
 }

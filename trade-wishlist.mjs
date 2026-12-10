@@ -1,0 +1,360 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  TRADE_FILTER_SCHEMA_VERSION,
+  compileTradeBatch,
+  compileTradeLink,
+  evaluateTradeStats,
+} from './trade-search.mjs';
+import { loadTradeRules } from './trade-rules.mjs';
+
+export const TRADE_WISHLIST_SCHEMA_VERSION = 'poe2-trade-wishlist/1.0';
+const WISHLIST_FILE = '.trade-wishlist.json';
+const MAX_ITEMS = 120;
+
+let writeQueue = Promise.resolve();
+function withLock(task) {
+  const next = writeQueue.then(task, task);
+  writeQueue = next.catch(() => {});
+  return next;
+}
+
+function filePathFor(dataDir) {
+  return join(dataDir, WISHLIST_FILE);
+}
+
+function makeItemId() {
+  return `wl_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
+}
+
+function deriveLabel(spec, rules, lang = 'cn') {
+  if (spec?.isUnique && spec?.uniqueName) {
+    const srcName = spec?.source?.names?.[lang];
+    return srcName && srcName !== spec.uniqueName
+      ? `${srcName} (${spec.uniqueName})`
+      : spec.uniqueName;
+  }
+  if (spec?.limitBaseType && spec?.baseName) {
+    const srcBase = spec?.source?.bases?.[lang];
+    return srcBase && srcBase !== spec.baseName
+      ? `${srcBase} (${spec.baseName})`
+      : spec.baseName;
+  }
+  const cat = rules.categoryById.get(spec?.category);
+  if (cat) return cat.labels?.[lang] || cat.labels?.en || cat.id;
+  return lang === 'en' ? 'Custom Trade Filter' : '手动市集筛选';
+}
+
+function normalizeStore(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
+    return { schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION, updatedAt: null, items: [] };
+  }
+  return {
+    schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+    updatedAt: raw.updatedAt || null,
+    items: raw.items.filter(it => it && typeof it === 'object' && typeof it.id === 'string' && it.spec),
+  };
+}
+
+async function readStore(dataDir) {
+  const p = filePathFor(dataDir);
+  if (!existsSync(p)) {
+    return { schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION, updatedAt: null, items: [] };
+  }
+  try {
+    const parsed = JSON.parse(await readFile(p, 'utf8'));
+    return normalizeStore(parsed);
+  } catch {
+    return { schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION, updatedAt: null, items: [] };
+  }
+}
+
+async function writeStore(dataDir, store) {
+  await mkdir(dataDir, { recursive: true });
+  const p = filePathFor(dataDir);
+  const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+  const payload = {
+    schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+    updatedAt: new Date().toISOString(),
+    items: store.items.slice(0, MAX_ITEMS),
+  };
+  await writeFile(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  await rename(tmp, p);
+  return payload;
+}
+
+function summarizeItemForStorage(spec, ctx, lang = 'cn') {
+  const rules = loadTradeRules(ctx);
+  const cleanSpec = {
+    schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
+    ...spec,
+    stats: Array.isArray(spec?.stats) ? spec.stats : [],
+  };
+  let compiled = null;
+  let compileError = null;
+  try {
+    compiled = compileTradeLink({ ...cleanSpec, lang }, ctx);
+  } catch (err) {
+    compileError = err?.message || '编译筛选链接失败';
+  }
+  return {
+    spec: cleanSpec,
+    defaultLabel: deriveLabel(cleanSpec, rules, lang),
+    compiled: compiled
+      ? {
+          ready: compiled.ready,
+          requiresConfirmation: compiled.requiresConfirmation,
+          prefillVerified: compiled.prefillVerified,
+          realm: compiled.realm,
+          league: compiled.league,
+          tradeUrl: compiled.tradeUrl,
+          portalUrl: compiled.portalUrl,
+          appliedSummary: compiled.appliedSummary,
+          unresolvedCount: compiled.unresolvedFilters?.length ?? 0,
+          feasibilityCount: compiled.feasibilityIssues?.length ?? 0,
+          warnings: compiled.warnings ?? [],
+          copyChecklist: compiled.copyChecklist || '',
+        }
+      : {
+          ready: false,
+          requiresConfirmation: true,
+          prefillVerified: false,
+          realm: cleanSpec.realm || 'intl',
+          league: cleanSpec.league || 'Standard',
+          tradeUrl: null,
+          portalUrl: null,
+          appliedSummary: null,
+          unresolvedCount: 0,
+          feasibilityCount: 0,
+          warnings: compileError ? [compileError] : [],
+          copyChecklist: '',
+          error: compileError,
+        },
+  };
+}
+
+export async function listTradeWishlist(ctx, { lang = 'cn' } = {}) {
+  const store = await readStore(ctx.dataDir);
+  return {
+    schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+    updatedAt: store.updatedAt,
+    count: store.items.length,
+    purchasedCount: store.items.filter(i => i.purchased).length,
+    items: store.items,
+    lang,
+  };
+}
+
+export async function upsertTradeWishlistItem(ctx, {
+  id = null,
+  label = null,
+  note = null,
+  purchased = null,
+  sourceTag = null,
+  spec,
+  lang = 'cn',
+} = {}) {
+  if (!spec || typeof spec !== 'object') {
+    throw new Error('缺少市集筛选 spec 数据。');
+  }
+  return withLock(async () => {
+    const store = await readStore(ctx.dataDir);
+    const evaluated = evaluateTradeStats({ ...spec, autoDisableForeign: false }, ctx);
+    const enrichedSpec = {
+      ...spec,
+      poolSlugs: evaluated.poolSlugs,
+      maxAffixPerSide: evaluated.maxAffixPerSide,
+      stats: evaluated.stats,
+    };
+    const { spec: cleanSpec, defaultLabel, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
+    const now = new Date().toISOString();
+
+    const existingIdx = id ? store.items.findIndex(item => item.id === id) : -1;
+    let savedItem;
+    if (existingIdx >= 0) {
+      const prev = store.items[existingIdx];
+      savedItem = {
+        ...prev,
+        label: (typeof label === 'string' && label.trim()) ? label.trim() : (prev.customLabel ? prev.label : defaultLabel),
+        customLabel: (typeof label === 'string' && label.trim()) ? true : Boolean(prev.customLabel),
+        note: note !== null ? String(note).trim() : (prev.note || ''),
+        purchased: purchased !== null ? Boolean(purchased) : Boolean(prev.purchased),
+        sourceTag: sourceTag || prev.sourceTag || 'manual',
+        updatedAt: now,
+        spec: cleanSpec,
+        compiled,
+      };
+      store.items[existingIdx] = savedItem;
+    } else {
+      savedItem = {
+        id: makeItemId(),
+        label: (typeof label === 'string' && label.trim()) ? label.trim() : defaultLabel,
+        customLabel: Boolean(typeof label === 'string' && label.trim()),
+        note: note ? String(note).trim() : '',
+        purchased: Boolean(purchased),
+        sourceTag: sourceTag || (cleanSpec.source?.itemId ? (cleanSpec.source?.side === 'reference' ? 'reference' : 'current') : 'manual'),
+        createdAt: now,
+        updatedAt: now,
+        spec: cleanSpec,
+        compiled,
+      };
+      store.items.unshift(savedItem);
+    }
+
+    const written = await writeStore(ctx.dataDir, store);
+    return {
+      item: savedItem,
+      wishlist: {
+        schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+        updatedAt: written.updatedAt,
+        count: written.items.length,
+        purchasedCount: written.items.filter(i => i.purchased).length,
+        items: written.items,
+      },
+    };
+  });
+}
+
+export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
+  const mode = batchSpec?.mode === 'replace' ? 'replace' : 'append';
+  const lang = ['tw', 'cn', 'en'].includes(batchSpec?.lang) ? batchSpec.lang : 'cn';
+  const sourceTag = batchSpec?.sourceTag || 'batch';
+  const compiledBatch = compileTradeBatch({ ...batchSpec, lang }, ctx);
+
+  return withLock(async () => {
+    const store = await readStore(ctx.dataDir);
+    const now = new Date().toISOString();
+    const added = [];
+    const failed = [];
+
+    for (const entry of compiledBatch.items) {
+      if (!entry.ok || !entry.draft) {
+        failed.push({ index: entry.index, id: entry.id, label: entry.label, error: entry.error });
+        continue;
+      }
+      const { spec: cleanSpec, defaultLabel, compiled } = summarizeItemForStorage(entry.draft, ctx, lang);
+      const item = {
+        id: makeItemId(),
+        label: entry.label || defaultLabel,
+        customLabel: Boolean(entry.label),
+        note: '',
+        purchased: false,
+        sourceTag,
+        createdAt: now,
+        updatedAt: now,
+        spec: cleanSpec,
+        compiled,
+      };
+      added.push(item);
+    }
+
+    store.items = mode === 'replace' ? added : [...added, ...store.items];
+    const written = await writeStore(ctx.dataDir, store);
+    return {
+      addedCount: added.length,
+      failedCount: failed.length,
+      failed,
+      wishlist: {
+        schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+        updatedAt: written.updatedAt,
+        count: written.items.length,
+        purchasedCount: written.items.filter(i => i.purchased).length,
+        items: written.items,
+      },
+    };
+  });
+}
+
+export async function updateTradeWishlistEntry(ctx, { id, purchased = undefined, label = undefined, note = undefined } = {}) {
+  if (!id) throw new Error('缺少预购清单条目 ID。');
+  return withLock(async () => {
+    const store = await readStore(ctx.dataDir);
+    const idx = store.items.findIndex(item => item.id === id);
+    if (idx < 0) return null;
+    const prev = store.items[idx];
+    const next = {
+      ...prev,
+      purchased: purchased !== undefined ? Boolean(purchased) : prev.purchased,
+      label: typeof label === 'string' && label.trim() ? label.trim() : prev.label,
+      customLabel: typeof label === 'string' && label.trim() ? true : prev.customLabel,
+      note: typeof note === 'string' ? note.trim() : prev.note,
+      updatedAt: new Date().toISOString(),
+    };
+    store.items[idx] = next;
+    const written = await writeStore(ctx.dataDir, store);
+    return {
+      item: next,
+      wishlist: {
+        schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+        updatedAt: written.updatedAt,
+        count: written.items.length,
+        purchasedCount: written.items.filter(i => i.purchased).length,
+        items: written.items,
+      },
+    };
+  });
+}
+
+export async function deleteTradeWishlistEntries(ctx, { id = null, clearPurchased = false, clearAll = false } = {}) {
+  return withLock(async () => {
+    const store = await readStore(ctx.dataDir);
+    if (clearAll) {
+      store.items = [];
+    } else if (clearPurchased) {
+      store.items = store.items.filter(item => !item.purchased);
+    } else if (id) {
+      store.items = store.items.filter(item => item.id !== id);
+    }
+    const written = await writeStore(ctx.dataDir, store);
+    return {
+      wishlist: {
+        schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+        updatedAt: written.updatedAt,
+        count: written.items.length,
+        purchasedCount: written.items.filter(i => i.purchased).length,
+        items: written.items,
+      },
+    };
+  });
+}
+
+export async function refreshTradeWishlistAll(ctx, { lang = 'cn', realm = null, league = null } = {}) {
+  return withLock(async () => {
+    const store = await readStore(ctx.dataDir);
+    const now = new Date().toISOString();
+    store.items = store.items.map(item => {
+      const nextSpec = {
+        ...item.spec,
+        ...(realm ? { realm } : {}),
+        ...(league ? { league } : {}),
+      };
+      const evaluated = evaluateTradeStats({ ...nextSpec, autoDisableForeign: false }, ctx);
+      const enrichedSpec = {
+        ...nextSpec,
+        poolSlugs: evaluated.poolSlugs,
+        maxAffixPerSide: evaluated.maxAffixPerSide,
+        stats: evaluated.stats,
+      };
+      const { spec: cleanSpec, defaultLabel, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
+      return {
+        ...item,
+        label: item.customLabel ? item.label : defaultLabel,
+        updatedAt: now,
+        spec: cleanSpec,
+        compiled,
+      };
+    });
+    const written = await writeStore(ctx.dataDir, store);
+    return {
+      wishlist: {
+        schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
+        updatedAt: written.updatedAt,
+        count: written.items.length,
+        purchasedCount: written.items.filter(i => i.purchased).length,
+        items: written.items,
+      },
+    };
+  });
+}

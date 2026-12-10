@@ -527,11 +527,52 @@
       </section>
 
       <div class="trade-footer">
-        <button class="button" id="trade-copy-btn" type="button">复制筛选清单</button>
-        <button class="button primary" id="trade-open-btn" type="button">在官方市集搜索 ↗</button>
+        <div class="trade-footer-save">
+          <input id="trade-wishlist-label" class="trade-wl-label-input" type="text" maxlength="64" placeholder="预购清单备注名（可留空自动命名）">
+          <button class="button trade-save-wl-btn" id="trade-save-wishlist-btn" type="button">加入预购清单</button>
+        </div>
+        <div class="trade-footer-actions">
+          <button class="button" id="trade-copy-btn" type="button">复制筛选清单</button>
+          <button class="button primary" id="trade-open-btn" type="button">在官方市集搜索 ↗</button>
+        </div>
       </div>
     </div>
   </dialog>
+
+  <div class="trade-wishlist-dock" id="trade-wishlist-dock" aria-label="市集预购清单与手动筛选入口">
+    <button class="trade-dock-btn is-primary" id="trade-dock-toggle" type="button" aria-expanded="false" aria-controls="trade-wishlist-drawer" title="展开/收起右侧市集预购清单">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="20" r="1.3"></circle><circle cx="18" cy="20" r="1.3"></circle><path d="M2.5 3h2.4l2.2 11a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.95-1.55L21 7H6"></path></svg>
+      <span id="trade-dock-wishlist-label">预购清单</span>
+      <span class="trade-dock-count" id="trade-dock-count">0</span>
+    </button>
+    <button class="trade-dock-btn" id="trade-dock-manual" type="button" title="不依赖当前配装，直接手动构造官方市集筛选条件">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+      <span id="trade-dock-manual-label">手动筛选</span>
+    </button>
+  </div>
+
+  <div class="trade-wishlist-backdrop" id="trade-wishlist-backdrop" hidden></div>
+  <aside class="trade-wishlist-drawer" id="trade-wishlist-drawer" aria-labelledby="trade-wl-title" hidden>
+    <div class="trade-wl-head">
+      <div>
+        <p class="eyebrow" id="trade-wl-eyebrow">解耦市集工具 · 支持手动与批量导入</p>
+        <h2 id="trade-wl-title">市集预购清单</h2>
+        <p class="trade-wl-sub" id="trade-wl-sub">尚未加入预购目标</p>
+      </div>
+      <button class="button icon-button" id="trade-wl-close" type="button" aria-label="收起预购清单">×</button>
+    </div>
+    <div class="trade-wl-toolbar">
+      <button class="button primary trade-wl-new-btn" id="trade-wl-new-btn" type="button">+ 手动新建筛选</button>
+      <div class="trade-wl-toolbar-sub">
+        <button class="button" id="trade-wl-refresh-btn" type="button" disabled>刷新链接</button>
+        <button class="button" id="trade-wl-copy-all-btn" type="button" disabled>复制全部</button>
+        <button class="button" id="trade-wl-clear-done-btn" type="button" disabled>清已购</button>
+        <button class="button" id="trade-wl-clear-all-btn" type="button" disabled>清空</button>
+      </div>
+    </div>
+    <div class="trade-wl-list" id="trade-wl-list"></div>
+  </aside>
+
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 </body>
 </html>

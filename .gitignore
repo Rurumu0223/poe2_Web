@@ -7,6 +7,7 @@
 /.app-update-tmp/
 /analysis-workspaces/
 /.server-state-*.json
+/.trade-wishlist.json
 /desktop/node_modules/
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/

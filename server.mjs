@@ -18,6 +18,7 @@ import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -127,7 +128,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -145,6 +146,7 @@ const staticFiles = new Map([
   ['/passive-tree.js', ['dist', 'passive-tree.js', 'text/javascript; charset=utf-8']],
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
   ['/trade-modal.js', ['dist', 'trade-modal.js', 'text/javascript; charset=utf-8']],
+  ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -796,6 +798,48 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       if (!Array.isArray(input?.items)) throw new HttpError(400, '批量请求必须提供 items 数组。');
       return sendJson(response, 200, compileTradeBatch(input, { baseRoot, dataDir: dataRoot, installRoot }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/wishlist') {
+      const lang = url.searchParams.get('lang') || 'cn';
+      return sendJson(response, 200, await listTradeWishlist({ baseRoot, dataDir: dataRoot, installRoot }, { lang }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/wishlist') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '预购清单保存请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      return sendJson(response, 200, await upsertTradeWishlistItem({ baseRoot, dataDir: dataRoot, installRoot }, input));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/wishlist/batch') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '预购清单批量导入请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      if (!Array.isArray(input?.items)) throw new HttpError(400, '批量导入必须提供 items 数组。');
+      return sendJson(response, 200, await importTradeWishlistBatch({ baseRoot, dataDir: dataRoot, installRoot }, input));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/wishlist/update') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '预购清单更新请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const updated = await updateTradeWishlistEntry({ baseRoot, dataDir: dataRoot, installRoot }, input);
+      if (!updated) throw new HttpError(404, '找不到该预购清单条目。');
+      return sendJson(response, 200, updated);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/wishlist/delete') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '预购清单删除请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      return sendJson(response, 200, await deleteTradeWishlistEntries({ baseRoot, dataDir: dataRoot, installRoot }, input));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/wishlist/refresh') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '预购清单刷新请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request).catch(() => ({}));
+      return sendJson(response, 200, await refreshTradeWishlistAll({ baseRoot, dataDir: dataRoot, installRoot }, input));
     }
     if (request.method === 'GET' && url.pathname === '/api/agent/adapters') {
       return sendJson(response, 200, await probeAllAdapters());
