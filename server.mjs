@@ -14,7 +14,7 @@ import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } 
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
 import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
 import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
-import { buildWeaponSetModifierLedgers } from './modifier-ledger.mjs';
+import { buildWeaponSetModifierLedgers, resolveCoreStatsWeaponSet } from './modifier-ledger.mjs';
 import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
@@ -353,7 +353,7 @@ async function build(slot) {
   };
   const side = slot === referenceSlot || slot === analysisReferenceSlot ? 'reference' : 'current';
   const modifierLedgers = buildWeaponSetModifierLedgers(payload, { side });
-  const activeSet = statSources?.weaponSet === 2 ? 2 : 1;
+  const activeSet = resolveCoreStatsWeaponSet(payload) === 2 ? 2 : 1;
   payload.modifierLedger = modifierLedgers[activeSet];
   payload.modifierLedgers = modifierLedgers;
   return payload;

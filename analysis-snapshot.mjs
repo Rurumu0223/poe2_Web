@@ -145,6 +145,10 @@ function normalizeModifierLedger(ledger, lang = 'all') {
     rows: ledger.rows.map(row => ({
       ...row,
       labelByLang: pickLangMap(row.labelByLang, lang),
+      scope: row.scope ? {
+        ...row.scope,
+        ...(row.scope.slotByLang ? { slotByLang: pickLangMap(row.scope.slotByLang, lang) } : {}),
+      } : null,
       groups: {
         equipment: {
           ...(row.groups?.equipment ?? { count: 0, value: null, valueMin: null, valueMax: null, hasUnknown: false }),

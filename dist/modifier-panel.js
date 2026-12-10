@@ -27,6 +27,7 @@ const UI_TEXT = {
     basisAggregate: '配裝彙總',
     basisPob: 'PoB2 明細',
     pobValueNote: val => `PoB2 計入 ${val}`,
+    pobItemTotalNote: val => `PoB2 整件合計 ${val}`,
     expandMore: n => `展開其餘 ${n} 條 ▾`,
     collapseBack: '收起 ▴',
     sourceLabels: { equipment: '裝備', tree: '天賦', jewel: '珠寶' },
@@ -65,6 +66,7 @@ const UI_TEXT = {
     basisAggregate: '配装汇总',
     basisPob: 'PoB2 明细',
     pobValueNote: val => `PoB2 计入 ${val}`,
+    pobItemTotalNote: val => `PoB2 整件合计 ${val}`,
     expandMore: n => `展开其余 ${n} 条 ▾`,
     collapseBack: '收起 ▴',
     sourceLabels: { equipment: '装备', tree: '天赋', jewel: '珠宝' },
@@ -103,6 +105,7 @@ const UI_TEXT = {
     basisAggregate: 'Build Sum',
     basisPob: 'PoB2 Verified',
     pobValueNote: val => `PoB2 ${val}`,
+    pobItemTotalNote: val => `PoB2 item total ${val}`,
     expandMore: n => `Show ${n} more ▾`,
     collapseBack: 'Collapse ▴',
     sourceLabels: { equipment: 'Gear', tree: 'Passives', jewel: 'Jewels' },
@@ -383,6 +386,18 @@ export function setupModifierPanel({
     return '';
   }
 
+  function formatPobDiffNote(row, src, t) {
+    if (!Number.isFinite(src?.pobValue)) return '';
+    const formatted = formatSourceValue(row, { ...src, effectiveValue: src.pobValue });
+    if (src.pobValueScope === 'item_total') {
+      return src.valueBasis === 'pob_verified' ? '' : t.pobItemTotalNote(formatted);
+    }
+    if (Number.isFinite(src.rawValue) && Math.abs(src.pobValue - src.rawValue) > 0.01) {
+      return t.pobValueNote(formatted);
+    }
+    return '';
+  }
+
   function buildSourceEntryForTooltip(row, src, sideIdx, lang, t) {
     const isRef = sideIdx === 1;
     const sideName = isRef ? 'reference' : 'current';
@@ -396,9 +411,7 @@ export function setupModifierPanel({
       const labelEn = src.itemNameByLang?.en || '';
       const badge = pickLang(src.slotByLang, lang, src.slotKey || '');
       const localTags = src.tagsByLang?.[lang] ?? src.tagsByLang?.tw ?? [];
-      const pobDiffNote = Number.isFinite(src.pobValue) && Number.isFinite(src.rawValue) && Math.abs(src.pobValue - src.rawValue) > 0.01
-        ? t.pobValueNote(formatSourceValue(row, { ...src, effectiveValue: src.pobValue }))
-        : '';
+      const pobDiffNote = formatPobDiffNote(row, src, t);
       return {
         badge,
         label,
@@ -426,6 +439,7 @@ export function setupModifierPanel({
       const labelEn = src.itemNameByLang?.en || '';
       const badge = pickLang(src.slotByLang, lang, src.slotKey || '');
       const localTags = src.tagsByLang?.[lang] ?? src.tagsByLang?.tw ?? [];
+      const pobDiffNote = formatPobDiffNote(row, src, t);
       return {
         badge,
         label,
@@ -436,7 +450,7 @@ export function setupModifierPanel({
         tags: localTags.slice(0, 2),
         tagKeys: (src.tagKeys ?? []).slice(0, 2),
         basisTag,
-        note: lineText,
+        note: [lineText, pobDiffNote].filter(Boolean).join(' · '),
         noteEn: lineEn && lineEn !== lineText ? lineEn : '',
         nodeId: src.nodeId,
         onFocus: src.nodeId != null && canFocusNode?.(src.nodeId, sideIdx)

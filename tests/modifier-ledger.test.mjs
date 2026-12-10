@@ -5,6 +5,7 @@ import {
   buildWeaponSetModifierLedgers,
   MODIFIER_LEDGER_SCHEMA_VERSION,
   PANEL_STAT_KEYS,
+  resolveCoreStatsWeaponSet,
 } from '../modifier-ledger.mjs';
 import { computeModifierDelta, filterLedgerRow, shouldIncludeFilteredRow } from '../dist/modifier-panel.js';
 import { hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
@@ -605,4 +606,94 @@ test('Codex audit regressions: per-slot local isolation, 15 panel stats preserva
   const gatedRefLedger = buildModifierLedger(gatedBuild, { side: 'reference', weaponSet: 1 });
   const gatedRefDps = filterLedgerRow(gatedRefLedger.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
   assert.equal(computeModifierDelta(curDps, gatedRefDps, l1, gatedRefLedger).text, '—');
+});
+
+test('Codex 04cfd69 follow-ups: item-total PoB verification deduplication, unified weapon set fallback, and snapshot slotByLang filtering', () => {
+  // 1. Medium: single ring with +30% Fire Res and +10% All Elemental Res -> PoB total 40% (and catalyzed 44%) must not duplicate pobValue
+  const dupBase = {
+    slot: 'guide',
+    summary: { gamePatch: '0.5.5', build: { level: 90, treeVersion: '0_5' }, coreStats: { FireResist: 40 }, weaponSetState: { activeWeaponSet: 2, useSecondWeaponSet: true } },
+    equipment: {
+      slots: [
+        { name: 'Ring 1', label: 'Ring 1', selItemId: 50, shown: true },
+        { name: 'Helmet', label: 'Helmet', selItemId: 51, shown: true },
+      ],
+      items: [
+        {
+          id: 50, rarity: 'RARE', type: 'Ring', name: 'Ruby Band', baseName: 'Ruby Ring',
+          affixData: {
+            slug: 'Rings',
+            groups: {
+              implicits: [],
+              prefixes: [],
+              suffixes: [
+                { affixType: 'suffix', tier: 2, text: '+30% to Fire Resistance', lines: ['+30% to Fire Resistance'] },
+                { affixType: 'suffix', tier: 2, text: '+10% to all Elemental Resistances', lines: ['+10% to all Elemental Resistances'] },
+              ],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 51, rarity: 'RARE', type: 'Helmet', name: 'Crown', baseName: 'Kamasan Tiara',
+          affixData: {
+            slug: 'Helmets_int',
+            groups: { implicits: [], prefixes: [{ affixType: 'prefix', tier: 1, text: '+50 to maximum Energy Shield', lines: ['+50 to maximum Energy Shield'] }], suffixes: [], others: [] },
+          },
+        },
+      ],
+    },
+    skills: { groups: [] },
+    tree: { versionStamp: { treeVersion: '0_5' }, allocatedNodes: [], nodes: [] },
+    statSources: {
+      weaponSet: 2,
+      engineRevision: 9,
+      stats: {
+        FireResist: {
+          equipment: [{ category: 'equipment', slotKey: 'Ring 1', itemId: 50, number: 40, kind: 'points', label: 'Ruby Band' }],
+          jewels: [], tree: [], accessories: [], skills: [], conversion: [], other: [], formula: [],
+        },
+      },
+    },
+  };
+
+  const lExact = buildModifierLedger(dupBase, { weaponSet: 2 });
+  const fireSrcsExact = lExact.rows.find(r => r.statKey === 'FireResist').groups.equipment.sources;
+  assert.equal(fireSrcsExact.length, 2);
+  assert.equal(fireSrcsExact[0].pobValue, 40);
+  assert.equal(fireSrcsExact[0].pobValueScope, 'item_total');
+  assert.equal(fireSrcsExact[0].valueBasis, 'pob_verified');
+  assert.equal(fireSrcsExact[1].pobValue, null);
+  assert.equal(fireSrcsExact[1].pobValueScope, null);
+  assert.equal(fireSrcsExact[1].valueBasis, 'pob_verified');
+
+  // Catalyzed ring where PoB reports 44% instead of 30 + 10 = 40
+  const dupCat = structuredClone(dupBase);
+  dupCat.statSources.stats.FireResist.equipment[0].number = 44;
+  const lCat = buildModifierLedger(dupCat, { weaponSet: 2 });
+  const fireSrcsCat = lCat.rows.find(r => r.statKey === 'FireResist').groups.equipment.sources;
+  assert.equal(fireSrcsCat[0].pobValue, 44);
+  assert.equal(fireSrcsCat[0].pobValueScope, 'item_total');
+  assert.equal(fireSrcsCat[0].valueBasis, 'build_aggregate');
+  assert.equal(fireSrcsCat[1].pobValue, null);
+  assert.equal(fireSrcsCat[1].pobValueScope, null);
+  assert.equal(fireSrcsCat[1].valueBasis, 'build_aggregate');
+
+  // 2. Low: unified default weapon set helper aligns with buildModifierLedger when statSources is null
+  const noStatSources = structuredClone(dupBase);
+  noStatSources.statSources = null;
+  const resolvedSet = resolveCoreStatsWeaponSet(noStatSources);
+  assert.equal(resolvedSet, 2);
+  const defaultLedger = buildModifierLedger(noStatSources, { weaponSet: resolvedSet });
+  assert.equal(defaultLedger.context.weaponSet, 2);
+  assert.equal(defaultLedger.context.coreStatsMatchesWeaponSet, true);
+  assert.equal(defaultLedger.rows.find(r => r.statKey === 'FireResist')?.panelRefValue, 40);
+
+  // 3. Low: snapshot normalizeModifierLedger filters row.scope.slotByLang to requested lang
+  dupBase.modifierLedger = lExact;
+  const snapEn = normalizeBuildSnapshot(dupBase, { role: 'current', lang: 'en' });
+  const helmLocalRow = snapEn.modifierLedger.rows.find(r => r.scope?.locality === 'local_armour' && r.scope?.slotKey === 'Helmet');
+  assert.ok(helmLocalRow);
+  assert.deepEqual(Object.keys(helmLocalRow.scope.slotByLang), ['en']);
+  assert.equal(helmLocalRow.scope.slotByLang.en, 'Helmet');
 });

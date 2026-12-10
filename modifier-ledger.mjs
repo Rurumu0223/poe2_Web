@@ -802,11 +802,53 @@ function resolveMainSkillKey(buildData) {
   return activeGem?.skillId || activeGem?.gemId || group.displayNames?.en || group.displayLabel || null;
 }
 
-export function buildModifierLedger(buildData, { side = 'current', weaponSet = null } = {}) {
+export function resolveCoreStatsWeaponSet(buildData) {
   const pobStatSources = buildData?.statSources ?? null;
-  const coreStatsWeaponSet = Number(pobStatSources?.weaponSet)
+  return Number(pobStatSources?.weaponSet)
     || Number(buildData?.summary?.weaponSetState?.activeWeaponSet)
     || (buildData?.summary?.weaponSetState?.useSecondWeaponSet ? 2 : 1);
+}
+
+function attachPobVerification(sources, pobBucket, rowOperation) {
+  if (!Array.isArray(sources) || !sources.length || !Array.isArray(pobBucket) || !pobBucket.length) return;
+  const byItem = new Map();
+  for (const src of sources) {
+    const key = `${src.slotKey ?? ''}::${src.itemId ?? ''}`;
+    if (!byItem.has(key)) byItem.set(key, []);
+    byItem.get(key).push(src);
+  }
+  for (const itemSources of byItem.values()) {
+    const hit = matchPobEntryForSource(pobBucket, itemSources[0], rowOperation);
+    if (!hit) continue;
+    const hitVal = roundVal(hit.number);
+    if (itemSources.length === 1) {
+      const src = itemSources[0];
+      src.pobValue = hitVal;
+      src.pobValueScope = 'source';
+      if (Number.isFinite(src.rawValue) && Math.abs(src.rawValue - hit.number) < 0.001) {
+        src.valueBasis = 'pob_verified';
+      }
+      continue;
+    }
+    // Multiple sources from the same item (e.g. +30% Fire Res and +10% All Res):
+    // attach item-total PoB2 value once on the first source only, and verify against the item sum.
+    itemSources[0].pobValue = hitVal;
+    itemSources[0].pobValueScope = 'item_total';
+    for (let i = 1; i < itemSources.length; i++) {
+      itemSources[i].pobValue = null;
+      itemSources[i].pobValueScope = null;
+    }
+    const allFinite = itemSources.every(s => Number.isFinite(s.rawValue));
+    const itemRawSum = allFinite ? itemSources.reduce((sum, s) => sum + s.rawValue, 0) : null;
+    if (itemRawSum !== null && Math.abs(itemRawSum - hit.number) < 0.001) {
+      for (const s of itemSources) s.valueBasis = 'pob_verified';
+    }
+  }
+}
+
+export function buildModifierLedger(buildData, { side = 'current', weaponSet = null } = {}) {
+  const pobStatSources = buildData?.statSources ?? null;
+  const coreStatsWeaponSet = resolveCoreStatsWeaponSet(buildData);
   const activeWeaponSet = Number(weaponSet) || coreStatsWeaponSet;
   const treeVersion = buildData?.tree?.versionStamp?.treeVersion
     ?? buildData?.tree?.specs?.find?.(s => s.active)?.treeVersion
@@ -894,6 +936,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
           valueMin: parsed.valueMin ?? null,
           valueMax: parsed.valueMax ?? null,
           pobValue: null,
+          pobValueScope: null,
           effectiveValue: parsed.value,
           valueBasis: 'build_aggregate',
           derivedFrom: parsed.derivedFrom ?? null,
@@ -954,6 +997,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
           valueMin: parsed.valueMin ?? null,
           valueMax: parsed.valueMax ?? null,
           pobValue: null,
+          pobValueScope: null,
           effectiveValue: parsed.value,
           valueBasis: 'build_aggregate',
           derivedFrom: parsed.derivedFrom ?? null,
@@ -1052,24 +1096,8 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
 
       // Match unique per-item PoB2 values as supplementary verification (keep rawValue intact for Trade2!)
       if (row.kind === 'numeric') {
-        for (const src of row.groups.equipment.sources) {
-          const hit = matchPobEntryForSource(pob.equipment, src, row.operation);
-          if (hit) {
-            src.pobValue = roundVal(hit.number);
-            if (Math.abs((src.rawValue ?? 0) - hit.number) < 0.001) {
-              src.valueBasis = 'pob_verified';
-            }
-          }
-        }
-        for (const src of row.groups.jewel.sources) {
-          const hit = matchPobEntryForSource(pob.jewels, src, row.operation);
-          if (hit) {
-            src.pobValue = roundVal(hit.number);
-            if (Math.abs((src.rawValue ?? 0) - hit.number) < 0.001) {
-              src.valueBasis = 'pob_verified';
-            }
-          }
-        }
+        attachPobVerification(row.groups.equipment.sources, pob.equipment, row.operation);
+        attachPobVerification(row.groups.jewel.sources, pob.jewels, row.operation);
       }
 
       const extras = {};
