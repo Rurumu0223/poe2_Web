@@ -114,16 +114,18 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   return result;
 }
 
-export function searchTradeGems(ctx = {}, { query = '', limit = 30 } = {}) {
+export function searchTradeGems(ctx = {}, { query = '', category = '', limit = 30 } = {}) {
   const catalog = loadGemCatalog(ctx);
   const raw = String(query ?? '').trim().toLowerCase();
+  const catFilter = ['gem.activegem', 'gem.supportgem', 'gem.metagem'].includes(category) ? category : '';
+  const pool = catFilter ? catalog.entries.filter(item => item.tradeCategory === catFilter) : catalog.entries;
   const cap = Math.min(Math.max(Number(limit) || 30, 1), 80);
   if (!raw) {
-    return { total: catalog.entries.length, items: catalog.entries.slice(0, cap) };
+    return { total: pool.length, items: pool.slice(0, cap) };
   }
   const tokens = raw.split(/\s+/).filter(Boolean);
   const scored = [];
-  for (const item of catalog.entries) {
+  for (const item of pool) {
     if (!tokens.every(tok => item.searchHaystack.includes(tok))) continue;
     let score = 0;
     const enL = item.name.toLowerCase();
@@ -2001,8 +2003,9 @@ export function compileTradeLink(spec, ctx = {}) {
   if (spec?.isUnique === true && !String(spec?.uniqueName ?? '').trim()) {
     groupError('暗金装备', '暗金检索模式下缺少 uniqueName。');
   }
-  if (spec?.isGem === true && !String(spec?.gemName ?? '').trim()) {
-    groupError('技能宝石', '宝石检索模式下缺少 gemName。');
+  const hasGemCategory = typeof spec?.category === 'string' && spec.category.startsWith('gem') && rules.categoryById.has(spec.category);
+  if (spec?.isGem === true && !String(spec?.gemName ?? '').trim() && !hasGemCategory) {
+    groupError('技能宝石', '宝石检索模式下缺少宝石类别或 gemName。');
   }
   if (rawStats !== undefined && !Array.isArray(rawStats)) {
     groupError('词条列表', 'stats 必须是词条对象数组。');

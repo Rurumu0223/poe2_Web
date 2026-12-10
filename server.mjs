@@ -786,8 +786,9 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/gems/search') {
       const query = url.searchParams.get('q') ?? '';
+      const category = url.searchParams.get('category') ?? '';
       const limit = Number(url.searchParams.get('limit') || 30);
-      return sendJson(response, 200, searchTradeGems({ baseRoot, dataDir: dataRoot }, { query, limit }));
+      return sendJson(response, 200, searchTradeGems({ baseRoot, dataDir: dataRoot }, { query, category, limit }));
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/uniques/search') {
       const query = url.searchParams.get('q') ?? '';

@@ -13,7 +13,7 @@ import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } 
 import { collectTreeNodes, passiveBenefitRows } from '../dist/passive-data.js';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { activateL10nFiles, L10N_FILES, TRADE_LINKS_FILE } from '../l10n-store.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext, searchTradeGems } from '../trade-search.mjs';
 import { importTradeWishlistBatch, refreshTradeWishlistAll } from '../trade-wishlist.mjs';
 import { buildTradeAffixLinks, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
 import { getTradeDataStatus, startUpdateJob } from '../updater.mjs';
@@ -792,4 +792,47 @@ test('Codex 4d5ea05 final regressions: renamed passive draft rejection and tree-
   const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, baseRoot, dataDir: tmpData });
   assert.equal(rebuilt.payload.passives['56265']?.tradeOptionIds, undefined, 'Renamed tree node must NOT bind stale Trade2 stat from old name');
   assert.ok(rebuilt.payload.passives['32349']?.tradeOptionIds?.includes('explicit.stat_2422708892|32349'), 'Unchanged Keystone still links cleanly');
+});
+
+test('gem category search works without gemName and searchTradeGems filters by gem subcategory', () => {
+  // Category-only Meta Gem search (e.g. manual filter -> Meta Gem) must be ready:true
+  const metaCompiled = compileTradeLink({
+    schemaVersion: 'poe2-trade-filter/1.0',
+    realm: 'intl',
+    league: 'Standard',
+    category: 'gem.metagem',
+    isGem: true,
+    gemName: null,
+    gemLevelMin: 18,
+    stats: [],
+  }, ctx);
+  assert.equal(metaCompiled.ready, true, JSON.stringify(metaCompiled.unresolvedFilters));
+  assert.equal(metaCompiled.queryPayload.query.type, undefined);
+  assert.equal(metaCompiled.queryPayload.query.filters.type_filters.filters.category.option, 'gem.metagem');
+  assert.equal(metaCompiled.queryPayload.query.filters.misc_filters.filters.gem_level.min, 18);
+
+  // Protocol must also accept category-only gem search, while still rejecting isGem:true with neither gemName nor gem category
+  assert.equal(validateAnalysisResult({
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    taskId: 'task_gem_cat_01',
+    summary: '搜18级以上元技能宝石',
+    items: [{
+      id: 'i1', category: 'skill', priority: 'medium', title: 'Meta Gem', explanation: 'browse meta gems',
+      tradeSpecs: [{ schemaVersion: 'poe2-trade-filter/1.0', category: 'gem.metagem', isGem: true, stats: [] }],
+    }],
+  }, 'task_gem_cat_01').valid, true);
+
+  const missingBoth = compileTradeLink({
+    schemaVersion: 'poe2-trade-filter/1.0',
+    realm: 'intl',
+    league: 'Standard',
+    isGem: true,
+    stats: [],
+  }, ctx);
+  assert.equal(missingBoth.ready, false);
+
+  // searchTradeGems filters cleanly by gem.metagem
+  const metaList = searchTradeGems(ctx, { category: 'gem.metagem', limit: 50 });
+  assert.ok(metaList.items.length > 0, 'Expected Meta Gems in catalog');
+  assert.ok(metaList.items.every(g => g.tradeCategory === 'gem.metagem'));
 });

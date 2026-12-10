@@ -911,12 +911,13 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
         ? `${src.bases[l]} (${draft.baseName || ''})`
         : (draft.baseName || ''));
 
-    $('trade-item-summary').textContent = [
+    const summaryParts = [
       sideLabel,
       gemMode ? catName : (src.slotKey || ''),
       itemName,
       baseDisplay && baseDisplay !== itemName ? baseDisplay : '',
-    ].filter(Boolean).join(' · ');
+    ].filter(Boolean);
+    $('trade-item-summary').textContent = summaryParts.filter((part, idx) => idx === 0 || part !== summaryParts[idx - 1]).join(' · ');
 
     renderItemPills();
 
@@ -1487,14 +1488,15 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     btn.type = 'button';
     btn.dataset.code = code || '';
     if (item.rowId) btn.dataset.rowId = item.rowId;
-    btn.title = `${detailText}\n(${t.issueHoverClick})`;
+    const hasJumpTarget = Boolean(item.rowId || item.code === 'too_many_prefixes' || item.code === 'too_many_suffixes');
+    btn.title = hasJumpTarget ? `${detailText}\n(${t.issueHoverClick})` : detailText;
 
     const main = make('span', 'trade-issue-main');
     if (tagText) main.append(make('span', 'trade-issue-pill', tagText));
     main.append(make('span', 'trade-issue-text', summaryText));
 
-    const jump = make('span', 'trade-issue-jump', t.issueJump);
-    btn.append(main, jump);
+    btn.append(main);
+    if (hasJumpTarget) btn.append(make('span', 'trade-issue-jump', t.issueJump));
 
     const hoverTip = make('div', 'trade-issue-hover-detail', `${t.issueHoverPrefix}${detailText}`);
     hoverTip.hidden = true;
@@ -2193,7 +2195,9 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     const resultsEl = $('trade-gem-results');
     if (!resultsEl || !draft) return;
     try {
-      const res = await api('/api/trade/gems/search?q=' + encodeURIComponent(queryText || '') + '&limit=25');
+      const params = new URLSearchParams({ q: queryText || '', limit: '30' });
+      if (draft.category && String(draft.category).startsWith('gem.')) params.set('category', draft.category);
+      const res = await api('/api/trade/gems/search?' + params.toString());
       const items = res.items ?? [];
       if (!items.length) {
         resultsEl.replaceChildren(make('div', 'trade-search-empty', ui().noGemResults));

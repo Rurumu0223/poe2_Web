@@ -159,8 +159,8 @@ function validateTradeSpec(spec, prefix, errors) {
   if (spec.isUnique === true && (typeof spec.uniqueName !== 'string' || !spec.uniqueName.trim())) {
     errors.push(`${prefix}.uniqueName 在 isUnique 为 true 时不能为空。`);
   }
-  if (spec.isGem === true && (typeof spec.gemName !== 'string' || !spec.gemName.trim())) {
-    errors.push(`${prefix}.gemName 在 isGem 为 true 时不能为空。`);
+  if (spec.isGem === true && (typeof spec.gemName !== 'string' || !spec.gemName.trim()) && !(typeof spec.category === 'string' && spec.category.startsWith('gem'))) {
+    errors.push(`${prefix}.gemName 在未指定宝石类别且 isGem 为 true 时不能为空。`);
   }
   if (!Array.isArray(spec.stats)) {
     errors.push(`${prefix}.stats 必须是数组。`);
