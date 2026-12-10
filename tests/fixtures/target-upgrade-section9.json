@@ -1,0 +1,218 @@
+{
+  "fixtureVersion": "1.0",
+  "description": "《目标配装计算器开发方案》第 4 节与第 9 节可手算验证的标准夹具（固定 30/60/60/60/90；W 60->110；R 20/20/20/30->35/35/35/0；J 10->10/15/15/15/0）",
+  "taskId": "ana_fixture_wj",
+  "problemId": "fixture-upgrade",
+  "revision": "fixture-r1",
+  "catalogRevision": "fixture-pool-r1",
+  "metricKeys": {
+    "spellDamage": "mod:spell_damage_inc:increased:%:global|perm",
+    "fireResist": "stat:FireResist:points:global",
+    "coldResist": "stat:ColdResist:points:global",
+    "lightningResist": "stat:LightningResist:points:global",
+    "life": "stat:Life:flat:global"
+  },
+  "fixedContributions": {
+    "mod:spell_damage_inc:increased:%:global|perm": 30,
+    "stat:FireResist:points:global": 60,
+    "stat:ColdResist:points:global": 60,
+    "stat:LightningResist:points:global": 60,
+    "stat:Life:flat:global": 90
+  },
+  "positions": [
+    {
+      "positionId": "W",
+      "positionKind": "equipment",
+      "slotKey": "Weapon 1",
+      "currentItem": {
+        "candidateId": "keep:W",
+        "instanceId": "fixture-orig-wand",
+        "rarity": "RARE",
+        "baseName": "Siphoning Wand",
+        "slug": "Wands",
+        "itemLevel": 80,
+        "contributions": {
+          "mod:spell_damage_inc:increased:%:global|perm": 60
+        }
+      }
+    },
+    {
+      "positionId": "R",
+      "positionKind": "equipment",
+      "slotKey": "Ring 2",
+      "currentItem": {
+        "candidateId": "keep:R",
+        "instanceId": "fixture-orig-ring",
+        "rarity": "RARE",
+        "baseName": "Prismatic Ring",
+        "slug": "Rings",
+        "itemLevel": 80,
+        "contributions": {
+          "stat:FireResist:points:global": 20,
+          "stat:ColdResist:points:global": 20,
+          "stat:LightningResist:points:global": 20,
+          "stat:Life:flat:global": 30
+        }
+      }
+    },
+    {
+      "positionId": "J",
+      "positionKind": "jewel",
+      "slotKey": "Jewel 9001",
+      "currentItem": {
+        "candidateId": "keep:J",
+        "instanceId": "fixture-orig-jewel",
+        "rarity": "RARE",
+        "type": "Jewel",
+        "baseName": "Sapphire",
+        "slug": "Sapphire",
+        "itemLevel": 75,
+        "contributions": {
+          "mod:spell_damage_inc:increased:%:global|perm": 10
+        }
+      }
+    }
+  ],
+  "catalogInput": {
+    "catalogRevision": "fixture-pool-r1",
+    "byPosition": {
+      "W": {
+        "positionKind": "equipment",
+        "candidates": [
+          {
+            "candidateId": "fixture-wand-110",
+            "rarity": "RARE",
+            "baseName": "Siphoning Wand",
+            "slug": "Wands",
+            "itemLevel": 82,
+            "affixes": [
+              {
+                "affixType": "prefix",
+                "pool": "normal",
+                "modId": "SpellDamage9",
+                "affixLinkKey": "Wands|explicit|SpellDamage9",
+                "families": ["WeaponCasterDamagePrefix"],
+                "ilvlReq": 80,
+                "tier": 1,
+                "template": "(105-119)% increased Spell Damage",
+                "rollRanges": [[105, 119]],
+                "rollValues": [110],
+                "tradeStatIds": ["explicit.stat_2974417149"]
+              }
+            ]
+          }
+        ]
+      },
+      "R": {
+        "positionKind": "equipment",
+        "candidates": [
+          {
+            "candidateId": "fixture-ring-res35",
+            "rarity": "RARE",
+            "baseName": "Prismatic Ring",
+            "slug": "Rings",
+            "itemLevel": 80,
+            "affixes": [
+              {
+                "affixType": "suffix",
+                "pool": "normal",
+                "modId": "FireResist5",
+                "affixLinkKey": "Rings|explicit|FireResist5",
+                "families": ["FireResistance"],
+                "ilvlReq": 64,
+                "tier": 2,
+                "template": "+(31-35)% to Fire Resistance",
+                "rollRanges": [[31, 35]],
+                "rollValues": [35],
+                "tradeStatIds": ["explicit.stat_3372524247"]
+              },
+              {
+                "affixType": "suffix",
+                "pool": "normal",
+                "modId": "ColdResist5",
+                "affixLinkKey": "Rings|explicit|ColdResist5",
+                "families": ["ColdResistance"],
+                "ilvlReq": 64,
+                "tier": 2,
+                "template": "+(31-35)% to Cold Resistance",
+                "rollRanges": [[31, 35]],
+                "rollValues": [35],
+                "tradeStatIds": ["explicit.stat_4220027924"]
+              },
+              {
+                "affixType": "suffix",
+                "pool": "normal",
+                "modId": "LightningResist5",
+                "affixLinkKey": "Rings|explicit|LightningResist5",
+                "families": ["LightningResistance"],
+                "ilvlReq": 64,
+                "tier": 2,
+                "template": "+(31-35)% to Lightning Resistance",
+                "rollRanges": [[31, 35]],
+                "rollValues": [35],
+                "tradeStatIds": ["explicit.stat_1671376347"]
+              }
+            ]
+          }
+        ]
+      },
+      "J": {
+        "positionKind": "jewel",
+        "candidates": [
+          {
+            "candidateId": "fixture-jewel-res15",
+            "rarity": "RARE",
+            "type": "Jewel",
+            "baseName": "Sapphire",
+            "slug": "Sapphire",
+            "itemLevel": 75,
+            "affixes": [
+              {
+                "affixType": "prefix",
+                "pool": "normal",
+                "modId": "JewelSpellDamage1",
+                "affixLinkKey": "Sapphire|explicit|JewelSpellDamage1",
+                "families": ["JewelSpellDamage"],
+                "ilvlReq": 1,
+                "tier": 1,
+                "template": "(8-12)% increased Spell Damage",
+                "rollRanges": [[8, 12]],
+                "rollValues": [10],
+                "tradeStatIds": ["explicit.stat_2974417149"]
+              },
+              {
+                "affixType": "suffix",
+                "pool": "normal",
+                "modId": "JewelAllEleRes1",
+                "affixLinkKey": "Sapphire|explicit|JewelAllEleRes1",
+                "families": ["JewelAllResist"],
+                "ilvlReq": 1,
+                "tier": 1,
+                "template": "+(10-16)% to all Elemental Resistances",
+                "rollRanges": [[10, 16]],
+                "rollValues": [15],
+                "tradeStatIds": ["explicit.stat_2901986750"]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "section4Proposal": {
+    "schemaVersion": "poe2-upgrade-proposal/1.0",
+    "taskId": "ana_fixture_wj",
+    "problemId": "fixture-upgrade",
+    "revision": "fixture-r1",
+    "catalogRevision": "fixture-pool-r1",
+    "plans": [
+      {
+        "planId": "keep-ring",
+        "replacements": [
+          { "positionId": "W", "candidateId": "fixture-wand-110" },
+          { "positionId": "J", "candidateId": "fixture-jewel-res15" }
+        ]
+      }
+    ]
+  }
+}

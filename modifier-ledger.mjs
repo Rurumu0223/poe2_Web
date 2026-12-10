@@ -39,7 +39,7 @@ const WEAPON_SLOTS = new Set(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2
 const OFFHAND_ARMOUR_TYPES = /shield|focus|foci|buckler/i;
 const OFFHAND_QUIVER_TYPES = /quiver/i;
 
-const PANEL_ROW_DEFS = [
+export const PANEL_ROW_DEFS = [
   { statKey: 'Str', rowKey: 'stat:Str:flat:global', category: 'basic', priority: 0, kind: 'numeric', operation: 'flat', unit: '', labelByLang: { tw: '力量', cn: '力量', en: 'Strength' } },
   { statKey: 'Dex', rowKey: 'stat:Dex:flat:global', category: 'basic', priority: 1, kind: 'numeric', operation: 'flat', unit: '', labelByLang: { tw: '敏捷', cn: '敏捷', en: 'Dexterity' } },
   { statKey: 'Int', rowKey: 'stat:Int:flat:global', category: 'basic', priority: 2, kind: 'numeric', operation: 'flat', unit: '', labelByLang: { tw: '智慧', cn: '智慧', en: 'Intelligence' } },
@@ -57,7 +57,7 @@ const PANEL_ROW_DEFS = [
   { statKey: 'CombinedDPS', rowKey: 'panel:CombinedDPS', category: 'offence', priority: 1, kind: 'panel_reference', operation: 'panel', unit: '', labelByLang: { tw: '當前技能每秒傷害', cn: '当前技能每秒伤害', en: 'Combined DPS' } },
 ];
 
-const CANONICAL_STATS = new Map([
+export const CANONICAL_STATS = new Map([
   // Basic & Resources
   ['to strength', { id: 'Str', statKey: 'Str', rowKey: 'stat:Str:flat:global', category: 'basic', priority: 0, labelByLang: { tw: '力量', cn: '力量', en: 'Strength' } }],
   ['to dexterity', { id: 'Dex', statKey: 'Dex', rowKey: 'stat:Dex:flat:global', category: 'basic', priority: 1, labelByLang: { tw: '敏捷', cn: '敏捷', en: 'Dexterity' } }],
@@ -168,7 +168,7 @@ const LOCAL_ARMOUR_PATTERNS = [
   /^[+-]?\d+(?:\.\d+)?%\s+to\s+block\s+chance$/i,
 ];
 
-const COMPOSITE_EXPANSIONS = new Map([
+export const COMPOSITE_EXPANSIONS = new Map([
   ['to all attributes', ['to strength', 'to dexterity', 'to intelligence']],
   ['to strength and dexterity', ['to strength', 'to dexterity']],
   ['to strength and intelligence', ['to strength', 'to intelligence']],
@@ -539,7 +539,7 @@ function collectEquippedEntries(buildData, weaponSet) {
   return { gearSlots, jewelSlots };
 }
 
-function extractItemAffixLines(item) {
+export function extractItemAffixLines(item) {
   const out = [];
   const groups = item?.affixData?.groups;
   if (groups && typeof groups === 'object') {

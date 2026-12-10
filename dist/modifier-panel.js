@@ -1,3 +1,12 @@
+import {
+  canCompareCombinedDps,
+  canCompareLedgerRow,
+  projectLedgerRow,
+  roundVal,
+} from './modifier-projection.js';
+
+export { canCompareCombinedDps };
+
 const numberFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 const signedFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 
@@ -141,10 +150,6 @@ function pickLang(map, lang, fallback = '') {
   return map[lang] || map.tw || map.cn || map.en || fallback;
 }
 
-function roundVal(n) {
-  return Number.isFinite(n) ? Number(n.toFixed(4)) : null;
-}
-
 function formatRowValue(row, val, valMin, valMax, signed = false) {
   const fmt = signed ? signedFmt : numberFmt;
   if (row.kind === 'panel_reference') {
@@ -188,33 +193,10 @@ export function shouldIncludeFilteredRow(filtered, allSourcesOn) {
   return false;
 }
 
-export function canCompareCombinedDps(curLedger, refLedger) {
-  if (!curLedger || !refLedger) return false;
-  const c = curLedger.context ?? {};
-  const r = refLedger.context ?? {};
-  if (c.coreStatsMatchesWeaponSet === false || r.coreStatsMatchesWeaponSet === false) return false;
-  if (c.slotGateRequired || r.slotGateRequired) return false;
-  if (!c.mainSkillKey || !r.mainSkillKey || c.mainSkillKey !== r.mainSkillKey) return false;
-  return true;
-}
-
 export function computeModifierDelta(curRow, refRow, curLedger, refLedger, activeSources = null) {
-  if (!curLedger || !refLedger) return { text: '—', tone: 'stat-neutral' };
   const sample = curRow || refRow;
-  if (!sample) return { text: '—', tone: 'stat-neutral' };
-  if (sample.statKey === 'CombinedDPS' && !canCompareCombinedDps(curLedger, refLedger)) {
-    return { text: '—', tone: 'stat-neutral' };
-  }
-  const treeIncluded = activeSources ? Boolean(activeSources.tree) : true;
-  const isGlobalRow = !sample.scope?.locality || sample.scope.locality === 'global';
-  if (
-    treeIncluded
-    && sample.kind !== 'panel_reference'
-    && isGlobalRow
-    && (curLedger.context?.treeAvailable === false || refLedger.context?.treeAvailable === false)
-  ) {
-    return { text: '—', tone: 'stat-neutral' };
-  }
+  const check = canCompareLedgerRow(sample, curLedger, refLedger, activeSources);
+  if (!check.comparable) return { text: '—', tone: 'stat-neutral' };
   if (sample.kind === 'panel_reference') {
     const a = curRow?.filteredValue;
     const b = refRow?.filteredValue;
@@ -257,78 +239,7 @@ export function computeModifierDelta(curRow, refRow, curLedger, refLedger, activ
 }
 
 export function filterLedgerRow(row, activeSources) {
-  if (!row) return null;
-  if (row.kind === 'panel_reference') {
-    return {
-      ...row,
-      filteredSourceCount: 0,
-      filteredValue: row.panelRefValue,
-      filteredValueMin: null,
-      filteredValueMax: null,
-      filteredGroups: {
-        equipment: { count: 0, value: null, valueMin: null, valueMax: null, sources: [] },
-        tree: { count: 0, value: null, valueMin: null, valueMax: null, sources: [] },
-        jewel: { count: 0, value: null, valueMin: null, valueMax: null, sources: [] },
-      },
-      hasActiveSources: false,
-    };
-  }
-
-  let count = 0;
-  let sum = 0;
-  let sumMin = 0;
-  let sumMax = 0;
-  let hasNumeric = false;
-  let hasUnknown = false;
-  const multParts = [];
-  const filteredGroups = {};
-
-  for (const type of ['equipment', 'tree', 'jewel']) {
-    const enabled = Boolean(activeSources?.[type]);
-    const g = row.groups?.[type];
-    if (!enabled || !g || !g.sources?.length) {
-      filteredGroups[type] = { count: 0, value: null, valueMin: null, valueMax: null, hasUnknown: false, sources: [] };
-      continue;
-    }
-    filteredGroups[type] = g;
-    count += g.sources.length;
-    if (g.hasUnknown) hasUnknown = true;
-
-    if (row.kind === 'range') {
-      if (Number.isFinite(g.valueMin) && Number.isFinite(g.valueMax)) {
-        sumMin += g.valueMin;
-        sumMax += g.valueMax;
-        sum += (g.valueMin + g.valueMax) / 2;
-        hasNumeric = true;
-      }
-    } else if (row.kind === 'numeric') {
-      if (Number.isFinite(g.value)) {
-        sum += g.value;
-        hasNumeric = true;
-      }
-    } else if (row.kind === 'multiplicative') {
-      for (const s of g.sources) {
-        if (Number.isFinite(s.rawValue)) {
-          multParts.push(`${s.rawValue > 0 ? '+' : ''}${numberFmt.format(s.rawValue)}${row.unit || '%'}`);
-        }
-      }
-    }
-  }
-
-  return {
-    ...row,
-    filteredSourceCount: count,
-    filteredValue: row.kind === 'multiplicative'
-      ? (multParts.length ? multParts.join(' · ') : null)
-      : row.kind === 'mechanic'
-        ? (count > 0 ? count : null)
-        : (hasNumeric ? roundVal(sum) : null),
-    filteredValueMin: row.kind === 'range' && hasNumeric ? roundVal(sumMin) : null,
-    filteredValueMax: row.kind === 'range' && hasNumeric ? roundVal(sumMax) : null,
-    filteredHasUnknown: hasUnknown,
-    filteredGroups,
-    hasActiveSources: count > 0,
-  };
+  return projectLedgerRow(row, activeSources);
 }
 
 export function setupModifierPanel({
