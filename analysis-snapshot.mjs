@@ -122,6 +122,47 @@ function normalizeStatSourceEntry(entry) {
   return out;
 }
 
+function normalizeModifierLedgerSource(src, lang = 'all') {
+  if (!src || typeof src !== 'object') return null;
+  const out = { ...src };
+  if (src.slotByLang) out.slotByLang = pickLangMap(src.slotByLang, lang);
+  if (src.itemNameByLang) out.itemNameByLang = pickLangMap(src.itemNameByLang, lang);
+  if (src.nodeNameByLang) out.nodeNameByLang = pickLangMap(src.nodeNameByLang, lang);
+  if (src.tagsByLang) out.tagsByLang = pickLangMap(src.tagsByLang, lang);
+  if (src.lineByLang) out.lineByLang = pickLangMap(src.lineByLang, lang);
+  if (src.dbUrls) out.dbUrls = pickLangMap(src.dbUrls, lang);
+  return out;
+}
+
+function normalizeModifierLedger(ledger, lang = 'all') {
+  if (!ledger || typeof ledger !== 'object' || !Array.isArray(ledger.rows)) return null;
+  return {
+    schemaVersion: ledger.schemaVersion ?? 'poe2-modifier-ledger/1.0',
+    revision: ledger.revision ?? null,
+    context: ledger.context ? { ...ledger.context } : null,
+    categories: Array.isArray(ledger.categories) ? ledger.categories.map(c => ({ id: c.id, labels: pickLangMap(c.labels, lang) })) : [],
+    summary: ledger.summary ? { ...ledger.summary } : null,
+    rows: ledger.rows.map(row => ({
+      ...row,
+      labelByLang: pickLangMap(row.labelByLang, lang),
+      groups: {
+        equipment: {
+          ...(row.groups?.equipment ?? { count: 0, value: null, valueMin: null, valueMax: null, hasUnknown: false }),
+          sources: (row.groups?.equipment?.sources ?? []).map(s => normalizeModifierLedgerSource(s, lang)).filter(Boolean),
+        },
+        tree: {
+          ...(row.groups?.tree ?? { count: 0, value: null, valueMin: null, valueMax: null, hasUnknown: false }),
+          sources: (row.groups?.tree?.sources ?? []).map(s => normalizeModifierLedgerSource(s, lang)).filter(Boolean),
+        },
+        jewel: {
+          ...(row.groups?.jewel ?? { count: 0, value: null, valueMin: null, valueMax: null, hasUnknown: false }),
+          sources: (row.groups?.jewel?.sources ?? []).map(s => normalizeModifierLedgerSource(s, lang)).filter(Boolean),
+        },
+      },
+    })),
+  };
+}
+
 function normalizeStatSources(statSources) {
   if (!statSources?.stats || typeof statSources.stats !== 'object') return null;
   const stats = {};
@@ -490,6 +531,7 @@ export function normalizeBuildSnapshot(buildData, {
   const mainGroup = skills.groups.find(g => g.isMain) ?? skills.groups[0] ?? null;
   const passiveTree = normalizePassiveTree(buildData.tree, jewelsByNodeId, lang);
   const statSources = normalizeStatSources(buildData.statSources);
+  const modifierLedger = normalizeModifierLedger(buildData.modifierLedger, lang);
   const config = normalizeConfig(buildData.config, buildData.audit?.dirtyConfig);
   const unsimulatedMechanics = normalizeUnsimulatedMechanics(buildData.audit, buildData.slotGate);
   const notesText = typeof buildData.notes?.text === 'string' && buildData.notes.text.trim() ? buildData.notes.text.trim() : null;
@@ -507,6 +549,7 @@ export function normalizeBuildSnapshot(buildData, {
       gamePatch: buildData.summary?.gamePatch ?? null,
       pob2Version: buildData.summary?.pob2Version ?? null,
       treeVersion: passiveTree?.version ?? info.treeVersion ?? null,
+      ledgerRevision: modifierLedger?.revision ?? null,
       l10nPatch,
       dataVersions: {
         l10nPatch: l10nPatch ?? null,
@@ -543,6 +586,7 @@ export function normalizeBuildSnapshot(buildData, {
     },
     jewels,
     statSources,
+    modifierLedger,
     skills,
     passiveTree,
   };
@@ -794,6 +838,34 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
       for (const summary of list) {
         const full = hydratedById.get(Number(summary.id));
         if (full) summary.poe2dbId = full.poe2dbId ?? null;
+      }
+    }
+  }
+  if (snapshot.modifierLedger?.rows) {
+    for (const row of snapshot.modifierLedger.rows) {
+      for (const bucket of ['equipment', 'jewel']) {
+        hydrateAffixList(row.groups?.[bucket]?.sources, affixLinks);
+      }
+      for (const src of (row.groups?.tree?.sources ?? [])) {
+        if (!src || typeof src !== 'object') continue;
+        const rawHit = passiveLinksByNodeId?.get(Number(src.nodeId)) ?? null;
+        const srcEnName = src.nodeNameByLang?.en ?? null;
+        const isRenamed = Boolean(
+          src.isRenamedOverride
+          || (rawHit?.name && srcEnName && String(srcEnName).trim().toLowerCase() !== String(rawHit.name).trim().toLowerCase()),
+        );
+        const hit = isRenamed ? null : rawHit;
+        src.tradeOptionIds = null;
+        if (hit) {
+          src.poe2dbSlug = hit.poe2dbSlug ?? null;
+          src.dbUrls = hit.dbUrls ?? src.dbUrls ?? null;
+          if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
+            src.tradeOptionIds = [...hit.tradeOptionIds];
+          }
+        } else {
+          src.poe2dbSlug = null;
+          src.dbUrls = null;
+        }
       }
     }
   }

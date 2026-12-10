@@ -4,6 +4,7 @@ import { setupJewelComparison, socketedJewels } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 import { setupTradeModal } from './trade-modal.js';
 import { setupTradeWishlist } from './trade-wishlist.js';
+import { setupModifierPanel } from './modifier-panel.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -33,6 +34,7 @@ let weaponSet = 1;
 let referenceWeaponSet = 1;
 let comparing = false;
 let tiledSkills = false;
+let statsMode = 'attributes';
 let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
@@ -152,9 +154,10 @@ function notice(message) {
 
 function placeTooltip(x, y, alignLeft = false) {
   const margin = 10;
+  const rightMargin = 76;
   const box = tooltip.getBoundingClientRect();
   const left = alignLeft ? x - box.width - 13 : x + 13;
-  tooltip.style.left = Math.max(margin, Math.min(left, innerWidth - box.width - margin)) + 'px';
+  tooltip.style.left = Math.max(margin, Math.min(left, innerWidth - box.width - rightMargin)) + 'px';
   const top = y + 15 + box.height < innerHeight ? y + 15 : y - box.height - 12;
   tooltip.style.top = Math.max(margin, Math.min(top, innerHeight - box.height - margin)) + 'px';
 }
@@ -780,13 +783,24 @@ function showTooltip(details, x, y) {
     const group = make('section', 'tooltip-section');
     if (section.tone) group.dataset.sourceTone = section.tone;
     group.append(make('h4', '', section.title));
-    for (const entry of section.entries) {
-      const row = make('div', 'tooltip-source');
+    const listWrap = make('div', 'tooltip-section-rows');
+    const buildSourceRow = entry => {
+      const row = make('div', 'tooltip-source' + (entry.onFocus ? ' is-focusable' : ''));
       const labelCell = make('span', 'tooltip-source-label');
       if (entry.badge) {
         const pill = make('span', 'source-slot-badge', entry.badge);
         if (section.tone) pill.dataset.sourceTone = section.tone;
         labelCell.append(pill);
+      }
+      if (entry.tierLabel) {
+        const tierBadge = make('span', 'affix-tier', entry.tierLabel);
+        tierBadge.dataset.tierTone = entry.tierTone || 'mid';
+        labelCell.append(tierBadge);
+      }
+      for (const [ti, tag] of (entry.tags ?? []).entries()) {
+        const chip = make('span', 'affix-tag', tag);
+        chip.dataset.tagKey = entry.tagKeys?.[ti] ?? '';
+        labelCell.append(chip);
       }
       if (entry.labelEn && entry.labelEn !== entry.label) {
         const wrap = make('span', 'name-copy-wrap');
@@ -801,10 +815,66 @@ function showTooltip(details, x, y) {
         labelCell.append(document.createTextNode(entry.label));
       }
       row.append(labelCell);
-      if (entry.value) row.append(make('strong', '', entry.value));
-      if (entry.note) row.append(make('small', '', entry.note));
-      linkTooltipSource(row, entry, details.equipmentPanel);
-      group.append(row);
+
+      const rightCell = make('span', 'tooltip-source-right');
+      if (entry.basisTag) rightCell.append(make('span', 'tooltip-basis-tag', entry.basisTag));
+      if (entry.value) rightCell.append(make('strong', '', entry.value));
+      const rowActions = make('span', 'tooltip-source-actions');
+      if (entry.tradeItem) {
+        const tBtn = makeTradeButton(entry.tradeItem, entry.tradeSide || 'current', entry.tradeSlotKey || null);
+        if (tBtn) rowActions.append(tBtn);
+      } else if (entry.tradePassive) {
+        const pBtn = makePassiveTradeButton(entry.tradePassive, entry.tradeSide || 'current');
+        if (pBtn) rowActions.append(pBtn);
+      }
+      if (entry.dbUrl) {
+        const dbBtn = makeDbLink(entry.dbUrl, `${ui.viewOnDb} ${entry.label}`);
+        if (dbBtn) rowActions.append(dbBtn);
+      }
+      if (rowActions.childNodes.length) rightCell.append(rowActions);
+      if (rightCell.childNodes.length) row.append(rightCell);
+
+      if (entry.note) {
+        const noteEl = make('small', 'tooltip-source-note', entry.note);
+        if (entry.noteEn && entry.noteEn !== entry.note) {
+          noteEl.dataset.enOriginal = entry.noteEn;
+          noteEl.dataset.enCopyable = '1';
+        }
+        row.append(noteEl);
+      }
+      if (entry.onFocus) {
+        row.addEventListener('click', event => {
+          if (event.target.closest('a, button')) return;
+          event.stopPropagation();
+          entry.onFocus();
+        });
+      }
+      linkTooltipSource(row, entry, entry.equipmentPanel || details.equipmentPanel);
+      return row;
+    };
+
+    const limit = Number(section.defaultLimit) || 0;
+    const total = section.entries.length;
+    const initialCount = limit > 0 && total > limit ? limit : total;
+    for (let i = 0; i < initialCount; i++) listWrap.append(buildSourceRow(section.entries[i]));
+    group.append(listWrap);
+
+    if (limit > 0 && total > limit) {
+      let expanded = false;
+      const moreCount = total - limit;
+      const expandText = typeof section.expandLabel === 'function' ? section.expandLabel(moreCount) : `展开其余 ${moreCount} 条 ▾`;
+      const collapseText = section.collapseLabel || '收起 ▴';
+      const expandBtn = make('button', 'tooltip-expand-btn', expandText);
+      expandBtn.type = 'button';
+      expandBtn.setAttribute('aria-expanded', 'false');
+      expandBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        expanded = !expanded;
+        expandBtn.setAttribute('aria-expanded', String(expanded));
+        expandBtn.textContent = expanded ? collapseText : expandText;
+        listWrap.replaceChildren(...section.entries.slice(0, expanded ? total : limit).map(buildSourceRow));
+      });
+      group.append(expandBtn);
     }
     tooltip.append(group);
   }
@@ -835,9 +905,13 @@ function showTooltip(details, x, y) {
   placeTooltip(x, y, details.alignLeft);
 }
 
+let pinnedKey = null;
+let lastTooltipPos = { x: 0, y: 0 };
+
 function hideTooltip() {
   highlightSource();
   pinned = null;
+  pinnedKey = null;
   tooltip.hidden = true;
   hideEnPopover();
 }
@@ -845,13 +919,22 @@ function hideTooltip() {
 function describeOnHover(button, details) {
   const locate = () => {
     const box = button.getBoundingClientRect();
-    showTooltip(details, details.alignLeft ? box.left : box.right, box.top);
+    const x = details.alignLeft ? box.left : box.right;
+    const y = box.top;
+    lastTooltipPos = { x, y };
+    showTooltip(details, x, y);
   };
   button.addEventListener('pointerenter', event => {
-    if (event.pointerType !== 'touch' && !pinned) showTooltip(details, event.clientX, event.clientY);
+    if (event.pointerType !== 'touch' && !pinned) {
+      lastTooltipPos = { x: event.clientX, y: event.clientY };
+      showTooltip(details, event.clientX, event.clientY);
+    }
   });
   button.addEventListener('pointermove', event => {
-    if (!pinned && !tooltip.hidden) placeTooltip(event.clientX, event.clientY, details.alignLeft);
+    if (!pinned && !tooltip.hidden) {
+      lastTooltipPos = { x: event.clientX, y: event.clientY };
+      placeTooltip(event.clientX, event.clientY, details.alignLeft);
+    }
   });
   button.addEventListener('pointerleave', () => { if (!pinned) hideTooltip(); });
   button.addEventListener('focus', () => { if (!pinned) locate(); });
@@ -861,6 +944,7 @@ function describeOnHover(button, details) {
     if (pinned === button) hideTooltip();
     else {
       pinned = button;
+      pinnedKey = details.pinKey ?? null;
       locate();
     }
   });
@@ -1193,6 +1277,7 @@ function renderComparisonStats() {
 }
 
 function renderStats() {
+  renderModifierPanel();
   if (comparing) return renderComparisonStats();
   $('stats').replaceChildren(...statGroups.map(([title, rows], index) => {
     const group = make('section', 'stats-section');
@@ -1393,6 +1478,44 @@ const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   openTradeSearch: (item, side, slotKey) => tradeModal.openForItem(item, { side, slotKey }),
   canFocusNode: passiveTree.canFocusNode, focusNode: passiveTree.focusNode,
 });
+
+const modifierPanel = setupModifierPanel({
+  $, make,
+  getLang: () => itemLang,
+  describeOnHover,
+  hideTooltip,
+  getPinnedKey: () => pinnedKey,
+  refreshPinnedTooltip: (key, details) => {
+    if (pinnedKey !== key) return;
+    showTooltip(details, lastTooltipPos.x, lastTooltipPos.y);
+  },
+  clearSourceHighlight: () => highlightSource(),
+  focusNode: passiveTree.focusNode,
+  canFocusNode: passiveTree.canFocusNode,
+  pickDbUrl,
+  getItemById: (itemId, isRef) => {
+    const src = isRef ? reference : build;
+    return src?.equipment?.items?.find(it => Number(it.id) === Number(itemId)) ?? null;
+  },
+  getEquipmentPanel: isRef => isRef ? $('reference-panel') : $('gear-grid').closest('.gear-panel'),
+});
+
+function renderModifierPanel() {
+  if (!build || !modifierPanel) return;
+  modifierPanel.render(build, reference, comparing, weaponSet, referenceWeaponSet);
+}
+
+function showStatsMode(mode) {
+  statsMode = mode === 'modifiers' ? 'modifiers' : 'attributes';
+  hideTooltip();
+  $('stats').hidden = statsMode !== 'attributes';
+  $('modifier-panel').hidden = statsMode !== 'modifiers';
+  for (const [id, active] of [['stats-mode-attributes', statsMode === 'attributes'], ['stats-mode-modifiers', statsMode === 'modifiers']]) {
+    $(id).classList.toggle('active', active);
+    $(id).setAttribute('aria-pressed', String(active));
+  }
+  if (statsMode === 'modifiers') renderModifierPanel();
+}
 
 function renderTree(force = false) {
   const shownReference = comparing ? reference : null;
@@ -1908,10 +2031,12 @@ $('show-current').addEventListener('click', () => showView(false));
 $('show-comparison').addEventListener('click', () => showView(true));
 $('skill-view-list').addEventListener('click', () => showSkillView(false));
 $('skill-view-tiles').addEventListener('click', () => showSkillView(true));
-$('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); });
-$('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); });
-$('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); });
-$('ref-set-two').addEventListener('click', () => { referenceWeaponSet = 2; renderEquipment(reference, true); });
+$('stats-mode-attributes').addEventListener('click', () => showStatsMode('attributes'));
+$('stats-mode-modifiers').addEventListener('click', () => showStatsMode('modifiers'));
+$('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); renderModifierPanel(); });
+$('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); renderModifierPanel(); });
+$('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); renderModifierPanel(); });
+$('ref-set-two').addEventListener('click', () => { referenceWeaponSet = 2; renderEquipment(reference, true); renderModifierPanel(); });
 $('slot-select').addEventListener('change', event => {
   const val = event.target.value;
   if (val.startsWith('h:')) loadHistoryBuild(val.slice(2), 'current');

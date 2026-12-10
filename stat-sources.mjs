@@ -360,5 +360,9 @@ export async function getStatSources(runtime, target, armour, stats, { enrichedI
     if (stats.CombinedDPS === stats.TotalDPS) parts.CombinedDPS.formula = parts.TotalDPS?.formula ?? [];
   }
   if (parts.CombinedDPS && stats.CombinedDPS > 0) parts.CombinedDPS.relatedGroups = collectRelated(damageInputs);
-  return { weaponSet: set, stats: Object.fromEntries(panelStats.filter(key => parts[key]).map(key => [key, parts[key]])) };
+  return {
+    weaponSet: set,
+    engineRevision: sidebar.rev ?? null,
+    stats: Object.fromEntries(panelStats.filter(key => parts[key]).map(key => [key, parts[key]])),
+  };
 }

@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildModifierLedger,
+  buildWeaponSetModifierLedgers,
+  MODIFIER_LEDGER_SCHEMA_VERSION,
+  PANEL_STAT_KEYS,
+} from '../modifier-ledger.mjs';
+import { filterLedgerRow } from '../dist/modifier-panel.js';
+import { hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
+
+function makeSampleBuild({ withPobSources = false, weapon2SwapSpellDmg = 140 } = {}) {
+  return {
+    slot: 'guide',
+    summary: {
+      gamePatch: '0.5.5',
+      pob2Version: '0.15.0',
+      build: { level: 97, className: 'Sorceress', classNameZh: '术士', ascendClassName: 'Disciple of Varashta', ascendClassNameZh: '瓦拉煞的门徒', treeVersion: '0_5' },
+      coreStats: {
+        Str: 87, Dex: 78, Int: 168, Life: 1, EnergyShield: 12959, Mana: 716, Spirit: 150,
+        Armour: 11880, EffectiveBlockChance: 0, TotalEHP: 46835,
+        FireResist: 75, ColdResist: 70, LightningResist: 75, ChaosResist: 16, CombinedDPS: 1061.1,
+      },
+      weaponSetState: { activeWeaponSet: 1, useSecondWeaponSet: false },
+    },
+    equipment: {
+      slots: [
+        { name: 'Weapon 1', label: 'Weapon 1', selItemId: 1, shown: true },
+        { name: 'Weapon 1 Swap', label: 'Weapon 1 Swap', selItemId: 2, shown: false },
+        { name: 'Helmet', label: 'Helmet', selItemId: 3, shown: true },
+        { name: 'Ring 1', label: 'Ring 1', selItemId: 4, shown: true },
+        { name: 'Ring 2', label: 'Ring 2', selItemId: 5, shown: true },
+        { name: 'Jewel 9001', label: 'Jewel 9001', nodeId: 9001, socketIndex: 1, selItemId: 10, active: true, shown: true },
+        { name: 'Flask 1', label: 'Flask 1', isFlask: true, selItemId: 99, shown: true },
+      ],
+      items: [
+        {
+          id: 1, rarity: 'RARE', type: 'Wand', name: 'Storm Spire', baseName: 'Siphoning Wand',
+          names: { en: 'Storm Spire', tw: 'Storm Spire', cn: 'Storm Spire' },
+          bases: { en: 'Siphoning Wand', tw: '虹吸法杖', cn: '虹吸法杖' },
+          affixData: {
+            slug: 'Wands',
+            groups: {
+              implicits: [],
+              prefixes: [
+                {
+                  affixType: 'prefix', tier: 1, tierCount: 8, text: '180% increased Spell Damage',
+                  lines: ['180% increased Spell Damage'],
+                  linesByLang: { en: ['180% increased Spell Damage'], tw: ['增加 180% 法術傷害'], cn: ['法术伤害提高 180%'] },
+                  modId: 'SpellDamage1', affixLinkKey: 'Wands|explicit|SpellDamage1', tagKeys: [],
+                },
+                {
+                  affixType: 'prefix', tier: 2, tierCount: 7, text: '120% increased Physical Damage',
+                  lines: ['120% increased Physical Damage'],
+                  linesByLang: { en: ['120% increased Physical Damage'], tw: ['增加 120% 物理傷害'], cn: ['物理伤害提高 120%'] },
+                  modId: 'LocalPhys2', affixLinkKey: 'Wands|explicit|LocalPhys2', tagKeys: [],
+                },
+              ],
+              suffixes: [
+                {
+                  affixType: 'suffix', tier: 1, tierCount: 5, text: '30% increased Spell Damage while on Full Life',
+                  lines: ['30% increased Spell Damage while on Full Life'],
+                  linesByLang: { en: ['30% increased Spell Damage while on Full Life'], tw: ['滿血時增加 30% 法術傷害'], cn: ['满血时法术伤害提高 30%'] },
+                  modId: 'CondSpell1', tagKeys: [],
+                },
+              ],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 2, rarity: 'RARE', type: 'Staff', name: 'Swap Cane', baseName: 'Voltaic Staff',
+          affixData: {
+            slug: 'Staves',
+            groups: {
+              implicits: [],
+              prefixes: [
+                {
+                  affixType: 'prefix', tier: 1, text: `${weapon2SwapSpellDmg}% increased Spell Damage`,
+                  lines: [`${weapon2SwapSpellDmg}% increased Spell Damage`],
+                  linesByLang: { en: [`${weapon2SwapSpellDmg}% increased Spell Damage`], tw: [`增加 ${weapon2SwapSpellDmg}% 法術傷害`], cn: [`法术伤害提高 ${weapon2SwapSpellDmg}%`] },
+                },
+              ],
+              suffixes: [],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 3, rarity: 'RARE', type: 'Helmet', name: 'Honour Ward', baseName: 'Kamasan Tiara',
+          names: { en: 'Honour Ward', tw: 'Honour Ward', cn: 'Honour Ward' },
+          bases: { en: 'Kamasan Tiara', tw: '卡瑪薩頭冠', cn: '卡玛萨头冠' },
+          affixData: {
+            slug: 'Helmets_int',
+            groups: {
+              implicits: [],
+              prefixes: [
+                {
+                  affixType: 'prefix', tier: 1, tierNote: 'T1+', text: '134% increased Energy Shield',
+                  lines: ['134% increased Energy Shield'],
+                  linesByLang: { en: ['134% increased Energy Shield'], tw: ['增加 134% 能量護盾'], cn: ['能量护盾提高 134%'] },
+                  tagKeys: ['above_t1'],
+                },
+                {
+                  affixType: 'prefix', tier: 2,
+                  text: '+35 to maximum Energy Shield / +120 to Stun Threshold',
+                  lines: ['+35 to maximum Energy Shield', '+120 to Stun Threshold'],
+                  linesByLang: {
+                    en: ['+35 to maximum Energy Shield', '+120 to Stun Threshold'],
+                    tw: ['+35 最大能量護盾', '+120 暈眩門檻'],
+                    cn: ['+35 最大能量护盾', '+120 晕眩阈值'],
+                  },
+                  modId: 'HybridEsStun2', affixLinkKey: 'Helmets_int|explicit|HybridEsStun2',
+                },
+              ],
+              suffixes: [
+                {
+                  affixType: 'suffix', tier: 1, text: '18% increased Rarity of Items found',
+                  lines: ['18% increased Rarity of Items found'],
+                  linesByLang: { en: ['18% increased Rarity of Items found'], tw: ['增加 18% 找到的物品稀有度'], cn: ['找到的物品稀有度提高 18%'] },
+                  modId: 'Rarity1', affixLinkKey: 'Helmets_int|explicit|Rarity1', tagKeys: ['fractured'],
+                },
+                {
+                  affixType: 'suffix', tier: 2, text: '+38% to Fire Resistance',
+                  lines: ['+38% to Fire Resistance'],
+                  linesByLang: { en: ['+38% to Fire Resistance'], tw: ['+38% 火焰抗性'], cn: ['+38% 火焰抗性'] },
+                  modId: 'FireRes2', affixLinkKey: 'Helmets_int|explicit|FireRes2', tagKeys: [],
+                },
+              ],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 4, rarity: 'RARE', type: 'Ring', name: 'Ring Alpha', baseName: 'Gold Ring',
+          affixData: {
+            slug: 'Rings',
+            groups: {
+              implicits: [],
+              prefixes: [
+                { affixType: 'prefix', tier: 1, text: '70% increased Spell Damage', lines: ['70% increased Spell Damage'] },
+              ],
+              suffixes: [
+                { affixType: 'suffix', tier: 1, text: '+32% to Fire Resistance', lines: ['+32% to Fire Resistance'] },
+              ],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 5, rarity: 'RARE', type: 'Ring', name: 'Ring Beta', baseName: 'Gold Ring',
+          affixData: {
+            slug: 'Rings',
+            groups: {
+              implicits: [],
+              prefixes: [
+                { affixType: 'prefix', tier: 2, text: '50% increased Spell Damage', lines: ['50% increased Spell Damage'] },
+              ],
+              suffixes: [],
+              others: [
+                { affixType: 'other', text: '20% more Spell Damage', lines: ['20% more Spell Damage'] },
+              ],
+            },
+          },
+        },
+        {
+          id: 10, rarity: 'RARE', type: 'Jewel', name: 'Dusk Drop', baseName: 'Sapphire',
+          names: { en: 'Dusk Drop', tw: 'Dusk Drop', cn: 'Dusk Drop' },
+          bases: { en: 'Sapphire', tw: '藍玉', cn: '蓝玉' },
+          affixData: {
+            slug: 'Sapphire', isJewel: true,
+            groups: {
+              implicits: [],
+              prefixes: [
+                {
+                  affixType: 'prefix', tier: 1, text: '50% increased Spell Damage',
+                  lines: ['50% increased Spell Damage'],
+                  linesByLang: { en: ['50% increased Spell Damage'], tw: ['增加 50% 法術傷害'], cn: ['法术伤害提高 50%'] },
+                  modId: 'JewelSpell1', affixLinkKey: 'Sapphire|explicit|JewelSpell1',
+                },
+              ],
+              suffixes: [
+                {
+                  affixType: 'suffix', tier: 1, text: '20% increased maximum Energy Shield',
+                  lines: ['20% increased maximum Energy Shield'],
+                  linesByLang: { en: ['20% increased maximum Energy Shield'], tw: ['增加 20% 最大能量護盾'], cn: ['最大能量护盾提高 20%'] },
+                },
+              ],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 99, rarity: 'MAGIC', type: 'Flask', name: 'Life Flask', baseName: 'Ultimate Life Flask',
+          mods: ['50% increased Spell Damage'],
+        },
+      ],
+    },
+    skills: { groups: [] },
+    tree: {
+      versionStamp: { treeVersion: '0_5' },
+      allocatedNodes: [101, 102, 103, 104, 105, 106, 107, 201, 9001],
+      weaponSetState: {
+        nodeModes: { 107: 2 }, // only active in Weapon Set II
+      },
+      nodes: [
+        { id: 101, name: 'Arcane Focus', names: { en: 'Arcane Focus', tw: '秘能專注', cn: '秘能专注' }, stats: ['60% increased Spell Damage'], statsByLang: { tw: ['增加 60% 法術傷害'], cn: ['法术伤害提高 60%'] } },
+        { id: 102, name: 'Spell Weaver', names: { en: 'Spell Weaver', tw: '法術編織', cn: '法术编织' }, stats: ['50% increased Spell Damage'], statsByLang: { tw: ['增加 50% 法術傷害'], cn: ['法术伤害提高 50%'] } },
+        { id: 103, name: 'Mystic Surge', names: { en: 'Mystic Surge', tw: '神秘湧動', cn: '神秘涌动' }, stats: ['40% increased Spell Damage'], statsByLang: { tw: ['增加 40% 法術傷害'], cn: ['法术伤害提高 40%'] } },
+        { id: 104, name: 'Elder Wisdom', names: { en: 'Elder Wisdom', tw: '長老智慧', cn: '长老智慧' }, stats: ['20% increased Spell Damage'], statsByLang: { tw: ['增加 20% 法術傷害'], cn: ['法术伤害提高 20%'] } },
+        { id: 105, name: 'Runic Echo', names: { en: 'Runic Echo', tw: '符文回響', cn: '符文回响' }, stats: ['18% increased Spell Damage'], statsByLang: { tw: ['增加 18% 法術傷害'], cn: ['法术伤害提高 18%'] } },
+        { id: 106, name: 'Minor Spell', names: { en: 'Minor Spell', tw: '微弱法術', cn: '微弱法术' }, stats: ['12% increased Spell Damage', 'Grants Skill: Kelari, the Tainted Sands'], statsByLang: { tw: ['增加 12% 法術傷害', '賦予技能：黯染飛砂．克拉里'], cn: ['法术伤害提高 12%', '赋予技能：黯染飞砂·克拉里'] } },
+        { id: 107, name: 'Set Two Focus', names: { en: 'Set Two Focus', tw: '副武器專注', cn: '副武器专注' }, stats: ['90% increased Spell Damage'] },
+        { id: 201, name: 'Original Notable', names: { en: 'Original Notable', tw: '原始大點', cn: '原始大点' }, stats: ['+25 to Strength'] },
+        { id: 9001, name: 'Jewel Socket', stats: [] },
+      ],
+      overrides: {
+        201: {
+          name: 'Timeless Renamed Node',
+          names: { en: 'Timeless Renamed Node', tw: '永恆改名節點', cn: '永恒改名节点' },
+          stats: ['+15 to Intelligence'],
+          statsByLang: { tw: ['+15 智慧'], cn: ['+15 智慧'] },
+          jewelNodeId: 9001,
+        },
+      },
+    },
+    statSources: withPobSources ? {
+      weaponSet: 1,
+      engineRevision: 42,
+      stats: {
+        FireResist: {
+          equipment: [
+            { category: 'equipment', slotKey: 'Helmet', itemId: 3, number: 38, kind: 'points', label: 'Honour Ward' },
+          ],
+          jewels: [],
+          tree: [{ number: 15, kind: 'points' }],
+          accessories: [],
+          skills: [],
+          conversion: [],
+          other: [{ label: '基础惩罚', number: -60, kind: 'points' }],
+          formula: [],
+        },
+      },
+    } : null,
+  };
+}
+
+test('modifier ledger covers all 15 panel stats and sums 300% + 200% + 50% = 550% Spell Damage without PoB2 breakdown', () => {
+  const build = makeSampleBuild({ withPobSources: false });
+  const ledger = buildModifierLedger(build, { weaponSet: 1 });
+  assert.equal(ledger.schemaVersion, MODIFIER_LEDGER_SCHEMA_VERSION);
+  assert.ok(ledger.revision && ledger.revision.length === 16);
+
+  // All 15 panel stats exist
+  const presentPanelKeys = new Set(ledger.rows.map(r => r.statKey).filter(Boolean));
+  for (const key of PANEL_STAT_KEYS) {
+    assert.ok(presentPanelKeys.has(key), `Missing panel stat ${key}`);
+  }
+
+  // Spell damage: Equipment 180 + 70 + 50 = 300; Tree 60 + 50 + 40 + 20 + 18 + 12 = 200 (107 is set 2 only); Jewel = 50 -> Total = 550
+  const spellRow = ledger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm');
+  assert.ok(spellRow, 'Spell Damage row missing');
+  assert.equal(spellRow.category, 'offence');
+  assert.equal(spellRow.value, 550);
+  assert.equal(spellRow.groups.equipment.value, 300);
+  assert.equal(spellRow.groups.equipment.count, 3);
+  assert.equal(spellRow.groups.tree.value, 200);
+  assert.equal(spellRow.groups.tree.count, 6); // 6 tree sources (> 5 for collapse check!)
+  assert.equal(spellRow.groups.jewel.value, 50);
+  assert.equal(spellRow.groups.jewel.count, 1);
+  assert.equal(spellRow.sourceCount, 10);
+
+  // Tree sources sorted descending by contribution and NEVER carry equipment T-tiers
+  assert.deepEqual(spellRow.groups.tree.sources.map(s => s.effectiveValue), [60, 50, 40, 20, 18, 12]);
+  assert.ok(spellRow.groups.tree.sources.every(s => s.tier === null && s.tierLabel === null));
+
+  // Equipment sources preserve verified T-tiers
+  const wandSrc = spellRow.groups.equipment.sources.find(s => s.slotKey === 'Weapon 1');
+  assert.equal(wandSrc.tier, 1);
+  assert.equal(wandSrc.tierLabel, 'T1');
+
+  // Extended loot category: Item Rarity
+  const rarityRow = ledger.rows.find(r => r.rowKey === 'mod:item_rarity_inc:increased:%:global|perm');
+  assert.ok(rarityRow);
+  assert.equal(rarityRow.category, 'loot');
+  assert.equal(rarityRow.value, 18);
+
+  // Multi-line hybrid affix splits into ES + Stun Threshold rows, but shares affixInstanceKey and counts once in uniqueAffixInstanceCount
+  const esRow = ledger.rows.find(r => r.statKey === 'EnergyShield');
+  const stunRow = ledger.rows.find(r => r.rowKey === 'mod:stun_threshold_flat:flat:flat:global|perm');
+  assert.equal(esRow.groups.equipment.sources[0].affixInstanceKey, stunRow.groups.equipment.sources[0].affixInstanceKey);
+
+  // Str / Dex / Int pinned first in basic category
+  const basicRows = ledger.rows.filter(r => r.category === 'basic');
+  assert.deepEqual(basicRows.slice(0, 3).map(r => r.statKey), ['Str', 'Dex', 'Int']);
+});
+
+test('three source icon toggles filter 300% / 200% / 50% Spell Damage accurately in all combinations', () => {
+  const ledger = buildModifierLedger(makeSampleBuild(), { weaponSet: 1 });
+  const spellRow = ledger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm');
+
+  const allOn = filterLedgerRow(spellRow, { equipment: true, tree: true, jewel: true });
+  assert.equal(allOn.filteredValue, 550);
+  assert.equal(allOn.filteredSourceCount, 10);
+
+  const noTree = filterLedgerRow(spellRow, { equipment: true, tree: false, jewel: true });
+  assert.equal(noTree.filteredValue, 350);
+  assert.equal(noTree.filteredSourceCount, 4);
+  assert.equal(noTree.filteredGroups.tree.sources.length, 0);
+
+  const jewelOnly = filterLedgerRow(spellRow, { equipment: false, tree: false, jewel: true });
+  assert.equal(jewelOnly.filteredValue, 50);
+  assert.equal(jewelOnly.filteredSourceCount, 1);
+
+  const gearOnly = filterLedgerRow(spellRow, { equipment: true, tree: false, jewel: false });
+  assert.equal(gearOnly.filteredValue, 300);
+  assert.equal(gearOnly.filteredSourceCount, 3);
+
+  const allOff = filterLedgerRow(spellRow, { equipment: false, tree: false, jewel: false });
+  assert.equal(allOff.hasActiveSources, false);
+  assert.equal(allOff.filteredSourceCount, 0);
+  assert.equal(allOff.filteredValue, null);
+});
+
+test('modifier ledger isolates local/conditional/multiplicative/mechanic/weapon-set and avoids PoB2 double-counting', () => {
+  const build = makeSampleBuild({ withPobSources: true });
+  const ledgers = buildWeaponSetModifierLedgers(build);
+  const l1 = ledgers[1];
+  const l2 = ledgers[2];
+
+  // Weapon Set 1 vs Weapon Set 2 separation
+  const spell1 = l1.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm');
+  const spell2 = l2.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm');
+  // Set 2: Swap staff 140 + Ring1 70 + Ring2 50 = 260 gear; Tree 200 + 90 (node 107) = 290; Jewel 50 -> 600
+  assert.equal(spell1.value, 550);
+  assert.equal(spell2.value, 600);
+  assert.equal(spell2.groups.equipment.value, 260);
+  assert.equal(spell2.groups.tree.value, 290);
+
+  // Local Weapon Physical Damage & Local Armour ES stay strictly separated from global modifiers
+  const localPhys = l1.rows.find(r => r.scope.locality === 'local_weapon');
+  assert.ok(localPhys && localPhys.value === 120);
+  const localArmourEs = l1.rows.find(r => r.scope.locality === 'local_armour');
+  assert.ok(localArmourEs && localArmourEs.value === 134);
+  const globalMaxEs = l1.rows.find(r => r.rowKey === 'mod:maximum_energy_shield_inc:increased:%:global|perm');
+  assert.equal(globalMaxEs.value, 20); // Only jewel's global +20%, NOT helmet's local 134%!
+
+  // Conditional Spell Damage does not pollute permanent 550%
+  const condSpell = l1.rows.find(r => r.scope.conditional && /Full Life/i.test(r.scope.condition || ''));
+  assert.ok(condSpell && condSpell.value === 30);
+
+  // Multiplicative "20% more Spell Damage" is kept per-source, never naively summed
+  const moreSpell = l1.rows.find(r => r.kind === 'multiplicative');
+  assert.ok(moreSpell && moreSpell.value === null && moreSpell.groups.equipment.sources[0].rawValue === 20);
+
+  // Text-only mechanic ("Grants Skill: ...") preserved as mechanic
+  const mechRow = l1.rows.find(r => r.kind === 'mechanic' && /Kelari/i.test(r.labelByLang.en));
+  assert.ok(mechRow && mechRow.value === null && mechRow.groups.tree.count === 1);
+
+  // PoB2 supplementary verification on FireResist: Helmet counted ONCE (+38, pob_verified), PoB2 Tree subtotal kept separate
+  const fireRow = l1.rows.find(r => r.statKey === 'FireResist');
+  assert.equal(fireRow.groups.equipment.value, 70); // Helmet 38 + Ring1 32, NOT doubled!
+  const helmetFire = fireRow.groups.equipment.sources.find(s => s.slotKey === 'Helmet');
+  assert.equal(helmetFire.valueBasis, 'pob_verified');
+  assert.equal(helmetFire.pobValue, 38);
+  assert.equal(fireRow.pobTreeSubtotal[0].number, 15);
+  assert.equal(fireRow.groups.tree.value, null); // PoB2 subtotal never mixed into local tree sum!
+
+  // Timeless Jewel renamed override credits Intelligence (+15) ONCE under tree with jewelRef, NOT Strength (+25)
+  const intRow = l1.rows.find(r => r.statKey === 'Int');
+  const strRow = l1.rows.find(r => r.statKey === 'Str');
+  assert.equal(intRow.groups.tree.value, 15);
+  assert.equal(intRow.groups.tree.sources[0].jewelRef?.nodeId, 9001);
+  assert.equal(strRow.groups.tree.count, 0);
+});
+
+test('snapshot preserves modifierLedger with independent ledgerRevision and enforces four-domain hydration safety', () => {
+  const buildA = makeSampleBuild({ withPobSources: true });
+  buildA.modifierLedger = buildModifierLedger(buildA, { weaponSet: 1 });
+  const snapA = normalizeBuildSnapshot(buildA, { role: 'current', lang: 'all' });
+  assert.equal(snapA.modifierLedger?.schemaVersion, MODIFIER_LEDGER_SCHEMA_VERSION);
+  assert.equal(snapA.meta.ledgerRevision, buildA.modifierLedger.revision);
+
+  // Changing an equipment affix changes ledgerRevision
+  const buildB = makeSampleBuild({ withPobSources: true });
+  buildB.equipment.items[2].affixData.groups.suffixes[1].lines = ['+42% to Fire Resistance'];
+  buildB.modifierLedger = buildModifierLedger(buildB, { weaponSet: 1 });
+  const snapB = normalizeBuildSnapshot(buildB, { role: 'current', lang: 'all' });
+  assert.notEqual(snapB.meta.ledgerRevision, snapA.meta.ledgerRevision);
+
+  // Legacy snapshot without modifierLedger stays readable
+  const legacyBuild = makeSampleBuild({ withPobSources: false });
+  const legacySnap = normalizeBuildSnapshot(legacyBuild, { role: 'current', lang: 'all' });
+  assert.equal(legacySnap.modifierLedger, null);
+  assert.equal(legacySnap.meta.ledgerRevision, null);
+
+  // Hydration: fractured affix must NOT receive explicit link; valid explicit affix DOES receive link; renamed override passive rejects original option IDs
+  hydrateSnapshotTradeIds(snapA, {
+    affixLinks: {
+      'Helmets_int|explicit|Rarity1': { domain: 'explicit', parts: [{ id: 'explicit.stat_rarity', start: 0, count: 1 }] },
+      'Helmets_int|explicit|FireRes2': { domain: 'explicit', parts: [{ id: 'explicit.stat_fire_res', start: 0, count: 1 }] },
+      'Sapphire|explicit|JewelSpell1': { domain: 'explicit', parts: [{ id: 'explicit.stat_spell_dmg', start: 0, count: 1 }] },
+    },
+    passiveLinksByNodeId: new Map([
+      [201, { name: 'Original Notable', poe2dbId: 'Original_Notable', poe2dbSlug: 'Original_Notable', tradeOptionIds: ['enchant.stat_2954116742|201'] }],
+      [101, { name: 'Arcane Focus', poe2dbId: 'Arcane_Focus', poe2dbSlug: 'Arcane_Focus', tradeOptionIds: ['enchant.stat_2954116742|101'] }],
+    ]),
+  });
+
+  const raritySrc = snapA.modifierLedger.rows.find(r => r.rowKey === 'mod:item_rarity_inc:increased:%:global|perm').groups.equipment.sources[0];
+  assert.equal(raritySrc.tradeStatIds, null, 'Fractured affix must reject explicit Trade2 link');
+
+  const fireSrc = snapA.modifierLedger.rows.find(r => r.statKey === 'FireResist').groups.equipment.sources.find(s => s.slotKey === 'Helmet');
+  assert.deepEqual(fireSrc.tradeStatIds, ['explicit.stat_fire_res']);
+
+  const jewelSrc = snapA.modifierLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm').groups.jewel.sources[0];
+  assert.deepEqual(jewelSrc.tradeStatIds, ['explicit.stat_spell_dmg']);
+
+  const renamedNodeSrc = snapA.modifierLedger.rows.find(r => r.statKey === 'Int').groups.tree.sources[0];
+  assert.equal(renamedNodeSrc.tradeOptionIds, null, 'Renamed Timeless Jewel override must reject original node Trade2 options');
+
+  const normalNodeSrc = snapA.modifierLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm').groups.tree.sources.find(s => s.nodeId === 101);
+  assert.deepEqual(normalNodeSrc.tradeOptionIds, ['enchant.stat_2954116742|101']);
+});

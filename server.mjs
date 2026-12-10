@@ -14,6 +14,7 @@ import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } 
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
 import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
 import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
+import { buildWeaponSetModifierLedgers } from './modifier-ledger.mjs';
 import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
@@ -129,7 +130,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -148,6 +149,7 @@ const staticFiles = new Map([
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
   ['/trade-modal.js', ['dist', 'trade-modal.js', 'text/javascript; charset=utf-8']],
   ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
+  ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -345,10 +347,16 @@ async function build(slot) {
     getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => null),
     getSkillSources(runtime, slot, skills, cli, { rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => skills),
   ]);
-  return {
+  const payload = {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
     slotGate: daemon?.slots?.[slot]?.redTextGate, statSources,
   };
+  const side = slot === referenceSlot || slot === analysisReferenceSlot ? 'reference' : 'current';
+  const modifierLedgers = buildWeaponSetModifierLedgers(payload, { side });
+  const activeSet = statSources?.weaponSet === 2 ? 2 : 1;
+  payload.modifierLedger = modifierLedgers[activeSet];
+  payload.modifierLedgers = modifierLedgers;
+  return payload;
 }
 
 async function readRequest(request) {
