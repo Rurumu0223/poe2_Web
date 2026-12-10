@@ -161,6 +161,72 @@ function formatPanelRef(statKey, value) {
  * Pure filter projection: applies the 3 source toggles to a single ledger row.
  * Exported so unit tests can verify exact 300% + 200% + 50% filtering math directly!
  */
+export function shouldIncludeFilteredRow(filtered, allSourcesOn) {
+  if (!filtered) return false;
+  if (filtered.hasActiveSources) return true;
+  if (filtered.kind === 'panel_reference') return Number.isFinite(filtered.panelRefValue);
+  // Preserve all 15 original character panel stats that have a PoB2 panel reading when all 3 source switches are on
+  if (allSourcesOn && filtered.statKey && Number.isFinite(filtered.panelRefValue)) return true;
+  return false;
+}
+
+export function canCompareCombinedDps(curLedger, refLedger) {
+  if (!curLedger || !refLedger) return false;
+  const c = curLedger.context ?? {};
+  const r = refLedger.context ?? {};
+  if (c.coreStatsMatchesWeaponSet === false || r.coreStatsMatchesWeaponSet === false) return false;
+  if (c.slotGateRequired || r.slotGateRequired) return false;
+  if (!c.mainSkillKey || !r.mainSkillKey || c.mainSkillKey !== r.mainSkillKey) return false;
+  return true;
+}
+
+export function computeModifierDelta(curRow, refRow, curLedger, refLedger) {
+  const sample = curRow || refRow;
+  if (!sample) return { text: '—', tone: 'stat-neutral' };
+  if (sample.statKey === 'CombinedDPS' && !canCompareCombinedDps(curLedger, refLedger)) {
+    return { text: '—', tone: 'stat-neutral' };
+  }
+  if (sample.kind === 'panel_reference') {
+    const a = curRow?.filteredValue;
+    const b = refRow?.filteredValue;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return { text: '—', tone: 'stat-neutral' };
+    const diff = roundVal(a - b);
+    const text = diff === 0 ? '0' : `${signedFmt.format(diff)}`;
+    return { text, tone: diff > 0 ? 'stat-higher' : diff < 0 ? 'stat-lower' : 'stat-neutral' };
+  }
+  if (sample.kind === 'numeric') {
+    const a = curRow?.filteredValue;
+    const b = refRow?.filteredValue;
+    // Only treat absent side as 0 when one side has a verified numeric sum and the other has 0 active sources
+    const left = Number.isFinite(a) ? a : ((!curRow || curRow.filteredSourceCount === 0) && Number.isFinite(b) ? 0 : null);
+    const right = Number.isFinite(b) ? b : ((!refRow || refRow.filteredSourceCount === 0) && Number.isFinite(a) ? 0 : null);
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return { text: '—', tone: 'stat-neutral' };
+    const diff = roundVal(left - right);
+    if (!Number.isFinite(diff)) return { text: '—', tone: 'stat-neutral' };
+    const unit = sample.unit || '';
+    const text = diff === 0 ? '0' : `${signedFmt.format(diff)}${unit}`;
+    return { text, tone: diff > 0 ? 'stat-higher' : diff < 0 ? 'stat-lower' : 'stat-neutral' };
+  }
+  if (sample.kind === 'range') {
+    const aMin = curRow?.filteredValueMin;
+    const aMax = curRow?.filteredValueMax;
+    const bMin = refRow?.filteredValueMin;
+    const bMax = refRow?.filteredValueMax;
+    if (Number.isFinite(aMin) && Number.isFinite(aMax) && Number.isFinite(bMin) && Number.isFinite(bMax)) {
+      const dMid = roundVal(((aMin + aMax) - (bMin + bMax)) / 2);
+      return {
+        text: dMid === 0 ? '0' : `${signedFmt.format(dMid)}`,
+        tone: dMid > 0 ? 'stat-higher' : dMid < 0 ? 'stat-lower' : 'stat-neutral',
+      };
+    }
+    return { text: '≠', tone: 'stat-neutral' };
+  }
+  const leftCount = curRow?.filteredSourceCount ?? 0;
+  const rightCount = refRow?.filteredSourceCount ?? 0;
+  if (leftCount === rightCount) return { text: '＝', tone: 'stat-neutral' };
+  return { text: signedFmt.format(leftCount - rightCount), tone: leftCount > rightCount ? 'stat-higher' : 'stat-lower' };
+}
+
 export function filterLedgerRow(row, activeSources) {
   if (!row) return null;
   if (row.kind === 'panel_reference') {
@@ -175,7 +241,7 @@ export function filterLedgerRow(row, activeSources) {
         tree: { count: 0, value: null, valueMin: null, valueMax: null, sources: [] },
         jewel: { count: 0, value: null, valueMin: null, valueMax: null, sources: [] },
       },
-      hasActiveSources: true,
+      hasActiveSources: false,
     };
   }
 
@@ -552,10 +618,11 @@ export function setupModifierPanel({
     }
     wrap.append(nameSpan);
     const badges = make('span', 'mod-row-badges');
+    const localSlotText = row.scope?.slotByLang ? pickLang(row.scope.slotByLang, lang, row.scope.slotKey || '') : '';
     if (row.scope?.locality === 'local_weapon') {
-      badges.append(make('span', 'mod-scope-pill is-local', t.localWeapon));
+      badges.append(make('span', 'mod-scope-pill is-local', localSlotText ? `${t.localWeapon} · ${localSlotText}` : t.localWeapon));
     } else if (row.scope?.locality === 'local_armour') {
-      badges.append(make('span', 'mod-scope-pill is-local', t.localArmour));
+      badges.append(make('span', 'mod-scope-pill is-local', localSlotText ? `${t.localArmour} · ${localSlotText}` : t.localArmour));
     }
     if (row.scope?.conditional) {
       const condPill = make('span', 'mod-scope-pill is-cond', t.conditional);
@@ -569,40 +636,18 @@ export function setupModifierPanel({
     return wrap;
   }
 
-  function computeDelta(curRow, refRow) {
-    const sample = curRow || refRow;
-    if (!sample) return { text: '—', tone: 'stat-neutral' };
-    if (sample.kind === 'panel_reference' || sample.kind === 'numeric') {
-      const a = curRow?.filteredValue;
-      const b = refRow?.filteredValue;
-      // Only treat absent side as 0 when one side has a verified numeric sum and the other has 0 active sources
-      const left = Number.isFinite(a) ? a : (curRow && curRow.filteredSourceCount === 0 && Number.isFinite(b) ? 0 : null);
-      const right = Number.isFinite(b) ? b : (refRow && refRow.filteredSourceCount === 0 && Number.isFinite(a) ? 0 : null);
-      if (!Number.isFinite(left) || !Number.isFinite(right)) return { text: '—', tone: 'stat-neutral' };
-      const diff = roundVal(left - right);
-      if (!Number.isFinite(diff)) return { text: '—', tone: 'stat-neutral' };
-      const unit = sample.kind === 'panel_reference' ? '' : (sample.unit || '');
-      const text = diff === 0 ? '0' : `${signedFmt.format(diff)}${unit}`;
-      return { text, tone: diff > 0 ? 'stat-higher' : diff < 0 ? 'stat-lower' : 'stat-neutral' };
+  function displayValueForRow(filteredRow, t) {
+    if (filteredRow.kind === 'mechanic') return t.sourceCount(filteredRow.filteredSourceCount);
+    if (filteredRow.kind === 'panel_reference') {
+      return formatRowValue(filteredRow, filteredRow.filteredValue, null, null);
     }
-    if (sample.kind === 'range') {
-      const aMin = curRow?.filteredValueMin;
-      const aMax = curRow?.filteredValueMax;
-      const bMin = refRow?.filteredValueMin;
-      const bMax = refRow?.filteredValueMax;
-      if (Number.isFinite(aMin) && Number.isFinite(aMax) && Number.isFinite(bMin) && Number.isFinite(bMax)) {
-        const dMid = roundVal(((aMin + aMax) - (bMin + bMax)) / 2);
-        return {
-          text: dMid === 0 ? '0' : `${signedFmt.format(dMid)}`,
-          tone: dMid > 0 ? 'stat-higher' : dMid < 0 ? 'stat-lower' : 'stat-neutral',
-        };
-      }
-      return { text: '≠', tone: 'stat-neutral' };
+    if (filteredRow.filteredSourceCount > 0) {
+      return formatRowValue(filteredRow, filteredRow.filteredValue, filteredRow.filteredValueMin, filteredRow.filteredValueMax);
     }
-    const leftCount = curRow?.filteredSourceCount ?? 0;
-    const rightCount = refRow?.filteredSourceCount ?? 0;
-    if (leftCount === rightCount) return { text: '＝', tone: 'stat-neutral' };
-    return { text: signedFmt.format(leftCount - rightCount), tone: leftCount > rightCount ? 'stat-higher' : 'stat-lower' };
+    if (filteredRow.statKey && Number.isFinite(filteredRow.panelRefValue)) {
+      return t.panelRef(formatPanelRef(filteredRow.statKey, filteredRow.panelRefValue));
+    }
+    return '—';
   }
 
   function render(currentBuild, referenceBuild, comparing = false, weaponSet = 1, referenceWeaponSet = 1) {
@@ -628,16 +673,17 @@ export function setupModifierPanel({
       return;
     }
 
+    const allSourcesOn = Boolean(activeSources.equipment && activeSources.tree && activeSources.jewel);
     const curByKey = new Map();
     for (const r of curLedger.rows ?? []) {
       const f = filterLedgerRow(r, activeSources);
-      if (f && (f.hasActiveSources || f.kind === 'panel_reference')) curByKey.set(r.rowKey, f);
+      if (shouldIncludeFilteredRow(f, allSourcesOn)) curByKey.set(r.rowKey, f);
     }
     const refByKey = new Map();
     if (refLedger) {
       for (const r of refLedger.rows ?? []) {
         const f = filterLedgerRow(r, activeSources);
-        if (f && (f.hasActiveSources || f.kind === 'panel_reference')) refByKey.set(r.rowKey, f);
+        if (shouldIncludeFilteredRow(f, allSourcesOn)) refByKey.set(r.rowKey, f);
       }
     }
 
@@ -702,9 +748,7 @@ export function setupModifierPanel({
               td.textContent = '—';
               continue;
             }
-            const valText = sideRow.kind === 'mechanic'
-              ? t.sourceCount(sideRow.filteredSourceCount)
-              : formatRowValue(sideRow, sideRow.filteredValue, sideRow.filteredValueMin, sideRow.filteredValueMax);
+            const valText = displayValueForRow(sideRow, t);
             const btn = make('button', 'stat-value', valText);
             btn.type = 'button';
             const pinKey = `mod-row:${sideIdx}:${key}`;
@@ -714,7 +758,7 @@ export function setupModifierPanel({
             td.append(btn);
           }
 
-          const delta = computeDelta(cur, ref);
+          const delta = computeModifierDelta(cur, ref, curLedger, refLedger);
           const deltaTd = make('td', delta.tone);
           if (delta.text !== '—') {
             const dBtn = make('button', 'stat-value', delta.text);
@@ -749,15 +793,13 @@ export function setupModifierPanel({
         left.append(buildNameCell(cur, lang, t));
 
         const right = make('div', 'mod-row-right');
-        if (cur.statKey && cur.kind !== 'panel_reference' && Number.isFinite(cur.panelRefValue)) {
+        if (cur.statKey && cur.kind !== 'panel_reference' && cur.filteredSourceCount > 0 && Number.isFinite(cur.panelRefValue)) {
           right.append(make('span', 'mod-panel-ref', t.panelRef(formatPanelRef(cur.statKey, cur.panelRefValue))));
         }
         if (cur.kind !== 'panel_reference' && cur.filteredSourceCount > 0) {
           right.append(make('span', 'mod-src-count', t.sourceCount(cur.filteredSourceCount)));
         }
-        const valText = cur.kind === 'mechanic'
-          ? t.sourceCount(cur.filteredSourceCount)
-          : formatRowValue(cur, cur.filteredValue, cur.filteredValueMin, cur.filteredValueMax);
+        const valText = displayValueForRow(cur, t);
         const btn = make('button', 'stat-value', valText);
         btn.type = 'button';
         const pinKey = `mod-row:0:${key}`;

@@ -156,14 +156,29 @@ const CONDITION_PATTERNS = [
 ];
 
 const LOCAL_WEAPON_PATTERNS = [
-  /^(?:\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:physical damage|attack speed|critical (?:hit|strike) chance))$/i,
-  /^(?:adds\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\s+(?:physical|fire|cold|lightning|chaos)\s+damage)$/i,
-  /^(?:\+\d+(?:\.\d+)?%?\s+to\s+critical\s+(?:hit|strike)\s+chance)$/i,
+  /^[+-]?\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:physical damage|attack speed|critical (?:hit|strike) chance|reload speed)$/i,
+  /^adds\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\s+(?:physical|fire|cold|lightning|chaos)\s+damage$/i,
+  /^[+-]?\d+(?:\.\d+)?%?\s+to\s+critical\s+(?:hit|strike)\s+chance$/i,
+  /^[+-]?\d+(?:\.\d+)?\s+to\s+accuracy\s+rating$/i,
 ];
 
 const LOCAL_ARMOUR_PATTERNS = [
-  /^(?:\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:armour|evasion(?:\s+rating)?|energy shield|armour and evasion|armour and energy shield|evasion and energy shield|armour,\s*evasion and energy shield))$/i,
+  /^[+-]?\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:armour|evasion(?:\s+rating)?|energy shield|block chance|armour and evasion|armour and energy shield|evasion and energy shield|armour,\s*evasion and energy shield)$/i,
+  /^[+-]?\d+(?:\.\d+)?\s+to\s+(?:armour|evasion(?:\s+rating)?|maximum\s+energy\s+shield)$/i,
+  /^[+-]?\d+(?:\.\d+)?%\s+to\s+block\s+chance$/i,
 ];
+
+const COMPOSITE_EXPANSIONS = new Map([
+  ['to all attributes', ['to strength', 'to dexterity', 'to intelligence']],
+  ['to strength and dexterity', ['to strength', 'to dexterity']],
+  ['to strength and intelligence', ['to strength', 'to intelligence']],
+  ['to dexterity and intelligence', ['to dexterity', 'to intelligence']],
+  ['to all elemental resistances', ['to fire resistance', 'to cold resistance', 'to lightning resistance']],
+  ['to fire and cold resistances', ['to fire resistance', 'to cold resistance']],
+  ['to fire and lightning resistances', ['to fire resistance', 'to lightning resistance']],
+  ['to cold and lightning resistances', ['to cold resistance', 'to lightning resistance']],
+  ['to all maximum elemental resistances', ['to maximum fire resistance', 'to maximum cold resistance', 'to maximum lightning resistance']],
+]);
 
 const NUMBER_RE = /(?<![\w.])[+-]?\d+(?:\.\d+)?%?(?![\w.])/g;
 const RANGE_RE = /^adds\s+(\d+(?:\.\d+)?)\s+to\s+(\d+(?:\.\d+)?)\s+(.+)$/i;
@@ -285,17 +300,22 @@ export function parseModifierLine(rawEn, translatedByLang = {}, context = {}) {
   if (/^(?:corrupted|mirrored|split|unidentified|sanctified|已腐化|已复制|已複製)$/i.test(en)) return null;
 
   const locality = detectLocality(en, context.slot, context.item);
+  const localSlotKey = locality !== 'global' ? (context.slot?.name ?? null) : null;
+  const localSlotLabel = localSlotKey ? formatSlotByLang(context.slot) : null;
   const { condition, conditional } = extractCondition(en);
   const twLine = cleanLine(translatedByLang?.tw || en);
   const cnLine = cleanLine(translatedByLang?.cn || twLine || en);
 
   const scope = {
     locality,
+    slotKey: localSlotKey,
+    slotByLang: localSlotLabel,
     conditional,
     condition,
     weaponSet: context.weaponSet ?? 1,
   };
-  const scopeSig = [locality, conditional ? `cond:${condition.toLowerCase()}` : 'perm'].join('|');
+  const localitySig = localSlotKey ? `${locality}:${localSlotKey}` : locality;
+  const scopeSig = [localitySig, conditional ? `cond:${condition.toLowerCase()}` : 'perm'].join('|');
 
   // 1. Range damage lines: "Adds 12 to 24 Fire Damage ..."
   const rangeMatch = en.match(RANGE_RE);
@@ -379,6 +399,36 @@ export function parseModifierLine(rawEn, translatedByLang = {}, context = {}) {
             ? 'increased'
             : isPct ? 'points' : 'flat';
         const unit = isPct ? '%' : '';
+
+        // Expand global permanent composite stats (All Attributes, All Elemental Resistances, dual stats)
+        if (locality === 'global' && !conditional && COMPOSITE_EXPANSIONS.has(normalized)) {
+          const targets = COMPOSITE_EXPANSIONS.get(normalized);
+          const expanded = [];
+          for (const targetKey of targets) {
+            const targetCanonical = CANONICAL_STATS.get(targetKey);
+            if (!targetCanonical) continue;
+            const targetOp = /^to\s+maximum\s+.*resistance/i.test(targetKey)
+              ? 'cap'
+              : (targetCanonical.statKey && /Resist$/.test(targetCanonical.statKey)) ? 'points' : 'flat';
+            const rowKey = targetCanonical.rowKey || `mod:${targetCanonical.id}:${targetOp}:${unit || 'flat'}:${scopeSig}`;
+            expanded.push({
+              rowKey,
+              statKey: targetCanonical.statKey ?? null,
+              category: targetCanonical.category,
+              priority: targetCanonical.priority ?? 50,
+              kind: 'numeric',
+              operation: targetOp,
+              unit: targetCanonical.unit ?? unit,
+              scope,
+              value: roundVal(signed),
+              derivedFrom: normalized,
+              expansionKey: targetCanonical.statKey ?? targetCanonical.id,
+              labelByLang: { ...targetCanonical.labelByLang },
+              lineByLang: { tw: twLine, cn: cnLine, en },
+            });
+          }
+          if (expanded.length) return expanded;
+        }
 
         // Only match canonical global panel stats when permanent & global!
         const canonical = (locality === 'global' && !conditional) ? CANONICAL_STATS.get(normalized) : null;
@@ -745,31 +795,42 @@ export function computeLedgerRevision(ledger) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
 }
 
+function resolveMainSkillKey(buildData) {
+  const group = buildData?.skills?.groups?.find(g => g.isMain);
+  if (!group) return null;
+  const activeGem = group.gems?.find(g => !g.support && g.enabled !== false) ?? group.gems?.[0] ?? null;
+  return activeGem?.skillId || activeGem?.gemId || group.displayNames?.en || group.displayLabel || null;
+}
+
 export function buildModifierLedger(buildData, { side = 'current', weaponSet = null } = {}) {
-  const activeWeaponSet = Number(weaponSet)
-    || Number(buildData?.statSources?.weaponSet)
+  const pobStatSources = buildData?.statSources ?? null;
+  const coreStatsWeaponSet = Number(pobStatSources?.weaponSet)
     || Number(buildData?.summary?.weaponSetState?.activeWeaponSet)
-    || 1;
+    || (buildData?.summary?.weaponSetState?.useSecondWeaponSet ? 2 : 1);
+  const activeWeaponSet = Number(weaponSet) || coreStatsWeaponSet;
   const treeVersion = buildData?.tree?.versionStamp?.treeVersion
     ?? buildData?.tree?.specs?.find?.(s => s.active)?.treeVersion
     ?? buildData?.summary?.build?.treeVersion
     ?? null;
   const gamePatch = buildData?.summary?.gamePatch ?? null;
   const coreStats = buildData?.summary?.coreStats ?? {};
-  const pobStatSources = buildData?.statSources ?? null;
+  const coreStatsMatchesWeaponSet = activeWeaponSet === coreStatsWeaponSet;
   const pobMatchesWeaponSet = Boolean(
     pobStatSources
+    && coreStatsMatchesWeaponSet
     && (!pobStatSources.weaponSet || Number(pobStatSources.weaponSet) === activeWeaponSet),
   );
+  const mainSkillKey = resolveMainSkillKey(buildData);
+  const slotGateRequired = Boolean(buildData?.slotGate?.required);
 
   const rowMap = new Map();
   // Always seed all 15 panel stat rows so the panel is a strict superset of the original character panel
   for (const def of PANEL_ROW_DEFS) {
     const row = createRowFromDef({
       ...def,
-      scope: { locality: 'global', conditional: false, condition: null, weaponSet: activeWeaponSet },
+      scope: { locality: 'global', slotKey: null, slotByLang: null, conditional: false, condition: null, weaponSet: activeWeaponSet },
     });
-    if (Number.isFinite(coreStats[def.statKey])) {
+    if (coreStatsMatchesWeaponSet && Number.isFinite(coreStats[def.statKey])) {
       row.panelRefValue = roundVal(coreStats[def.statKey]);
     }
     rowMap.set(row.rowKey, row);
@@ -784,6 +845,8 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
     return row;
   };
 
+  const toParsedList = res => (!res ? [] : Array.isArray(res) ? res : [res]);
+
   const uniqueAffixInstances = new Set();
   const { gearSlots, jewelSlots } = collectEquippedEntries(buildData, activeWeaponSet);
 
@@ -793,49 +856,53 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
     const labelByLang = buildItemLabelByLang(item);
     const lines = extractItemAffixLines(item);
     for (const line of lines) {
-      const parsed = parseModifierLine(line.en, line.translatedByLang, { slot, item, weaponSet: activeWeaponSet });
-      if (!parsed) continue;
-      const row = getOrCreateRow(parsed);
+      const parsedList = toParsedList(parseModifierLine(line.en, line.translatedByLang, { slot, item, weaponSet: activeWeaponSet }));
+      if (!parsedList.length) continue;
       const instanceId = `eq:${slot.name}:${item.id}:${line.affixInstanceKey}`;
       uniqueAffixInstances.add(instanceId);
-      const sourceEntry = {
-        sourceKey: `${side}:${slot.name}:${item.id}:${line.affixInstanceKey}:${line.lineIndex}`,
-        sourceType: 'equipment',
-        side,
-        slotKey: slot.name,
-        slotByLang,
-        itemId: item.id,
-        itemRarity: item.rarity ?? null,
-        itemNameByLang: labelByLang,
-        poe2dbId: item.poe2dbId ?? null,
-        affixInstanceKey: line.affixInstanceKey,
-        lineIndex: line.lineIndex,
-        affixType: line.affixMeta.affixType,
-        tier: line.affixMeta.tier,
-        tierCount: line.affixMeta.tierCount,
-        tierNote: line.affixMeta.tierNote,
-        tierLabel: line.affixMeta.tierLabel,
-        rangeText: line.affixMeta.rangeText,
-        rollPct: line.affixMeta.rollPct,
-        tagKeys: line.affixMeta.tagKeys,
-        tagsByLang: line.affixMeta.tagsByLang,
-        modId: line.affixMeta.modId,
-        affixLinkKey: line.affixMeta.affixLinkKey,
-        tradeStatIds: line.affixMeta.tradeStatIds,
-        tradeParts: line.affixMeta.tradeParts,
-        dbUrls: line.affixMeta.dbUrls,
-        isUniqueItem: line.affixMeta.isUnique,
-        rawValue: parsed.value,
-        valueMin: parsed.valueMin ?? null,
-        valueMax: parsed.valueMax ?? null,
-        pobValue: null,
-        effectiveValue: parsed.value,
-        valueBasis: 'build_aggregate',
-        condition: parsed.scope.condition,
-        locality: parsed.scope.locality,
-        lineByLang: parsed.lineByLang,
-      };
-      row.groups.equipment.sources.push(sourceEntry);
+      for (const parsed of parsedList) {
+        const row = getOrCreateRow(parsed);
+        const expSuffix = parsed.expansionKey ? `:${parsed.expansionKey}` : '';
+        const sourceEntry = {
+          sourceKey: `${side}:${slot.name}:${item.id}:${line.affixInstanceKey}:${line.lineIndex}${expSuffix}`,
+          sourceType: 'equipment',
+          side,
+          slotKey: slot.name,
+          slotByLang,
+          itemId: item.id,
+          itemRarity: item.rarity ?? null,
+          itemNameByLang: labelByLang,
+          poe2dbId: item.poe2dbId ?? null,
+          affixInstanceKey: line.affixInstanceKey,
+          lineIndex: line.lineIndex,
+          affixType: line.affixMeta.affixType,
+          tier: line.affixMeta.tier,
+          tierCount: line.affixMeta.tierCount,
+          tierNote: line.affixMeta.tierNote,
+          tierLabel: line.affixMeta.tierLabel,
+          rangeText: line.affixMeta.rangeText,
+          rollPct: line.affixMeta.rollPct,
+          tagKeys: line.affixMeta.tagKeys,
+          tagsByLang: line.affixMeta.tagsByLang,
+          modId: line.affixMeta.modId,
+          affixLinkKey: line.affixMeta.affixLinkKey,
+          tradeStatIds: line.affixMeta.tradeStatIds,
+          tradeParts: line.affixMeta.tradeParts,
+          dbUrls: line.affixMeta.dbUrls,
+          isUniqueItem: line.affixMeta.isUnique,
+          rawValue: parsed.value,
+          valueMin: parsed.valueMin ?? null,
+          valueMax: parsed.valueMax ?? null,
+          pobValue: null,
+          effectiveValue: parsed.value,
+          valueBasis: 'build_aggregate',
+          derivedFrom: parsed.derivedFrom ?? null,
+          condition: parsed.scope.condition,
+          locality: parsed.scope.locality,
+          lineByLang: parsed.lineByLang,
+        };
+        row.groups.equipment.sources.push(sourceEntry);
+      }
     }
   }
 
@@ -847,51 +914,55 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
     const labelByLang = buildItemLabelByLang(item);
     const lines = extractItemAffixLines(item);
     for (const line of lines) {
-      const parsed = parseModifierLine(line.en, line.translatedByLang, { slot, item, weaponSet: activeWeaponSet });
-      if (!parsed) continue;
-      const row = getOrCreateRow(parsed);
+      const parsedList = toParsedList(parseModifierLine(line.en, line.translatedByLang, { slot, item, weaponSet: activeWeaponSet }));
+      if (!parsedList.length) continue;
       const instanceId = `jw:${nodeId}:${item.id}:${line.affixInstanceKey}`;
       uniqueAffixInstances.add(instanceId);
-      const sourceEntry = {
-        sourceKey: `${side}:Jewel:${nodeId}:${item.id}:${line.affixInstanceKey}:${line.lineIndex}`,
-        sourceType: 'jewel',
-        side,
-        slotKey: slot.name,
-        slotByLang,
-        nodeId,
-        socketIndex,
-        itemId: item.id,
-        itemRarity: item.rarity ?? null,
-        itemNameByLang: labelByLang,
-        poe2dbId: item.poe2dbId ?? null,
-        affixInstanceKey: line.affixInstanceKey,
-        lineIndex: line.lineIndex,
-        affixType: line.affixMeta.affixType,
-        tier: line.affixMeta.tier,
-        tierCount: line.affixMeta.tierCount,
-        tierNote: line.affixMeta.tierNote,
-        tierLabel: line.affixMeta.tierLabel,
-        rangeText: line.affixMeta.rangeText,
-        rollPct: line.affixMeta.rollPct,
-        tagKeys: line.affixMeta.tagKeys,
-        tagsByLang: line.affixMeta.tagsByLang,
-        modId: line.affixMeta.modId,
-        affixLinkKey: line.affixMeta.affixLinkKey,
-        tradeStatIds: line.affixMeta.tradeStatIds,
-        tradeParts: line.affixMeta.tradeParts,
-        dbUrls: line.affixMeta.dbUrls,
-        isUniqueItem: line.affixMeta.isUnique,
-        rawValue: parsed.value,
-        valueMin: parsed.valueMin ?? null,
-        valueMax: parsed.valueMax ?? null,
-        pobValue: null,
-        effectiveValue: parsed.value,
-        valueBasis: 'build_aggregate',
-        condition: parsed.scope.condition,
-        locality: 'global',
-        lineByLang: parsed.lineByLang,
-      };
-      row.groups.jewel.sources.push(sourceEntry);
+      for (const parsed of parsedList) {
+        const row = getOrCreateRow(parsed);
+        const expSuffix = parsed.expansionKey ? `:${parsed.expansionKey}` : '';
+        const sourceEntry = {
+          sourceKey: `${side}:Jewel:${nodeId}:${item.id}:${line.affixInstanceKey}:${line.lineIndex}${expSuffix}`,
+          sourceType: 'jewel',
+          side,
+          slotKey: slot.name,
+          slotByLang,
+          nodeId,
+          socketIndex,
+          itemId: item.id,
+          itemRarity: item.rarity ?? null,
+          itemNameByLang: labelByLang,
+          poe2dbId: item.poe2dbId ?? null,
+          affixInstanceKey: line.affixInstanceKey,
+          lineIndex: line.lineIndex,
+          affixType: line.affixMeta.affixType,
+          tier: line.affixMeta.tier,
+          tierCount: line.affixMeta.tierCount,
+          tierNote: line.affixMeta.tierNote,
+          tierLabel: line.affixMeta.tierLabel,
+          rangeText: line.affixMeta.rangeText,
+          rollPct: line.affixMeta.rollPct,
+          tagKeys: line.affixMeta.tagKeys,
+          tagsByLang: line.affixMeta.tagsByLang,
+          modId: line.affixMeta.modId,
+          affixLinkKey: line.affixMeta.affixLinkKey,
+          tradeStatIds: line.affixMeta.tradeStatIds,
+          tradeParts: line.affixMeta.tradeParts,
+          dbUrls: line.affixMeta.dbUrls,
+          isUniqueItem: line.affixMeta.isUnique,
+          rawValue: parsed.value,
+          valueMin: parsed.valueMin ?? null,
+          valueMax: parsed.valueMax ?? null,
+          pobValue: null,
+          effectiveValue: parsed.value,
+          valueBasis: 'build_aggregate',
+          derivedFrom: parsed.derivedFrom ?? null,
+          condition: parsed.scope.condition,
+          locality: 'global',
+          lineByLang: parsed.lineByLang,
+        };
+        row.groups.jewel.sources.push(sourceEntry);
+      }
     }
   }
 
@@ -918,49 +989,52 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
 
       for (let i = 0; i < detailsEn.stats.length; i++) {
         const enStat = detailsEn.stats[i];
-        const parsed = parseModifierLine(enStat, {
+        const parsedList = toParsedList(parseModifierLine(enStat, {
           tw: detailsTw.translated[i] ?? enStat,
           cn: detailsCn.translated[i] ?? detailsTw.translated[i] ?? enStat,
           en: enStat,
-        }, { weaponSet: activeWeaponSet });
-        if (!parsed) continue;
-        const row = getOrCreateRow(parsed);
-        const sourceEntry = {
-          sourceKey: `${side}:tree:${treeVersion ?? 'unknown'}:${nodeId}:${i}`,
-          sourceType: 'tree',
-          side,
-          treeVersion,
-          nodeId,
-          weaponMode: mode,
-          isKeystone: detailsTw.isKeystone,
-          isRenamedOverride: detailsTw.isRenamedOverride,
-          nodeNameByLang: {
-            tw: detailsTw.name,
-            cn: detailsCn.name,
-            en: detailsEn.rawName || detailsEn.name,
-          },
-          jewelRef: jewelRef ? {
-            nodeId: jewelRef.nodeId,
-            itemId: jewelRef.item.id,
-            itemNameByLang: buildItemLabelByLang(jewelRef.item),
-          } : null,
-          poe2dbSlug: detailsTw.poe2dbSlug ?? null,
-          tradeOptionIds: detailsTw.tradeOptionIds ?? null,
-          dbUrls: detailsTw.dbUrls ?? null,
-          // Passive nodes NEVER carry equipment T-tiers
-          tier: null,
-          tierLabel: null,
-          rawValue: parsed.value,
-          valueMin: parsed.valueMin ?? null,
-          valueMax: parsed.valueMax ?? null,
-          pobValue: null,
-          effectiveValue: parsed.value,
-          valueBasis: 'build_aggregate',
-          condition: parsed.scope.condition,
-          locality: 'global',
-          lineByLang: parsed.lineByLang,
-        };
-        row.groups.tree.sources.push(sourceEntry);
+        }, { weaponSet: activeWeaponSet }));
+        for (const parsed of parsedList) {
+          const row = getOrCreateRow(parsed);
+          const expSuffix = parsed.expansionKey ? `:${parsed.expansionKey}` : '';
+          const sourceEntry = {
+            sourceKey: `${side}:tree:${treeVersion ?? 'unknown'}:${nodeId}:${i}${expSuffix}`,
+            sourceType: 'tree',
+            side,
+            treeVersion,
+            nodeId,
+            weaponMode: mode,
+            isKeystone: detailsTw.isKeystone,
+            isRenamedOverride: detailsTw.isRenamedOverride,
+            nodeNameByLang: {
+              tw: detailsTw.name,
+              cn: detailsCn.name,
+              en: detailsEn.rawName || detailsEn.name,
+            },
+            jewelRef: jewelRef ? {
+              nodeId: jewelRef.nodeId,
+              itemId: jewelRef.item.id,
+              itemNameByLang: buildItemLabelByLang(jewelRef.item),
+            } : null,
+            poe2dbSlug: detailsTw.poe2dbSlug ?? null,
+            tradeOptionIds: detailsTw.tradeOptionIds ?? null,
+            dbUrls: detailsTw.dbUrls ?? null,
+            // Passive nodes NEVER carry equipment T-tiers
+            tier: null,
+            tierLabel: null,
+            rawValue: parsed.value,
+            valueMin: parsed.valueMin ?? null,
+            valueMax: parsed.valueMax ?? null,
+            pobValue: null,
+            effectiveValue: parsed.value,
+            valueBasis: 'build_aggregate',
+            derivedFrom: parsed.derivedFrom ?? null,
+            condition: parsed.scope.condition,
+            locality: 'global',
+            lineByLang: parsed.lineByLang,
+          };
+          row.groups.tree.sources.push(sourceEntry);
+        }
       }
     }
   }
@@ -1036,6 +1110,10 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
     context: {
       side,
       weaponSet: activeWeaponSet,
+      coreStatsWeaponSet,
+      coreStatsMatchesWeaponSet,
+      mainSkillKey,
+      slotGateRequired,
       gamePatch,
       treeVersion,
       engineRevision: pobMatchesWeaponSet ? (pobStatSources?.engineRevision ?? null) : null,

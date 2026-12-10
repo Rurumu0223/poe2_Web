@@ -6,7 +6,7 @@ import {
   MODIFIER_LEDGER_SCHEMA_VERSION,
   PANEL_STAT_KEYS,
 } from '../modifier-ledger.mjs';
-import { filterLedgerRow } from '../dist/modifier-panel.js';
+import { computeModifierDelta, filterLedgerRow, shouldIncludeFilteredRow } from '../dist/modifier-panel.js';
 import { hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 
 function makeSampleBuild({ withPobSources = false, weapon2SwapSpellDmg = 140 } = {}) {
@@ -285,10 +285,13 @@ test('modifier ledger covers all 15 panel stats and sums 300% + 200% + 50% = 550
   assert.equal(rarityRow.category, 'loot');
   assert.equal(rarityRow.value, 18);
 
-  // Multi-line hybrid affix splits into ES + Stun Threshold rows, but shares affixInstanceKey and counts once in uniqueAffixInstanceCount
-  const esRow = ledger.rows.find(r => r.statKey === 'EnergyShield');
+  // Multi-line hybrid affix splits into Helmet local flat ES + global Stun Threshold rows, sharing affixInstanceKey and counting once in uniqueAffixInstanceCount
+  const localFlatEsRow = ledger.rows.find(r => r.rowKey === 'mod:EnergyShield:flat:flat:local_armour:Helmet|perm');
+  const globalEsRow = ledger.rows.find(r => r.statKey === 'EnergyShield');
   const stunRow = ledger.rows.find(r => r.rowKey === 'mod:stun_threshold_flat:flat:flat:global|perm');
-  assert.equal(esRow.groups.equipment.sources[0].affixInstanceKey, stunRow.groups.equipment.sources[0].affixInstanceKey);
+  assert.ok(localFlatEsRow && localFlatEsRow.value === 35);
+  assert.equal(globalEsRow.groups.equipment.count, 0); // Helmet's local flat ES does NOT pollute global ES!
+  assert.equal(localFlatEsRow.groups.equipment.sources[0].affixInstanceKey, stunRow.groups.equipment.sources[0].affixInstanceKey);
 
   // Str / Dex / Int pinned first in basic category
   const basicRows = ledger.rows.filter(r => r.category === 'basic');
@@ -340,7 +343,7 @@ test('modifier ledger isolates local/conditional/multiplicative/mechanic/weapon-
   // Local Weapon Physical Damage & Local Armour ES stay strictly separated from global modifiers
   const localPhys = l1.rows.find(r => r.scope.locality === 'local_weapon');
   assert.ok(localPhys && localPhys.value === 120);
-  const localArmourEs = l1.rows.find(r => r.scope.locality === 'local_armour');
+  const localArmourEs = l1.rows.find(r => r.rowKey === 'mod:energy_shield_inc:increased:%:local_armour:Helmet|perm');
   assert.ok(localArmourEs && localArmourEs.value === 134);
   const globalMaxEs = l1.rows.find(r => r.rowKey === 'mod:maximum_energy_shield_inc:increased:%:global|perm');
   assert.equal(globalMaxEs.value, 20); // Only jewel's global +20%, NOT helmet's local 134%!
@@ -421,4 +424,185 @@ test('snapshot preserves modifierLedger with independent ledgerRevision and enfo
 
   const normalNodeSrc = snapA.modifierLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm').groups.tree.sources.find(s => s.nodeId === 101);
   assert.deepEqual(normalNodeSrc.tradeOptionIds, ['enchant.stat_2954116742|101']);
+});
+
+test('Codex audit regressions: per-slot local isolation, 15 panel stats preservation, all-res/all-attr expansion, weapon-set & DPS delta guards', () => {
+  const dualBuild = {
+    slot: 'guide',
+    summary: {
+      gamePatch: '0.5.5',
+      build: { level: 92, treeVersion: '0_5' },
+      coreStats: {
+        Str: 120, Dex: 80, Int: 100, Life: 1500, EnergyShield: 4000, Mana: 600, Spirit: 100,
+        Armour: 8500, EffectiveBlockChance: 28, TotalEHP: 22000,
+        FireResist: 75, ColdResist: 75, LightningResist: 75, ChaosResist: 30, CombinedDPS: 18000,
+      },
+      weaponSetState: { activeWeaponSet: 1, useSecondWeaponSet: false },
+    },
+    equipment: {
+      slots: [
+        { name: 'Weapon 1', label: 'Weapon 1', selItemId: 11, shown: true },
+        { name: 'Weapon 2', label: 'Weapon 2', selItemId: 12, shown: true },
+        { name: 'Helmet', label: 'Helmet', selItemId: 13, shown: true },
+        { name: 'Body Armour', label: 'Body Armour', selItemId: 14, shown: true },
+        { name: 'Amulet', label: 'Amulet', selItemId: 15, shown: true },
+        { name: 'Ring 1', label: 'Ring 1', selItemId: 16, shown: true },
+      ],
+      items: [
+        {
+          id: 11, rarity: 'RARE', type: 'One Hand Mace', name: 'Mace A', baseName: 'Great Mace',
+          affixData: {
+            slug: 'One_Hand_Maces',
+            groups: {
+              implicits: [], prefixes: [
+                { affixType: 'prefix', tier: 1, text: '140% increased Physical Damage', lines: ['140% increased Physical Damage'] },
+                { affixType: 'prefix', tier: 2, text: 'Adds 10 to 20 Fire Damage', lines: ['Adds 10 to 20 Fire Damage'] },
+              ], suffixes: [], others: [],
+            },
+          },
+        },
+        {
+          id: 12, rarity: 'RARE', type: 'One Hand Mace', name: 'Mace B', baseName: 'Great Mace',
+          affixData: {
+            slug: 'One_Hand_Maces',
+            groups: {
+              implicits: [], prefixes: [
+                { affixType: 'prefix', tier: 1, text: '160% increased Physical Damage', lines: ['160% increased Physical Damage'] },
+                { affixType: 'prefix', tier: 1, text: 'Adds 15 to 25 Fire Damage', lines: ['Adds 15 to 25 Fire Damage'] },
+              ], suffixes: [], others: [],
+            },
+          },
+        },
+        {
+          id: 13, rarity: 'RARE', type: 'Helmet', name: 'Helm ES', baseName: 'Kamasan Tiara',
+          affixData: {
+            slug: 'Helmets_int',
+            groups: {
+              implicits: [], prefixes: [
+                { affixType: 'prefix', tier: 1, text: '+65 to maximum Energy Shield', lines: ['+65 to maximum Energy Shield'] },
+                { affixType: 'prefix', tier: 1, text: '110% increased Energy Shield', lines: ['110% increased Energy Shield'] },
+              ], suffixes: [], others: [],
+            },
+          },
+        },
+        {
+          id: 14, rarity: 'RARE', type: 'Body Armour', name: 'Body ES', baseName: 'Vile Robe',
+          affixData: {
+            slug: 'Body_Armours_int',
+            groups: {
+              implicits: [], prefixes: [
+                { affixType: 'prefix', tier: 1, text: '+95 to maximum Energy Shield', lines: ['+95 to maximum Energy Shield'] },
+                { affixType: 'prefix', tier: 2, text: '90% increased Energy Shield', lines: ['90% increased Energy Shield'] },
+              ], suffixes: [], others: [],
+            },
+          },
+        },
+        {
+          id: 15, rarity: 'RARE', type: 'Amulet', name: 'Global Amulet', baseName: 'Amber Amulet',
+          affixData: {
+            slug: 'Amulets',
+            groups: {
+              implicits: [{ affixType: 'implicit', text: '+10 to all Attributes', lines: ['+10 to all Attributes'], tagKeys: ['implicit'] }],
+              prefixes: [{ affixType: 'prefix', tier: 1, text: '+40 to maximum Energy Shield', lines: ['+40 to maximum Energy Shield'] }],
+              suffixes: [
+                { affixType: 'suffix', tier: 1, text: '+15% to all Elemental Resistances', lines: ['+15% to all Elemental Resistances'], modId: 'AllRes1', affixLinkKey: 'Amulets|explicit|AllRes1' },
+              ],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 16, rarity: 'RARE', type: 'Ring', name: 'Dual Res Ring', baseName: 'Sapphire Ring',
+          affixData: {
+            slug: 'Rings',
+            groups: {
+              implicits: [],
+              prefixes: [],
+              suffixes: [
+                { affixType: 'suffix', tier: 2, text: '+12% to Fire and Cold Resistances', lines: ['+12% to Fire and Cold Resistances'], modId: 'DualFC2' },
+              ],
+              others: [],
+            },
+          },
+        },
+      ],
+    },
+    skills: {
+      groups: [{ index: 1, isMain: true, displayNames: { en: 'Frostbolt' }, gems: [{ skillId: 'FrostboltPlayer', name: 'Frostbolt' }] }],
+    },
+    tree: { versionStamp: { treeVersion: '0_5' }, allocatedNodes: [], nodes: [] },
+    statSources: { weaponSet: 1, engineRevision: 7, stats: {} },
+  };
+
+  const ledgers = buildWeaponSetModifierLedgers(dualBuild, { side: 'current' });
+  const l1 = ledgers[1];
+  const l2 = ledgers[2];
+
+  // 1. P1: Local weapon & armour modifiers stay isolated per slot and never merge globally or cross-slot
+  const w1Phys = l1.rows.find(r => r.rowKey === 'mod:physical_damage_inc:increased:%:local_weapon:Weapon 1|perm');
+  const w2Phys = l1.rows.find(r => r.rowKey === 'mod:physical_damage_inc:increased:%:local_weapon:Weapon 2|perm');
+  assert.equal(w1Phys?.value, 140);
+  assert.equal(w2Phys?.value, 160);
+  assert.equal(l1.rows.find(r => r.rowKey === 'mod:physical_damage_inc:increased:%:global|perm'), undefined);
+
+  const w1Adds = l1.rows.find(r => r.scope.slotKey === 'Weapon 1' && r.kind === 'range');
+  const w2Adds = l1.rows.find(r => r.scope.slotKey === 'Weapon 2' && r.kind === 'range');
+  assert.equal(w1Adds?.valueMin, 10);
+  assert.equal(w1Adds?.valueMax, 20);
+  assert.equal(w2Adds?.valueMin, 15);
+  assert.equal(w2Adds?.valueMax, 25);
+
+  const helmEs = l1.rows.find(r => r.rowKey === 'mod:EnergyShield:flat:flat:local_armour:Helmet|perm');
+  const bodyEs = l1.rows.find(r => r.rowKey === 'mod:EnergyShield:flat:flat:local_armour:Body Armour|perm');
+  const globalFlatEs = l1.rows.find(r => r.statKey === 'EnergyShield');
+  assert.equal(helmEs?.value, 65);
+  assert.equal(bodyEs?.value, 95);
+  assert.equal(globalFlatEs?.value, 40); // Only Amulet's global +40 ES!
+
+  // 2. P2: All 15 panel stats are retained when all 3 source switches are ON (even Armour / EffectiveBlockChance with 0 gear/tree/jewel sources)
+  const armourRow = filterLedgerRow(l1.rows.find(r => r.statKey === 'Armour'), { equipment: true, tree: true, jewel: true });
+  const blockRow = filterLedgerRow(l1.rows.find(r => r.statKey === 'EffectiveBlockChance'), { equipment: true, tree: true, jewel: true });
+  assert.equal(shouldIncludeFilteredRow(armourRow, true), true);
+  assert.equal(shouldIncludeFilteredRow(blockRow, true), true);
+  assert.equal(shouldIncludeFilteredRow(armourRow, false), false); // Filtered out when only jewel switch is on
+
+  // 3. P2: All Attributes -> Str/Dex/Int, All Elemental Res -> Fire/Cold/Lightning, Dual Fire+Cold Res -> Fire/Cold
+  assert.equal(l1.rows.find(r => r.statKey === 'Str')?.value, 10);
+  assert.equal(l1.rows.find(r => r.statKey === 'Dex')?.value, 10);
+  assert.equal(l1.rows.find(r => r.statKey === 'Int')?.value, 10);
+  const fireRow = l1.rows.find(r => r.statKey === 'FireResist');
+  const coldRow = l1.rows.find(r => r.statKey === 'ColdResist');
+  const lightRow = l1.rows.find(r => r.statKey === 'LightningResist');
+  assert.equal(fireRow?.value, 27); // 15 + 12
+  assert.equal(coldRow?.value, 27); // 15 + 12
+  assert.equal(lightRow?.value, 15);
+  assert.equal(fireRow.groups.equipment.sources[0].affixLinkKey, 'Amulets|explicit|AllRes1');
+  assert.equal(l1.summary.uniqueAffixInstanceCount, 12); // One instance per affix (2+2+2+2+3+1=12), not inflated by expansion
+
+  // 4. P2: Weapon Set II must NOT inherit Weapon Set I panelRefValue; CombinedDPS delta guards different main skill & redTextGate
+  assert.equal(l1.context.coreStatsMatchesWeaponSet, true);
+  assert.equal(l1.rows.find(r => r.statKey === 'Armour')?.panelRefValue, 8500);
+  assert.equal(l2.context.coreStatsMatchesWeaponSet, false);
+  assert.equal(l2.rows.find(r => r.statKey === 'Armour')?.panelRefValue, null);
+  assert.equal(l2.rows.find(r => r.statKey === 'CombinedDPS')?.panelRefValue, null);
+  assert.equal(shouldIncludeFilteredRow(filterLedgerRow(l2.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true }), true), false);
+
+  const curDps = filterLedgerRow(l1.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  const sameSkillBuild = structuredClone(dualBuild);
+  sameSkillBuild.summary.coreStats.CombinedDPS = 12000;
+  const sameRefLedger = buildModifierLedger(sameSkillBuild, { side: 'reference', weaponSet: 1 });
+  const sameRefDps = filterLedgerRow(sameRefLedger.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(curDps, sameRefDps, l1, sameRefLedger).text, '+6,000');
+
+  const diffSkillBuild = structuredClone(dualBuild);
+  diffSkillBuild.skills.groups[0].gems[0].skillId = 'ArcPlayer';
+  const diffRefLedger = buildModifierLedger(diffSkillBuild, { side: 'reference', weaponSet: 1 });
+  const diffRefDps = filterLedgerRow(diffRefLedger.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(curDps, diffRefDps, l1, diffRefLedger).text, '—');
+
+  const gatedBuild = structuredClone(dualBuild);
+  gatedBuild.slotGate = { required: true };
+  const gatedRefLedger = buildModifierLedger(gatedBuild, { side: 'reference', weaponSet: 1 });
+  const gatedRefDps = filterLedgerRow(gatedRefLedger.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(curDps, gatedRefDps, l1, gatedRefLedger).text, '—');
 });
