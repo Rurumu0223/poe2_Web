@@ -130,7 +130,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);

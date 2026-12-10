@@ -6,7 +6,7 @@ import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
 import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, withL10nWrite } from './l10n-store.mjs';
-import { affixLinkKey } from './trade-affix-links.mjs';
+import { affixLinkKey, getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
 
 const poe2dbOrigins = {
@@ -71,6 +71,7 @@ const typeFallbacks = {
 };
 
 const dbCache = new Map();
+const basesIndexCache = new Map();
 
 function dbUrlsFor(name, hash = '') {
   if (!name) return null;
@@ -231,12 +232,14 @@ function normalizePoolRecord(raw, poolName) {
   const level = Number(raw.l ?? raw.level) || 1;
   const weight = Number(raw.w ?? raw.drop_chance) || 0;
   const families = Array.isArray(raw.f) ? raw.f : (Array.isArray(raw.families) ? raw.families : []);
+  const syntheticModId = Boolean(!raw.mod_id && !raw.id && !raw.h);
   const modId = raw.mod_id ?? raw.id ?? (families[0] ? `${families[0]}_${level}` : `${poolName}_${level}`);
   return {
     en,
     tw: raw.tw ?? null,
     cn: raw.cn ?? null,
     modId,
+    syntheticModId,
     name: raw.n ?? raw.name ?? '',
     level,
     weight,
@@ -264,13 +267,16 @@ function compileClassPools(poolsObj) {
       if (!grouped.has(groupKey)) grouped.set(groupKey, []);
       grouped.get(groupKey).push({
         modId: mod.modId,
+        syntheticModId: mod.syntheticModId,
         affixLinkKey: affixLinkKey(poolName, raw),
         name: mod.name,
         level: mod.level,
         weight: mod.weight,
         pool: poolName,
         family,
+        families: mod.families.length ? [...mod.families] : [family],
         affixType,
+        enTemplate: mod.en,
         twTemplate: mod.tw,
         cnTemplate: mod.cn,
         idNum: modTrailingNum(mod.modId),
@@ -281,6 +287,7 @@ function compileClassPools(poolsObj) {
     const bySkeleton = new Map();
     const byHybridLine = new Map();
     const byAffixKey = new Map();
+    const allEntries = [];
     for (const list of grouped.values()) {
       list.sort((a, b) => b.level - a.level || b.maxSum - a.maxSum || b.idNum - a.idNum);
       const tierCount = list.length;
@@ -289,6 +296,7 @@ function compileClassPools(poolsObj) {
         entry.tierCount = tierCount;
         entry.topTier = list[0];
         entry.bottomTier = list[list.length - 1];
+        allEntries.push(entry);
         if (entry.affixLinkKey) byAffixKey.set(entry.affixLinkKey, entry);
         if (!bySkeleton.has(entry.skeletonKey)) bySkeleton.set(entry.skeletonKey, []);
         bySkeleton.get(entry.skeletonKey).push(entry);
@@ -301,7 +309,7 @@ function compileClassPools(poolsObj) {
         }
       }
     }
-    pools.set(poolName, { bySkeleton, byHybridLine, byAffixKey });
+    pools.set(poolName, { bySkeleton, byHybridLine, byAffixKey, allEntries });
   }
   return { pools };
 }
@@ -377,6 +385,7 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
 
 export function clearAffixCache() {
   dbCache.clear();
+  basesIndexCache.clear();
   clearGemPackCache();
 }
 
@@ -1035,4 +1044,168 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     tierCount: tiers.length,
     tiers,
   };
+}
+
+export function enumerateClassAffixes({ rootDir, dataDir = rootDir, installRoot }, {
+  slug,
+  pools = ['normal'],
+  itemLevel = null,
+  includeSynthetic = false,
+} = {}) {
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  if (!db || !slug || !db.rawClasses?.[slug]) {
+    return {
+      slug: slug || null,
+      poolCoverage: {
+        patch: db?.patch ?? null,
+        source: db?.source ?? 'none',
+        poolsChecked: [],
+        totalAffixes: 0,
+      },
+      affixes: [],
+    };
+  }
+
+  const compiled = getCompiledClass(db, slug);
+  const verifiedLinks = getVerifiedFourDomainLinks({ baseRoot: rootDir, dataDir });
+  const maxIlvl = (itemLevel !== null && itemLevel !== undefined && Number.isFinite(Number(itemLevel)))
+    ? Number(itemLevel)
+    : null;
+  const poolsChecked = [];
+  const affixes = [];
+
+  const linksMap = verifiedLinks?.links ?? verifiedLinks?.affixes ?? null;
+  for (const poolName of pools) {
+    const pool = compiled?.pools?.get(poolName);
+    if (!pool) continue;
+    poolsChecked.push(poolName);
+    for (const entry of pool.allEntries) {
+      if (!includeSynthetic && entry.syntheticModId) continue;
+      if (maxIlvl !== null && entry.level > maxIlvl) continue;
+      const verified = entry.affixLinkKey ? (linksMap?.[entry.affixLinkKey] ?? null) : null;
+      const tradeParts = Array.isArray(verified?.parts) ? verified.parts : null;
+      const tradeStatIds = tradeParts ? [...new Set(tradeParts.map(p => p.id).filter(Boolean))] : null;
+      affixes.push({
+        slug,
+        pool: entry.pool,
+        domain: 'explicit',
+        affixType: entry.affixType,
+        modId: entry.modId,
+        syntheticModId: entry.syntheticModId,
+        affixLinkKey: entry.affixLinkKey,
+        family: entry.family,
+        families: entry.families,
+        ilvlReq: entry.level,
+        tier: entry.tier,
+        tierCount: entry.tierCount,
+        weight: entry.weight,
+        name: entry.name,
+        template: entry.enTemplate,
+        twTemplate: entry.twTemplate,
+        cnTemplate: entry.cnTemplate,
+        lines: entry.lines,
+        rollRanges: entry.ranges,
+        lineParts: entry.lineParts,
+        tradeParts,
+        tradeStatIds,
+      });
+    }
+  }
+
+  return {
+    slug,
+    poolCoverage: {
+      patch: db.patch,
+      source: db.source,
+      poolsChecked,
+      totalAffixes: affixes.length,
+    },
+    affixes,
+  };
+}
+
+function loadBasesIndexMap({ rootDir, dataDir = rootDir } = {}) {
+  const key = `${rootDir ?? ''}|${dataDir ?? ''}`;
+  if (basesIndexCache.has(key)) return basesIndexCache.get(key);
+  const candidates = l10nFileCandidates(rootDir, dataDir, 'bases-index.json.gz').map(([path]) => path);
+  let bases = [];
+  for (const p of candidates) {
+    if (!p || !existsSync(p)) continue;
+    try {
+      const parsed = JSON.parse(gunzipSync(readFileSync(p)).toString('utf8'));
+      if (Array.isArray(parsed?.bases) && parsed.bases.length) {
+        bases = parsed.bases;
+        break;
+      }
+    } catch { /* try next candidate */ }
+  }
+  basesIndexCache.set(key, bases);
+  return bases;
+}
+
+const SPECIAL_IMPLICIT_RE = /(?:\{variant:|Grants Skill:|additional Skill Slot|Modifier allowed|as though it was|Trigger |Gain .* on Kill|Socketed)/i;
+
+function parseBaseImplicits(baseName, impRaw) {
+  if (!impRaw || typeof impRaw !== 'string') {
+    return { implicitLines: [], implicitAffixes: [], hasSpecialImplicit: false };
+  }
+  const segments = impRaw.split(/\s+\/\s+|\r?\n/).map(normalizeText).filter(Boolean);
+  const implicitLines = [];
+  const implicitAffixes = [];
+  let hasSpecialImplicit = false;
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (SPECIAL_IMPLICIT_RE.test(seg)) {
+      hasSpecialImplicit = true;
+      implicitLines.push(seg);
+      continue;
+    }
+    const cleanSeg = stripTags(seg).text;
+    if (!cleanSeg) continue;
+    implicitLines.push(cleanSeg);
+    const compiled = compileTemplate(cleanSeg);
+    if (compiled) {
+      implicitAffixes.push({
+        affixType: 'implicit',
+        pool: 'base_implicit',
+        modId: `implicit:${baseName}:${i}`,
+        families: [`BaseImplicit:${baseName}:${i}`],
+        ilvlReq: 1,
+        tier: 1,
+        template: cleanSeg,
+        lines: compiled.lines,
+        rollRanges: compiled.ranges,
+      });
+    }
+  }
+
+  return { implicitLines, implicitAffixes, hasSpecialImplicit };
+}
+
+export function listBasesForSlug({ rootDir, dataDir = rootDir }, { slug, maxReqLevel = null } = {}) {
+  const allBases = loadBasesIndexMap({ rootDir, dataDir });
+  const maxLvl = (maxReqLevel !== null && maxReqLevel !== undefined && Number.isFinite(Number(maxReqLevel)))
+    ? Number(maxReqLevel)
+    : null;
+  const out = [];
+  for (const b of allBases) {
+    if (slug && b.slug !== slug) continue;
+    const reqLevel = Number(b.lvl) || 0;
+    if (maxLvl !== null && reqLevel > maxLvl) continue;
+    const parsed = parseBaseImplicits(b.n, b.imp);
+    out.push({
+      baseName: b.n,
+      names: { en: b.n, tw: b.tw || b.n, cn: b.cn || b.tw || b.n },
+      cat: b.cat,
+      sub: b.sub || 'default',
+      slug: b.slug,
+      reqLevel,
+      implicitRaw: b.imp ?? null,
+      implicitLines: parsed.implicitLines,
+      implicitAffixes: parsed.implicitAffixes,
+      hasSpecialImplicit: parsed.hasSpecialImplicit,
+    });
+  }
+  return out;
 }

@@ -476,7 +476,9 @@ test('Legality checks: ilvl, exclusive families, jewel 2/2 limit, roll bounds, s
       },
     },
   });
-  assert.equal(catWithThresholds.byPosition.W.candidates[1].legality.requiresMaxRoll, true);
+  // Witness is max roll (119), while relaxed purchase threshold (105..119) does NOT require max roll per Section 6.3
+  assert.equal(catWithThresholds.byPosition.W.candidates[1].legality.requiresWitnessMaxRoll, true);
+  assert.equal(catWithThresholds.byPosition.W.candidates[1].legality.requiresMaxRoll, false);
   const probThresh = buildUpgradeProblem({
     sourceMode: 'manual',
     baselineMode: 'fixed_plus_positions',

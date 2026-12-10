@@ -236,6 +236,35 @@ function evaluateTradeReadinessForCandidate(candidate) {
   return { status: 'exact', reviewReasons: [], affixCount: affixes.length, mappedAffixCount: mapped };
 }
 
+function enumerateEndpointAssignments(boundsList, sharedRollGroupFallback = null) {
+  if (!boundsList.length) return [[]];
+  const groupKeys = [];
+  const groupIndexByComponent = new Map();
+  for (let c = 0; c < boundsList.length; c++) {
+    const gk = boundsList[c].sharedGroup || sharedRollGroupFallback || `__ind_${c}`;
+    if (!groupKeys.includes(gk)) groupKeys.push(gk);
+    groupIndexByComponent.set(c, groupKeys.indexOf(gk));
+  }
+  if (groupKeys.length <= 6) {
+    const results = [];
+    const total = 1 << groupKeys.length;
+    for (let mask = 0; mask < total; mask++) {
+      const vals = [];
+      for (let c = 0; c < boundsList.length; c++) {
+        const gIdx = groupIndexByComponent.get(c);
+        const takeMax = Boolean((mask >> gIdx) & 1);
+        vals.push(takeMax ? boundsList[c].tMax : boundsList[c].tMin);
+      }
+      results.push(vals);
+    }
+    return results;
+  }
+  return [
+    boundsList.map(b => b.tMin),
+    boundsList.map(b => b.tMax),
+  ];
+}
+
 export function evaluateCandidateLegality(candidate, {
   positionKind = 'equipment',
   rollOverrides = null,
@@ -257,6 +286,8 @@ export function evaluateCandidateLegality(candidate, {
       },
       contributionsScaled: {},
       worstCaseScaled: {},
+      worstCaseMinScaled: {},
+      worstCaseMaxScaled: {},
       unmodeledEffects: [],
     };
   }
@@ -281,6 +312,8 @@ export function evaluateCandidateLegality(candidate, {
       },
       contributionsScaled: contribScaled,
       worstCaseScaled: { ...contribScaled },
+      worstCaseMinScaled: { ...contribScaled },
+      worstCaseMaxScaled: { ...contribScaled },
       unmodeledEffects: Array.isArray(candidate.unmodeledEffects) ? [...candidate.unmodeledEffects] : [],
     };
   }
@@ -290,6 +323,7 @@ export function evaluateCandidateLegality(candidate, {
   let prefixCount = 0;
   let suffixCount = 0;
   let requiresMaxRoll = Boolean(candidate.requiresMaxRoll);
+  let requiresWitnessMaxRoll = Boolean(candidate.requiresWitnessMaxRoll);
   const rarity = String(candidate.rarity ?? 'RARE').toUpperCase();
   const isJewel = positionKind === 'jewel' || candidate.positionKind === 'jewel' || candidate.type === 'Jewel';
   const defaultLimit = rarity === 'MAGIC' ? 1 : (isJewel ? 2 : 3);
@@ -302,7 +336,8 @@ export function evaluateCandidateLegality(candidate, {
   const sharedRollPctByGroup = new Map();
 
   let contributionsScaled = {};
-  let worstCaseScaled = {};
+  const worstCaseMinScaled = {};
+  const worstCaseMaxScaled = {};
   const unmodeledEffects = Array.isArray(candidate.unmodeledEffects) ? [...candidate.unmodeledEffects] : [];
 
   if (candidate.legalityHint === 'unverified') {
@@ -316,6 +351,7 @@ export function evaluateCandidateLegality(candidate, {
   };
 
   if (affixes.length) {
+    const preparedAffixes = [];
     for (let idx = 0; idx < affixes.length; idx++) {
       const affix = affixes[idx];
       if (!affix || typeof affix !== 'object') {
@@ -359,13 +395,14 @@ export function evaluateCandidateLegality(candidate, {
         }
       }
 
-      // Evaluate witness roll values
       const override = rollOverrides?.[idx] ?? rollOverrides?.[affix.modId] ?? rollOverrides?.[affix.affixLinkKey] ?? null;
       const rollValues = Array.isArray(override?.rollValues)
         ? override.rollValues
         : (Array.isArray(affix.rollValues) ? affix.rollValues : null);
       const rollRanges = Array.isArray(affix.rollRanges) ? affix.rollRanges : null;
       const rollStep = Number.isFinite(Number(affix.rollStep)) && Number(affix.rollStep) > 0 ? Number(affix.rollStep) : null;
+      const thresholds = override?.rollThresholds ?? affix.rollThresholds ?? null;
+      const hasThresholds = Array.isArray(thresholds) && rollRanges;
 
       if (rollValues && rollRanges) {
         if (rollValues.length !== rollRanges.length) {
@@ -391,7 +428,10 @@ export function evaluateCandidateLegality(candidate, {
                 }
               }
               if (maxS > minS) {
-                if (valS === maxS) requiresMaxRoll = true;
+                if (valS === maxS) {
+                  requiresWitnessMaxRoll = true;
+                  if (!hasThresholds) requiresMaxRoll = true;
+                }
                 pcts.push((valS - minS) / (maxS - minS));
               }
             }
@@ -414,15 +454,13 @@ export function evaluateCandidateLegality(candidate, {
         }
       }
 
-      // Compute witness affix metric contribution
       const { contribScaled, unmodeled } = computeAffixMetricContributions(affix, rollValues, slotContext);
       contributionsScaled = mergeScaledMaps(contributionsScaled, contribScaled, 1);
       unmodeledEffects.push(...unmodeled);
 
-      // Compute worst-case threshold contribution when rollThresholds are provided
-      const thresholds = override?.rollThresholds ?? affix.rollThresholds ?? null;
-      if (Array.isArray(thresholds) && rollRanges) {
-        const worstVals = [];
+      let componentBounds = null;
+      if (hasThresholds) {
+        componentBounds = [];
         for (let c = 0; c < rollRanges.length; c++) {
           const range = rollRanges[c];
           const rMin = Math.min(Number(range[0]), Number(range[1]));
@@ -436,16 +474,73 @@ export function evaluateCandidateLegality(candidate, {
           const tMaxS = toScaledInt(tMax);
           if (tMinS === null || tMaxS === null || tMinS > tMaxS || tMinS < minS || tMaxS > maxS) {
             issues.push({ code: 'threshold_out_of_bounds', index: idx, component: c, threshold: [tMin, tMax], range: [rMin, rMax] });
-            worstVals.push(rMin);
+            componentBounds.push({ tMin: rMin, tMax: rMax, rMin, rMax, sharedGroup: affix.sharedRollGroup ?? null });
           } else {
-            if (maxS > minS && tMinS === maxS) requiresMaxRoll = true;
-            worstVals.push(tMin);
+            if (maxS > minS && (tMinS === maxS || (tMaxS === minS && tMinS === minS))) {
+              requiresMaxRoll = true;
+            }
+            componentBounds.push({ tMin, tMax, rMin, rMax, sharedGroup: affix.sharedRollGroup ?? null });
           }
         }
-        const { contribScaled: wc } = computeAffixMetricContributions(affix, worstVals, slotContext);
-        worstCaseScaled = mergeScaledMaps(worstCaseScaled, wc, 1);
+      }
+      preparedAffixes.push({ idx, affix, contribScaled, componentBounds });
+    }
+
+    // Group affixes that share a cross-affix sharedRollGroup so their worst-case endpoints move in lockstep
+    const sharedGroupsMap = new Map();
+    const independentPrepared = [];
+    for (const item of preparedAffixes) {
+      const sg = item.affix.sharedRollGroup ? String(item.affix.sharedRollGroup) : null;
+      if (sg && item.componentBounds) {
+        if (!sharedGroupsMap.has(sg)) sharedGroupsMap.set(sg, []);
+        sharedGroupsMap.get(sg).push(item);
       } else {
-        worstCaseScaled = mergeScaledMaps(worstCaseScaled, contribScaled, 1);
+        independentPrepared.push(item);
+      }
+    }
+
+    for (const item of independentPrepared) {
+      if (!item.componentBounds) {
+        for (const [k, s] of Object.entries(item.contribScaled)) {
+          worstCaseMinScaled[k] = (worstCaseMinScaled[k] ?? 0) + s;
+          worstCaseMaxScaled[k] = (worstCaseMaxScaled[k] ?? 0) + s;
+        }
+        continue;
+      }
+      const assignments = enumerateEndpointAssignments(item.componentBounds, null);
+      const localMin = {};
+      const localMax = {};
+      for (const endpointVals of assignments) {
+        const { contribScaled: epScaled } = computeAffixMetricContributions(item.affix, endpointVals, slotContext);
+        for (const [k, s] of Object.entries(epScaled)) {
+          localMin[k] = localMin[k] === undefined ? s : Math.min(localMin[k], s);
+          localMax[k] = localMax[k] === undefined ? s : Math.max(localMax[k], s);
+        }
+      }
+      for (const k of new Set([...Object.keys(localMin), ...Object.keys(localMax)])) {
+        worstCaseMinScaled[k] = (worstCaseMinScaled[k] ?? 0) + (localMin[k] ?? 0);
+        worstCaseMaxScaled[k] = (worstCaseMaxScaled[k] ?? 0) + (localMax[k] ?? 0);
+      }
+    }
+
+    for (const [, groupItems] of sharedGroupsMap.entries()) {
+      const groupMin = {};
+      const groupMax = {};
+      for (const takeMax of [false, true]) {
+        let sumS = {};
+        for (const item of groupItems) {
+          const vals = item.componentBounds.map(b => (takeMax ? b.tMax : b.tMin));
+          const { contribScaled: epScaled } = computeAffixMetricContributions(item.affix, vals, slotContext);
+          sumS = mergeScaledMaps(sumS, epScaled, 1);
+        }
+        for (const [k, s] of Object.entries(sumS)) {
+          groupMin[k] = groupMin[k] === undefined ? s : Math.min(groupMin[k], s);
+          groupMax[k] = groupMax[k] === undefined ? s : Math.max(groupMax[k], s);
+        }
+      }
+      for (const k of new Set([...Object.keys(groupMin), ...Object.keys(groupMax)])) {
+        worstCaseMinScaled[k] = (worstCaseMinScaled[k] ?? 0) + (groupMin[k] ?? 0);
+        worstCaseMaxScaled[k] = (worstCaseMaxScaled[k] ?? 0) + (groupMax[k] ?? 0);
       }
     }
   } else {
@@ -453,17 +548,14 @@ export function evaluateCandidateLegality(candidate, {
     contributionsScaled = candidate.contributionsScaled
       ? { ...candidate.contributionsScaled }
       : toScaledRecord(candidate.contributions);
-    worstCaseScaled = candidate.worstCaseContributions
+    const directWorst = candidate.worstCaseContributions
       ? toScaledRecord(candidate.worstCaseContributions)
       : { ...contributionsScaled };
+    Object.assign(worstCaseMinScaled, directWorst);
+    Object.assign(worstCaseMaxScaled, candidate.worstCaseMaxContributions ? toScaledRecord(candidate.worstCaseMaxContributions) : directWorst);
     if (!candidate.contributions && !candidate.contributionsScaled && !candidate.isKeep) {
       unverifiedReasons.push('missing_affixes_and_contributions');
     }
-  }
-
-  // Merge candidate-level explicit additions ONLY when candidate didn't come purely from affixes (keep affix lines authoritative when affixes exist)
-  if (!affixes.length && candidate.worstCaseContributions) {
-    worstCaseScaled = toScaledRecord(candidate.worstCaseContributions);
   }
 
   if (prefixCount > prefixLimit) {
@@ -484,6 +576,7 @@ export function evaluateCandidateLegality(candidate, {
     issues,
     unverifiedReasons,
     requiresMaxRoll,
+    requiresWitnessMaxRoll,
     prefixCount,
     suffixCount,
     prefixLimit: Number.isFinite(prefixLimit) ? prefixLimit : null,
@@ -496,7 +589,9 @@ export function evaluateCandidateLegality(candidate, {
     },
     trade: tradeInfo,
     contributionsScaled,
-    worstCaseScaled,
+    worstCaseScaled: { ...worstCaseMinScaled },
+    worstCaseMinScaled,
+    worstCaseMaxScaled,
     unmodeledEffects,
   };
 }
@@ -535,11 +630,15 @@ function normalizeCandidate(raw, positionId, positionKind = 'equipment') {
     hasTreeImpact: Boolean(raw?.hasTreeImpact),
     affixes: Array.isArray(raw?.affixes) ? raw.affixes : [],
     implicitEffects: Array.isArray(raw?.implicitEffects) ? raw.implicitEffects : [],
+    grantedSkills: Array.isArray(raw?.grantedSkills) ? raw.grantedSkills : [],
+    mechanisms: Array.isArray(raw?.mechanisms) ? raw.mechanisms : [],
     unmodeledEffects: evaluation.unmodeledEffects,
     contributions,
     contributionsScaled: evaluation.contributionsScaled,
     worstCaseContributions,
     worstCaseScaled: evaluation.worstCaseScaled,
+    worstCaseMinScaled: evaluation.worstCaseMinScaled,
+    worstCaseMaxScaled: evaluation.worstCaseMaxScaled,
     legality: {
       status: evaluation.status,
       legal: evaluation.legal,
@@ -547,6 +646,7 @@ function normalizeCandidate(raw, positionId, positionKind = 'equipment') {
       issues: evaluation.issues,
       unverifiedReasons: evaluation.unverifiedReasons,
       requiresMaxRoll: evaluation.requiresMaxRoll,
+      requiresWitnessMaxRoll: evaluation.requiresWitnessMaxRoll,
       prefixCount: evaluation.prefixCount,
       suffixCount: evaluation.suffixCount,
     },
@@ -704,6 +804,9 @@ function normalizePositionItem(rawItem, positionId, positionKind) {
     hasTreeImpact: Boolean(rawItem?.hasTreeImpact),
     affixes: Array.isArray(rawItem?.affixes) ? rawItem.affixes : [],
     implicitEffects: Array.isArray(rawItem?.implicitEffects) ? rawItem.implicitEffects : [],
+    grantedSkills: Array.isArray(rawItem?.grantedSkills) ? rawItem.grantedSkills : [],
+    mechanisms: Array.isArray(rawItem?.mechanisms) ? rawItem.mechanisms : [],
+    requiresStats: rawItem?.requiresStats ?? null,
     unmodeledEffects,
     contributions,
     contributionsScaled: finalScaled,
@@ -1111,6 +1214,7 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
   const context = {
     weaponSet,
     sourceMask,
+    mainSkillKey: curLedger?.context?.mainSkillKey ?? input.mainSkillKey ?? null,
     treeVersion: curLedger?.context?.treeVersion ?? input.treeVersion ?? null,
     gamePatch: curLedger?.context?.gamePatch ?? input.gamePatch ?? null,
     rulesVersion: PLANNER_RULES_VERSION,
@@ -1339,6 +1443,8 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
           requiresMaxRoll: Boolean(cand.legality?.requiresMaxRoll),
           contributionsScaled: cand.contributionsScaled ?? {},
           worstCaseScaled: cand.worstCaseScaled ?? cand.contributionsScaled ?? {},
+          worstCaseMinScaled: cand.worstCaseMinScaled ?? cand.worstCaseScaled ?? cand.contributionsScaled ?? {},
+          worstCaseMaxScaled: cand.worstCaseMaxScaled ?? cand.worstCaseScaled ?? cand.contributionsScaled ?? {},
           unmodeledEffects: cand.unmodeledEffects ?? [],
           evidence: cand.evidence ?? { itemLegality: cand.isKeep ? 'verified' : 'unverified', additiveCoverage: 'full', tradeExpressibility: 'unmapped', marketListingObserved: false },
           trade: cand.trade ?? evaluateTradeReadinessForCandidate(cand),
@@ -1357,6 +1463,8 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
       ...cand,
       contributionsScaled: evalRes.contributionsScaled,
       worstCaseScaled: evalRes.worstCaseScaled,
+      worstCaseMinScaled: evalRes.worstCaseMinScaled ?? evalRes.worstCaseScaled,
+      worstCaseMaxScaled: evalRes.worstCaseMaxScaled ?? evalRes.worstCaseScaled,
       legality: {
         status: evalRes.status,
         legal: evalRes.legal,
@@ -1407,7 +1515,12 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
         affixes: [],
         contributionsScaled: {},
         worstCaseScaled: {},
+        worstCaseMinScaled: {},
+        worstCaseMaxScaled: {},
         unmodeledEffects: [],
+        implicitEffects: [],
+        grantedSkills: [],
+        mechanisms: [],
         legality: { status: 'verified', legal: true, verified: true, issues: [], unverifiedReasons: [], requiresMaxRoll: false },
         evidence: { itemLegality: 'verified', additiveCoverage: 'full', tradeExpressibility: 'none', marketListingObserved: false },
         trade: { status: 'none', reviewReasons: [], affixCount: 0, mappedAffixCount: 0 },
@@ -1435,13 +1548,72 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
 
   // Compute exact witness and worst-case totals: fixed + Σ finalByPos
   let afterScaled = { ...(problem.fixedScaled ?? {}) };
-  let worstCaseAfterScaled = { ...(problem.fixedScaled ?? {}) };
+  let worstCaseMinAfterScaled = { ...(problem.fixedScaled ?? {}) };
+  let worstCaseMaxAfterScaled = { ...(problem.fixedScaled ?? {}) };
   let unverifiedCandidates = [];
   let treeImpactCandidates = [];
   let changedPositions = [];
   const losses = [];
+  const mechanismChanges = [];
   const positionSummaries = [];
   const tradeByPosition = [];
+
+  const goalsByKey = new Map(problem.goals.map(g => [g.metricKey, g]));
+  const guardsByKey = new Map(problem.guards.map(g => [g.metricKey, g]));
+  const acceptedSigSet = new Set([
+    ...((problem.acceptedTradeoffs ?? []).map(a => a?.confirmationSignature ?? a).filter(Boolean)),
+    ...((plan.acceptedTradeoffs ?? []).map(a => a?.confirmationSignature ?? a).filter(Boolean)),
+  ]);
+
+  const normalizeItemEffects = item => {
+    const out = [];
+    const seen = new Set();
+    const pushEff = eff => {
+      if (!eff) return;
+      const obj = typeof eff === 'string' ? { text: eff } : eff;
+      const baseName = String(obj.id || obj.name || obj.rowKey || obj.text || '').trim().toLowerCase();
+      if (!baseName) return;
+      const cond = String(obj.condition || (obj.conditional ? 'conditional' : '')).trim().toLowerCase();
+      const lvl = obj.level != null ? String(obj.level) : '';
+      const scope = String(obj.scope || '').trim().toLowerCase();
+      const sig = `${baseName}|${cond}|${lvl}|${scope}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      const isMainSkill = Boolean(
+        obj.grantsMainSkill
+        || (obj.skillId && problem.context?.mainSkillKey && String(problem.context.mainSkillKey).includes(String(obj.skillId))),
+      );
+      const affectsGoalOrGuard = Boolean(obj.rowKey && (goalsByKey.has(obj.rowKey) || guardsByKey.has(obj.rowKey)));
+      let dependencyClass = obj.dependencyClass;
+      if (isMainSkill || obj.hasTreeImpact || affectsGoalOrGuard) {
+        dependencyClass = 'goal_or_build_critical';
+      } else if (dependencyClass !== 'independent' && dependencyClass !== 'goal_or_build_critical') {
+        dependencyClass = obj.verifiedIndependent ? 'independent' : 'unknown';
+      }
+      out.push({
+        baseIdentity: baseName,
+        signature: sig,
+        text: obj.text || obj.name || obj.rowKey,
+        condition: cond || null,
+        level: lvl || null,
+        scope: scope || null,
+        dependencyClass,
+        rowKey: obj.rowKey ?? null,
+      });
+    };
+
+    for (const m of item?.mechanisms ?? []) pushEff(m);
+    for (const gs of item?.grantedSkills ?? []) {
+      const obj = typeof gs === 'string' ? { name: `Grants Skill: ${gs}`, skillId: gs } : { ...gs, name: `Grants Skill: ${gs.name || gs.skillId}` };
+      pushEff(obj);
+    }
+    for (const imp of item?.implicitEffects ?? []) pushEff(imp);
+    for (const um of item?.unmodeledEffects ?? []) pushEff(um);
+    if (item?.hasTreeImpact) {
+      pushEff({ id: 'tree_impact', text: '改写天赋节点/范围珠宝', dependencyClass: 'goal_or_build_critical', hasTreeImpact: true });
+    }
+    return out;
+  };
 
   for (const pos of problem.positions) {
     const oldItem = pos.currentItem;
@@ -1457,12 +1629,70 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
           reasons: newItem.legality?.unverifiedReasons ?? ['unverified'],
         });
       }
-      for (const eff of oldItem.implicitEffects ?? []) {
-        losses.push({ positionId: pos.positionId, type: 'implicit_or_enchant_lost', text: String(eff) });
+
+      const oldEffects = normalizeItemEffects(oldItem);
+      const newEffects = normalizeItemEffects(newItem);
+      const newBySig = new Map(newEffects.map(e => [e.signature, e]));
+      const newByIdentity = new Map(newEffects.map(e => [e.baseIdentity, e]));
+      const oldByIdentity = new Map(oldEffects.map(e => [e.baseIdentity, e]));
+
+      for (const oldEff of oldEffects) {
+        if (newBySig.has(oldEff.signature)) {
+          // Exact equivalent effect preserved on replacement item -> zero prompt/loss!
+          continue;
+        }
+        const modMatch = newByIdentity.get(oldEff.baseIdentity) ?? null;
+        const changeType = modMatch ? 'modified' : 'lost';
+        const dep = modMatch
+          ? (oldEff.dependencyClass === 'goal_or_build_critical' || modMatch.dependencyClass === 'goal_or_build_critical'
+            ? 'goal_or_build_critical'
+            : (oldEff.dependencyClass === 'independent' && modMatch.dependencyClass === 'independent' ? 'independent' : 'unknown'))
+          : oldEff.dependencyClass;
+        const confirmationSignature = stableHash([
+          problem.revision,
+          pos.positionId,
+          oldEff.signature,
+          modMatch?.signature ?? 'none',
+        ]);
+        const changeEntry = {
+          positionId: pos.positionId,
+          changeType,
+          text: oldEff.text,
+          newText: modMatch?.text ?? null,
+          dependencyClass: dep,
+          needsReview: dep !== 'independent',
+          confirmationSignature,
+          userAccepted: acceptedSigSet.has(confirmationSignature),
+        };
+        mechanismChanges.push(changeEntry);
+        losses.push({
+          positionId: pos.positionId,
+          type: modMatch ? 'mechanism_modified' : 'unmodeled_effect_lost',
+          rowKey: oldEff.rowKey,
+          text: oldEff.text,
+          dependencyClass: dep,
+        });
       }
-      for (const eff of oldItem.unmodeledEffects ?? []) {
-        losses.push({ positionId: pos.positionId, type: 'unmodeled_effect_lost', rowKey: eff.rowKey ?? null, text: eff.text });
+      for (const newEff of newEffects) {
+        if (!oldByIdentity.has(newEff.baseIdentity) && !newItem.displacedBy) {
+          const confirmationSignature = stableHash([
+            problem.revision,
+            pos.positionId,
+            'none',
+            newEff.signature,
+          ]);
+          mechanismChanges.push({
+            positionId: pos.positionId,
+            changeType: 'gained',
+            text: newEff.text,
+            dependencyClass: newEff.dependencyClass,
+            needsReview: newEff.dependencyClass !== 'independent',
+            confirmationSignature,
+            userAccepted: acceptedSigSet.has(confirmationSignature),
+          });
+        }
       }
+
       if (!newItem.displacedBy) {
         tradeByPosition.push({
           positionId: pos.positionId,
@@ -1475,7 +1705,10 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     }
 
     afterScaled = mergeScaledMaps(afterScaled, newItem.contributionsScaled ?? {}, 1);
-    worstCaseAfterScaled = mergeScaledMaps(worstCaseAfterScaled, newItem.worstCaseScaled ?? newItem.contributionsScaled ?? {}, 1);
+    const minWc = newItem.worstCaseMinScaled ?? newItem.worstCaseScaled ?? newItem.contributionsScaled ?? {};
+    const maxWc = newItem.worstCaseMaxScaled ?? newItem.worstCaseScaled ?? newItem.contributionsScaled ?? {};
+    worstCaseMinAfterScaled = mergeScaledMaps(worstCaseMinAfterScaled, minWc, 1);
+    worstCaseMaxAfterScaled = mergeScaledMaps(worstCaseMaxAfterScaled, maxWc, 1);
 
     positionSummaries.push({
       positionId: pos.positionId,
@@ -1486,6 +1719,30 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
       requiresMaxRoll: Boolean(newItem.legality?.requiresMaxRoll),
       evidence: newItem.evidence,
     });
+  }
+
+  // Evaluate hard attribute usability requirements (requiresStats) on active/locked gear when Str/Dex/Int are tracked
+  const reqIssues = [];
+  const ATTR_METRIC_MAP = { Str: 'stat:Str:flat:global', Dex: 'stat:Dex:flat:global', Int: 'stat:Int:flat:global' };
+  for (const pos of problem.positions) {
+    const activeItem = finalByPos.get(pos.positionId);
+    const reqs = activeItem?.requiresStats;
+    if (!reqs || typeof reqs !== 'object') continue;
+    for (const [attr, reqVal] of Object.entries(reqs)) {
+      const mKey = ATTR_METRIC_MAP[attr];
+      if (!mKey || !Number.isFinite(Number(reqVal))) continue;
+      if (problem.baselineScaled?.[mKey] === undefined && afterScaled[mKey] === undefined) continue;
+      const worstAttrS = worstCaseMinAfterScaled[mKey] ?? afterScaled[mKey] ?? 0;
+      if (worstAttrS < toScaledInt(Number(reqVal))) {
+        reqIssues.push({
+          positionId: pos.positionId,
+          candidateId: activeItem.candidateId,
+          attr,
+          required: Number(reqVal),
+          worstCaseAvailable: fromScaledInt(worstAttrS),
+        });
+      }
+    }
   }
 
   // Evaluate per-item affixLocks
@@ -1505,12 +1762,12 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
 
   // Recompute all metrics independently
   const metricBreakdown = [];
-  const goalsByKey = new Map(problem.goals.map(g => [g.metricKey, g]));
-  const guardsByKey = new Map(problem.guards.map(g => [g.metricKey, g]));
   const allMetricKeys = new Set([
     ...problem.metrics.map(m => m.metricKey),
     ...Object.keys(problem.baselineScaled ?? {}),
     ...Object.keys(afterScaled),
+    ...Object.keys(worstCaseMinAfterScaled),
+    ...Object.keys(worstCaseMaxAfterScaled),
   ]);
 
   let allGoalsPassed = true;
@@ -1523,7 +1780,6 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     const meta = problem.metrics.find(m => m.metricKey === key) ?? defaultMetricMeta(key);
     const beforeS = problem.baselineScaled?.[key] ?? 0;
     const afterS = afterScaled[key] ?? 0;
-    const worstAfterS = worstCaseAfterScaled[key] ?? afterS;
     const netChangeS = afterS - beforeS;
 
     // Removed & added across changed positions only
@@ -1545,6 +1801,9 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     }
 
     const direction = goal?.direction ?? (meta.direction === 'unknown' ? 'higher_is_better' : meta.direction);
+    const worstAfterS = direction === 'lower_is_better'
+      ? (worstCaseMaxAfterScaled[key] ?? afterS)
+      : (worstCaseMinAfterScaled[key] ?? afterS);
     // Strictest requirement between goal and guard governs worst-case threshold verification
     let requiredTarget = goal ? goal.targetValue : null;
     let requiredFloor = guard ? guard.floorValue : null;
@@ -1597,11 +1856,24 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     });
   }
 
+  const criticalOrUnknownMechanisms = mechanismChanges.filter(m => m.needsReview);
+  let mechanismStatus = 'clean';
+  if (criticalOrUnknownMechanisms.length > 0 || treeImpactCandidates.length > 0) {
+    mechanismStatus = 'needs_review';
+  } else if (mechanismChanges.length > 0 || losses.some(l => l.type === 'allowed_metric_loss')) {
+    mechanismStatus = 'tradeoff_notice';
+  }
+
   let feasibility = 'feasible';
-  if (treeIncompleteBlocksGlobal || unverifiedCandidates.length > 0 || treeImpactCandidates.length > 0) {
-    feasibility = 'incomplete_data';
-  } else if (!allGoalsPassed || !allGuardsPassed || !allAffixLocksPassed) {
+  if (!allGoalsPassed || !allGuardsPassed || !allAffixLocksPassed || reqIssues.length > 0) {
     feasibility = 'infeasible';
+  } else if (
+    treeIncompleteBlocksGlobal
+    || unverifiedCandidates.length > 0
+    || treeImpactCandidates.length > 0
+    || criticalOrUnknownMechanisms.length > 0
+  ) {
+    feasibility = 'incomplete_data';
   }
 
   // Minimality is strictly separate from feasibility and NEVER trusts proposal assertions
@@ -1636,6 +1908,10 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     planId,
     valid: true,
     feasibility,
+    numericStatus: feasibility,
+    mechanismStatus,
+    mechanismChanges,
+    requirementIssues: reqIssues,
     minimality: {
       status: minimalityStatus,
       changedPositionCount,
@@ -1656,6 +1932,7 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
       ...(treeIncompleteBlocksGlobal ? ['incomplete_passive_tree'] : []),
       ...unverifiedCandidates.map(u => `unverified_candidate:${u.positionId}:${u.candidateId}`),
       ...treeImpactCandidates.map(id => `requires_independent_tree_recalc:${id}`),
+      ...criticalOrUnknownMechanisms.map(m => `mechanism_needs_review:${m.positionId}:${m.text}`),
     ],
   };
 }
