@@ -79,7 +79,7 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
         const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
           .find(Boolean);
         const support = supportById.get(gem.gemId);
-        const isGroupGrantedActive = Boolean((group.source || group.slot) && !gem.support && gemIdx === 0);
+        const isGroupGrantedActive = Boolean(group.source && !gem.support && gemIdx === 0);
         const fromItem = Boolean(gem.fromItem || isGroupGrantedActive);
         const fromNode = Boolean(gem.fromNode || /SkillGemAscendancy/i.test(gem.gemId ?? ''));
         const isInnate = /SkillGem(?:PlayerDefault|Innate)/i.test(gem.gemId ?? '') || (!gem.gemId && Boolean(gem.skillId));

@@ -9,8 +9,8 @@ import { gzipSync } from 'node:zlib';
 import { ANALYSIS_RESULT_JSON_SCHEMA, RESULT_SCHEMA_VERSION, validateAnalysisResult } from '../agents/protocol.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
-import { importTradeWishlistBatch } from '../trade-wishlist.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
+import { importTradeWishlistBatch, refreshTradeWishlistAll } from '../trade-wishlist.mjs';
 import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
 import { getTradeDataStatus } from '../updater.mjs';
 
@@ -482,4 +482,98 @@ test('Codex 0a9ab98 regressions: passive nodeId binding, canonical gem Trade2 na
   const status = await getTradeDataStatus(staleCtx, { remote: false });
   assert.equal(status.links.compatible, false);
   assert.equal(status.tree.usedByLinks, false);
+});
+
+test('Codex adc91af follow-up regressions: empty batch, refresh preserves invalid stats, bound slot tradeable, fromNode draft rejection, and null passive map cleanup', async t => {
+  // 1. [P1] Empty {} and target-less filter specs in batch must fail instead of producing unconditional search URLs
+  const batchEmpty = compileTradeBatch({
+    items: [
+      {},
+      { schemaVersion: 'poe2-trade-filter/1.0', stats: [] },
+    ],
+  }, ctx);
+  assert.equal(batchEmpty.summary.failedCount, 2);
+  assert.equal(batchEmpty.summary.readyCount, 0);
+  for (const r of batchEmpty.items) {
+    assert.equal(r.ok, false);
+    assert.equal(r.linkResult.ready, false);
+    assert.equal(r.linkResult.tradeUrl ?? null, null);
+  }
+
+  // 2. [P1] Refreshing wishlist must NOT turn an invalid non-array stats entry into ready:true
+  const tmpDir = await mkdtemp(join(tmpdir(), 'poe2-wl-refresh-invalid-'));
+  t.after(() => rm(tmpDir, { recursive: true, force: true }));
+  const wlCtx = { baseRoot, dataDir: tmpDir };
+  const imported = await importTradeWishlistBatch(wlCtx, {
+    items: [
+      {},
+      { schemaVersion: 'poe2-trade-filter/1.0', category: 'accessory.ring', stats: 'not-an-array' },
+    ],
+  });
+  assert.equal(imported.failedCount, 1, 'Empty {} must fail batch import');
+  assert.equal(imported.addedCount, 1);
+  assert.equal(imported.wishlist.items[0].compiled.ready, false);
+  assert.equal(imported.wishlist.items[0].spec.stats, 'not-an-array');
+
+  const refreshed = await refreshTradeWishlistAll(wlCtx);
+  assert.equal(refreshed.wishlist.items[0].compiled.ready, false, 'Refresh must keep invalid stats blocked');
+  assert.equal(refreshed.wishlist.items[0].compiled.tradeUrl, null);
+  assert.equal(refreshed.wishlist.items[0].spec.stats, 'not-an-array');
+
+  // 3. [P2] Normal gem bound to Weapon 1 (group.slot set, group.source=false) MUST remain tradeable!
+  const boundSnap = normalizeBuildSnapshot({
+    slot: 'guide',
+    summary: { build: { level: 95, className: 'Witch' } },
+    equipment: { slots: [], items: [] },
+    skills: {
+      groups: [{
+        index: 1,
+        source: false,
+        slot: 'Weapon 1',
+        displayLabel: 'Frost Bomb',
+        gems: [
+          { gemId: 'Metadata/Items/Gems/SkillGemFrostBomb', skillId: 'FrostBombPlayer', name: 'Frost Bomb', support: false, level: 20, quality: 20 },
+        ],
+      }],
+    },
+    tree: {
+      allocatedNodes: [56265],
+      nodes: [{ id: 56265, name: 'Throatseeker', notable: true, stats: [] }],
+    },
+  }, { role: 'current', l10nPatch: '1.0.0' });
+  const frostBomb = boundSnap.skills.groups[0].gems[0];
+  assert.equal(frostBomb.fromItem, false);
+  assert.equal(frostBomb.tradeable, true);
+  assert.equal(frostBomb.tradeCategory, 'gem.activegem');
+
+  // 4. [P2] buildTradeDraftFromGem must reject granted skills (fromNode/fromItem/ascendancy/default/missing gemId)
+  for (const granted of [
+    { name: 'Kelari, the Tainted Sands', fromNode: true },
+    { name: 'Mirror of Refraction', fromItem: true },
+    { name: 'Ice Nova', tradeable: false },
+    { gemId: 'Metadata/Items/Gems/SkillGemAscendancySummonSandDjinn', name: 'Kelari, the Tainted Sands' },
+    { gemId: 'Metadata/Items/Gems/SkillGemPlayerDefaultBow', name: 'Bow Shot' },
+    { gemId: null, skillId: 'GrantedSkillPlayer', name: 'Blink' },
+  ]) {
+    assert.throws(() => buildTradeDraftFromGem(granted, { ctx, league: 'Standard' }), /不可在市集交易/);
+  }
+
+  // 5. [P2] Re-hydrating with passiveLinksByNodeId: null (whole passive map missing) must clear old poe2dbId & dbUrls!
+  hydrateSnapshotTradeIds(boundSnap, getSnapshotHydrationContext(ctx));
+  assert.equal(boundSnap.passiveTree.allocatedNodes[0].poe2dbId, 'Throatseeker');
+  assert.ok(boundSnap.passiveTree.allocatedNodes[0].dbUrls?.tw);
+  assert.equal(boundSnap.passiveTree.notables[0].poe2dbId, 'Throatseeker');
+
+  hydrateSnapshotTradeIds(boundSnap, {
+    affixLinks: null,
+    gemsById: null,
+    gemsByName: null,
+    passiveLinksByNodeId: null,
+    dataVersions: { mappingVersion: 'trade2-v3-no-passives', rulesVersion: '1.0.0' },
+  });
+  assert.equal(boundSnap.passiveTree.allocatedNodes[0].poe2dbId, null);
+  assert.equal(boundSnap.passiveTree.allocatedNodes[0].poe2dbSlug, null);
+  assert.equal(boundSnap.passiveTree.allocatedNodes[0].dbUrls, null);
+  assert.equal(boundSnap.passiveTree.allocatedNodes[0].tradeOptionIds, null);
+  assert.equal(boundSnap.passiveTree.notables[0].poe2dbId, null);
 });

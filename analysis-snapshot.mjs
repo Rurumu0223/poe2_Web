@@ -197,7 +197,7 @@ function normalizeSkills(skills, weaponSetState, lang = 'all') {
       displayNames: cleanLangMap(group.displayNames, group.displayLabel, lang),
       supportBindings: group.supportBindings ?? null,
       gems: (group.gems ?? []).map((gem, gemIdx) => {
-        const isGroupGrantedActive = Boolean((group.source || group.slot) && !gem.support && gemIdx === 0);
+        const isGroupGrantedActive = Boolean(group.source && !gem.support && gemIdx === 0);
         const isAscendancyGem = /SkillGemAscendancy/i.test(gem.gemId ?? '');
         const isInnateSkill = /SkillGem(?:PlayerDefault|Innate)/i.test(gem.gemId ?? '');
         const isMissingGemId = !gem.gemId && Boolean(gem.skillId);
@@ -772,7 +772,7 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
         if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
           node.tradeOptionIds = [...hit.tradeOptionIds];
         }
-      } else if (passiveLinksByNodeId !== null) {
+      } else {
         node.poe2dbId = null;
         node.poe2dbSlug = null;
         node.dbUrls = null;

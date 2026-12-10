@@ -172,19 +172,15 @@ async function writeStore(dataDir, store) {
 
 function summarizeItemForStorage(spec, ctx, lang = 'cn') {
   const rules = loadTradeRules(ctx);
-  const specForCompile = {
+  const cleanSpec = {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
     ...spec,
-    ...(spec?.stats === undefined ? { stats: [] } : {}),
-  };
-  const cleanSpec = {
-    ...specForCompile,
-    stats: Array.isArray(spec?.stats) ? spec.stats : [],
+    ...(spec?.stats === undefined ? { stats: [] } : { stats: spec.stats }),
   };
   let compiled = null;
   let compileError = null;
   try {
-    compiled = compileTradeLink({ ...specForCompile, lang, allowDropUnresolved: false }, ctx);
+    compiled = compileTradeLink({ ...cleanSpec, lang, allowDropUnresolved: false }, ctx);
   } catch (err) {
     compileError = err?.message || '编译筛选链接失败';
   }
@@ -259,13 +255,19 @@ export async function upsertTradeWishlistItem(ctx, {
     const store = await readStore(ctx, lang);
     const existingIdx = id ? store.items.findIndex(item => item.id === id) : -1;
     if (id && existingIdx < 0) throw new Error('此预购条目已不存在。');
-    const evaluated = evaluateTradeStats({ ...spec, autoDisableForeign: false }, ctx);
-    const enrichedSpec = {
-      ...spec,
-      poolSlugs: evaluated.poolSlugs,
-      maxAffixPerSide: evaluated.maxAffixPerSide,
-      stats: evaluated.stats,
-    };
+    const hasValidStatsArray = Array.isArray(spec.stats)
+      && spec.stats.every(row => row && typeof row === 'object' && !Array.isArray(row));
+    const evaluated = hasValidStatsArray
+      ? evaluateTradeStats({ ...spec, autoDisableForeign: false }, ctx)
+      : null;
+    const enrichedSpec = evaluated
+      ? {
+          ...spec,
+          poolSlugs: evaluated.poolSlugs,
+          maxAffixPerSide: evaluated.maxAffixPerSide,
+          stats: evaluated.stats,
+        }
+      : { ...spec };
     const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
     const now = new Date().toISOString();
 
@@ -437,13 +439,19 @@ export async function refreshTradeWishlistAll(ctx, { lang = 'cn', realm = null, 
         ...(realm ? { realm } : {}),
         ...(league ? { league } : {}),
       };
-      const evaluated = evaluateTradeStats({ ...nextSpec, autoDisableForeign: false }, ctx);
-      const enrichedSpec = {
-        ...nextSpec,
-        poolSlugs: evaluated.poolSlugs,
-        maxAffixPerSide: evaluated.maxAffixPerSide,
-        stats: evaluated.stats,
-      };
+      const hasValidStatsArray = Array.isArray(nextSpec.stats)
+        && nextSpec.stats.every(row => row && typeof row === 'object' && !Array.isArray(row));
+      const evaluated = hasValidStatsArray
+        ? evaluateTradeStats({ ...nextSpec, autoDisableForeign: false }, ctx)
+        : null;
+      const enrichedSpec = evaluated
+        ? {
+            ...nextSpec,
+            poolSlugs: evaluated.poolSlugs,
+            maxAffixPerSide: evaluated.maxAffixPerSide,
+            stats: evaluated.stats,
+          }
+        : nextSpec;
       const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
       return {
         ...item,

@@ -1447,6 +1447,16 @@ export function buildTradeDraftFromGem(gem, {
   league = null,
   ctx = {},
 } = {}) {
+  if (
+    !gem || typeof gem !== 'object'
+    || gem.tradeable === false
+    || gem.fromItem
+    || gem.fromNode
+    || /SkillGem(?:Ascendancy|PlayerDefault|Innate)/i.test(gem.gemId ?? '')
+    || (!gem.gemId && Boolean(gem.skillId))
+  ) {
+    throw new Error('装备或升华授予的自带技能不可在市集交易，无法生成宝石筛选草稿。');
+  }
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
   const catalog = loadGemCatalog(ctx);
@@ -2454,6 +2464,9 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
     const fallbackSlot = entry?.slotKey || entry?.item?.slotKey || null;
     const fallbackLabel = entry?.label || entry?.uniqueName || entry?.baseName || entry?.item?.title || entry?.item?.baseName || entry?.category || `装备 #${index + 1}`;
     try {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new Error('批量条目必须是对象。');
+      }
       const unwrapped = entry?.spec && typeof entry.spec === 'object' ? { ...entry.spec, label: entry.label ?? entry.spec.label, id: entry.id ?? entry.spec.id, slotKey: entry.slotKey ?? entry.spec.slotKey } : entry;
       if (unwrapped?.schemaVersion && unwrapped.schemaVersion !== TRADE_FILTER_SCHEMA_VERSION) {
         throw new Error(`不支持的筛选协议版本：${unwrapped.schemaVersion}`);
@@ -2463,6 +2476,30 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
         || unwrapped?.stats !== undefined
         || (entry?.spec && typeof entry.spec === 'object'),
       );
+      if (isFilterSpec) {
+        const hasTarget = Boolean(
+          (typeof unwrapped.category === 'string' && unwrapped.category.trim())
+          || (typeof unwrapped.uniqueName === 'string' && unwrapped.uniqueName.trim())
+          || (typeof unwrapped.gemName === 'string' && unwrapped.gemName.trim())
+          || (typeof unwrapped.baseName === 'string' && unwrapped.baseName.trim())
+          || (Array.isArray(unwrapped.stats) && unwrapped.stats.length > 0)
+          || (unwrapped.stats !== undefined && !Array.isArray(unwrapped.stats)),
+        );
+        if (!hasTarget) {
+          throw new Error('批量筛选条目缺少检索目标（category / uniqueName / gemName / baseName / stats 至少需填一项）。');
+        }
+      } else {
+        const rawItem = unwrapped?.item ?? unwrapped;
+        const looksLikeItem = Boolean(
+          rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem) && (
+            rawItem.raw || rawItem.type || rawItem.baseName || rawItem.title || rawItem.name
+            || rawItem.affixData || rawItem.affixes || rawItem.implicitMods || rawItem.explicitMods
+          ),
+        );
+        if (!looksLikeItem) {
+          throw new Error('批量条目缺少有效的筛选条件或装备数据。');
+        }
+      }
       const draft = isFilterSpec
         ? { realm, league, currency, ...unwrapped, lang: unwrapped.lang || lang }
         : buildTradeDraftFromItem(unwrapped?.item ?? unwrapped, {
