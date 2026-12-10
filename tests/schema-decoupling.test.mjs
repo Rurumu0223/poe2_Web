@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -14,7 +16,7 @@ import { activateL10nFiles, L10N_FILES, TRADE_LINKS_FILE } from '../l10n-store.m
 import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
 import { importTradeWishlistBatch, refreshTradeWishlistAll } from '../trade-wishlist.mjs';
 import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
-import { getTradeDataStatus } from '../updater.mjs';
+import { getTradeDataStatus, startUpdateJob } from '../updater.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
 const dataDir = join(baseRoot, 'tests', 'isolated-data');
@@ -654,4 +656,82 @@ test('Codex final boundary regressions: renamed override sources, legacy passive
     }, 'task_inactive_01');
     assert.equal(check.valid, false, `Inactive tradeSpec must fail protocol validation: ${JSON.stringify(spec)}`);
   }
+});
+
+test('Codex 796bb96 regressions: dropped-all-stats batch block, renamed override snapshot isolation, and tree-first l10n release update', async t => {
+  // 1. [P1] allowDropUnresolved dropping all stats with no remaining category/unique/gem/base target must fail instead of returning unconditional URL
+  const droppedAll = compileTradeBatch({
+    allowDropUnresolved: true,
+    items: [
+      { schemaVersion: 'poe2-trade-filter/1.0', stats: [{ statId: 'explicit.stat_999999999', enabled: true }] },
+      { schemaVersion: 'poe2-trade-filter/1.0', category: 'accessory.ring', stats: [{ statId: 'explicit.stat_999999999', enabled: true }] },
+    ],
+  }, ctx);
+  assert.equal(droppedAll.items[0].ok, false);
+  assert.equal(droppedAll.items[0].linkResult.ready, false);
+  assert.equal(droppedAll.items[0].linkResult.tradeUrl ?? null, null);
+  assert.equal(droppedAll.items[1].ok, true, 'Category target remains valid when unresolved stat is explicitly dropped');
+  assert.equal(droppedAll.items[1].linkResult.ready, true);
+
+  // 2. [P2] Renamed passive override in agent snapshot must NOT inherit or re-hydrate original node's poe2dbId or tradeOptionIds
+  const ovSnap = normalizeBuildSnapshot({
+    slot: 'guide',
+    summary: { build: { level: 95, className: 'Witch' } },
+    equipment: { slots: [], items: [] },
+    skills: { groups: [] },
+    tree: {
+      allocatedNodes: [56265],
+      overrides: {
+        56265: { name: 'Conquered Notable', why: 'Timeless Jewel', stats: ['+25 to Maximum Life'] },
+      },
+      nodes: [{
+        id: 56265,
+        name: 'Throatseeker',
+        notable: true,
+        poe2dbId: 'Throatseeker',
+        poe2dbSlug: 'Throatseeker',
+        dbUrls: { tw: 'https://poe2db.tw/tw/Throatseeker' },
+        tradeOptionIds: ['enchant.stat_2954116742|56265'],
+        stats: ['+30% to Critical Damage Bonus'],
+      }],
+    },
+  }, { role: 'current', l10nPatch: '1.0.0' });
+  hydrateSnapshotTradeIds(ovSnap, getSnapshotHydrationContext(ctx));
+  const ovNode = ovSnap.passiveTree.allocatedNodes[0];
+  assert.equal(ovNode.name, 'Conquered Notable');
+  assert.equal(ovNode.poe2dbId, null);
+  assert.equal(ovNode.poe2dbSlug, null);
+  assert.equal(ovNode.dbUrls, null);
+  assert.equal(ovNode.tradeOptionIds, null);
+  assert.equal(ovSnap.passiveTree.notables[0].poe2dbId, null);
+
+  // 3. [P2] Updating passive tree asset FIRST must NOT block subsequent l10n release update
+  const tmpDir = await mkdtemp(join(tmpdir(), 'poe2-tree-first-l10n-'));
+  const cachedTreeDir = join(tmpDir, '.assets-cache', 'tree', '0_5');
+  await mkdir(cachedTreeDir, { recursive: true });
+  await writeFile(join(cachedTreeDir, 'data.json.gz'), gzipSync(Buffer.from(JSON.stringify({ data: { nodes: {} } }))));
+
+  const folder = join(baseRoot, 'l10n');
+  const manifest = { ...JSON.parse(readFileSync(join(folder, 'l10n-manifest.json'), 'utf8')), patch: '9.9.9', updatedAt: '2099-01-01T00:00:00.000Z' };
+  const allowed = new Set([manifest.file, ...Object.keys(manifest.companions)]);
+  const mirror = createServer((req, res) => {
+    const name = req.url.slice(1);
+    if (name === 'l10n-manifest.json') return res.end(JSON.stringify(manifest));
+    if (!allowed.has(name)) { res.statusCode = 404; return res.end(); }
+    res.end(readFileSync(join(folder, name)));
+  });
+  await new Promise(resolve => mirror.listen(0, '127.0.0.1', resolve));
+  const origUrl = process.env.POE2_L10N_URL;
+  process.env.POE2_L10N_URL = `http://127.0.0.1:${mirror.address().port}`;
+  t.after(async () => {
+    mirror.closeAllConnections();
+    await new Promise(resolve => mirror.close(resolve));
+    if (origUrl === undefined) delete process.env.POE2_L10N_URL;
+    else process.env.POE2_L10N_URL = origUrl;
+    await rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const job = startUpdateJob('l10n', { rootDir: baseRoot, baseRoot, dataDir: tmpDir });
+  for (let i = 0; i < 150 && !['done', 'error'].includes(job.status); i++) await delay(30);
+  assert.equal(job.status, 'done', `Expected l10n release update to succeed even after newer tree asset, got error: ${job.error}`);
 });

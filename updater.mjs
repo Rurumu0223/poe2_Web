@@ -581,10 +581,13 @@ async function updateL10nFiles(ctx, mode, job) {
     const treeCompatible = linkData?.sources?.tree?.sha256
       ? Boolean(currentTree && linkData.sources.tree.sha256 === currentTree.sha256)
       : !hasPassives;
-    const compatible = linkData && linkData.sources.mods?.sha256 === sha256Buffer(modsBytes)
-      && linkData.sources.market?.sha256 === sha256Buffer(marketBytes)
-      && treeCompatible;
-    if (downloadedLinks && !compatible) throw new Error('发布的关联包与词库版本不一致，已保留原词库。');
+    const modsAndMarketCompatible = Boolean(
+      linkData
+      && linkData.sources.mods?.sha256 === sha256Buffer(modsBytes)
+      && linkData.sources.market?.sha256 === sha256Buffer(marketBytes),
+    );
+    const compatible = modsAndMarketCompatible && treeCompatible;
+    if (downloadedLinks && !modsAndMarketCompatible) throw new Error('发布的关联包与词库版本不一致，已保留原词库。');
     const engine = await inspectTradeEngine(ctx.engineDir);
     if (mode === 'local' && !engine) throw new Error('请先配置已初始化的 PoB2 引擎，再重建关联。');
     if (engine && (mode !== 'release' || !compatible)) {

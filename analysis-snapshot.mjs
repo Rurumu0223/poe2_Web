@@ -276,20 +276,25 @@ function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all') {
       : pickLangMap(raw?.statsByLang, lang);
     const isJewelSocket = Boolean(raw?.isJewelSocket || jewelsByNodeId.has(id) || /Jewel Socket/i.test(effectiveName ?? ''));
     const isKeystone = Boolean(raw?.isKeystone || (effectiveName && keystoneNames.has(effectiveName)));
+    const isRenamedOverride = Boolean(
+      ov?.name && raw?.name
+      && String(ov.name).trim().toLowerCase() !== String(raw.name).trim().toLowerCase(),
+    );
 
     const summary = {
       id,
-      poe2dbId: raw?.poe2dbId ?? null,
-      poe2dbSlug: raw?.poe2dbSlug ?? extractPoE2DBSlugFromUrls(raw?.dbUrls),
-      dbUrls: pickLangMap(raw?.dbUrls, lang),
+      poe2dbId: isRenamedOverride ? (ov?.poe2dbId ?? null) : (raw?.poe2dbId ?? null),
+      poe2dbSlug: isRenamedOverride ? (ov?.poe2dbSlug ?? extractPoE2DBSlugFromUrls(ov?.dbUrls)) : (raw?.poe2dbSlug ?? extractPoE2DBSlugFromUrls(raw?.dbUrls)),
+      dbUrls: isRenamedOverride ? pickLangMap(ov?.dbUrls, lang) : pickLangMap(raw?.dbUrls, lang),
       name: effectiveName,
       names: effectiveNames,
       ascendancy: raw?.ascendancy ?? null,
       notable: Boolean(raw?.notable),
       isKeystone,
       isJewelSocket,
-      tradeOptionIds: Array.isArray(raw?.tradeOptionIds) ? raw.tradeOptionIds : null,
+      tradeOptionIds: isRenamedOverride ? null : (Array.isArray(raw?.tradeOptionIds) ? raw.tradeOptionIds : null),
       overrideReason: ov?.why ?? null,
+      ...(isRenamedOverride ? { overrideRenamed: true } : {}),
       stats: effectiveStats,
       statsByLang: effectiveStatsByLang,
     };
@@ -763,7 +768,12 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
   if (snapshot.passiveTree?.allocatedNodes) {
     const hydratedById = new Map();
     for (const node of snapshot.passiveTree.allocatedNodes) {
-      const hit = passiveLinksByNodeId?.get(Number(node.id)) ?? null;
+      const rawHit = passiveLinksByNodeId?.get(Number(node.id)) ?? null;
+      const isRenamed = Boolean(
+        node.overrideRenamed
+        || (rawHit?.name && node.name && String(node.name).trim().toLowerCase() !== String(rawHit.name).trim().toLowerCase()),
+      );
+      const hit = isRenamed ? null : rawHit;
       node.tradeOptionIds = null;
       if (hit) {
         node.poe2dbId = hit.poe2dbId ?? null;

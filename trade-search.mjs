@@ -2515,6 +2515,19 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
       if (allowDropUnresolved) draft.allowDropUnresolved = true;
 
       const linkResult = compileTradeLink({ ...draft, lang }, ctx);
+      const sum = linkResult.appliedSummary;
+      const hasEffectiveCompiledTarget = Boolean(
+        sum && (
+          (Array.isArray(sum.stats) && sum.stats.length > 0)
+          || sum.category
+          || sum.isUnique
+          || sum.isGem
+          || sum.baseType
+        ),
+      );
+      if (linkResult.ready && !hasEffectiveCompiledTarget) {
+        throw new Error('所有词条均无法解析且未指定装备或宝石目标，已阻止生成无条件搜索链接。');
+      }
       return {
         index,
         ok: true,
@@ -2580,6 +2593,7 @@ export function getSnapshotHydrationContext(ctx = {}) {
     if (!Number.isFinite(id)) continue;
     const slug = meta?.poe2dbSlug || null;
     passiveLinksByNodeId.set(id, {
+      name: meta?.name ?? null,
       poe2dbId: slug,
       poe2dbSlug: slug,
       dbUrls: slug ? buildPoE2DBUrls(slug) : null,
