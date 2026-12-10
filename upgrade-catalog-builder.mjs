@@ -1,4 +1,4 @@
-import { toScaledInt } from './dist/modifier-projection.js';
+import { fromScaledInt, toScaledInt } from './dist/modifier-projection.js';
 import {
   enumerateClassAffixes,
   listBasesForSlug,
@@ -55,11 +55,15 @@ function helpsRelevantMetrics(contribScaled, relevantDirections) {
   return false;
 }
 
-function scoreScaledForRelevant(contribScaled, relevantDirections) {
+function scoreScaledForRelevant(contribScaled, relevantDirections, goalMetrics = null, metricScales = null) {
   let score = 0;
   for (const [k, dir] of relevantDirections.entries()) {
     const s = contribScaled[k] ?? 0;
-    score += dir === 'lower_is_better' ? -s : s;
+    if (s === 0) continue;
+    const scale = metricScales?.get(k) || 10000;
+    const weight = goalMetrics?.has(k) ? 10 : 1;
+    const norm = (dir === 'lower_is_better' ? -s : s) / scale;
+    score += norm * weight;
   }
   return score;
 }
@@ -85,6 +89,7 @@ function selectRepresentativeBases(allBases, originalBaseName, relevantDirection
       contribMid: {},
       helpsGoal: false,
       isOriginal: true,
+      baseUnverified: true,
     });
   }
 
@@ -129,9 +134,10 @@ function evaluateBaseContributions(base, relevantDirections) {
   };
 }
 
-function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lockFamilies) {
+function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lockFamilies, goalMetrics = null) {
   // Filter to affixes that help at least one target/guard metric or match a position affix lock
   const relevant = [];
+  const metricScales = new Map();
   for (const affix of poolAffixes) {
     const evMax = evaluateTemplateContributionsScaled(affix, 'max', {});
     const matchesLock = lockIds.has(affix.modId)
@@ -139,13 +145,21 @@ function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lo
       || (affix.families ?? []).some(f => lockFamilies.has(f));
     if (!helpsRelevantMetrics(evMax.contributionsScaled, relevantDirections) && !matchesLock) continue;
     if (evMax.hasUnmodeled && !matchesLock && !helpsRelevantMetrics(evMax.contributionsScaled, relevantDirections)) continue;
+    for (const [k, dir] of relevantDirections.entries()) {
+      const s = evMax.contributionsScaled[k] ?? 0;
+      const eff = dir === 'lower_is_better' ? -s : s;
+      if (eff > 0) metricScales.set(k, Math.max(metricScales.get(k) ?? 10000, eff));
+    }
     relevant.push({
       affix,
       evMax,
       evMid: evaluateTemplateContributionsScaled(affix, 'mid', {}),
       matchesLock,
-      scoreMax: scoreScaledForRelevant(evMax.contributionsScaled, relevantDirections),
+      scoreMax: 0,
     });
+  }
+  for (const item of relevant) {
+    item.scoreMax = scoreScaledForRelevant(item.evMax.contributionsScaled, relevantDirections, goalMetrics, metricScales);
   }
 
   // Group by (affixType, family, metric signature) and retain top T1, T2, and any locked mod
@@ -170,18 +184,56 @@ function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lo
     }
     kept.push(...selected);
   }
-  return kept;
+  return { kept, metricScales };
 }
 
-function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, maxAffixesPerCombo = 4, perSlotCap = 45 }) {
-  // Rank best representatives per metric so top items for every relevant metric are combined
+function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, maxAffixesPerCombo = 4, perSlotCap = 45, goalMetrics = null, relevantDirections = null }) {
+  // Guarantee best prefixes/suffixes for each GOAL metric before filling with overall normalized best
+  const prefixPicked = [];
+  const suffixPicked = [];
+  const seenRep = new Set();
+  const pushRep = x => {
+    if (seenRep.has(x)) return false;
+    seenRep.add(x);
+    if (x.affix.affixType === 'prefix') prefixPicked.push(x);
+    else if (x.affix.affixType === 'suffix') suffixPicked.push(x);
+    return true;
+  };
+
+  if (goalMetrics?.size && relevantDirections) {
+    const perGoalSlice = Math.max(2, Math.floor(10 / goalMetrics.size));
+    for (const gKey of goalMetrics) {
+      const dir = relevantDirections.get(gKey) ?? 'higher_is_better';
+      const matching = repAffixes
+        .filter(x => {
+          const s = x.evMax.contributionsScaled[gKey] ?? 0;
+          return dir === 'lower_is_better' ? s < 0 : s > 0;
+        })
+        .sort((a, b) => {
+          const sa = a.evMax.contributionsScaled[gKey] ?? 0;
+          const sb = b.evMax.contributionsScaled[gKey] ?? 0;
+          return dir === 'lower_is_better' ? sa - sb : sb - sa;
+        });
+      let pGot = 0;
+      let sGot = 0;
+      for (const x of matching) {
+        if (x.affix.affixType === 'prefix' && pGot < perGoalSlice && prefixPicked.length < 12) {
+          if (pushRep(x)) pGot++;
+        } else if (x.affix.affixType === 'suffix' && sGot < perGoalSlice && suffixPicked.length < 12) {
+          if (pushRep(x)) sGot++;
+        }
+      }
+    }
+  }
+
   const bestByType = repAffixes
     .slice()
     .sort((a, b) => b.scoreMax - a.scoreMax || (a.affix.tier ?? 99) - (b.affix.tier ?? 99));
-
-  const prefixes = bestByType.filter(x => x.affix.affixType === 'prefix').slice(0, 14);
-  const suffixes = bestByType.filter(x => x.affix.affixType === 'suffix').slice(0, 14);
-  const all = [...prefixes, ...suffixes];
+  for (const x of bestByType) {
+    if (x.affix.affixType === 'prefix' && prefixPicked.length < 14) pushRep(x);
+    else if (x.affix.affixType === 'suffix' && suffixPicked.length < 14) pushRep(x);
+  }
+  const all = [...prefixPicked, ...suffixPicked];
 
   const combos = [];
   const seenKey = new Set();
@@ -235,6 +287,13 @@ function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, ma
   return combos;
 }
 
+function resolvePositionSlug(pos, ctx) {
+  const explicitSlug = pos?.currentItem?.slug ?? null;
+  if (explicitSlug) return explicitSlug;
+  const resolvedSlugs = resolveSlugsForTradeTarget(ctx, { baseName: pos?.currentItem?.baseName, lockPoolSlug: true });
+  return resolvedSlugs[0] ?? null;
+}
+
 function buildConcreteAffixInstance(affix, rollMode) {
   const ranges = Array.isArray(affix.rollRanges) ? affix.rollRanges : [];
   const rollValues = ranges.map(([min, max]) => (rollMode === 'mid' ? Number(((min + max) / 2).toFixed(2)) : max));
@@ -253,7 +312,11 @@ function buildConcreteAffixInstance(affix, rollMode) {
     family: affix.family,
     ilvlReq: affix.ilvlReq,
     tier: affix.tier,
+    tierCount: affix.tierCount ?? null,
+    name: affix.name ?? null,
     template: affix.template,
+    twTemplate: affix.twTemplate ?? null,
+    cnTemplate: affix.cnTemplate ?? null,
     lines: affix.lines,
     rollRanges: affix.rollRanges,
     rollValues,
@@ -288,10 +351,19 @@ export function buildRealPositionCatalog(problem, {
   itemLevelByPosition = null,
 } = {}) {
   const startedAt = Date.now();
+  const goalMetricSet = new Set((problem.goals ?? []).map(g => g.metricKey));
+  const unlockedAffectedMetrics = new Set();
+  for (const pos of problem.positions ?? []) {
+    if (pos.locked) continue;
+    for (const [k, s] of Object.entries(pos.currentItem?.contributionsScaled ?? {})) {
+      if (s !== 0) unlockedAffectedMetrics.add(k);
+    }
+  }
+
   const relevantDirections = new Map();
   for (const g of problem.goals ?? []) relevantDirections.set(g.metricKey, g.direction ?? 'higher_is_better');
   for (const g of problem.guards ?? []) {
-    if (!relevantDirections.has(g.metricKey)) {
+    if (!relevantDirections.has(g.metricKey) && unlockedAffectedMetrics.has(g.metricKey)) {
       const meta = problem.metrics?.find(m => m.metricKey === g.metricKey);
       relevantDirections.set(g.metricKey, meta?.direction === 'lower_is_better' ? 'lower_is_better' : 'higher_is_better');
     }
@@ -321,19 +393,16 @@ export function buildRealPositionCatalog(problem, {
       continue;
     }
 
-    const explicitSlug = pos.currentItem?.slug ?? null;
-    const resolvedSlugs = explicitSlug
-      ? [explicitSlug]
-      : resolveSlugsForTradeTarget({ rootDir, dataDir, installRoot }, { baseName: pos.currentItem?.baseName, lockPoolSlug: true });
-    const slug = resolvedSlugs[0] ?? null;
+    const slug = resolvePositionSlug(pos, { rootDir, dataDir, installRoot });
 
     if (!slug) {
+      anyTruncated = true;
       byPosition[posId] = {
         positionKind,
         keepItem: pos.currentItem,
         candidates: [],
       };
-      truncationByPosition[posId] = { positionId: posId, slug: null, generatedCount: 0, keptCount: 0, truncated: false, reason: 'missing_slug' };
+      truncationByPosition[posId] = { positionId: posId, slug: null, generatedCount: 0, keptCount: 0, truncated: true, reason: 'missing_slug' };
       continue;
     }
 
@@ -348,7 +417,7 @@ export function buildRealPositionCatalog(problem, {
     poolCoverage.source = poolCoverage.source ?? poolRes.poolCoverage.source;
     poolCoverage.byPosition[posId] = { slug, ...poolRes.poolCoverage, baseCount: selectedBases.length };
 
-    const repAffixes = buildRepresentativeAffixes(poolRes.affixes, relevantDirections, lockIds, lockFamilies);
+    const { kept: repAffixes, metricScales } = buildRepresentativeAffixes(poolRes.affixes, relevantDirections, lockIds, lockFamilies, goalMetricSet);
     const isJewel = positionKind === 'jewel';
     const prefixLimit = isJewel ? 2 : 3;
     const suffixLimit = isJewel ? 2 : 3;
@@ -357,6 +426,8 @@ export function buildRealPositionCatalog(problem, {
       suffixLimit,
       maxAffixesPerCombo: isJewel ? 3 : 4,
       perSlotCap: maxCandidatesPerPosition,
+      goalMetrics: goalMetricSet,
+      relevantDirections,
     });
 
     const rawCandidates = [];
@@ -364,6 +435,15 @@ export function buildRealPositionCatalog(problem, {
     for (const baseEntry of selectedBases) {
       const b = baseEntry.base;
       const baseSlug = b.baseName || slug;
+      const implicitEffects = b.hasSpecialImplicit
+        ? (b.implicitLines ?? []).map(text => ({ text }))
+        : [];
+      const changesAffixLimits = implicitEffects.some(effect => /\b(?:prefix|suffix) modifier allowed\b/i.test(effect.text));
+      const baseEvidence = { implicitEffects };
+      if (baseEntry.baseUnverified || changesAffixLimits) {
+        baseEvidence.legalityHint = 'unverified';
+        baseEvidence.unverifiedReason = baseEntry.baseUnverified ? 'unknown_base' : 'base_affix_limits_unverified';
+      }
       // Include a clean implicit-only replacement base when base helps any goal
       if (baseEntry.helpsGoal) {
         rawCandidates.push({
@@ -373,6 +453,7 @@ export function buildRealPositionCatalog(problem, {
           baseName: b.baseName,
           slug,
           itemLevel,
+          ...baseEvidence,
           affixes: (b.implicitAffixes ?? []).map(ia => buildConcreteImplicitAffix(ia, 'mid')),
         });
       }
@@ -398,6 +479,7 @@ export function buildRealPositionCatalog(problem, {
             baseName: b.baseName,
             slug,
             itemLevel,
+            ...baseEvidence,
             affixes,
           }, { positionKind });
           if (!ev.legal) continue;
@@ -408,10 +490,13 @@ export function buildRealPositionCatalog(problem, {
             baseName: b.baseName,
             slug,
             itemLevel,
+            ...baseEvidence,
             affixes,
-            _score: scoreScaledForRelevant(ev.worstCaseMinScaled, relevantDirections),
+            _score: scoreScaledForRelevant(ev.worstCaseMinScaled, relevantDirections, goalMetricSet, metricScales),
             _affixCount: combo.length,
             _rollMode: rollMode,
+            _minScaled: ev.worstCaseMinScaled,
+            _maxScaled: ev.worstCaseMaxScaled,
           });
         }
       }
@@ -419,8 +504,11 @@ export function buildRealPositionCatalog(problem, {
 
     // Diverse truncation if rawCandidates > maxCandidatesPerPosition
     let finalCandidates = rawCandidates;
-    let truncated = false;
-    let truncationReason = null;
+    // Representative tiers, bases, roll values and combinations are sampled
+    // before this final cap, so the generated directory is never exhaustive.
+    let truncated = true;
+    anyTruncated = true;
+    let truncationReason = 'representative_candidates';
     if (rawCandidates.length > maxCandidatesPerPosition) {
       truncated = true;
       anyTruncated = true;
@@ -431,24 +519,28 @@ export function buildRealPositionCatalog(problem, {
       for (const c of rawCandidates.filter(x => (x._affixCount ?? 0) === 1).sort((a, b) => (b._score ?? 0) - (a._score ?? 0)).slice(0, Math.ceil(maxCandidatesPerPosition * 0.25))) {
         picked.add(c);
       }
-      // 2. Keep top per-metric specialists
-      for (const mKey of relevantDirections.keys()) {
+      // 2. Keep top per-metric specialists (goal metrics first, reading cached _minScaled / _maxScaled in O(N log N))
+      const prioritizedMetrics = [
+        ...[...relevantDirections.keys()].filter(k => goalMetricSet.has(k)),
+        ...[...relevantDirections.keys()].filter(k => !goalMetricSet.has(k)),
+      ];
+      for (const mKey of prioritizedMetrics) {
+        if (picked.size >= maxCandidatesPerPosition) break;
+        const dir = relevantDirections.get(mKey);
+        const take = goalMetricSet.has(mKey) ? 8 : 3;
         const bestForMetric = rawCandidates
           .slice()
           .sort((a, b) => {
-            const evA = evaluateCandidateLegality(a, { positionKind });
-            const evB = evaluateCandidateLegality(b, { positionKind });
-            const dir = relevantDirections.get(mKey);
-            const va = evA.worstCaseMinScaled[mKey] ?? 0;
-            const vb = evB.worstCaseMinScaled[mKey] ?? 0;
+            const va = dir === 'lower_is_better' ? (a._maxScaled?.[mKey] ?? 0) : (a._minScaled?.[mKey] ?? 0);
+            const vb = dir === 'lower_is_better' ? (b._maxScaled?.[mKey] ?? 0) : (b._minScaled?.[mKey] ?? 0);
             return dir === 'lower_is_better' ? va - vb : vb - va;
           })
-          .slice(0, 6);
+          .slice(0, take);
         for (const c of bestForMetric) {
           if (picked.size < maxCandidatesPerPosition) picked.add(c);
         }
       }
-      // 3. Fill remaining budget by overall synergy score & mid-roll preference
+      // 3. Fill remaining budget by overall normalized synergy score & mid-roll preference
       const bySynergy = rawCandidates
         .slice()
         .sort((a, b) => (b._score ?? 0) - (a._score ?? 0) || (a._rollMode === 'mid' ? -1 : 1));
@@ -462,7 +554,7 @@ export function buildRealPositionCatalog(problem, {
     byPosition[posId] = {
       positionKind,
       keepItem: pos.currentItem,
-      candidates: finalCandidates.map(({ _score, _affixCount, _rollMode, ...clean }) => clean),
+      candidates: finalCandidates.map(({ _score, _affixCount, _rollMode, _minScaled, _maxScaled, ...clean }) => clean),
     };
     truncationByPosition[posId] = {
       positionId: posId,
@@ -481,6 +573,7 @@ export function buildRealPositionCatalog(problem, {
       l10nPatch: poolCoverage.patch,
     },
   });
+  catalog.truncated = anyTruncated;
 
   return {
     catalog,
@@ -491,4 +584,132 @@ export function buildRealPositionCatalog(problem, {
     poolCoverage,
     elapsedMs: Date.now() - startedAt,
   };
+}
+
+/**
+ * Fast position summary: returns current contributions, known affix tiers,
+ * and optimistic single-slot max net achievable gain per active metric so UI
+ * can display "同底材/同类可提高范围" on hover and sort positions by net improvement space.
+ */
+export function summarizePositionPotentials(problem, opts = {}) {
+  const rootDir = opts.rootDir ?? process.cwd();
+  const dataDir = opts.dataDir ?? rootDir;
+  const installRoot = opts.installRoot ?? null;
+  const relevantMetrics = (problem?.goals ?? []).map(g => g.metricKey);
+  for (const gd of problem?.guards ?? []) {
+    if (!relevantMetrics.includes(gd.metricKey)) relevantMetrics.push(gd.metricKey);
+  }
+  const metricDirs = new Map((problem?.metrics ?? []).map(m => [m.metricKey, m.direction ?? 'higher_is_better']));
+  const slotCache = new Map();
+
+  return (problem?.positions ?? []).map(pos => {
+    const cur = pos.currentItem ?? {};
+    const slug = resolvePositionSlug(pos, { rootDir, dataDir, installRoot });
+    const ilvl = Number(cur.itemLevel) || 82;
+    const isJewel = pos.positionKind === 'jewel';
+    const prefixLimit = isJewel ? 2 : 3;
+    const suffixLimit = isJewel ? 2 : 3;
+
+    let poolMaxByMetric = {};
+    if (slug) {
+      const cacheKey = `${slug}|${ilvl}|${pos.positionKind}`;
+      if (!slotCache.has(cacheKey)) {
+        const computed = {};
+        try {
+          const poolRes = enumerateClassAffixes({ rootDir, dataDir, installRoot }, {
+            slug,
+            pools: ['normal'],
+            itemLevel: ilvl,
+          });
+          const bases = listBasesForSlug({ rootDir, dataDir, installRoot }, { slug });
+          const maxImplicitByKey = {};
+          for (const b of bases) {
+            const evB = evaluateBaseContributions(b, metricDirs);
+            for (const [k, s] of Object.entries(evB.contribMax)) {
+              const dir = metricDirs.get(k) ?? 'higher_is_better';
+              if (!(k in maxImplicitByKey) || (dir === 'lower_is_better' ? s < maxImplicitByKey[k] : s > maxImplicitByKey[k])) {
+                maxImplicitByKey[k] = s;
+              }
+            }
+          }
+
+          for (const mKey of relevantMetrics) {
+            const dir = metricDirs.get(mKey) ?? 'higher_is_better';
+            // Pick best non-colliding affixes up to prefixLimit + suffixLimit
+            const candidates = [];
+            for (const a of poolRes.affixes ?? []) {
+              const { contributionsScaled } = evaluateTemplateContributionsScaled(a, 'max');
+              const s = contributionsScaled[mKey] ?? 0;
+              if (dir === 'lower_is_better' ? s < 0 : s > 0) {
+                candidates.push({ affix: a, scaled: s });
+              }
+            }
+            candidates.sort((a, b) => dir === 'lower_is_better' ? a.scaled - b.scaled : b.scaled - a.scaled);
+            const picked = [];
+            let pCount = 0;
+            let sCount = 0;
+            for (const c of candidates) {
+              if (picked.some(x => familiesCollide(x.affix, c.affix))) continue;
+              if (c.affix.affixType === 'prefix') {
+                if (pCount >= prefixLimit) continue;
+                pCount++;
+              } else if (c.affix.affixType === 'suffix') {
+                if (sCount >= suffixLimit) continue;
+                sCount++;
+              }
+              picked.push(c);
+            }
+            const explicitSum = picked.reduce((sum, x) => sum + x.scaled, 0);
+            const impBest = maxImplicitByKey[mKey] ?? 0;
+            computed[mKey] = explicitSum + (dir === 'lower_is_better' ? Math.min(0, impBest) : Math.max(0, impBest));
+          }
+        } catch { /* keep empty on missing pool */ }
+        slotCache.set(cacheKey, computed);
+      }
+      poolMaxByMetric = slotCache.get(cacheKey) ?? {};
+    }
+
+    const currentContributions = { ...(cur.contributions ?? {}) };
+    const maxAchievableByMetric = {};
+    const maxNetGainByMetric = {};
+    for (const mKey of relevantMetrics) {
+      const dir = metricDirs.get(mKey) ?? 'higher_is_better';
+      const curVal = Number(currentContributions[mKey] ?? 0);
+      const bestScaled = poolMaxByMetric[mKey];
+      if (Number.isFinite(bestScaled)) {
+        const bestVal = fromScaledInt(bestScaled);
+        maxAchievableByMetric[mKey] = bestVal;
+        maxNetGainByMetric[mKey] = Number((dir === 'lower_is_better' ? (curVal - bestVal) : (bestVal - curVal)).toFixed(3));
+      } else {
+        maxAchievableByMetric[mKey] = null;
+        maxNetGainByMetric[mKey] = 0;
+      }
+    }
+
+    const knownAffixTiers = (cur.affixes ?? []).map(a => ({
+      modId: a.modId ?? null,
+      affixType: a.affixType ?? null,
+      tier: a.tier ?? null,
+      tierCount: a.tierCount ?? null,
+      lines: a.lines ?? [],
+      linesByLang: a.linesByLang ?? null,
+      rangeText: a.rangeText ?? null,
+    }));
+
+    return {
+      positionId: pos.positionId,
+      positionKind: pos.positionKind,
+      slotKey: pos.slotKey,
+      slug,
+      baseName: cur.baseName ?? null,
+      itemLevel: cur.itemLevel ?? null,
+      locked: Boolean(pos.locked),
+      lockReason: pos.lockReason ?? null,
+      hasTreeImpact: Boolean(cur.hasTreeImpact),
+      currentContributions,
+      knownAffixTiers,
+      maxAchievableByMetric,
+      maxNetGainByMetric,
+    };
+  });
 }

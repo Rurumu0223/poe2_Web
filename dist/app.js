@@ -5,6 +5,7 @@ import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComp
 import { setupTradeModal } from './trade-modal.js';
 import { setupTradeWishlist } from './trade-wishlist.js';
 import { setupModifierPanel } from './modifier-panel.js';
+import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -40,6 +41,7 @@ let importRole = 'current';
 let pinned = null;
 let highlightedSource;
 let setupOpen = false;
+let upgradePlannerOpen = false;
 let setupData = null;
 let setupBusy = false;
 let itemLang = (() => {
@@ -163,9 +165,13 @@ function placeTooltip(x, y, alignLeft = false) {
 }
 
 function highlightSource(target) {
-  highlightedSource?.classList.remove('source-highlight');
-  highlightedSource = target;
-  highlightedSource?.classList.add('source-highlight');
+  highlightedSource?.classList?.remove('source-highlight');
+  let resolved = target;
+  if (resolved && !resolved.classList && typeof resolved === 'object' && resolved.slotKey) {
+    resolved = [...document.querySelectorAll('.gear-tile[data-slot-key]')].find(el => el.dataset.slotKey === resolved.slotKey) ?? null;
+  }
+  highlightedSource = resolved && resolved.classList ? resolved : null;
+  highlightedSource?.classList?.add('source-highlight');
 }
 
 function linkTooltipSource(row, entry, equipmentPanel) {
@@ -1498,7 +1504,61 @@ const modifierPanel = setupModifierPanel({
     return src?.equipment?.items?.find(it => Number(it.id) === Number(itemId)) ?? null;
   },
   getEquipmentPanel: isRef => isRef ? $('reference-panel') : $('gear-grid').closest('.gear-panel'),
+  onAddUpgradeGoal: (row, info) => {
+    openUpgradePlanner({
+      mode: 'build',
+      prefillGoal: {
+        metricKey: row.rowKey,
+        curValue: info?.curRow?.filteredValue ?? 0,
+        mode: 'delta',
+        delta: 20,
+      },
+    });
+  },
 });
+
+const upgradePlanner = setupUpgradePlanner({
+  $, api, make, art,
+  getLang: () => itemLang,
+  getBuild: () => build,
+  getReference: () => reference,
+  getWeaponSet: () => weaponSet,
+  getReferenceWeaponSet: () => referenceWeaponSet,
+  getModifierSources: () => modifierPanel.getActiveSources(),
+  describeOnHover,
+  hideTooltip,
+  highlightSource,
+  onOpenTradeSpec: (spec, opts) => tradeModal.openFromSpec(spec, opts),
+  onWishlistUpdated: (wishlist, opts) => tradeWishlist?.applyState(wishlist, opts),
+  onNotice: notice,
+  onClose: () => showUpgradePlannerView(false),
+});
+
+function showUpgradePlannerView(open, opts = {}) {
+  upgradePlannerOpen = Boolean(open);
+  if (upgradePlannerOpen) {
+    setupOpen = false;
+    $('setup-page').hidden = true;
+    $('open-setup').classList.remove('primary');
+  }
+  hideTooltip();
+  document.querySelector('.overview').hidden = upgradePlannerOpen || setupOpen;
+  if (upgradePlannerOpen) {
+    $('empty').hidden = true;
+    $('viewer').hidden = true;
+    upgradePlanner?.open(opts);
+  } else {
+    $('upgrade-planner-page').hidden = true;
+    if (!setupOpen) {
+      $('empty').hidden = Boolean(build);
+      $('viewer').hidden = !build;
+    }
+  }
+}
+
+function openUpgradePlanner(opts = {}) {
+  showUpgradePlannerView(true, opts);
+}
 
 function renderModifierPanel() {
   if (!build || !modifierPanel) return;
@@ -1581,7 +1641,7 @@ function render(data) {
     headerCtx.hidden = false;
   }
   $('empty').hidden = true;
-  $('viewer').hidden = setupOpen;
+  $('viewer').hidden = setupOpen || upgradePlannerOpen;
   $('view-switch').hidden = false;
   renderEquipment();
   renderStats();
@@ -1589,6 +1649,7 @@ function render(data) {
   if (comparing) renderSkillComparisonArea();
   renderTree();
   syncHistoryControls();
+  upgradePlanner?.onContextChanged();
 }
 
 function renderReference(data) {
@@ -1611,6 +1672,7 @@ function renderReference(data) {
     renderTree();
   }
   syncHistoryControls();
+  upgradePlanner?.onContextChanged();
 }
 
 function formatSavedTime(iso) {
@@ -2131,6 +2193,7 @@ function applyItemLang(lang, rerender = true) {
   }
   tradeModal.rerenderLang();
   tradeWishlist?.rerenderLang();
+  upgradePlanner?.rerenderLang();
 }
 
 async function refreshL10nStatus() {
@@ -2485,13 +2548,17 @@ async function checkRemoteUpdatesUI({ silent = false } = {}) {
 
 function showSetupPage(open, { refreshData = true } = {}) {
   setupOpen = Boolean(open);
+  if (setupOpen && upgradePlannerOpen) {
+    upgradePlannerOpen = false;
+    $('upgrade-planner-page').hidden = true;
+  }
   hideTooltip();
   $('setup-page').hidden = !setupOpen;
-  document.querySelector('.overview').hidden = setupOpen;
+  document.querySelector('.overview').hidden = setupOpen || upgradePlannerOpen;
   if (setupOpen) {
     $('empty').hidden = true;
     $('viewer').hidden = true;
-  } else {
+  } else if (!upgradePlannerOpen) {
     $('empty').hidden = Boolean(build);
     $('viewer').hidden = !build;
   }
@@ -2646,6 +2713,8 @@ async function savePobDirectory(dirValue) {
 $('open-setup').addEventListener('click', () => showSetupPage(!setupOpen));
 $('connection').addEventListener('click', () => showSetupPage(true));
 $('empty-setup').addEventListener('click', () => showSetupPage(true));
+$('empty-planner')?.addEventListener('click', () => openUpgradePlanner({ mode: 'manual' }));
+$('open-upgrade-planner')?.addEventListener('click', () => openUpgradePlanner({ mode: build ? 'build' : 'manual' }));
 $('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('正在重新检测本机环境与 Git 远端版本…');

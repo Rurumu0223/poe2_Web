@@ -93,3 +93,5 @@
 | 回归与交接 | `node --test tests/*.test.mjs` 全通过。新增用例使用自包含夹具。记录仍缺少精确分解的字段、PoB2 版本、实测计算上下文及页面入口，便于后续维护 |
 
 现有契约参考 [角色属性来源分类](../gemini/stat-source-categories.md)、[智能体双解耦与快照](../gemini/agent-decoupling-architecture.md)、[编年史、PoB2 与 Trade2 关联](trade-affix-links.md) 以及 [市集实现](../gemini/trade-search-implementation.md)。
+
+以词条总览为起点设置提升目标、选择可换装备与珠宝，并比较最少换件方案的后续开发约定见[目标配装计算器开发方案](target-upgrade-planner.md)。

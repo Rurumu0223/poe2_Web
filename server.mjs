@@ -21,6 +21,11 @@ import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
+import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan } from './upgrade-planner.mjs';
+import { buildRealPositionCatalog, summarizePositionPotentials } from './upgrade-catalog-builder.mjs';
+import { revalidatePlanThresholds } from './upgrade-solver.mjs';
+import { solveUpgradesInWorker, solveWithRealCatalogInWorker } from './upgrade-solver-worker.mjs';
+import { buildTradeBatchForPlan, buildTradeDraftForPlanPosition } from './upgrade-trade-bridge.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -130,7 +135,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -151,6 +156,7 @@ const staticFiles = new Map([
   ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
   ['/modifier-projection.js', ['dist', 'modifier-projection.js', 'text/javascript; charset=utf-8']],
   ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
+  ['/upgrade-planner-ui.js', ['dist', 'upgrade-planner-ui.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -357,6 +363,7 @@ async function build(slot) {
   const activeSet = resolveCoreStatsWeaponSet(payload) === 2 ? 2 : 1;
   payload.modifierLedger = modifierLedgers[activeSet];
   payload.modifierLedgers = modifierLedgers;
+  builtSlotCache.set(slot, payload);
   return payload;
 }
 
@@ -565,6 +572,48 @@ function send(response, status, type, body) {
 const sendJson = (response, status, value) => send(response, status, 'application/json; charset=utf-8', JSON.stringify(value));
 const shouldOpen = process.argv.includes('--open');
 const openPage = () => execFile('rundll32.exe', ['url.dll,FileProtocolHandler', origin], { windowsHide: true });
+
+const activeUpgradeJobs = new Map();
+const upgradeSolutionCache = new Map();
+const builtSlotCache = new Map();
+
+function putUpgradeCache(key, entry) {
+  if (!key) return;
+  if (upgradeSolutionCache.has(key)) upgradeSolutionCache.delete(key);
+  upgradeSolutionCache.set(key, entry);
+  while (upgradeSolutionCache.size > 16) {
+    const oldest = upgradeSolutionCache.keys().next().value;
+    upgradeSolutionCache.delete(oldest);
+  }
+}
+
+async function resolveProblemInputWithServerBuilds(rawInput = {}) {
+  const input = { ...(rawInput || {}) };
+  if (input.sourceMode !== 'build') return input;
+  if (input.build && !input.buildLedger) {
+    return input;
+  }
+  if (input.buildLedger) return input;
+  const targetSlot = input.currentSlot || viewSlot;
+  let builtCur = builtSlotCache.get(targetSlot) ?? null;
+  if (!builtCur && input.currentHistoryId) {
+    builtCur = await serial(() => loadFromHistory(input.currentHistoryId, 'current'));
+  } else if (!builtCur) {
+    builtCur = await serial(() => build(targetSlot));
+  }
+  input.build = builtCur;
+  if (input.wantReference && !input.referenceBuild && !input.referenceLedger) {
+    const refTarget = input.referenceSlot || referenceSlot;
+    let builtRef = builtSlotCache.get(refTarget) ?? null;
+    if (!builtRef && input.referenceHistoryId) {
+      try { builtRef = await serial(() => loadFromHistory(input.referenceHistoryId, 'reference')); } catch { /* ignore */ }
+    } else if (!builtRef) {
+      try { builtRef = await serial(() => build(refTarget)); } catch { /* ignore */ }
+    }
+    if (builtRef) input.referenceBuild = builtRef;
+  }
+  return input;
+}
 
 const server = createServer(async (request, response) => {
   try {
@@ -980,6 +1029,176 @@ const server = createServer(async (request, response) => {
       const data = await getAnalysisWorkspace(dataRoot, workspaceGetMatch[1], { includeSnapshot });
       if (!data) throw new HttpError(404, '找不到该分析工区。');
       return sendJson(response, 200, data);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/upgrade/metrics') {
+      const query = url.searchParams.get('q') ?? '';
+      const limit = Number(url.searchParams.get('limit') || 60);
+      return sendJson(response, 200, { items: listPlannerMetrics({}, { query, limit }) });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/upgrade/inspect') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '目标规划检视请求必须为本机 JSON 请求。');
+      }
+      const raw = await readRequest(request);
+      const resolvedInput = await resolveProblemInputWithServerBuilds(raw?.problemInput ?? raw);
+      const problem = buildUpgradeProblem(resolvedInput);
+      const tradeCtx = await tradeDataContext();
+      const positionPotentials = summarizePositionPotentials(problem, { rootDir: tradeCtx.baseRoot, dataDir: tradeCtx.dataDir, installRoot: tradeCtx.installRoot });
+      const metrics = listPlannerMetrics({
+        curLedger: resolvedInput.build?.modifierLedgers?.[problem.context.weaponSet] ?? resolvedInput.build?.modifierLedger ?? resolvedInput.buildLedger ?? null,
+        refLedger: resolvedInput.referenceBuild?.modifierLedgers?.[resolvedInput.referenceWeaponSet ?? problem.context.weaponSet] ?? resolvedInput.referenceBuild?.modifierLedger ?? resolvedInput.referenceLedger ?? null,
+      }, { limit: 120 });
+      return sendJson(response, 200, { problem, positionPotentials, metrics });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/upgrade/solve') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '目标规划求解请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const requestId = String(input?.requestId || `upg_job_${Date.now().toString(36)}`);
+      if (activeUpgradeJobs.has(requestId)) {
+        activeUpgradeJobs.get(requestId).abort();
+      }
+      const ac = new AbortController();
+      activeUpgradeJobs.set(requestId, ac);
+      try {
+        const resolvedInput = await resolveProblemInputWithServerBuilds(input?.problemInput ?? {});
+        const tradeCtx = await tradeDataContext();
+        let problem;
+        let catalog;
+        let truncation = null;
+        let poolCoverage = null;
+        let workerRes;
+
+        if (input?.customCatalog && typeof input.customCatalog === 'object') {
+          catalog = buildUpgradeCatalog(input.customCatalog);
+          truncation = { anyTruncated: Boolean(input?.catalogTruncated || input.customCatalog.truncated), byPosition: {} };
+          problem = buildUpgradeProblem(resolvedInput, catalog);
+          workerRes = await solveUpgradesInWorker(problem, catalog, {
+            ...(input?.searchLimits ?? {}),
+            catalogTruncated: Boolean(input?.catalogTruncated || input?.searchLimits?.catalogTruncated || truncation?.anyTruncated),
+            signal: ac.signal,
+          });
+        } else {
+          const out = await solveWithRealCatalogInWorker(
+            resolvedInput,
+            {
+              rootDir: tradeCtx.baseRoot,
+              dataDir: tradeCtx.dataDir,
+              installRoot: tradeCtx.installRoot,
+              ...(input?.catalogOptions ?? {}),
+            },
+            {
+              ...(input?.searchLimits ?? {}),
+              catalogTruncated: input?.catalogTruncated ?? input?.searchLimits?.catalogTruncated,
+              signal: ac.signal,
+            },
+          );
+          problem = out.problem;
+          catalog = out.catalog;
+          truncation = out.truncation;
+          poolCoverage = out.poolCoverage;
+          workerRes = out;
+        }
+        const solution = workerRes.result;
+        const realm = input?.realm || 'intl';
+        const league = input?.league || null;
+        const lang = input?.lang || 'cn';
+        const tradeBatchesByPlan = {};
+        if (catalog) {
+          for (const p of solution?.plans ?? []) {
+            tradeBatchesByPlan[p.planId] = buildTradeBatchForPlan(problem, catalog, p, {
+              ctx: tradeCtx,
+              realm,
+              league,
+              lang,
+            });
+          }
+        }
+        const cacheKey = `${problem.problemId}:${problem.revision}:${catalog?.catalogRevision || 'none'}`;
+        if (catalog) putUpgradeCache(cacheKey, { problem, catalog, solution });
+        return sendJson(response, 200, {
+          requestId,
+          cacheKey,
+          cancelled: Boolean(workerRes.cancelled),
+          timedOut: Boolean(workerRes.timedOut),
+          problem,
+          catalogMeta: { catalogRevision: catalog.catalogRevision, truncation, poolCoverage },
+          solution,
+          tradeBatchesByPlan,
+        });
+      } finally {
+        if (activeUpgradeJobs.get(requestId) === ac) activeUpgradeJobs.delete(requestId);
+      }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/upgrade/cancel') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '取消求解请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request).catch(() => ({}));
+      const requestId = String(input?.requestId ?? '').trim();
+      let cancelled = false;
+      if (requestId && activeUpgradeJobs.has(requestId)) {
+        activeUpgradeJobs.get(requestId).abort();
+        cancelled = true;
+      }
+      return sendJson(response, 200, { ok: true, requestId: requestId || null, cancelled });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/upgrade/revalidate') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '复验请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const cached = input?.cacheKey ? upgradeSolutionCache.get(String(input.cacheKey)) : null;
+      const problem = input?.problem ?? cached?.problem;
+      const catalog = input?.catalog ?? cached?.catalog;
+      if (!problem || !catalog) throw new HttpError(404, '找不到该规划任务的目录缓存，请重新运行规划计算。');
+      const basePlan = cached?.solution?.plans?.find(p => p.planId === input?.planId) ?? null;
+      const replacements = input?.replacements ?? basePlan?.replacements;
+      if (!Array.isArray(replacements)) throw new HttpError(400, '缺少 replacements 列表。');
+      const thresholdOverridesByPos = input?.thresholdOverridesByPos ?? {};
+      const requiredAffixIndexesByPos = input?.requiredAffixIndexesByPos ?? basePlan?.difficulty?.requiredAffixIndexesByPos ?? {};
+      const reval = revalidatePlanThresholds(problem, catalog, replacements, thresholdOverridesByPos, requiredAffixIndexesByPos);
+      const tradeCtx = await tradeDataContext();
+      const updatedPlan = {
+        planId: input?.planId || basePlan?.planId || 'revalidated',
+        replacements,
+        difficulty: reval.difficulty,
+        validated: reval.validated,
+      };
+      const tradeBatch = buildTradeBatchForPlan(problem, catalog, updatedPlan, {
+        ctx: tradeCtx,
+        realm: input?.realm || 'intl',
+        league: input?.league || null,
+        lang: input?.lang || 'cn',
+        thresholdOverrides: null,
+      });
+      return sendJson(response, 200, {
+        planId: updatedPlan.planId,
+        validated: reval.validated,
+        difficulty: reval.difficulty,
+        tradeBatch,
+      });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/upgrade/trade-draft') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '市集草稿构建请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const cached = input?.cacheKey ? upgradeSolutionCache.get(String(input.cacheKey)) : null;
+      const problem = input?.problem ?? cached?.problem;
+      const catalog = input?.catalog ?? cached?.catalog;
+      const plan = input?.plan ?? cached?.solution?.plans?.find(p => p.planId === input?.planId);
+      if (!problem || !catalog || !plan) throw new HttpError(404, '找不到对应的方案缓存，请重新规划。');
+      const tradeCtx = await tradeDataContext();
+      return sendJson(response, 200, buildTradeDraftForPlanPosition(problem, catalog, plan, input?.positionId, {
+        ctx: tradeCtx,
+        realm: input?.realm || 'intl',
+        league: input?.league || null,
+        lang: input?.lang || 'cn',
+        allowBroad: Boolean(input?.allowBroad),
+        thresholdOverrides: input?.thresholdOverrides ?? null,
+      }));
     }
     if (request.method === 'POST' && url.pathname === '/api/shutdown') {
       if (request.headers['x-server-token'] !== shutdownToken) throw new HttpError(403, '禁止操作。');

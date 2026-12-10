@@ -129,6 +129,8 @@ function normalizeStore(raw) {
           iconName: it.iconName || visual.iconName,
           fallbackIconName: it.fallbackIconName || visual.fallbackIconName,
           rarity: it.rarity || visual.rarity,
+          ...(it.dedupeKey ? { dedupeKey: String(it.dedupeKey) } : {}),
+          ...(it.planTag ? { planTag: it.planTag } : {}),
         };
       }),
   };
@@ -333,21 +335,60 @@ export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
     const store = await readStore(ctx, lang);
     const now = new Date().toISOString();
     const added = [];
+    let dedupedCount = 0;
     const failed = [];
+    const rawEntries = Array.isArray(batchSpec?.items) ? batchSpec.items : [];
+    const existingByDedupe = new Map();
+    if (mode !== 'replace') {
+      store.items.forEach((it, idx) => {
+        if (it?.dedupeKey) existingByDedupe.set(String(it.dedupeKey), idx);
+      });
+    }
 
     for (const entry of compiledBatch.items) {
       if (!entry.ok || !entry.draft) {
         failed.push({ index: entry.index, id: entry.id, label: entry.label, error: entry.error });
         continue;
       }
+      const rawEntry = rawEntries[entry.index] ?? {};
+      const dedupeKey = typeof rawEntry.dedupeKey === 'string' && rawEntry.dedupeKey.trim()
+        ? rawEntry.dedupeKey.trim()
+        : null;
+      const entryNote = typeof rawEntry.note === 'string' ? rawEntry.note.trim() : '';
+      const planTag = rawEntry.planTag && typeof rawEntry.planTag === 'object' ? rawEntry.planTag : null;
+
       const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(entry.draft, ctx, lang);
+      if (dedupeKey && existingByDedupe.has(dedupeKey)) {
+        const existingIdx = existingByDedupe.get(dedupeKey);
+        const prev = store.items[existingIdx];
+        store.items[existingIdx] = {
+          ...prev,
+          label: entry.label || (prev.customLabel ? prev.label : defaultLabel),
+          customLabel: Boolean(entry.label) || Boolean(prev.customLabel),
+          note: entryNote || prev.note || '',
+          sourceTag,
+          dedupeKey,
+          ...(planTag ? { planTag } : (prev.planTag ? { planTag: prev.planTag } : {})),
+          iconName,
+          fallbackIconName,
+          rarity,
+          updatedAt: now,
+          spec: cleanSpec,
+          compiled,
+        };
+        dedupedCount += 1;
+        continue;
+      }
+
       const item = {
         id: makeItemId(),
         label: entry.label || defaultLabel,
         customLabel: Boolean(entry.label),
-        note: '',
+        note: entryNote,
         purchased: false,
         sourceTag,
+        ...(dedupeKey ? { dedupeKey } : {}),
+        ...(planTag ? { planTag } : {}),
         iconName,
         fallbackIconName,
         rarity,
@@ -357,12 +398,14 @@ export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
         compiled,
       };
       added.push(item);
+      if (dedupeKey && mode !== 'replace') existingByDedupe.set(dedupeKey, -1);
     }
 
     store.items = mode === 'replace' ? added : [...added, ...store.items];
     const written = await writeStore(ctx.dataDir, store);
     return {
       addedCount: added.length,
+      dedupedCount,
       failedCount: failed.length,
       failed,
       wishlist: {

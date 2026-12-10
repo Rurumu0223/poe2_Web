@@ -1,0 +1,684 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import {
+  buildUpgradeCatalog,
+  buildUpgradeProblem,
+  listPlannerMetrics,
+} from '../upgrade-planner.mjs';
+import { buildRealPositionCatalog, summarizePositionPotentials } from '../upgrade-catalog-builder.mjs';
+import { proposeUpgrades, revalidatePlanThresholds } from '../upgrade-solver.mjs';
+import { buildTradeBatchForPlan, buildTradeDraftForPlanPosition } from '../upgrade-trade-bridge.mjs';
+import { importTradeWishlistBatch, listTradeWishlist } from '../trade-wishlist.mjs';
+
+const ROOT_DIR = resolve(process.cwd());
+const SPELL_KEY = 'mod:spell_damage_inc:increased:%:global|perm';
+const FIRE_KEY = 'stat:FireResist:points:global';
+const COLD_KEY = 'stat:ColdResist:points:global';
+const LIGHT_KEY = 'stat:LightningResist:points:global';
+
+test('purchase validation excludes optional affixes and retains the required base', () => {
+  const catalog = buildUpgradeCatalog({ byPosition: {
+    R: { positionKind: 'equipment', candidates: [{
+      candidateId: 'ruby', rarity: 'RARE', slug: 'Rings', baseName: 'Ruby Ring', itemLevel: 82,
+      affixes: [
+        { affixType: 'implicit', pool: 'base_implicit', modId: 'ruby-implicit', template: '+(20-30)% to Fire Resistance', rollRanges: [[20, 30]], rollValues: [30] },
+        { affixType: 'prefix', pool: 'normal', modId: 'optional-mana', families: ['Mana'], template: '+(10-20) to maximum Mana', rollRanges: [[10, 20]], rollValues: [20] },
+        { affixType: 'suffix', pool: 'normal', modId: 'fire-suffix', families: ['FireResistance'], template: '+(41-45)% to Fire Resistance', rollRanges: [[41, 45]], rollValues: [45] },
+      ],
+    }] },
+  } });
+  const problem = buildUpgradeProblem({
+    sourceMode: 'manual', baselineMode: 'fixed_plus_positions', fixedContributions: { [FIRE_KEY]: 0 },
+    positions: [{ positionId: 'R', positionKind: 'equipment', currentItem: { slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 0 } } }],
+    goals: [{ metricKey: FIRE_KEY, mode: 'absolute', target: 20 }],
+  }, catalog);
+  const plan = proposeUpgrades(problem, catalog).plans[0];
+  assert.deepEqual(plan.difficulty.requiredAffixIndexesByPos.R, []);
+  assert.deepEqual(Object.keys(plan.difficulty.relaxedThresholdsByPos.R), ['0']);
+  assert.equal(plan.validated.metrics.find(row => row.metricKey === FIRE_KEY).worstCaseAfter, 20);
+  const revalidated = revalidatePlanThresholds(problem, catalog, plan.replacements, plan.difficulty.relaxedThresholdsByPos, plan.difficulty.requiredAffixIndexesByPos);
+  assert.equal(revalidated.validated.metrics.find(row => row.metricKey === FIRE_KEY).worstCaseAfter, 20);
+  const batch = buildTradeBatchForPlan(problem, catalog, plan, { ctx: { baseRoot: ROOT_DIR }, lang: 'cn' });
+  assert.equal(batch.items[0].draft.limitBaseType, true);
+  assert.ok(batch.items[0].draft.stats.every(row => row.group === 'implicit'));
+  const overrides = { R: { 0: [{ min: 25, max: 30 }] } };
+  const raised = revalidatePlanThresholds(problem, catalog, plan.replacements, overrides, plan.difficulty.requiredAffixIndexesByPos);
+  assert.equal(raised.validated.metrics.find(row => row.metricKey === FIRE_KEY).worstCaseAfter, 25);
+  const raisedPlan = { ...plan, difficulty: raised.difficulty, validated: raised.validated };
+  const raisedBatch = buildTradeBatchForPlan(problem, raised.tempCatalog, raisedPlan, { ctx: { baseRoot: ROOT_DIR }, lang: 'cn' });
+  const implicit = raisedBatch.items[0].draft.stats.find(row => row.group === 'implicit');
+  assert.equal(implicit.min, 25);
+  assert.ok(raisedBatch.items[0].compiled.queryPayload.query.stats.some(group => group.filters.some(filter => filter.id === implicit.statId && filter.value?.min === 25)));
+  const fresh = buildTradeDraftForPlanPosition(problem, catalog, plan, 'R', { ctx: { baseRoot: ROOT_DIR }, thresholdOverrides: overrides.R });
+  assert.equal(fresh.draft.stats.find(row => row.group === 'implicit').min, 25);
+
+  const harder = buildUpgradeProblem({
+    sourceMode: 'manual', baselineMode: 'fixed_plus_positions', fixedContributions: { [FIRE_KEY]: 0 },
+    positions: [{ positionId: 'R', positionKind: 'equipment', currentItem: { slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 0 } } }],
+    goals: [{ metricKey: FIRE_KEY, mode: 'absolute', target: 50 }],
+  }, catalog);
+  const harderPlan = proposeUpgrades(harder, catalog).plans[0];
+  assert.deepEqual(harderPlan.difficulty.requiredAffixIndexesByPos.R, [2]);
+  const harderRevalidated = revalidatePlanThresholds(harder, catalog, harderPlan.replacements, harderPlan.difficulty.relaxedThresholdsByPos, harderPlan.difficulty.requiredAffixIndexesByPos);
+  const harderBatch = buildTradeBatchForPlan(harder, catalog, { ...harderPlan, difficulty: harderRevalidated.difficulty, validated: harderRevalidated.validated }, { ctx: { baseRoot: ROOT_DIR }, lang: 'cn' });
+  const explicit = harderBatch.items[0].draft.stats.find(row => row.origAffixIdx === 2);
+  assert.equal(explicit?.group, 'suffix');
+  assert.equal(explicit.min, 41);
+});
+
+function getFreePort() {
+  return new Promise((res, rej) => {
+    const srv = createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      srv.close(err => (err ? rej(err) : res(addr.port)));
+    });
+    srv.on('error', rej);
+  });
+}
+
+test('Real-build position extraction populates affixes, grantedSkills, tree-impact lock & sourceMask exclusions', () => {
+  const fakeBuild = {
+    summary: { build: { level: 95, className: 'Witch' } },
+    skills: {
+      groups: [
+        { index: 1, slot: 'Weapon 1', fromItem: true, displayLabel: 'Sigil of Power' },
+      ],
+    },
+    equipment: {
+      slots: [
+        { name: 'Weapon 1', selItemId: 10 },
+        { name: 'Ring 1', selItemId: 20 },
+        { name: 'Ring 3', selItemId: null },
+        { name: 'Arm 1', selItemId: null },
+        { name: 'Leg 1', selItemId: null },
+        { name: 'Jewel 9001', isJewel: true, nodeId: 9001, selItemId: 30, shown: true },
+        { name: 'Flask 1', isFlask: true, selItemId: 40 },
+      ],
+      items: [
+        {
+          id: 10,
+          rarity: 'RARE',
+          title: 'Rift Wand',
+          baseName: 'Siphoning Wand',
+          type: 'Wand',
+          affixData: {
+            slug: 'Wands',
+            itemLevel: 82,
+            groups: {
+              implicits: [],
+              prefixes: [
+                { affixType: 'prefix', modId: 'SpellDmg1', tier: 2, tierCount: 9, rangeText: '75-94', lines: ['85% increased Spell Damage'] },
+              ],
+              suffixes: [],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 20,
+          rarity: 'RARE',
+          title: 'Chaos Loop',
+          baseName: 'Ruby Ring',
+          type: 'Ring',
+          affixData: {
+            itemLevel: 80,
+            groups: {
+              implicits: [{ affixType: 'implicit', lines: ['+25% to Fire Resistance'] }],
+              prefixes: [],
+              suffixes: [{ affixType: 'suffix', tier: 1, lines: ['+42% to Fire Resistance'] }],
+              others: [],
+            },
+          },
+        },
+        {
+          id: 30,
+          rarity: 'UNIQUE',
+          title: 'Time-Lost Sapphire',
+          baseName: 'Time-Lost Sapphire',
+          type: 'Jewel',
+          mods: ['Medium Radius', 'Passives in Radius also grant +3% to Cold Resistance'],
+        },
+      ],
+    },
+    modifierLedgers: {
+      1: {
+        schemaVersion: 'poe2-modifier-ledger/1.0',
+        revision: 'build-rev-1',
+        context: { side: 'current', weaponSet: 1, treeAvailable: true, missingTreeNodeCount: 0 },
+        rows: [
+          {
+            rowKey: SPELL_KEY,
+            kind: 'numeric',
+            operation: 'increased',
+            unit: '%',
+            scope: { locality: 'global', conditional: false },
+            groups: {
+              equipment: { count: 1, value: 85, sources: [{ side: 'current', slotKey: 'Weapon 1', rawValue: 85, effectiveValue: 85 }] },
+              tree: { count: 1, value: 50, sources: [{ side: 'current', nodeId: 101, rawValue: 50, effectiveValue: 50 }] },
+              jewel: { count: 0, value: 0, sources: [] },
+            },
+          },
+          {
+            rowKey: FIRE_KEY,
+            statKey: 'FireResist',
+            kind: 'numeric',
+            operation: 'points',
+            unit: '%',
+            scope: { locality: 'global', conditional: false },
+            groups: {
+              equipment: { count: 1, value: 67, sources: [{ side: 'current', slotKey: 'Ring 1', rawValue: 67, effectiveValue: 67 }] },
+              tree: { count: 0, value: 0, sources: [] },
+              jewel: { count: 0, value: 0, sources: [] },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const prob = buildUpgradeProblem({
+    sourceMode: 'build',
+    weaponSet: 1,
+    build: fakeBuild,
+    goals: [{ metricKey: SPELL_KEY, mode: 'absolute', target: 150 }],
+  });
+
+  // Flask excluded, 3 positions extracted
+  assert.equal(prob.positions.length, 3);
+  const wPos = prob.positions.find(p => p.positionId === 'Weapon 1');
+  const rPos = prob.positions.find(p => p.positionId === 'Ring 1');
+  const jPos = prob.positions.find(p => p.positionId === 'Jewel 9001');
+
+  assert.equal(wPos.currentItem.slug, 'Wands');
+  assert.equal(wPos.currentItem.affixes.length, 1);
+  assert.equal(wPos.currentItem.affixes[0].modId, 'SpellDmg1');
+  assert.deepEqual(wPos.currentItem.grantedSkills, ['Sigil of Power']);
+  assert.equal(wPos.currentItem.contributions[SPELL_KEY], 85);
+
+  assert.equal(rPos.currentItem.slug, 'Rings');
+  assert.equal(rPos.currentItem.contributions[FIRE_KEY], 67);
+
+  // Radius jewel auto-locked for independent tree recalc
+  assert.equal(jPos.currentItem.hasTreeImpact, true);
+  assert.equal(jPos.locked, true);
+  assert.equal(jPos.lockReason, 'requires_tree_recalc');
+
+  // Disabling equipment in sourceMask locks gear positions and omits equipment from baseline
+  const noGearProb = buildUpgradeProblem({
+    sourceMode: 'build',
+    weaponSet: 1,
+    sourceMask: { equipment: false, tree: true, jewel: true },
+    build: fakeBuild,
+    goals: [{ metricKey: SPELL_KEY, mode: 'absolute', target: 80 }],
+  });
+  assert.equal(noGearProb.baselineValues[SPELL_KEY], 50);
+  assert.equal(noGearProb.baselineScaled[SPELL_KEY], 500000);
+  assert.equal(noGearProb.positions.find(p => p.positionId === 'Weapon 1').locked, true);
+  assert.equal(noGearProb.positions.find(p => p.positionId === 'Weapon 1').lockReason, 'source_excluded');
+
+  // Ordinary range mod on Ring 1 (e.g. Adds 6 to 12 Physical Damage) -> verifiedIndependent tradeoff, NOT blocking feasible solve!
+  fakeBuild.modifierLedgers[1].rows.push({
+    rowKey: 'mod:adds physical damage to attacks:range:flat:global|perm',
+    kind: 'range',
+    operation: 'range',
+    scope: { locality: 'global', conditional: false },
+    groups: {
+      equipment: { count: 1, valueMin: 6, valueMax: 12, sources: [{ side: 'current', slotKey: 'Ring 1', lineByLang: { en: 'Adds 6 to 12 Physical Damage to Attacks' } }] },
+      tree: { count: 0, sources: [] },
+      jewel: { count: 0, sources: [] },
+    },
+  });
+  const ringWithRangeProb = buildUpgradeProblem({
+    sourceMode: 'build',
+    weaponSet: 1,
+    build: fakeBuild,
+    swappablePositionIds: ['Ring 1'],
+    goals: [{ metricKey: FIRE_KEY, mode: 'absolute', target: 70 }],
+    allowLossKeys: [SPELL_KEY],
+  });
+  assert.equal(ringWithRangeProb.positions.find(p => p.positionId === 'Ring 1').currentItem.mechanisms[0].verifiedIndependent, true);
+  const ringCatalog = buildUpgradeCatalog({
+    byPosition: {
+      'Ring 1': {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'ring-75-fire',
+          rarity: 'RARE',
+          baseName: 'Ruby Ring',
+          slug: 'Rings',
+          itemLevel: 82,
+          affixes: [
+            { affixType: 'implicit', pool: 'base_implicit', modId: 'implicit:Ruby Ring:0', template: '+(20-30)% to Fire Resistance', lines: ['+(20-30)% to Fire Resistance'], rollRanges: [[20, 30]], rollValues: [30] },
+            { affixType: 'suffix', pool: 'normal', modId: 'F45', tier: 1, template: '+(30-45)% to Fire Resistance', lines: ['+(30-45)% to Fire Resistance'], rollRanges: [[30, 45]], rollValues: [45] },
+          ],
+        }],
+      },
+    },
+  });
+  const ringSolved = proposeUpgrades(ringWithRangeProb, ringCatalog);
+  assert.equal(ringSolved.plans.length, 1);
+  assert.equal(ringSolved.plans[0].validated.mechanismStatus, 'tradeoff_notice');
+  assert.equal(ringSolved.plans[0].validated.mechanismChanges.length, 1);
+});
+
+test('Unrelated fixed-slot Mana/Armour guards never drown out goal metrics and complete rapidly', () => {
+  const manyFixed = {
+    'stat:Mana:flat:global': 800,
+    'stat:Armour:flat:global': 12000,
+    'stat:EnergyShield:flat:global': 9000,
+    'stat:Str:flat:global': 100,
+    'stat:Dex:flat:global': 100,
+    'stat:Int:flat:global': 200,
+    [SPELL_KEY]: 40,
+    [FIRE_KEY]: 60,
+  };
+  const prob = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: manyFixed,
+    positions: [
+      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [SPELL_KEY]: 20 } } },
+      { positionId: 'R', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R', slug: 'Rings', baseName: 'Gold Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 10 } } },
+    ],
+    goals: [
+      { metricKey: SPELL_KEY, mode: 'absolute', target: 150 },
+      { metricKey: FIRE_KEY, mode: 'absolute', target: 105 },
+    ],
+    defaultGuardExisting: true,
+  });
+  const t0 = Date.now();
+  const built = buildRealPositionCatalog(prob, { rootDir: ROOT_DIR, dataDir: ROOT_DIR, maxCandidatesPerPosition: 45 });
+  const frozen = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: manyFixed,
+    positions: prob.positions,
+    goals: [
+      { metricKey: SPELL_KEY, mode: 'absolute', target: 150 },
+      { metricKey: FIRE_KEY, mode: 'absolute', target: 105 },
+    ],
+    defaultGuardExisting: true,
+  }, built.catalog);
+  const solved = proposeUpgrades(frozen, built.catalog, { catalogTruncated: true, maxPlans: 3 });
+  assert.ok((Date.now() - t0) < 2500, `Expected < 2500ms, took ${Date.now() - t0}ms`);
+  assert.ok(solved.plans.length >= 1);
+  assert.equal(solved.plans[0].validated.feasibility, 'feasible');
+});
+
+test('listPlannerMetrics and summarizePositionPotentials resolve trilingual queries & slot improvement potentials', () => {
+  const triHits = listPlannerMetrics({}, { query: '三抗' });
+  assert.ok(triHits.some(m => m.type === 'tripleResist'));
+
+  const spellHits = listPlannerMetrics({}, { query: '法伤' });
+  assert.ok(spellHits.some(m => m.metricKey === SPELL_KEY));
+
+  const prob = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [SPELL_KEY]: 20, [FIRE_KEY]: 40 },
+    positions: [
+      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [SPELL_KEY]: 40 } } },
+      { positionId: 'R', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R', slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 10 } } },
+    ],
+    goals: [{ metricKey: SPELL_KEY, mode: 'absolute', target: 120 }],
+  });
+
+  const pots = summarizePositionPotentials(prob, { rootDir: ROOT_DIR, dataDir: ROOT_DIR });
+  const wPot = pots.find(p => p.positionId === 'W');
+  const rPot = pots.find(p => p.positionId === 'R');
+  assert.ok(wPot.maxNetGainByMetric[SPELL_KEY] > rPot.maxNetGainByMetric[SPELL_KEY], 'Wand should offer more spell damage potential than Ring');
+});
+
+test('upgrade-trade-bridge emits per-item relaxed thresholds, blocks exact on unmapped/review items, and supports wishlist batch dedup', async () => {
+  // Two identical [20-30] FireRes rings targeting 50 -> balanced relaxation sets each min = 25 (NOT 50 duplicated!)
+  const catalog = buildUpgradeCatalog({
+    byPosition: {
+      R1: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'r1-fire',
+          rarity: 'RARE',
+          baseName: 'Gold Ring',
+          slug: 'Rings',
+          itemLevel: 80,
+          affixes: [{
+            affixType: 'suffix',
+            pool: 'normal',
+            modId: 'FireRes20_30',
+            tier: 1,
+            tierCount: 8,
+            template: '+(20-30)% to Fire Resistance',
+            lines: ['+(20-30)% to Fire Resistance'],
+            rollRanges: [[20, 30]],
+            rollValues: [30],
+          }],
+        }],
+      },
+      R2: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'r2-fire',
+          rarity: 'RARE',
+          baseName: 'Iron Ring',
+          slug: 'Rings',
+          itemLevel: 80,
+          affixes: [{
+            affixType: 'suffix',
+            pool: 'normal',
+            modId: 'FireRes20_30_b',
+            tier: 2,
+            template: '+(20-30)% to Fire Resistance',
+            lines: ['+(20-30)% to Fire Resistance'],
+            rollRanges: [[20, 30]],
+            rollValues: [30],
+          }],
+        }],
+      },
+    },
+  });
+
+  const prob = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [FIRE_KEY]: 0 },
+    positions: [
+      { positionId: 'R1', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R1', slug: 'Rings', baseName: 'Gold Ring', contributions: {} } },
+      { positionId: 'R2', slotKey: 'Ring 2', positionKind: 'equipment', currentItem: { candidateId: 'keep:R2', slug: 'Rings', baseName: 'Iron Ring', contributions: {} } },
+    ],
+    goals: [{ metricKey: FIRE_KEY, mode: 'absolute', target: 50 }],
+  }, catalog);
+
+  const solved = proposeUpgrades(prob, catalog);
+  assert.equal(solved.plans.length, 1);
+  const plan = solved.plans[0];
+
+  const batch = buildTradeBatchForPlan(prob, catalog, plan, {
+    ctx: { baseRoot: ROOT_DIR, dataDir: ROOT_DIR },
+    lang: 'cn',
+  });
+  assert.equal(batch.items.length, 2);
+
+  const itemR1 = batch.items.find(i => i.positionId === 'R1');
+  const itemR2 = batch.items.find(i => i.positionId === 'R2');
+
+  // Relaxed threshold per ring is 25, never 50! Both exact Trade2!
+  assert.equal(itemR1.draft.stats[0].min, 25);
+  assert.equal(itemR2.draft.stats[0].min, 25);
+  assert.equal(itemR1.readiness, 'exact');
+  assert.equal(itemR2.readiness, 'exact');
+  assert.match(itemR1.compiled.tradeUrl, /^https:\/\/www\.pathofexile\.com\/trade2\/search\/poe2\//);
+
+  // Explicit plan with needs_review mechanism -> blocks 'exact' and attaches manualReviewItems
+  const mechPlan = {
+    planId: 'p-mech-review',
+    replacements: [{ positionId: 'R2', candidateId: 'r2-fire' }],
+    difficulty: plan.difficulty,
+    validated: {
+      ...plan.validated,
+      mechanismStatus: 'needs_review',
+      mechanismChanges: [{ positionId: 'R2', text: 'Keystone CustomEffectActive', reason: 'unknown_dependency', needsReview: true }],
+    },
+  };
+  const mechRes = buildTradeDraftForPlanPosition(prob, catalog, mechPlan, 'R2', {
+    ctx: { baseRoot: ROOT_DIR, dataDir: ROOT_DIR },
+    lang: 'cn',
+  });
+  assert.equal(mechRes.readiness, 'broad_review');
+  assert.ok(mechRes.manualReviewItems.some(m => m.code === 'mechanism_needs_review'));
+
+  // Test unmapped stat explicitly
+  const unmappedCatalog = buildUpgradeCatalog({
+    byPosition: {
+      R1: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'r1-fake-stat',
+          rarity: 'RARE',
+          baseName: 'Gold Ring',
+          slug: 'Rings',
+          itemLevel: 80,
+          affixes: [{
+            affixType: 'prefix',
+            pool: 'normal',
+            modId: 'FakeUnmappedMod',
+            template: '+(20-30)% to Imaginary Nonexistent Trade Stat',
+            lines: ['+(20-30)% to Imaginary Nonexistent Trade Stat'],
+            rollRanges: [[20, 30]],
+            rollValues: [30],
+            contributions: { [FIRE_KEY]: 30 },
+          }],
+        }],
+      },
+    },
+  });
+  const unmappedPlan = {
+    planId: 'p-unmapped',
+    replacements: [{ positionId: 'R1', candidateId: 'r1-fake-stat' }],
+    difficulty: { requiredAffixIndexesByPos: { R1: [0] }, relaxedThresholdsByPos: { R1: { 0: [{ min: 25, max: 30 }] } } },
+    validated: {
+      mechanismStatus: 'clean',
+      mechanismChanges: [],
+      losses: [],
+      positions: [{ positionId: 'R1', changed: true, toCandidateId: 'r1-fake-stat' }],
+    },
+  };
+  const unmappedRes = buildTradeDraftForPlanPosition(prob, unmappedCatalog, unmappedPlan, 'R1', {
+    ctx: { baseRoot: ROOT_DIR, dataDir: ROOT_DIR },
+    lang: 'cn',
+  });
+  assert.equal(unmappedRes.readiness, 'unmapped');
+  assert.ok(unmappedRes.manualReviewItems.some(m => m.code === 'unmapped_affix'));
+
+  // Test Wishlist batch deduplication in an isolated temp dataDir
+  const tempDir = mkdtempSync(join(tmpdir(), 'poe2-stage3-wl-'));
+  try {
+    const wlCtx = { baseRoot: ROOT_DIR, dataDir: tempDir };
+    const firstImport = await importTradeWishlistBatch(wlCtx, {
+      mode: 'append',
+      sourceTag: 'upgrade-planner',
+      allowDropUnresolved: true,
+      items: batch.items.map(it => ({
+        id: it.candidateId,
+        label: it.label,
+        dedupeKey: it.dedupeKey,
+        planTag: it.planTag,
+        note: it.acceptedLossesNote,
+        spec: it.draft,
+      })),
+    });
+    assert.equal(firstImport.addedCount, 2);
+    assert.equal(firstImport.dedupedCount, 0);
+    assert.equal(firstImport.wishlist.count, 2);
+
+    // Repeating same plan updates in place instead of creating duplicates
+    const secondImport = await importTradeWishlistBatch(wlCtx, {
+      mode: 'append',
+      sourceTag: 'upgrade-planner',
+      allowDropUnresolved: true,
+      items: batch.items.map(it => ({
+        id: it.candidateId,
+        label: it.label,
+        dedupeKey: it.dedupeKey,
+        planTag: it.planTag,
+        note: 'updated note',
+        spec: it.draft,
+      })),
+    });
+    assert.equal(secondImport.addedCount, 0);
+    assert.equal(secondImport.dedupedCount, 2);
+    assert.equal(secondImport.wishlist.count, 2);
+    assert.equal((await listTradeWishlist(wlCtx)).items[0].note, 'updated note');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-end with manual threshold revalidation', async t => {
+  const port = await getFreePort();
+  const tempData = mkdtempSync(join(tmpdir(), 'poe2-stage3-srv-'));
+  const origin = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: ROOT_DIR,
+    env: {
+      ...process.env,
+      POB_GUIDE_PORT: String(port),
+      POE2_WEB_DATA_DIR: tempData,
+      POE2_SKIP_APP_OVERLAY: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  t.after(async () => {
+    try { child.kill(); } catch { /* ignore */ }
+    await delay(150);
+    rmSync(tempData, { recursive: true, force: true });
+  });
+
+  // Wait for READY line on stdout
+  await new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error('Server startup timed out')), 8000);
+    let buf = '';
+    child.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      if (buf.includes('READY ')) {
+        clearTimeout(timer);
+        res();
+      }
+    });
+    child.on('exit', code => {
+      clearTimeout(timer);
+      rej(new Error(`Server exited prematurely with code ${code}`));
+    });
+  });
+
+  const postJson = async (path, body) => {
+    const r = await fetch(origin + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify(body),
+    });
+    const json = await r.json();
+    return { status: r.status, json };
+  };
+
+  // 1. Metrics search
+  const metricsRes = await fetch(`${origin}/api/upgrade/metrics?q=${encodeURIComponent('法伤')}`);
+  assert.equal(metricsRes.status, 200);
+  const metricsJson = await metricsRes.json();
+  assert.ok(metricsJson.items.some(m => m.metricKey === SPELL_KEY));
+
+  // 2. Manual problem inspect
+  const problemInput = {
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [SPELL_KEY]: 40, [FIRE_KEY]: 60, [COLD_KEY]: 60, [LIGHT_KEY]: 60 },
+    positions: [
+      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [SPELL_KEY]: 40 } } },
+      { positionId: 'R', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R', slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 15, [COLD_KEY]: 15, [LIGHT_KEY]: 15 } } },
+    ],
+    goals: [
+      { metricKey: SPELL_KEY, mode: 'absolute', target: 150 },
+      { type: 'tripleResist', mode: 'absolute', target: 85 },
+    ],
+  };
+
+  const inspectOut = await postJson('/api/upgrade/inspect', { problemInput });
+  assert.equal(inspectOut.status, 200);
+  assert.equal(inspectOut.json.problem.baselineValues[SPELL_KEY], 80);
+  assert.equal(inspectOut.json.positionPotentials.length, 2);
+
+  // 3. Solve in worker via /api/upgrade/solve
+  const solveOut = await postJson('/api/upgrade/solve', {
+    requestId: 'api_test_solve_1',
+    problemInput,
+    catalogOptions: { maxCandidatesPerPosition: 35 },
+    catalogTruncated: false,
+    searchLimits: { maxPlans: 3, timeoutMs: 5000 },
+    realm: 'intl',
+    lang: 'cn',
+  });
+  assert.equal(solveOut.status, 200);
+  assert.ok(solveOut.json.cacheKey);
+  assert.ok(solveOut.json.solution.plans.length >= 1);
+  assert.equal(solveOut.json.solution.proofs.catalogTruncated, true);
+
+  const firstPlan = solveOut.json.solution.plans[0];
+  assert.equal(firstPlan.validated.feasibility, 'feasible');
+
+  // 4. Revalidate with lowered threshold on a constrained custom-catalog plan -> turns infeasible immediately!
+  const revalSolveOut = await postJson('/api/upgrade/solve', {
+    requestId: 'api_test_solve_reval',
+    problemInput: {
+      sourceMode: 'manual',
+      baselineMode: 'fixed_plus_positions',
+      fixedContributions: { [SPELL_KEY]: 40 },
+      positions: [
+        { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, contributions: {} } },
+      ],
+      goals: [{ metricKey: SPELL_KEY, mode: 'absolute', target: 110 }],
+    },
+    customCatalog: {
+      byPosition: {
+        W: {
+          positionKind: 'equipment',
+          candidates: [{
+            candidateId: 'w-range-50-90',
+            rarity: 'RARE',
+            baseName: 'Siphoning Wand',
+            slug: 'Wands',
+            itemLevel: 70,
+            affixes: [{
+              affixType: 'prefix',
+              pool: 'normal',
+              modId: 'Spell_T3',
+              tier: 3,
+              template: '(50-90)% increased Spell Damage',
+              lines: ['(50-90)% increased Spell Damage'],
+              rollRanges: [[50, 90]],
+              rollValues: [90],
+            }],
+          }],
+        },
+      },
+    },
+    realm: 'intl',
+    lang: 'cn',
+  });
+  assert.equal(revalSolveOut.status, 200);
+  const revalPlan = revalSolveOut.json.solution.plans[0];
+  assert.equal(revalPlan.validated.feasibility, 'feasible');
+  assert.equal(revalPlan.difficulty.relaxedThresholdsByPos.W[0][0].min, 70);
+
+  const revalOut = await postJson('/api/upgrade/revalidate', {
+    cacheKey: revalSolveOut.json.cacheKey,
+    planId: revalPlan.planId,
+    replacements: revalPlan.replacements,
+    thresholdOverridesByPos: { W: { 0: [{ min: 55, max: 90 }] } },
+    lang: 'cn',
+  });
+  assert.equal(revalOut.status, 200);
+  assert.equal(revalOut.json.validated.feasibility, 'infeasible');
+
+  // 5. Trade-draft endpoint + wishlist batch deduplication
+  const draftOut = await postJson('/api/upgrade/trade-draft', {
+    cacheKey: revalSolveOut.json.cacheKey,
+    planId: revalPlan.planId,
+    positionId: 'W',
+    lang: 'cn',
+  });
+  assert.equal(draftOut.status, 200);
+  assert.equal(draftOut.json.draft.stats[0].min, 70);
+
+  // 6. Cancel API responds cleanly
+  const cancelOut = await postJson('/api/upgrade/cancel', { requestId: 'nonexistent_job' });
+  assert.equal(cancelOut.status, 200);
+  assert.equal(cancelOut.json.ok, true);
+});

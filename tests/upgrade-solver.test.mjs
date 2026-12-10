@@ -23,6 +23,114 @@ function metricVal(planResult, key) {
   return planResult.metrics.find(m => m.metricKey === key);
 }
 
+test('real catalog does not verify a base missing from the index', () => {
+  const metricKey = 'mod:cast_speed_inc:increased:%:global|perm';
+  const problem = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: {},
+    positions: [{
+      positionId: 'W',
+      positionKind: 'equipment',
+      currentItem: { candidateId: 'keep:W', slug: 'Staves', baseName: 'Unknown Staff', itemLevel: 82, contributions: {} },
+    }],
+    goals: [{ metricKey, mode: 'absolute', target: 5 }],
+  });
+  const built = buildRealPositionCatalog(problem, { rootDir: ROOT_DIR, baseMode: 'original_only' });
+  const candidates = built.catalog.byPosition.W.candidates.filter(c => !c.isKeep);
+  assert.ok(candidates.length > 0);
+  assert.ok(candidates.every(c => c.legality.unverifiedReasons.includes('unknown_base')));
+  const proposal = {
+    schemaVersion: UPGRADE_PROPOSAL_SCHEMA_VERSION,
+    problemId: problem.problemId,
+    revision: problem.revision,
+    catalogRevision: built.catalog.catalogRevision,
+    plans: [{ planId: 'unknown-base', replacements: [{ positionId: 'W', candidateId: candidates[0].candidateId, rollOverrides: {} }] }],
+  };
+  const result = validateUpgradePlan(problem, built.catalog, proposal).results[0];
+  assert.ok(result.incompleteReasons.some(reason => reason.includes('unverified_candidate:W:')));
+});
+
+test('special base implicit appears in review plans without an infeasibility proof', () => {
+  const metricKey = 'mod:cast_speed_inc:increased:%:global|perm';
+  const input = {
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: {},
+    positions: [{
+      positionId: 'W',
+      positionKind: 'equipment',
+      currentItem: { candidateId: 'keep:W', slug: 'Staves', baseName: 'Reflecting Staff', itemLevel: 82, contributions: {} },
+    }],
+    goals: [{ metricKey, mode: 'absolute', target: 5 }],
+  };
+  const built = buildRealPositionCatalog(buildUpgradeProblem(input), { rootDir: ROOT_DIR, baseMode: 'original_only' });
+  const problem = buildUpgradeProblem(input, built.catalog);
+  const result = proposeUpgrades(problem, built.catalog);
+  assert.ok(result.plans.length > 0);
+  assert.equal(result.plans[0].validated.feasibility, 'incomplete_data');
+  assert.equal(result.plans[0].validated.mechanismStatus, 'needs_review');
+  assert.ok(result.plans[0].validated.mechanismChanges.some(change => change.text.includes('Mirror of Refraction')));
+  assert.notEqual(result.proofs.minChanges, 'proven_infeasible');
+  assert.notEqual(result.proofs.defaultEasy, 'proven_optimal_in_scope');
+
+  const completeCatalog = { ...built.catalog, truncated: false };
+  const completeResult = proposeUpgrades(buildUpgradeProblem(input, completeCatalog), completeCatalog);
+  assert.ok(completeResult.plans.length > 0);
+  assert.equal(completeResult.proofs.minChanges, 'unproven_incomplete_search');
+  assert.equal(completeResult.proofs.defaultEasy, 'unproven_incomplete_search');
+
+  const ringInput = {
+    ...input,
+    positions: [{ positionId: 'R', positionKind: 'equipment', currentItem: {
+      candidateId: 'keep:R', slug: 'Rings', baseName: 'Dusk Ring', itemLevel: 82, contributions: {},
+    } }],
+  };
+  const ringCatalog = buildRealPositionCatalog(buildUpgradeProblem(ringInput), { rootDir: ROOT_DIR, baseMode: 'original_only' });
+  const ringCandidates = ringCatalog.catalog.byPosition.R.candidates.filter(candidate => !candidate.isKeep);
+  assert.ok(ringCandidates.length > 0);
+  assert.ok(ringCandidates.every(candidate => candidate.legality.unverifiedReasons.includes('base_affix_limits_unverified')));
+});
+
+test('real catalog reports sampled and missing pools as incomplete across solver entry points', async () => {
+  const metricKey = 'stat:FixtureUnknown:points:global';
+  const input = {
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: {},
+    positions: [{
+      positionId: 'W',
+      positionKind: 'equipment',
+      currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, contributions: {} },
+    }],
+    goals: [{ metricKey, mode: 'absolute', target: 10000 }],
+  };
+  const problem = buildUpgradeProblem(input);
+  const built = buildRealPositionCatalog(problem, { rootDir: ROOT_DIR, maxCandidatesPerPosition: 80 });
+  assert.equal(built.truncation.anyTruncated, true);
+  assert.equal(built.truncation.byPosition.W.truncationReason, 'representative_candidates');
+  assert.equal(built.catalog.truncated, true);
+
+  const frozen = buildUpgradeProblem(input, built.catalog);
+  const result = proposeUpgrades(frozen, built.catalog, { catalogTruncated: false });
+  assert.equal(result.proofs.catalogTruncated, true);
+  assert.equal(result.proofs.exhaustedAllAllowedLayers, false);
+
+  const controller = new AbortController();
+  controller.abort();
+  const cancelled = await solveUpgradesInWorker(frozen, built.catalog, { catalogTruncated: false, signal: controller.signal });
+  assert.equal(cancelled.result.proofs.catalogTruncated, true);
+
+  const missingInput = {
+    ...input,
+    positions: [{ positionId: 'W', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', contributions: {} } }],
+  };
+  const missing = buildRealPositionCatalog(buildUpgradeProblem(missingInput), { rootDir: ROOT_DIR });
+  assert.equal(missing.truncation.anyTruncated, true);
+  assert.equal(missing.truncation.byPosition.W.reason, 'missing_slug');
+  assert.equal(missing.catalog.truncated, true);
+});
+
 test('Negative-roll worst-case counterexample & inverse sharedRollGroup endpoints verify true worst outcome', () => {
   const { spellDamage } = fixture.metricKeys;
   const strKey = 'stat:Str:flat:global';
@@ -700,7 +808,7 @@ test('Real bundled poe2db-mods & bases-index benchmark + worker execution & canc
     baselineMode: 'fixed_plus_positions',
     fixedContributions: { [spellDamage]: 40, [fireResist]: 40, [coldResist]: 60 },
     positions: [
-      { positionId: 'W', positionKind: 'equipment', slotKey: 'Weapon 1', currentItem: { candidateId: 'keep:W', baseName: 'Siphoning Wand', slug: 'Wands', itemLevel: 82, contributions: { [spellDamage]: 60 } } },
+      { positionId: 'W', positionKind: 'equipment', slotKey: 'Weapon 1', currentItem: { candidateId: 'keep:W', baseName: 'Siphoning Wand', slug: 'Wands', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [spellDamage]: 60 } } },
       { positionId: 'R', positionKind: 'equipment', slotKey: 'Ring 1', currentItem: { candidateId: 'keep:R', baseName: 'Iron Ring', slug: 'Rings', itemLevel: 82, contributions: { [fireResist]: 10, [coldResist]: 15 } } },
       { positionId: 'J', positionKind: 'jewel', slotKey: 'Jewel 9001', currentItem: { candidateId: 'keep:J', baseName: 'Sapphire', slug: 'Sapphire', itemLevel: 75, contributions: { [spellDamage]: 10 } } },
     ],

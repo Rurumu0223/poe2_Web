@@ -54,6 +54,8 @@ const UI_TEXT = {
     treeDeltaPausedNote: '天賦讀取失敗，全域詞條差值已暫停（關閉天賦篩選後可比對裝備與珠寶）',
     treePartialDeltaPausedNote: n => `部分天賦節點缺失（${n} 個），全域詞條差值已暫停（關閉天賦篩選後可比對裝備與珠寶）`,
     treeOnlyUnavailable: '天賦資料讀取失敗，無法統計天賦來源。',
+    addGoalBtn: '+目標',
+    addGoalTip: '將此詞條加入目標配裝計算器',
   },
   cn: {
     allOff: '请选择至少一种来源（装备、天赋或珠宝）',
@@ -98,6 +100,8 @@ const UI_TEXT = {
     treeDeltaPausedNote: '天赋读取失败，全局词条差值已暂停（关闭天赋筛选后可比对装备与珠宝）',
     treePartialDeltaPausedNote: n => `部分天赋节点缺失（${n} 个），全局词条差值已暂停（关闭天赋筛选后可比对装备与珠宝）`,
     treeOnlyUnavailable: '天赋数据读取失败，无法统计天赋来源。',
+    addGoalBtn: '+目标',
+    addGoalTip: '将此词条加入目标配装计算器',
   },
   en: {
     allOff: 'Select at least one source (Gear, Passives, or Jewels)',
@@ -142,6 +146,8 @@ const UI_TEXT = {
     treeDeltaPausedNote: 'Passive tree unavailable; global deltas paused (turn off Tree filter to compare gear & jewels)',
     treePartialDeltaPausedNote: n => `Partial passive tree (${n} missing node(s)); global deltas paused (turn off Tree filter to compare gear & jewels)`,
     treeOnlyUnavailable: 'Passive tree data failed to load; tree sources are unavailable.',
+    addGoalBtn: '+Goal',
+    addGoalTip: 'Add modifier to Target Upgrade Planner',
   },
 };
 
@@ -246,7 +252,7 @@ export function setupModifierPanel({
   $, make, getLang, describeOnHover, hideTooltip, getPinnedKey, refreshPinnedTooltip,
   clearSourceHighlight, highlightEquipment, focusNode, canFocusNode,
   pickDbUrl, openTradeForItem, openTradeForPassive, getItemById,
-  getEquipmentPanel,
+  getEquipmentPanel, onAddUpgradeGoal,
 }) {
   const activeSources = { equipment: true, tree: true, jewel: true };
   let searchQuery = '';
@@ -280,7 +286,28 @@ export function setupModifierPanel({
       const key = btn.dataset.source;
       if (!key) return;
       activeSources[key] = !activeSources[key];
-      syncToggleUI();
+      const isGlobalPlannerGoalRow = row => Boolean(
+    row && row.kind === 'numeric' && !row.scope?.conditional && (!row.scope?.locality || row.scope.locality === 'global'),
+  );
+
+  const makeAddGoalButton = (sample, curRow, refRow, t) => {
+    if (!onAddUpgradeGoal || !isGlobalPlannerGoalRow(sample)) return null;
+    const btn = make('button', 'mod-add-goal-btn', t.addGoalBtn);
+    btn.type = 'button';
+    btn.title = t.addGoalTip;
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      onAddUpgradeGoal(sample, {
+        curRow,
+        refRow,
+        comparing: Boolean(lastRenderArgs?.comparing),
+        activeSources: { ...activeSources },
+      });
+    });
+    return btn;
+  };
+
+  syncToggleUI();
       clearSourceHighlight?.();
       if (lastRenderArgs) render(lastRenderArgs.current, lastRenderArgs.reference, lastRenderArgs.comparing, lastRenderArgs.weaponSet, lastRenderArgs.referenceWeaponSet);
       const pinnedKey = getPinnedKey?.();
@@ -617,7 +644,28 @@ export function setupModifierPanel({
 
   function render(currentBuild, referenceBuild, comparing = false, weaponSet = 1, referenceWeaponSet = 1) {
     lastRenderArgs = { current: currentBuild, reference: referenceBuild, comparing, weaponSet, referenceWeaponSet };
-    syncToggleUI();
+    const isGlobalPlannerGoalRow = row => Boolean(
+    row && row.kind === 'numeric' && !row.scope?.conditional && (!row.scope?.locality || row.scope.locality === 'global'),
+  );
+
+  const makeAddGoalButton = (sample, curRow, refRow, t) => {
+    if (!onAddUpgradeGoal || !isGlobalPlannerGoalRow(sample)) return null;
+    const btn = make('button', 'mod-add-goal-btn', t.addGoalBtn);
+    btn.type = 'button';
+    btn.title = t.addGoalTip;
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      onAddUpgradeGoal(sample, {
+        curRow,
+        refRow,
+        comparing: Boolean(lastRenderArgs?.comparing),
+        activeSources: { ...activeSources },
+      });
+    });
+    return btn;
+  };
+
+  syncToggleUI();
     pinnedRefreshers.clear();
     const lang = getLang?.() ?? 'tw';
     const t = ui();
@@ -718,6 +766,8 @@ export function setupModifierPanel({
           const nameTh = make('th', 'mod-name-cell');
           nameTh.scope = 'row';
           nameTh.append(buildNameCell(sample, lang, t));
+          const goalBtn = makeAddGoalButton(sample, cur, ref, t);
+          if (goalBtn) nameTh.append(goalBtn);
           tr.append(nameTh);
 
           for (const [sideIdx, sideRow] of [[0, cur], [1, ref]]) {
@@ -787,6 +837,8 @@ export function setupModifierPanel({
         const valStrong = make('strong', '');
         valStrong.append(btn);
         right.append(valStrong);
+        const goalBtn = makeAddGoalButton(cur, cur, null, t);
+        if (goalBtn) right.append(goalBtn);
 
         rowEl.append(left, right);
         sec.append(rowEl);
@@ -795,6 +847,27 @@ export function setupModifierPanel({
     }
     listEl.replaceChildren(...sections);
   }
+
+  const isGlobalPlannerGoalRow = row => Boolean(
+    row && row.kind === 'numeric' && !row.scope?.conditional && (!row.scope?.locality || row.scope.locality === 'global'),
+  );
+
+  const makeAddGoalButton = (sample, curRow, refRow, t) => {
+    if (!onAddUpgradeGoal || !isGlobalPlannerGoalRow(sample)) return null;
+    const btn = make('button', 'mod-add-goal-btn', t.addGoalBtn);
+    btn.type = 'button';
+    btn.title = t.addGoalTip;
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      onAddUpgradeGoal(sample, {
+        curRow,
+        refRow,
+        comparing: Boolean(lastRenderArgs?.comparing),
+        activeSources: { ...activeSources },
+      });
+    });
+    return btn;
+  };
 
   syncToggleUI();
   return {

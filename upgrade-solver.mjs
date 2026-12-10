@@ -274,9 +274,6 @@ export function relaxPurchaseThresholds(problem, catalog, validatedPlan, rawRepl
     requiredExplicitSetByPos.set(pid, reqSet);
   }
 
-  // Restore full candidate affix set for Step B threshold relaxation so paired optional affixes share slack evenly
-  for (const mask of affixMaskByPos.values()) mask.fill(true);
-
   // Step B: Iteratively relax tightest floating requirement until no further relaxation preserves worst-case feasibility
   let guardIter = 0;
   let progress = true;
@@ -290,6 +287,7 @@ export function relaxPurchaseThresholds(problem, catalog, validatedPlan, rawRepl
       const affixes = cand.affixes ?? [];
       const thOv = thresholdByPos.get(pid);
       for (let idx = 0; idx < affixes.length; idx++) {
+        if (!affixMaskByPos.get(pid)[idx]) continue;
         const aff = affixes[idx];
         const ranges = Array.isArray(aff.rollRanges) ? aff.rollRanges : [];
         const stepSize = Number.isFinite(Number(aff.rollStep)) && Number(aff.rollStep) > 0 ? Number(aff.rollStep) : 1;
@@ -344,8 +342,8 @@ export function relaxPurchaseThresholds(problem, catalog, validatedPlan, rawRepl
       let accepted = false;
       for (const delta of stepOptions) {
         const nextVal = move.side === 'min'
-          ? Math.max(move.rBound, th.min - delta)
-          : Math.min(move.rBound, th.max + delta);
+          ? Math.max(move.rBound, prevVal - delta)
+          : Math.min(move.rBound, prevVal + delta);
         if (nextVal === prevVal) continue;
         th[move.side] = nextVal;
         const check = fastValidateOverrideCandidates(problem, catalog, replacements, buildOverrides());
@@ -364,33 +362,103 @@ export function relaxPurchaseThresholds(problem, catalog, validatedPlan, rawRepl
     }
   }
 
-  // Restore all affixes on purchase candidate, then expand unused optional explicit affixes to full [rMin, rMax] when doing so still passes
-  for (const mask of affixMaskByPos.values()) mask.fill(true);
-  for (const [pid, cand] of candByPos.entries()) {
-    const affixes = cand.affixes ?? [];
-    const reqSet = requiredExplicitSetByPos.get(pid);
-    const thOv = thresholdByPos.get(pid);
-    for (let idx = 0; idx < affixes.length; idx++) {
-      const aff = affixes[idx];
-      if (aff.pool === 'base_implicit' || aff.affixType === 'implicit' || reqSet.has(idx)) continue;
-      if (!Array.isArray(aff.rollRanges)) continue;
-      const saved = thOv[idx].map(x => ({ ...x }));
-      thOv[idx] = aff.rollRanges.map(([a, b]) => ({ min: Math.min(a, b), max: Math.max(a, b) }));
-      const check = fastValidateOverrideCandidates(problem, catalog, replacements, buildOverrides());
-      if (!check?.valid || check.feasibility !== 'feasible') {
-        thOv[idx] = saved;
-      }
-    }
-  }
-
   const difficulty = computePlanDifficultyMetrics(problem, replacements, candByPos, requiredExplicitSetByPos, thresholdByPos);
   const finalValidated = fastValidateOverrideCandidates(problem, catalog, replacements, buildOverrides());
+
+  for (const [pid, thresholds] of thresholdByPos.entries()) {
+    const mask = affixMaskByPos.get(pid);
+    for (const idx of Object.keys(thresholds)) {
+      if (!mask[Number(idx)]) delete thresholds[idx];
+    }
+  }
 
   return {
     ...difficulty,
     requiredAffixIndexesByPos: Object.fromEntries([...requiredExplicitSetByPos.entries()].map(([k, s]) => [k, [...s]])),
     relaxedThresholdsByPos: Object.fromEntries(thresholdByPos.entries()),
     validated: finalValidated,
+  };
+}
+
+export function revalidatePlanThresholds(problem, catalog, replacements = [], thresholdOverridesByPos = {}, requiredAffixIndexesByPos = {}) {
+  const candByPos = new Map();
+  const reqSetByPos = new Map();
+  const thresholdByPos = new Map();
+  const overrideCands = new Map();
+
+  for (const rep of replacements) {
+    const origCand = candidateForReplacement(problem, catalog, rep);
+    if (!origCand || origCand.isKeep) continue;
+    candByPos.set(rep.positionId, origCand);
+    const reqIdxs = Array.isArray(requiredAffixIndexesByPos?.[rep.positionId])
+      ? requiredAffixIndexesByPos[rep.positionId]
+      : (origCand.affixes ?? []).map((_, i) => i);
+    reqSetByPos.set(rep.positionId, new Set(reqIdxs));
+
+    const posOv = thresholdOverridesByPos?.[rep.positionId] ?? {};
+    const thOv = {};
+    for (let idx = 0; idx < (origCand.affixes ?? []).length; idx++) {
+      const aff = origCand.affixes[idx];
+      if (aff.pool !== 'base_implicit' && aff.affixType !== 'implicit' && !reqSetByPos.get(rep.positionId).has(idx)) continue;
+      if (!Array.isArray(aff.rollRanges)) continue;
+      thOv[idx] = aff.rollRanges.map(([a, b], c) => {
+        const rMin = Math.min(a, b);
+        const rMax = Math.max(a, b);
+        const edited = posOv[idx]?.[c] ?? aff.rollThresholds?.[c] ?? null;
+        if (edited && (edited.min != null || edited.max != null)) {
+          return {
+            min: edited.min != null ? Math.max(rMin, Math.min(rMax, Number(edited.min))) : rMin,
+            max: edited.max != null ? Math.max(rMin, Math.min(rMax, Number(edited.max))) : rMax,
+          };
+        }
+        return { min: rMin, max: rMax };
+      });
+    }
+    thresholdByPos.set(rep.positionId, thOv);
+    const mask = (origCand.affixes ?? []).map((aff, idx) =>
+      aff.pool === 'base_implicit' || aff.affixType === 'implicit' || reqSetByPos.get(rep.positionId).has(idx),
+    );
+    overrideCands.set(rep.positionId, cloneCandidateWithAffixSubset(origCand, mask, thOv));
+  }
+
+  const overlayByPosition = {};
+  for (const pos of problem?.positions ?? []) {
+    const rep = replacements.find(r => r.positionId === pos.positionId);
+    const cand = rep
+      ? (overrideCands.get(pos.positionId) ?? candidateForReplacement(problem, catalog, rep))
+      : null;
+    overlayByPosition[pos.positionId] = {
+      positionKind: pos.positionKind,
+      keepItem: pos.currentItem,
+      candidates: cand ? [cand] : [],
+    };
+  }
+  const tempCatalog = buildUpgradeCatalog({
+    catalogRevision: problem?.catalogRevision,
+    byPosition: overlayByPosition,
+    affixTemplates: catalog?.affixTemplates,
+    dataFingerprints: catalog?.dataFingerprints,
+  });
+  const prop = {
+    schemaVersion: UPGRADE_PROPOSAL_SCHEMA_VERSION,
+    problemId: problem.problemId,
+    revision: problem.revision,
+    catalogRevision: tempCatalog.catalogRevision,
+    plans: [{
+      planId: 'manual-revalidate',
+      replacements: replacements.map(r => ({ positionId: r.positionId, candidateId: r.candidateId })),
+    }],
+  };
+  const validated = validateUpgradePlan(problem, tempCatalog, prop).results[0];
+  const difficulty = computePlanDifficultyMetrics(problem, replacements, candByPos, reqSetByPos, thresholdByPos);
+  return {
+    validated,
+    tempCatalog,
+    difficulty: {
+      ...difficulty,
+      requiredAffixIndexesByPos: Object.fromEntries([...reqSetByPos.entries()].map(([k, s]) => [k, [...s]])),
+      relaxedThresholdsByPos: Object.fromEntries(thresholdByPos.entries()),
+    },
   };
 }
 
@@ -425,7 +493,7 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   const maxVisitedNodes = limits.maxVisitedNodes ?? problem.searchBudget?.maxVisitedNodes ?? Infinity;
   const stopAfterMinK = Boolean(limits.stopAfterMinK);
   const signal = limits.signal ?? null;
-  const catalogTruncated = Boolean(limits.catalogTruncated ?? catalog?.truncated ?? false);
+  const catalogTruncated = Boolean(limits.catalogTruncated || catalog?.truncated);
 
   const reqs = buildStrictRequirementBounds(problem);
   const unlockedPositions = (problem.positions ?? []).filter(p => !p.locked);
@@ -507,6 +575,7 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   });
 
   const feasibleRecords = new Map(); // signature -> record
+  const reviewRecords = new Map();
   const nearMisses = [];
   let visitedNodes = 0;
   let prunedBranches = 0;
@@ -619,15 +688,16 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     const res = validateUpgradePlan(problem, catalog, prop).results[0];
     if (!res?.valid) return;
 
-    if (res.feasibility === 'feasible') {
+    if (res.feasibility === 'feasible' || res.feasibility === 'incomplete_data') {
       const signature = res.positions
         .filter(p => p.changed)
         .map(p => `${p.positionId}:${p.toCandidateId}`)
         .sort()
         .join('|') || 'keep_all';
-      if (feasibleRecords.has(signature)) return;
+      const records = res.feasibility === 'feasible' ? feasibleRecords : reviewRecords;
+      if (records.has(signature)) return;
 
-      feasibleRecords.set(signature, {
+      records.set(signature, {
         signature,
         planId: res.planId,
         replacements: chosenReps.map(r => ({ positionId: r.positionId, candidateId: r.candidateId })),
@@ -816,6 +886,24 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     }
   }
 
+  // Keep numerically promising plans with unresolved evidence visible. Their
+  // validator status remains incomplete, and they do not establish optimality.
+  const pendingReview = [...reviewRecords.values()]
+    .sort((a, b) => a.pre.changedPositionCount - b.pre.changedPositionCount
+      || a.pre.rawExplicitCount - b.pre.rawExplicitCount
+      || a.signature.localeCompare(b.signature));
+  for (const rec of pendingReview) {
+    if (pickedBySig.size >= maxPlans) break;
+    if (pickedBySig.has(rec.signature)) continue;
+    const difficulty = relaxPurchaseThresholds(problem, catalog, rec.validated, rec.replacements);
+    pickedBySig.set(rec.signature, {
+      ...rec,
+      validated: difficulty.validated ?? rec.validated,
+      difficulty,
+      roles: ['alternative'],
+    });
+  }
+
   const plans = [...pickedBySig.values()].slice(0, maxPlans).map((rec, idx) => ({
     rank: idx + 1,
     planId: rec.planId,
@@ -840,10 +928,11 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   let minChangesProof = 'unproven_incomplete_search';
   if (bestMinChanges) {
     const kMin = bestMinChanges.difficulty.changedPositionCount;
-    minChangesProof = (kMin === 0 || (fullLayersUpTo(kMin) && (interruptedLayer === null || interruptedLayer > kMin)))
+    const unresolvedSmallerPlan = pendingReview.some(r => r.pre.changedPositionCount < kMin);
+    minChangesProof = (!unresolvedSmallerPlan && (kMin === 0 || (fullLayersUpTo(kMin) && (interruptedLayer === null || interruptedLayer > kMin))))
       ? 'proven_minimal'
       : 'found_within_budget';
-  } else if (fullSearchExhausted) {
+  } else if (fullSearchExhausted && !pendingReview.length) {
     minChangesProof = 'proven_infeasible';
   }
 
@@ -865,8 +954,8 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   }
 
   const optimalProof = keyRec => {
-    if (!keyRec) return fullSearchExhausted ? 'proven_infeasible' : 'unproven_incomplete_search';
-    return fullSearchExhausted ? 'proven_optimal_in_scope' : 'found_within_budget';
+    if (!keyRec) return fullSearchExhausted && !pendingReview.length ? 'proven_infeasible' : 'unproven_incomplete_search';
+    return fullSearchExhausted && !pendingReview.length ? 'proven_optimal_in_scope' : 'found_within_budget';
   };
 
   nearMisses.sort((a, b) => a.normalizedShortfall - b.normalizedShortfall || a.changedPositionCount - b.changedPositionCount);
@@ -890,11 +979,13 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       extremeMinAffixes: optimalProof(bestExtremeMinAffixes),
       searchScopeNote: catalogTruncated
         ? '部分位置候选经过裁剪或上限截断，结论仅代表当前目录样本范围，不构成全局最省或无解证明。'
-        : (!fullSearchExhausted
+        : (pendingReview.length
+          ? '部分数值候选仍需复核，无法据此证明无解或最优。'
+          : !fullSearchExhausted
           ? `搜索于阶段 (${terminatedReason}) 中止，已完成层 [${completedLayers.join(', ')}]，最优性与最少件数待确认。`
           : `已在允许位置和无截断候选目录下穷尽搜索 k = 0..${maxChangedPositions}。`),
     },
-    nearMisses: bestMinChanges ? [] : nearMisses.slice(0, 3),
+    nearMisses: plans.length ? [] : nearMisses.slice(0, 3),
     stats: {
       visitedNodes,
       prunedBranches,

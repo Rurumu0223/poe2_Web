@@ -625,6 +625,8 @@ function normalizeCandidate(raw, positionId, positionKind = 'equipment') {
     slug: raw?.slug ?? null,
     itemLevel: raw?.itemLevel ?? null,
     requiresStats: raw?.requiresStats ?? null,
+    legalityHint: raw?.legalityHint ?? null,
+    unverifiedReason: raw?.unverifiedReason ?? null,
     prefixLimit: raw?.prefixLimit ?? null,
     suffixLimit: raw?.suffixLimit ?? null,
     hasTreeImpact: Boolean(raw?.hasTreeImpact),
@@ -768,6 +770,7 @@ function buildItemSnapshotFromBuildData(buildData, slotKey, ledger, sourceMask, 
         itemUnmodeled.push({
           rowKey: row.rowKey,
           kind: row.kind,
+          scope: row.scope ?? null,
           text: s.lineByLang?.en || row.labelByLang?.en || row.rowKey,
         });
       }
@@ -798,7 +801,14 @@ function normalizePositionItem(rawItem, positionId, positionKind) {
     instanceId: rawItem?.instanceId ?? null,
     slotKey: rawItem?.slotKey ?? positionId,
     rarity: rawItem?.rarity ?? null,
+    title: rawItem?.title ?? null,
+    name: rawItem?.name ?? rawItem?.title ?? null,
+    names: rawItem?.names ?? null,
+    bases: rawItem?.bases ?? null,
     baseName: rawItem?.baseName ?? null,
+    type: rawItem?.type ?? null,
+    iconNames: Array.isArray(rawItem?.iconNames) ? rawItem.iconNames : null,
+    nodeId: rawItem?.nodeId ?? null,
     slug: rawItem?.slug ?? null,
     itemLevel: rawItem?.itemLevel ?? null,
     hasTreeImpact: Boolean(rawItem?.hasTreeImpact),
@@ -810,6 +820,166 @@ function normalizePositionItem(rawItem, positionId, positionKind) {
     unmodeledEffects,
     contributions,
     contributionsScaled: finalScaled,
+  };
+}
+
+function inferFallbackSlug(slotName, item, isJewel) {
+  const explicitSlug = item?.affixData?.slug || item?.slug;
+  if (explicitSlug) return explicitSlug;
+  const itemType = String(item?.type ?? '').toLowerCase();
+  const baseName = String(item?.baseName ?? '').toLowerCase();
+  if (isJewel) {
+    if (baseName.includes('ruby')) return 'Ruby';
+    if (baseName.includes('emerald')) return 'Emerald';
+    if (baseName.includes('sapphire')) return 'Sapphire';
+    return 'Sapphire';
+  }
+  if (/^ring/i.test(slotName) || itemType === 'ring') return 'Rings';
+  if (/^amulet/i.test(slotName) || itemType === 'amulet') return 'Amulets';
+  if (/^belt/i.test(slotName) || itemType === 'belt') return 'Belts';
+  if (/^helmet/i.test(slotName) || itemType === 'helmet') return 'Helmets';
+  if (/^body/i.test(slotName) || itemType.includes('body')) return 'Body_Armours';
+  if (/^gloves/i.test(slotName) || itemType === 'gloves') return 'Gloves';
+  if (/^boots/i.test(slotName) || itemType === 'boots') return 'Boots';
+  if (itemType === 'wand') return 'Wands';
+  if (itemType === 'focus') return 'Foci';
+  if (itemType === 'staff') return 'Staves';
+  if (itemType === 'sceptre') return 'Sceptres';
+  if (itemType === 'shield') return 'Shields';
+  if (itemType === 'quiver') return 'Quivers';
+  if (itemType === 'bow') return 'Bows';
+  if (itemType === 'crossbow') return 'Crossbows';
+  if (itemType === 'quarterstaff' || itemType === 'warstaff') return 'Quarterstaves';
+  if (/^weapon 1/i.test(slotName)) return 'Wands';
+  if (/^weapon 2/i.test(slotName)) return 'Foci';
+  return null;
+}
+
+const TREE_IMPACT_JEWEL_NAME_RE = /\b(?:Time-Lost|From Nothing|Megalomaniac|Controlled Metamorphosis|Prism of Belief|Undying Hate|Heroic Tragedy|Unnatural Instinct)\b/i;
+const TREE_IMPACT_LINE_RE = /\b(?:Passives?\s+in\s+Radius|Radius:|Allocates\b|without being connected|Small Passive Skills in Radius|Notable Passive Skills in Radius)\b/i;
+
+function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unmodeledEffects = []) {
+  const groups = item?.affixData?.groups;
+  const affixes = [];
+  const allTextLines = [];
+
+  if (groups && typeof groups === 'object') {
+    for (const groupKey of ['implicits', 'prefixes', 'suffixes', 'others']) {
+      const list = groups[groupKey];
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        const lines = Array.isArray(entry.lines) && entry.lines.length
+          ? entry.lines
+          : (entry.text ? [entry.text] : []);
+        allTextLines.push(...lines);
+        const fullText = lines.join(' / ');
+        const nums = [...fullText.matchAll(/[+-]?\d+(?:\.\d+)?/g)].map(m => Number(m[0])).filter(Number.isFinite);
+        let parsedRanges = null;
+        if (entry.rangeText) {
+          const rangeParts = [...String(entry.rangeText).matchAll(/([+-]?\d+(?:\.\d+)?)\s*[-–]\s*([+-]?\d+(?:\.\d+)?)/g)];
+          if (rangeParts.length) {
+            parsedRanges = rangeParts.map(m => [Number(m[1]), Number(m[2])]);
+          }
+        }
+        const affixType = entry.affixType ?? (groupKey === 'implicits' ? 'implicit' : groupKey === 'prefixes' ? 'prefix' : groupKey === 'suffixes' ? 'suffix' : 'other');
+        const isRune = Array.isArray(entry.tagKeys) && entry.tagKeys.includes('rune');
+        affixes.push({
+          affixType,
+          pool: isRune ? 'rune' : (groupKey === 'implicits' ? 'base_implicit' : (item?.rarity === 'UNIQUE' ? 'unique' : 'normal')),
+          modId: entry.modId ?? null,
+          affixLinkKey: entry.affixLinkKey ?? null,
+          families: Array.isArray(entry.families) ? entry.families : (entry.family ? [entry.family] : []),
+          tier: entry.tier ?? null,
+          tierCount: entry.tierCount ?? null,
+          tierNote: entry.tierNote ?? null,
+          ilvlReq: entry.ilvlReq ?? null,
+          rangeText: entry.rangeText ?? null,
+          rollPct: typeof entry.rollPct === 'number' ? entry.rollPct : null,
+          lines,
+          linesByLang: entry.linesByLang ?? null,
+          rollValues: nums,
+          rollRanges: parsedRanges || nums.map(v => [v, v]),
+          tagKeys: Array.isArray(entry.tagKeys) ? entry.tagKeys : [],
+          tradeStatIds: Array.isArray(entry.tradeStatIds) ? entry.tradeStatIds : null,
+          tradeParts: Array.isArray(entry.tradeParts) ? entry.tradeParts : null,
+        });
+      }
+    }
+  } else if (Array.isArray(item?.mods)) {
+    allTextLines.push(...item.mods);
+  }
+
+  const rawText = String(item?.raw ?? '');
+  const titleStr = String(item?.title || item?.name || '');
+  const baseStr = String(item?.baseName || '');
+  const hasTreeImpact = Boolean(
+    item?.hasTreeImpact
+    || (isJewel && (
+      TREE_IMPACT_JEWEL_NAME_RE.test(`${titleStr} ${baseStr}`)
+      || allTextLines.some(l => TREE_IMPACT_LINE_RE.test(l))
+      || TREE_IMPACT_LINE_RE.test(rawText)
+    )),
+  );
+
+  const grantedSkills = [];
+  const seenSkills = new Set();
+  for (const grp of buildData?.skills?.groups ?? []) {
+    if (grp?.slot === slotName && grp?.fromItem) {
+      const label = grp.displayLabel || grp.label || grp.gems?.[0]?.name || grp.skills?.[0]?.displayLabel;
+      if (label && !seenSkills.has(label.toLowerCase())) {
+        seenSkills.add(label.toLowerCase());
+        grantedSkills.push(label);
+      }
+    }
+  }
+  for (const line of [...allTextLines, ...rawText.split(/\r?\n/)]) {
+    const m = String(line).match(/Grants Skill:\s*(.+?)(?:\s*\(|$)/i);
+    if (m?.[1]) {
+      const sName = m[1].trim();
+      if (!seenSkills.has(sName.toLowerCase())) {
+        seenSkills.add(sName.toLowerCase());
+        grantedSkills.push(sName);
+      }
+    }
+  }
+
+  const mechanisms = [];
+  const seenMech = new Set();
+  for (const eff of unmodeledEffects) {
+    const txt = String(eff?.text || eff?.rowKey || '').trim();
+    if (!txt || seenMech.has(txt)) continue;
+    seenMech.add(txt);
+    const isConditional = Boolean(eff?.scope?.conditional);
+    const isCritical = Boolean(
+      isConditional
+      || eff?.kind === 'multiplicative'
+      || eff?.kind === 'mechanic'
+      || /\b(?:Keystone|Trigger|Allocate|Convert|Cannot|immune|Gain\s+\d+%\s+of|Socketed)\b/i.test(txt),
+    );
+    const isOrdinaryRangeOrLocal = !isCritical && (
+      eff?.kind === 'range'
+      || eff?.scope?.locality === 'local_armour'
+      || eff?.scope?.locality === 'local_weapon'
+    );
+    mechanisms.push({
+      effectId: eff?.rowKey || `mech:${txt.toLowerCase().slice(0, 48)}`,
+      rowKey: eff?.rowKey ?? null,
+      scope: eff?.scope ?? null,
+      text: txt,
+      critical: isCritical,
+      ...(isOrdinaryRangeOrLocal ? { verifiedIndependent: true, dependencyClass: 'independent' } : {}),
+    });
+  }
+
+  const iconNames = [item?.title, item?.name, item?.baseName, item?.type].filter(v => typeof v === 'string' && v.trim());
+
+  return {
+    slug: inferFallbackSlug(slotName, item, isJewel),
+    affixes,
+    hasTreeImpact,
+    grantedSkills,
+    mechanisms,
+    iconNames: [...new Set(iconNames)],
   };
 }
 
@@ -913,8 +1083,10 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
       for (const slot of input.build.equipment.slots) {
         const slotName = String(slot?.name ?? '');
         if (!slotName || slot.isFlask || /^(?:Flask|Charm)\s*\d*$/i.test(slotName)) continue;
+        if (/^(?:Arm|Leg)\s*\d+$/i.test(slotName)) continue;
         const isJewel = Boolean(slot.isJewel || slot.nodeId || /^Jewel\s+\d+$/i.test(slotName));
         if (!isJewel) {
+          if (!slot.selItemId && /^Ring\s*3$/i.test(slotName)) continue;
           if ((slotName === 'Weapon 1' || slotName === 'Weapon 2') && weaponSet !== 1) continue;
           if ((slotName === 'Weapon 1 Swap' || slotName === 'Weapon 2 Swap') && weaponSet !== 2) continue;
           if (slot.weaponSet && Number(slot.weaponSet) !== weaponSet) continue;
@@ -929,15 +1101,29 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
           sourceMask,
           curLedger.context?.side ?? 'current',
         );
+        const meta = item
+          ? extractStructuredItemMeta(item, slot, input.build, slotName, isJewel, itemUnmodeled)
+          : { slug: inferFallbackSlug(slotName, null, isJewel), affixes: [], hasTreeImpact: false, grantedSkills: [], mechanisms: [], iconNames: [] };
         const currentItem = normalizePositionItem({
           candidateId: `keep:${slotName}`,
           instanceId: item?.id != null ? `item:${item.id}` : null,
           slotKey: slotName,
           rarity: item?.rarity ?? null,
+          title: item?.title ?? item?.name ?? null,
+          name: item?.title ?? item?.name ?? null,
+          names: item?.names ?? null,
+          bases: item?.bases ?? null,
           baseName: item?.baseName ?? null,
-          slug: item?.affixData?.slug ?? null,
+          type: item?.type ?? null,
+          iconNames: meta.iconNames,
+          nodeId: slot?.nodeId ?? null,
+          slug: meta.slug,
           itemLevel: item?.affixData?.itemLevel ?? item?.itemLevel ?? null,
-          hasTreeImpact: Boolean(item?.hasTreeImpact),
+          hasTreeImpact: meta.hasTreeImpact,
+          affixes: meta.affixes,
+          grantedSkills: meta.grantedSkills,
+          mechanisms: meta.mechanisms,
+          requiresStats: item?.requiresStats ?? null,
           contributionsScaled: itemContributions,
           unmodeledEffects: itemUnmodeled,
         }, slotName, isJewel ? 'jewel' : 'equipment');
@@ -1585,7 +1771,7 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
       );
       const affectsGoalOrGuard = Boolean(obj.rowKey && (goalsByKey.has(obj.rowKey) || guardsByKey.has(obj.rowKey)));
       let dependencyClass = obj.dependencyClass;
-      if (isMainSkill || obj.hasTreeImpact || affectsGoalOrGuard) {
+      if (isMainSkill || obj.critical || obj.hasTreeImpact || affectsGoalOrGuard) {
         dependencyClass = 'goal_or_build_critical';
       } else if (dependencyClass !== 'independent' && dependencyClass !== 'goal_or_build_critical') {
         dependencyClass = obj.verifiedIndependent ? 'independent' : 'unknown';
@@ -2000,4 +2186,103 @@ export function validateUpgradePlan(problem, catalog, proposal, { expectedTaskId
     errors: [],
     results,
   };
+}
+
+const METRIC_ALIAS_MAP = new Map([
+  ['stat:Life:flat:global', 'hp 血 血量 最大生命 life'],
+  ['stat:EnergyShield:flat:global', 'es 护盾 能量护盾 護盾 shield'],
+  ['stat:Mana:flat:global', 'mp 魔力 最大魔力 mana'],
+  ['stat:Spirit:flat:global', '精魂 灵魂 spirit'],
+  ['stat:FireResist:points:global', '火抗 火焰抗性 fire res'],
+  ['stat:ColdResist:points:global', '冰抗 冰冷抗性 cold res'],
+  ['stat:LightningResist:points:global', '电抗 閃電抗性 闪电抗性 lightning res'],
+  ['stat:ChaosResist:points:global', '混抗 混沌抗性 chaos res'],
+  ['mod:spell_damage_inc:increased:%:global|perm', '法伤 法术伤害 法術傷害 spell damage'],
+  ['mod:cast_speed_inc:increased:%:global|perm', '施法速度 cast speed'],
+  ['mod:movement_speed_inc:increased:%:global|perm', '移速 跑速 移动速度 movement speed'],
+  ['mod:item_rarity_inc:increased:%:global|perm', '稀有度 物品稀有度 rarity iir'],
+]);
+
+export function listPlannerMetrics({ curLedger = null, refLedger = null } = {}, { query = '', limit = 60 } = {}) {
+  const byKey = new Map();
+  const addEntry = entry => {
+    if (!entry?.metricKey) return;
+    if (byKey.has(entry.metricKey)) return;
+    const aliases = METRIC_ALIAS_MAP.get(entry.metricKey) || '';
+    const hay = [
+      entry.metricKey,
+      entry.labelByLang?.tw,
+      entry.labelByLang?.cn,
+      entry.labelByLang?.en,
+      aliases,
+    ].filter(Boolean).join(' ').toLowerCase();
+    byKey.set(entry.metricKey, { ...entry, ...(aliases ? { aliases } : {}), _hay: hay });
+  };
+
+  addEntry({
+    metricKey: 'tripleResist',
+    type: 'tripleResist',
+    kind: 'shortcut',
+    operation: 'points',
+    unit: '%',
+    direction: 'higher_is_better',
+    labelByLang: {
+      tw: '三抗（火 / 冰 / 電抗性同步目標）',
+      cn: '三抗（火 / 冰 / 电抗性同步目标）',
+      en: 'Triple Elemental Resistances (Fire / Cold / Lightning)',
+    },
+    _hay: 'tripleResist 三抗 全抗 全元素抗性 elemental resist',
+  });
+
+  for (const row of [...(curLedger?.rows ?? []), ...(refLedger?.rows ?? [])]) {
+    if (!isGlobalAdditiveRow(row)) continue;
+    const meta = defaultMetricMeta(row.rowKey, {
+      statKey: row.statKey ?? null,
+      kind: row.kind,
+      operation: row.operation,
+      unit: row.unit ?? '',
+      scope: row.scope,
+      labelByLang: row.labelByLang,
+    });
+    if (meta.direction !== 'unknown') addEntry(meta);
+  }
+
+  for (const def of PANEL_ROW_DEFS) {
+    if (!def?.rowKey || def.kind === 'panel_reference') continue;
+    const meta = defaultMetricMeta(def.rowKey, {
+      statKey: def.statKey ?? null,
+      kind: def.kind,
+      operation: def.operation,
+      unit: def.unit ?? '',
+      labelByLang: def.labelByLang,
+    });
+    if (meta.direction !== 'unknown') addEntry(meta);
+  }
+
+  for (const [phrase, entry] of CANONICAL_STATS.entries()) {
+    if (entry.rowKey) continue;
+    const isCap = /^to\s+(?:all\s+)?maximum\s+.*resistance/i.test(phrase);
+    const isInc = /\b(?:increased|faster)\b/i.test(phrase);
+    const isFlatStat = /^to\s+(?:armour|evasion|accuracy|critical|stun)/i.test(phrase) || phrase.includes('per second');
+    const operation = isCap ? 'cap' : isInc ? 'increased' : (isFlatStat ? 'flat' : 'points');
+    const unit = entry.unit || (operation === 'flat' ? '' : '%');
+    const metricKey = `mod:${entry.id}:${operation}:${unit || 'flat'}:global|perm`;
+    const meta = defaultMetricMeta(metricKey, {
+      statKey: entry.statKey ?? null,
+      kind: 'numeric',
+      operation,
+      unit,
+      labelByLang: entry.labelByLang,
+    });
+    if (meta.direction !== 'unknown') addEntry(meta);
+  }
+
+  const tokens = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const all = [...byKey.values()];
+  const filtered = tokens.length
+    ? all.filter(m => tokens.every(tok => m._hay.includes(tok)))
+    : all;
+
+  const cap = Math.min(Math.max(Number(limit) || 60, 1), 150);
+  return filtered.slice(0, cap).map(({ _hay, ...clean }) => clean);
 }

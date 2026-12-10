@@ -224,8 +224,11 @@
       <div class="empty-actions">
         <button class="button primary" id="empty-import">导入配装</button>
         <button class="button" id="empty-setup" type="button">环境配置</button>
+        <button class="button" id="empty-planner" type="button">空白规划</button>
       </div>
     </section>
+
+    <section id="upgrade-planner-page" class="upgrade-planner-page" hidden aria-labelledby="upg-heading"></section>
 
     <div id="viewer" hidden>
       <div class="dashboard" id="dashboard">
@@ -278,6 +281,7 @@
                 </button>
               </div>
               <input id="modifier-search" class="modifier-search" type="search" placeholder="筛选词条…" aria-label="筛选词条">
+              <button class="button primary mod-planner-entry-btn" id="open-upgrade-planner" type="button">规划提升</button>
             </div>
             <div class="modifier-summary-bar" id="modifier-summary-bar"></div>
             <div class="modifier-list" id="modifier-list"></div>
