@@ -554,6 +554,7 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     affixLinks: links?.links ?? {},
     affixPartsByStat,
     affixLinkCoverage: links?.coverage ?? null,
+    affixLinksCreatedAt: links?.createdAt ?? null,
     byId,
     bySkeleton,
     searchable,
@@ -2276,5 +2277,26 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
       needsAttentionCount: results.length - readyCount,
     },
     items: results,
+  };
+}
+
+/**
+ * Provides verified Trade2 affix links, gem catalog, and version stamps for hydrating
+ * poe2-build-snapshot/1.0 / poe2-analysis-bundle/1.0 without coupling analysis-snapshot.mjs to trade-search.mjs.
+ */
+export function getSnapshotHydrationContext(ctx = {}) {
+  const db = loadTradeMapping(ctx);
+  const rules = loadTradeRules(ctx);
+  const gemCatalog = loadGemCatalog(ctx);
+  return {
+    affixLinks: db.affixLinks ?? null,
+    gemsByName: gemCatalog.byName ?? null,
+    passiveLinksByNodeId: null,
+    dataVersions: {
+      rulesVersion: rules.rulesVersion ?? null,
+      mappingVersion: db.mappingVersion ?? null,
+      mappingFingerprint: db.fingerprint ?? null,
+      affixLinksCreatedAt: db.affixLinksCreatedAt ?? null,
+    },
   };
 }

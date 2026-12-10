@@ -64,19 +64,23 @@
 - 通过历史库 ID 生成快照时，后端使用独立 PoB2 分析槽位（`guide-analysis-current` / `guide-analysis-ref`），**绝不覆盖**网页正在查看的 `guide` 与 `guide-reference` 槽位。
 - 工区目录统一落在 `join(POE2_WEB_DATA_DIR || root, 'analysis-workspaces', taskId)`，严格遵循 [Tauri 宿主机契约](tauri-shell-contract.md) 的只读安装目录与用户数据目录分离原则。
 
-### 3.2 稳定实体锚点（Stable Anchors）
-为确保未来无论采用何种前端呈现模式都能无损联动，快照与结果 Schema 统一使用以下规范锚点：
+### 3.2 四域统一实体锚点与分层回填契约（装备 · 珠宝 · 宝石 · 天赋）
+遵循「**Snapshot 核心 Data 层保存稳定本体 ID + 市集/关联层按实体类型按需回填市集 ID**」原则：`analysis-snapshot.mjs` 保持零外部业务依赖，原生保存实体稳定的编年史 ID 与 PoB2 ID 并按类型预留市集占位；生成分析包时由 `hydrateSnapshotTradeIds(bundle, hydrationCtx)` 统一回归回填当前版本的官方 Trade2 映射与数据指纹。
 
-| 实体类型 | 锚点键 | 来源 |
-| :--- | :--- | :--- |
-| 配装记录 | `historyId` / `snapshotId` | `build-history.mjs` / 快照生成 |
-| 装备槽位与物品 | `slotKey`（如 `Helmet`、`Body Armour`）+ `itemId` | `equipment.slots` / `items` |
-| 装备词缀 | `modId` + `affixType`（`prefix`/`suffix`/`implicit`）+ `tier` | `mod-affixes.mjs` |
-| 面板属性 | `statKey`（如 `EnergyShield`、`Life`、`FireResist`、`CombinedDPS`） | `summary.coreStats` / `stat-sources.mjs` |
-| 技能与宝石 | `skillGroupIndex` + `gemId` | `skill-sources.mjs` |
-| 天赋节点与宝珠孔 | `nodeId`（数值 ID） | `tree.mjs` / `jewels` |
+| 实体域 | 核心本体 ID（Data 层） | 市集/选项回填位（Hydrate 层） | 说明 |
+| :--- | :--- | :--- | :--- |
+| 配装记录 | `historyId` / `snapshotId` | `meta.dataVersions`（`rulesVersion / mappingVersion / mappingFingerprint / affixLinksCreatedAt`） | 可追溯任意历史快照对应的词库与映射版本 |
+| 装备 & 珠宝物品 | `slotKey` + `itemId` + `poe2dbId` + `slug` | `tradeCategory` / 官方 `type` | 暗金与底材按编年史 slug 对齐三语 |
+| 装备 & 珠宝词缀 | `modId` + `affixLinkKey` + `affixType` + `tier` | `tradeStatIds[]` + `tradeParts[]` | 由 `trade-affix-links.json.gz` 按 `affixLinkKey` 自动回填已核验官方 `stat ID` |
+| 技能宝石（主动/辅助） | `skillGroupIndex` + `gemId` + `skillId` + `poe2dbSlug` | `tradeable` + `tradeCategory` (`gem.activegem` / `gem.supportgem`) + `tradeOptionIds[]` | 过滤装备授予/升华技能；`tradeOptionIds` 预留给信仰棱镜等选项型词条 |
+| 被动天赋与宝珠孔 | `nodeId`（官方 `node.skill`）+ `poe2dbId` + `poe2dbSlug` + `isKeystone` / `isJewelSocket` | `tradeOptionIds[]`（无商品 `tradeStatIds`） | 天赋本身不可交易，`tradeOptionIds` 专用于项链涂油 / 妄想症 / 无中生有选项检索 |
+| 面板属性 | `statKey`（如 `EnergyShield`、`Life`、`FireResist`、`CombinedDPS`） | — | `summary.coreStats` / `stat-sources.mjs` |
 
-### 3.3 `snapshot.json` 顶层结构
+### 3.3 `poe2-analysis-result/1.0` 回写协议与市集联动
+- `agents/protocol.mjs` 继续保持 `additionalProperties: false` 严格校验防止野字段，同时在 `anchors` 白名单完整放行四域新版 ID：`poe2dbId`、`affixLinkKey`、`tradeStatId`、`tradeOptionId`（全部可选，向后兼容）。
+- 每条分析结论 `items[]` 预留可选字段 `tradeSpecs[]`（元素遵循 `poe2-trade-filter/1.0`，支持装备、珠宝、技能宝石、加权求和 V1/V2、COUNT、NOT、混合多组与不限通货），便于未来一键推送至 `POST /api/trade/batch` 或右侧预购清单 `POST /api/trade/wishlist/batch`。
+
+### 3.4 `snapshot.json` 顶层结构
 ```json
 {
   "schemaVersion": "poe2-analysis-bundle/1.0",

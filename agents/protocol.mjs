@@ -50,7 +50,11 @@ export const ANALYSIS_RESULT_JSON_SCHEMA = {
                 side: { type: 'string', enum: ['current', 'reference', 'both'] },
                 slotKey: { type: 'string' },
                 itemId: { type: ['integer', 'string'] },
+                poe2dbId: { type: 'string' },
                 modId: { type: 'string' },
+                affixLinkKey: { type: 'string' },
+                tradeStatId: { type: 'string' },
+                tradeOptionId: { type: ['integer', 'string'] },
                 statKey: { type: 'string' },
                 skillGroupIndex: { type: 'integer' },
                 gemId: { type: 'string' },
@@ -82,6 +86,27 @@ export const ANALYSIS_RESULT_JSON_SCHEMA = {
             type: 'array',
             items: { type: 'string' },
           },
+          tradeSpecs: {
+            type: 'array',
+            description: 'Optional Trade2 filter specs (poe2-trade-filter/1.0) ready for /api/trade/batch or /api/trade/wishlist/batch.',
+            items: {
+              type: 'object',
+              additionalProperties: true,
+              properties: {
+                schemaVersion: { type: 'string', const: 'poe2-trade-filter/1.0' },
+                label: { type: 'string' },
+                realm: { type: 'string', enum: ['intl', 'tw', 'cn'] },
+                category: { type: ['string', 'null'] },
+                isUnique: { type: 'boolean' },
+                uniqueName: { type: ['string', 'null'] },
+                isGem: { type: 'boolean' },
+                gemName: { type: ['string', 'null'] },
+                statGroupType: { type: 'string', enum: ['and', 'count', 'weight', 'weight2', 'not'] },
+                sort: { type: 'string', enum: ['price_asc', 'price_desc', 'weight_desc'] },
+                stats: { type: 'array', items: { type: 'object', additionalProperties: true } },
+              },
+            },
+          },
         },
       },
     },
@@ -92,6 +117,8 @@ export const ANALYSIS_RESULT_JSON_SCHEMA = {
 const VALID_CATEGORIES = new Set(['defence', 'offence', 'equipment', 'jewel', 'skill', 'passive_tree', 'crafting', 'mechanics', 'other']);
 const VALID_PRIORITIES = new Set(['high', 'medium', 'low']);
 const VALID_ANCHOR_KINDS = new Set(['slot', 'item', 'affix', 'stat', 'skill_group', 'gem', 'passive_node', 'jewel_socket', 'build']);
+const VALID_ITEM_KEYS = new Set(['id', 'category', 'priority', 'title', 'explanation', 'anchors', 'metrics', 'evidence', 'nextActions', 'tradeSpecs']);
+const VALID_ANCHOR_KEYS = new Set(['kind', 'side', 'slotKey', 'itemId', 'poe2dbId', 'modId', 'affixLinkKey', 'tradeStatId', 'tradeOptionId', 'statKey', 'skillGroupIndex', 'gemId', 'nodeId', 'snapshotId']);
 
 export function validateAnalysisResult(payload, expectedTaskId = null) {
   const errors = [];
@@ -122,6 +149,9 @@ export function validateAnalysisResult(payload, expectedTaskId = null) {
       if (!VALID_PRIORITIES.has(item.priority)) errors.push(`items[${idx}].priority 无效。`);
       if (typeof item.title !== 'string' || !item.title.trim()) errors.push(`items[${idx}].title 不能为空。`);
       if (typeof item.explanation !== 'string' || !item.explanation.trim()) errors.push(`items[${idx}].explanation 不能为空。`);
+      for (const key of Object.keys(item)) {
+        if (!VALID_ITEM_KEYS.has(key)) errors.push(`items[${idx}].${key} 不在允许字段白名单中。`);
+      }
       if (item.anchors !== undefined) {
         if (!Array.isArray(item.anchors)) {
           errors.push(`items[${idx}].anchors 必须是数组。`);
@@ -129,6 +159,25 @@ export function validateAnalysisResult(payload, expectedTaskId = null) {
           item.anchors.forEach((anchor, aIdx) => {
             if (!anchor || typeof anchor !== 'object' || !VALID_ANCHOR_KINDS.has(anchor.kind)) {
               errors.push(`items[${idx}].anchors[${aIdx}].kind 无效。`);
+              return;
+            }
+            for (const aKey of Object.keys(anchor)) {
+              if (!VALID_ANCHOR_KEYS.has(aKey)) {
+                errors.push(`items[${idx}].anchors[${aIdx}].${aKey} 不在锚点白名单中。`);
+              }
+            }
+          });
+        }
+      }
+      if (item.tradeSpecs !== undefined) {
+        if (!Array.isArray(item.tradeSpecs)) {
+          errors.push(`items[${idx}].tradeSpecs 必须是数组。`);
+        } else {
+          item.tradeSpecs.forEach((spec, sIdx) => {
+            if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+              errors.push(`items[${idx}].tradeSpecs[${sIdx}] 必须是对象。`);
+            } else if (spec.schemaVersion && spec.schemaVersion !== 'poe2-trade-filter/1.0') {
+              errors.push(`items[${idx}].tradeSpecs[${sIdx}].schemaVersion 必须为 "poe2-trade-filter/1.0"。`);
             }
           });
         }
