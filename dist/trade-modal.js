@@ -52,9 +52,20 @@ const TRADE_UI = {
     previewHeading: '即將送出的篩選預覽',
     unresolvedTitle: '以下已勾選詞條暫無法直接帶入官方市集，請先處理或確認移除：',
     removeUnresolved: '移除以上無法帶入詞條',
-    feasibilityTitle: '數值與詞池軟提示（僅供參考，不限制輸入或直接搜尋）',
+    feasibilityTitle: '數值與詞池軟提示（點擊任一條直接定位並閃爍高亮）',
     fixCapsBtn: '一鍵設為上限',
     switchCountBtn: '改用 COUNT 模式',
+    issueJump: '定位 ↵',
+    issueTags: {
+      exceeds_slot_max: 'T? 超上限',
+      unavailable_on_slot: 'T? 無詞池',
+      foreign_unique_mod: '他件暗金',
+      prefix_overflow: '前綴超槽',
+      suffix_overflow: '後綴超槽',
+      unresolved: '待處理',
+    },
+    issueHoverPrefix: '懸停詳情：',
+    issueHoverClick: '點擊捲動定位並高亮閃爍',
     copyBtn: '複製篩選清單',
     copied: '已複製篩選清單',
     openOfficial: '在官方市集搜尋 ↗',
@@ -167,9 +178,20 @@ const TRADE_UI = {
     previewHeading: '即将送出的筛选预览',
     unresolvedTitle: '以下已勾选词条暂无法直接带入官方市集，请先处理或确认移除：',
     removeUnresolved: '移除以上无法带入词条',
-    feasibilityTitle: '数值与词池软提示（仅供参考，不限制输入或直接搜索）',
+    feasibilityTitle: '数值与词池软提示（点击任一条直接定位并闪烁高亮）',
     fixCapsBtn: '一键设为上限',
     switchCountBtn: '改用 COUNT 模式',
+    issueJump: '定位 ↵',
+    issueTags: {
+      exceeds_slot_max: 'T? 超上限',
+      unavailable_on_slot: 'T? 无词池',
+      foreign_unique_mod: '他件暗金',
+      prefix_overflow: '前缀超槽',
+      suffix_overflow: '后缀超槽',
+      unresolved: '待处理',
+    },
+    issueHoverPrefix: '悬停详情：',
+    issueHoverClick: '点击滚动定位并高亮闪烁',
     copyBtn: '复制筛选清单',
     copied: '已复制筛选清单',
     openOfficial: '在官方市集搜索 ↗',
@@ -282,9 +304,20 @@ const TRADE_UI = {
     previewHeading: 'Effective Query Preview',
     unresolvedTitle: 'These checked mods cannot be mapped directly — fix or remove before searching:',
     removeUnresolved: 'Remove unresolved mods',
-    feasibilityTitle: 'Soft Feasibility Hints (advisory only — input and search are never blocked)',
+    feasibilityTitle: 'Soft Feasibility Hints (hover for details, click to locate & flash)',
     fixCapsBtn: 'Set to Max Cap',
     switchCountBtn: 'Switch to COUNT Mode',
+    issueJump: 'Locate ↵',
+    issueTags: {
+      exceeds_slot_max: 'T? Over Cap',
+      unavailable_on_slot: 'T? Pool',
+      foreign_unique_mod: 'Other Unique',
+      prefix_overflow: 'Prefix > Max',
+      suffix_overflow: 'Suffix > Max',
+      unresolved: 'Unresolved',
+    },
+    issueHoverPrefix: 'Detail: ',
+    issueHoverClick: 'Click to scroll & highlight',
     copyBtn: 'Copy Checklist',
     copied: 'Checklist Copied',
     openOfficial: 'Search on Official Trade2 ↗',
@@ -812,6 +845,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const groupKey = getRowGroup(row);
 
     const el = make('div', 'trade-stat-row');
+    el.dataset.rowId = row.rowId;
     el.dataset.status = row.matchStatus || 'matched';
     el.dataset.group = groupKey;
     if (!row.enabled) el.classList.add('is-disabled');
@@ -1025,6 +1059,100 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     updateGroupCounters();
   }
 
+  let activeHoverTarget = null;
+  let flashClearTimer = null;
+
+  function resolveIssueTarget(item) {
+    const listEl = $('trade-stats-list');
+    if (!listEl || !item) return null;
+    if (item.rowId) {
+      for (const el of listEl.querySelectorAll('.trade-stat-row')) {
+        if (el.dataset.rowId === item.rowId) return el;
+      }
+    }
+    if (item.code === 'prefix_overflow') return listEl.querySelector('.trade-group-card[data-group="prefix"]');
+    if (item.code === 'suffix_overflow') return listEl.querySelector('.trade-group-card[data-group="suffix"]');
+    return null;
+  }
+
+  function clearIssueHover() {
+    if (activeHoverTarget) {
+      activeHoverTarget.classList.remove('is-issue-hovered');
+      activeHoverTarget = null;
+    }
+  }
+
+  function jumpAndFlashIssue(item) {
+    const target = resolveIssueTarget(item);
+    if (!target) return;
+    clearIssueHover();
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    for (const prev of $('trade-stats-list').querySelectorAll('.is-issue-flash')) {
+      prev.classList.remove('is-issue-flash');
+    }
+    // Force reflow so consecutive clicks replay the flash animation cleanly
+    void target.offsetWidth;
+    target.classList.add('is-issue-flash');
+    clearTimeout(flashClearTimer);
+    flashClearTimer = setTimeout(() => {
+      target.classList.remove('is-issue-flash');
+    }, 1500);
+
+    if (item.code === 'exceeds_slot_max' || item.focusMin) {
+      const minIn = target.querySelector('.trade-num-input');
+      if (minIn) {
+        setTimeout(() => {
+          minIn.focus({ preventScroll: true });
+          minIn.select?.();
+        }, 220);
+      }
+    }
+  }
+
+  function buildInteractiveIssueItem(item, { code, tagText, summaryText, detailText, focusMin = false }) {
+    const t = ui();
+    const li = make('li', 'trade-issue-item');
+    li.dataset.severity = item.severity || 'warn';
+    const btn = make('button', 'trade-issue-link');
+    btn.type = 'button';
+    btn.dataset.code = code || '';
+    if (item.rowId) btn.dataset.rowId = item.rowId;
+    btn.title = `${detailText}\n(${t.issueHoverClick})`;
+
+    const main = make('span', 'trade-issue-main');
+    if (tagText) main.append(make('span', 'trade-issue-pill', tagText));
+    main.append(make('span', 'trade-issue-text', summaryText));
+
+    const jump = make('span', 'trade-issue-jump', t.issueJump);
+    btn.append(main, jump);
+
+    const hoverTip = make('div', 'trade-issue-hover-detail', `${t.issueHoverPrefix}${detailText}`);
+    hoverTip.hidden = true;
+
+    const showHover = () => {
+      clearIssueHover();
+      const target = resolveIssueTarget(item);
+      if (target) {
+        target.classList.add('is-issue-hovered');
+        activeHoverTarget = target;
+      }
+      hoverTip.hidden = false;
+    };
+    const hideHover = () => {
+      clearIssueHover();
+      hoverTip.hidden = true;
+    };
+
+    btn.addEventListener('mouseenter', showHover);
+    btn.addEventListener('mouseleave', hideHover);
+    btn.addEventListener('focus', showHover);
+    btn.addEventListener('blur', hideHover);
+    btn.addEventListener('click', () => jumpAndFlashIssue({ ...item, focusMin }));
+
+    li.append(btn, hoverTip);
+    return li;
+  }
+
   function renderCompiledPreview() {
     const t = ui();
     const previewEl = $('trade-preview-text');
@@ -1034,6 +1162,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const warnList = $('trade-unresolved-list');
     const extraWarn = $('trade-warnings');
     const openBtn = $('trade-open-btn');
+
+    clearIssueHover();
 
     if (!compiled) {
       previewEl.textContent = '';
@@ -1049,7 +1179,6 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const issues = compiled.feasibilityIssues ?? [];
     feasBox.hidden = issues.length === 0;
     if (issues.length) {
-      // Always soft advisory styling — never blocks search
       feasBox.dataset.severity = 'warn';
       $('trade-feasibility-title').textContent = t.feasibilityTitle;
       const fixBtn = $('trade-fix-caps');
@@ -1058,11 +1187,15 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       fixBtn.hidden = !issues.some(i => i.code === 'exceeds_slot_max' && i.maxRoll != null);
       countBtn.textContent = t.switchCountBtn;
       countBtn.hidden = !issues.some(i => i.code === 'prefix_overflow' || i.code === 'suffix_overflow');
-      feasList.replaceChildren(...issues.map(item => {
-        const li = make('li', '', item.message);
-        li.dataset.severity = item.severity || 'warn';
-        return li;
-      }));
+      feasList.replaceChildren(...issues.map(item => buildInteractiveIssueItem(item, {
+        code: item.code,
+        tagText: t.issueTags[item.code] || 'T?',
+        summaryText: item.message,
+        detailText: item.text
+          ? `${item.text} — ${item.message}`
+          : item.message,
+        focusMin: item.code === 'exceeds_slot_max',
+      })));
     }
 
     const unresolved = compiled.unresolvedFilters ?? [];
@@ -1070,9 +1203,13 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     if (unresolved.length) {
       $('trade-unresolved-title').textContent = t.unresolvedTitle;
       $('trade-drop-unresolved').textContent = t.removeUnresolved;
-      warnList.replaceChildren(...unresolved.map(item =>
-        make('li', '', `${item.text}：${item.reason}`),
-      ));
+      warnList.replaceChildren(...unresolved.map(item => buildInteractiveIssueItem(item, {
+        code: 'unresolved',
+        tagText: t.issueTags.unresolved,
+        summaryText: `${item.text}：${item.reason}`,
+        detailText: `${item.text} — ${item.reason}`,
+        focusMin: /最小|最大|数字/.test(item.reason || ''),
+      })));
     }
 
     const warnings = compiled.warnings ?? [];
