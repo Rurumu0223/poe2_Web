@@ -795,11 +795,57 @@ export function computeLedgerRevision(ledger) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
 }
 
-function resolveMainSkillKey(buildData) {
+export function resolveMainSkillKey(buildData) {
   const group = buildData?.skills?.groups?.find(g => g.isMain);
   if (!group) return null;
-  const activeGem = group.gems?.find(g => !g.support && g.enabled !== false) ?? group.gems?.[0] ?? null;
-  return activeGem?.skillId || activeGem?.gemId || group.displayNames?.en || group.displayLabel || null;
+  const gems = Array.isArray(group.gems) ? group.gems : [];
+  const activeGems = gems.filter(g => !g.support && g.enabled !== false);
+  const allActiveGems = activeGems.length ? activeGems : gems.filter(g => !g.support);
+  const rawIndex = Number(group.mainActiveSkill);
+  const hasExplicitIndex = Number.isInteger(rawIndex) && rawIndex >= 1;
+
+  let chosenGem = null;
+  let baseId = null;
+  if (hasExplicitIndex) {
+    const binding = Array.isArray(group.supportBindings)
+      ? group.supportBindings.find(entry => Number(entry?.index) === rawIndex)
+      : null;
+    const bindingName = binding?.names?.[0]?.trim() || null;
+    const skillEntry = Array.isArray(group.skills) ? (group.skills[rawIndex - 1] ?? null) : null;
+    chosenGem = bindingName
+      ? (allActiveGems.find(g => [g.name, g.nameSpec, g.names?.en].filter(Boolean).some(n => String(n).trim() === bindingName)) ?? null)
+      : (activeGems[rawIndex - 1] ?? allActiveGems[rawIndex - 1] ?? null);
+
+    if (chosenGem) {
+      const gemKey = chosenGem.skillId || chosenGem.gemId || chosenGem.nameSpec || chosenGem.name || null;
+      const gemNames = [chosenGem.name, chosenGem.nameSpec, chosenGem.names?.en].filter(Boolean).map(n => String(n).trim());
+      if (bindingName && gemNames.length && !gemNames.includes(bindingName)) {
+        baseId = gemKey ? `${gemKey}:${bindingName}` : bindingName;
+      } else if (gemKey && rawIndex > 1 && allActiveGems.filter(g => (g.skillId || g.gemId || g.nameSpec || g.name) === gemKey).length > 1) {
+        baseId = `${gemKey}#${rawIndex}`;
+      } else {
+        baseId = gemKey;
+      }
+    } else {
+      const skillKey = bindingName
+        || (typeof skillEntry === 'string' ? skillEntry.trim() : (skillEntry?.skillId || skillEntry?.name || null));
+      const firstGemKey = activeGems[0]?.skillId || activeGems[0]?.gemId || activeGems[0]?.nameSpec || activeGems[0]?.name || null;
+      if (skillKey) {
+        baseId = rawIndex > 1 && firstGemKey && skillKey === firstGemKey ? `${skillKey}#${rawIndex}` : skillKey;
+      } else {
+        const fb = firstGemKey || group.displayNames?.en || group.displayLabel || null;
+        baseId = fb ? (rawIndex > 1 ? `${fb}#${rawIndex}` : fb) : null;
+      }
+    }
+  } else {
+    chosenGem = activeGems[0] ?? allActiveGems[0] ?? gems[0] ?? null;
+    baseId = chosenGem?.skillId || chosenGem?.gemId || chosenGem?.nameSpec || chosenGem?.name || group.displayNames?.en || group.displayLabel || null;
+  }
+
+  if (!baseId) return null;
+  const part = Number(chosenGem?.skillPart ?? group.mainActiveSkillPart ?? group.skillPart);
+  const partSuffix = Number.isInteger(part) && part > 1 ? `@part${part}` : '';
+  return `${baseId}${partSuffix}`;
 }
 
 export function resolveCoreStatsWeaponSet(buildData) {

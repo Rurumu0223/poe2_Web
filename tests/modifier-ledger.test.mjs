@@ -6,6 +6,7 @@ import {
   MODIFIER_LEDGER_SCHEMA_VERSION,
   PANEL_STAT_KEYS,
   resolveCoreStatsWeaponSet,
+  resolveMainSkillKey,
 } from '../modifier-ledger.mjs';
 import { computeModifierDelta, filterLedgerRow, shouldIncludeFilteredRow } from '../dist/modifier-panel.js';
 import { hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
@@ -696,4 +697,123 @@ test('Codex 04cfd69 follow-ups: item-total PoB verification deduplication, unifi
   assert.ok(helmLocalRow);
   assert.deepEqual(Object.keys(helmLocalRow.scope.slotByLang), ['en']);
   assert.equal(helmLocalRow.scope.slotByLang.en, 'Helmet');
+});
+
+test('Codex 735fe3a edge cases: unloaded reference delta guard, intra-group mainActiveSkill DPS guard, and default weapon set resolution', async () => {
+  const { readFile } = await import('node:fs/promises');
+
+  // 1. Unloaded reference build (refLedger === null) must always yield '—' without treating missing side as 0 or diff count
+  const sample = makeSampleBuild({ withPobSources: false });
+  const curLedger = buildModifierLedger(sample, { weaponSet: 1 });
+  const numericRow = filterLedgerRow(curLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), { equipment: true, tree: true, jewel: true });
+  const rangeRow = {
+    rowKey: 'mod:adds_fire:range:flat:global|perm',
+    kind: 'range',
+    statKey: null,
+    filteredSourceCount: 1,
+    filteredValueMin: 10,
+    filteredValueMax: 20,
+    filteredGroups: { equipment: { count: 1, valueMin: 10, valueMax: 20, sources: [] }, tree: { count: 0, sources: [] }, jewel: { count: 0, sources: [] } },
+  };
+  const multRow = filterLedgerRow(curLedger.rows.find(r => r.kind === 'multiplicative'), { equipment: true, tree: true, jewel: true });
+  const mechRow = filterLedgerRow(curLedger.rows.find(r => r.kind === 'mechanic'), { equipment: true, tree: true, jewel: true });
+  const panelRefRow = filterLedgerRow(curLedger.rows.find(r => r.statKey === 'Armour'), { equipment: true, tree: true, jewel: true });
+
+  for (const row of [numericRow, rangeRow, multRow, mechRow, panelRefRow]) {
+    const delta = computeModifierDelta(row, null, curLedger, null);
+    assert.deepEqual(delta, { text: '—', tone: 'stat-neutral' }, `Expected '—' for unloaded reference on ${row.rowKey}`);
+  }
+
+  // When a real refLedger IS loaded, absent numeric row on reference side still yields real diff (+550%)
+  const emptyRefBuild = structuredClone(sample);
+  emptyRefBuild.equipment.items = [];
+  emptyRefBuild.tree.allocatedNodes = [];
+  const emptyRefLedger = buildModifierLedger(emptyRefBuild, { side: 'reference', weaponSet: 1 });
+  assert.equal(computeModifierDelta(numericRow, null, curLedger, emptyRefLedger).text, '+550%');
+
+  // 2. Intra-group mainActiveSkill differentiation inside multi-active socket groups
+  const metaBuild = structuredClone(sample);
+  metaBuild.summary.coreStats.CombinedDPS = 50000;
+  metaBuild.skills = {
+    groups: [
+      {
+        index: 1,
+        isMain: true,
+        mainActiveSkill: 1,
+        displayNames: { en: 'Cast on Critical' },
+        supportBindings: [
+          { index: 1, names: ['Frostbolt', 'Spell Echo'] },
+          { index: 2, names: ['Arc', 'Concentrated Effect'] },
+        ],
+        gems: [
+          { skillId: 'FrostboltPlayer', gemId: 'Frostbolt', name: 'Frostbolt', support: false, enabled: true },
+          { skillId: 'ArcPlayer', gemId: 'Arc', name: 'Arc', support: false, enabled: true },
+        ],
+      },
+    ],
+  };
+
+  const metaBuild2 = structuredClone(metaBuild);
+  metaBuild2.summary.coreStats.CombinedDPS = 30000;
+  metaBuild2.skills.groups[0].mainActiveSkill = 2;
+
+  assert.equal(resolveMainSkillKey(metaBuild), 'FrostboltPlayer');
+  assert.equal(resolveMainSkillKey(metaBuild2), 'ArcPlayer');
+
+  const metaLedger1 = buildModifierLedger(metaBuild, { side: 'current', weaponSet: 1 });
+  const metaLedger2 = buildModifierLedger(metaBuild2, { side: 'reference', weaponSet: 1 });
+  const dps1 = filterLedgerRow(metaLedger1.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  const dps2 = filterLedgerRow(metaLedger2.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(dps1, dps2, metaLedger1, metaLedger2).text, '—');
+
+  // Same mainActiveSkill (2 vs 2) -> valid delta; single-gem [Frostbolt] vs 2-gem mainActiveSkill:1 -> valid delta
+  const metaBuild2Ref = structuredClone(metaBuild2);
+  metaBuild2Ref.summary.coreStats.CombinedDPS = 20000;
+  const metaLedger2Ref = buildModifierLedger(metaBuild2Ref, { side: 'reference', weaponSet: 1 });
+  const dps2Ref = filterLedgerRow(metaLedger2Ref.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(dps2, dps2Ref, metaLedger2, metaLedger2Ref).text, '+10,000');
+
+  const singleFrostBuild = structuredClone(metaBuild);
+  singleFrostBuild.summary.coreStats.CombinedDPS = 40000;
+  singleFrostBuild.skills.groups[0].gems = [singleFrostBuild.skills.groups[0].gems[0]];
+  delete singleFrostBuild.skills.groups[0].supportBindings;
+  const singleFrostLedger = buildModifierLedger(singleFrostBuild, { side: 'reference', weaponSet: 1 });
+  const dpsSingleFrost = filterLedgerRow(singleFrostLedger.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(resolveMainSkillKey(singleFrostBuild), 'FrostboltPlayer');
+  assert.equal(computeModifierDelta(dps1, dpsSingleFrost, metaLedger1, singleFrostLedger).text, '+10,000');
+
+  // 3. Single active gem / item skill exposing multiple sub-skills or skillPart > 1
+  const subSkill1 = structuredClone(metaBuild);
+  subSkill1.skills.groups[0] = {
+    index: 1,
+    isMain: true,
+    mainActiveSkill: 1,
+    supportBindings: [
+      { index: 1, names: ['Primary Skill'] },
+      { index: 2, names: ['Secondary Trigger'] },
+    ],
+    gems: [{ skillId: 'TriggerGemPlayer', name: 'Trigger Gem', support: false, enabled: true }],
+  };
+  const subSkill2 = structuredClone(subSkill1);
+  subSkill2.skills.groups[0].mainActiveSkill = 2;
+  assert.notEqual(resolveMainSkillKey(subSkill1), resolveMainSkillKey(subSkill2));
+  const ledgerSub1 = buildModifierLedger(subSkill1, { side: 'current', weaponSet: 1 });
+  const ledgerSub2 = buildModifierLedger(subSkill2, { side: 'reference', weaponSet: 1 });
+  const dpsSub1 = filterLedgerRow(ledgerSub1.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  const dpsSub2 = filterLedgerRow(ledgerSub2.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(dpsSub1, dpsSub2, ledgerSub1, ledgerSub2).text, '—');
+
+  const part1 = structuredClone(singleFrostBuild);
+  part1.skills.groups[0].skillPart = 1;
+  const part2 = structuredClone(singleFrostBuild);
+  part2.skills.groups[0].skillPart = 2;
+  assert.equal(resolveMainSkillKey(part1), 'FrostboltPlayer');
+  assert.equal(resolveMainSkillKey(part2), 'FrostboltPlayer@part2');
+  assert.notEqual(resolveMainSkillKey(part1), resolveMainSkillKey(part2));
+
+  // 4. Verify dist/app.js initializes weaponSet and referenceWeaponSet via defaultWeaponSetFor(data)
+  const appJs = await readFile(new URL('../dist/app.js', import.meta.url), 'utf8');
+  assert.match(appJs, /function defaultWeaponSetFor\(data\)/);
+  assert.match(appJs, /weaponSet = defaultWeaponSetFor\(data\);/);
+  assert.match(appJs, /referenceWeaponSet = defaultWeaponSetFor\(data\);/);
 });

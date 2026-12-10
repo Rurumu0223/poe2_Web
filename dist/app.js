@@ -1524,10 +1524,18 @@ function renderTree(force = false) {
   jewelComparison.render(build, shownReference, comparing, jewels, force);
 }
 
+function defaultWeaponSetFor(data) {
+  const set = Number(data?.modifierLedger?.context?.weaponSet)
+    || Number(data?.statSources?.weaponSet)
+    || Number(data?.summary?.weaponSetState?.activeWeaponSet)
+    || (data?.summary?.weaponSetState?.useSecondWeaponSet ? 2 : 1);
+  return set === 2 ? 2 : 1;
+}
+
 function render(data) {
   if (!data.historyId && build?.historyId && data.slot === build.slot) data.historyId = build.historyId;
   build = data;
-  weaponSet = 1;
+  weaponSet = defaultWeaponSetFor(data);
   const info = data.summary.build;
   const entry = data.historyId ? historyState.entries.find(e => e.id === data.historyId) : null;
   const titleText = info.ascendClassNameZh || info.classNameZh || info.ascendClassName || info.className || '当前配装';
@@ -1586,7 +1594,7 @@ function render(data) {
 function renderReference(data) {
   if (!data.historyId && reference?.historyId && data.slot === reference.slot) data.historyId = reference.historyId;
   reference = data;
-  referenceWeaponSet = 1;
+  referenceWeaponSet = defaultWeaponSetFor(data);
   const { build: info } = data.summary;
   const ascendancy = info.ascendClassName && info.ascendClassName !== 'None' && (info.ascendClassNameZh || info.ascendClassName);
   const name = ascendancy || info.classNameZh || info.className;

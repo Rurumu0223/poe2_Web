@@ -184,6 +184,7 @@ export function canCompareCombinedDps(curLedger, refLedger) {
 }
 
 export function computeModifierDelta(curRow, refRow, curLedger, refLedger) {
+  if (!curLedger || !refLedger) return { text: '—', tone: 'stat-neutral' };
   const sample = curRow || refRow;
   if (!sample) return { text: '—', tone: 'stat-neutral' };
   if (sample.statKey === 'CombinedDPS' && !canCompareCombinedDps(curLedger, refLedger)) {
