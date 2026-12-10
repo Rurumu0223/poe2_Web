@@ -177,4 +177,9 @@
    - `poe2-analysis-result/1.0` 的 `anchors[]` 正式放行可选四域 ID 锚点 `poe2dbId`、`affixLinkKey`、`tradeStatId`、`tradeOptionId`（支持字符串或整数），并在 `items[]` 中允许可选 `tradeSpecs[]`（`poe2-trade-filter/1.0`），同时保持 `additionalProperties: false` 严格白名单校验。
 3. **四域三方关联数据（`trade-affix-links.json.gz`）**：
    - 在完全向后兼容既有 `schema: 1` 的前提下，新增 `gems`（**955 / 967** 颗 PoB2 `Gems.lua` 宝石绑定编年史 slug + Trade2 分类，**234** 颗绑定 Prism of Belief `explicit.stat_448592698|<idx>`）与 `passives`（**1,233** 个核心/大点/升华节点绑定编年史 slug，**908** 个节点通过官方 `node.skill` 精确绑定 Trade2 选项 ID：`875` 涂油/妄想症 + `33` 无中生有/基石）。
-   - 全量单元测试覆盖见 `tests/schema-decoupling.test.mjs` 与 `tests/trade-affix-links.test.mjs`。
+   - **Codex 审查 4 项修复（v1.8.1）**：
+     - 词缀回填增加域一致性校验（`primaryDomainForAffix(affix) === link.domain`），且 `diff.equipment[].tieredAffixes` 保留 `tagKeys` 与 `pool`，彻底杜绝破裂/渎神/附魔词缀被错填普通显性 ID；
+     - `agents/protocol.mjs` 与 `trade-search.mjs` / `trade-wishlist.mjs` 联合收紧 `tradeSpecs` 校验（强制 `schemaVersion === "poe2-trade-filter/1.0"`、校验 `stats` 为对象数组、校验类别/排序/暗金名/宝石名/目标非空），无效筛选不会再被静默降级为就绪预购条目；
+     - 授予技能识别覆盖 PoB2 真实结构中 `group.source === true` / `group.slot`、`SkillGemPlayerDefault*`、`SkillGemInnate*` 及缺少 `gemId` 的场景，同时保持同组内镶嵌的辅助宝石可交易；
+     - `hydrateSnapshotTradeIds` 重新回填前先清空旧版回填字段（`tradeStatIds` / `tradeParts` / `tradeOptionIds` / 天赋 `poe2dbId`），杜绝旧 ID 在新版 `meta.dataVersions` 下残留。
+   - 全量单元测试覆盖见 `tests/schema-decoupling.test.mjs` 与 `tests/trade-affix-links.test.mjs`（24 / 24 全部通过）。

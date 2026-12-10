@@ -75,10 +75,15 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
     groups: (skills.groups ?? []).map(group => {
       const index = groups.indexOf(group);
       const displayed = displayedGems(tooltips[index]?.lines);
-      const enrichedGems = (group.gems ?? []).map(gem => {
+      const enrichedGems = (group.gems ?? []).map((gem, gemIdx) => {
         const match = [gem.nameSpec, gem.name].map(name => displayed.gems.get([name, gem.level, gem.quality].join('/')))
           .find(Boolean);
         const support = supportById.get(gem.gemId);
+        const isGroupGrantedActive = Boolean((group.source || group.slot) && !gem.support && gemIdx === 0);
+        const fromItem = Boolean(gem.fromItem || isGroupGrantedActive);
+        const fromNode = Boolean(gem.fromNode || /SkillGemAscendancy/i.test(gem.gemId ?? ''));
+        const isInnate = /SkillGem(?:PlayerDefault|Innate)/i.test(gem.gemId ?? '') || (!gem.gemId && Boolean(gem.skillId));
+        const tradeable = Boolean(!fromItem && !fromNode && !isInnate);
         const verified = gem.gemId ? verifiedGems?.[gem.gemId] : null;
         const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier, dataDir, {
           verifiedSlug: verified?.poe2dbSlug ?? null,
@@ -90,10 +95,12 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
         return {
           ...gem,
           ...match,
+          ...(fromItem ? { fromItem: true } : {}),
+          ...(fromNode ? { fromNode: true } : {}),
           names: localized.names,
           poe2dbSlug: verified?.poe2dbSlug || localized.slug || undefined,
           dbUrls: localized.dbUrls,
-          ...(verified?.tradeCategory ? { tradeCategory: verified.tradeCategory } : {}),
+          ...(tradeable && verified?.tradeCategory ? { tradeCategory: verified.tradeCategory } : {}),
           ...(verified?.tradeOptionIds?.length ? { tradeOptionIds: verified.tradeOptionIds } : {}),
           supportStats,
           supportEffects,

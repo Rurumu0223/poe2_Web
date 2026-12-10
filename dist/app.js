@@ -235,7 +235,14 @@ function makeTradeIcon() {
 }
 
 function isTradeableGem(gem) {
-  return Boolean(gem && !gem.fromItem && !gem.fromNode && !/SkillGemAscendancy/.test(gem.gemId ?? '') && (gem.nameSpec || gem.name || gem.names?.en));
+  return Boolean(
+    gem
+    && !gem.fromItem
+    && !gem.fromNode
+    && !/SkillGem(?:Ascendancy|PlayerDefault|Innate)/i.test(gem.gemId ?? '')
+    && !(!gem.gemId && gem.skillId)
+    && (gem.nameSpec || gem.name || gem.names?.en)
+  );
 }
 
 function makePassiveTradeButton(node, side, text = '') {

@@ -1914,7 +1914,7 @@ export function compileTradeLink(spec, ctx = {}) {
     warnings.push(`所选赛季「${league}」不在当前映射核验列表中，官方市集可能无法识别，请确认赛季名。`);
   }
 
-  const enabledStats = (Array.isArray(spec?.stats) ? spec.stats : []).filter(s => s && s.enabled !== false);
+  const rawStats = spec?.stats;
   const appliedStats = [];
   const unresolvedFilters = [];
   const evaluatedRows = [];
@@ -1932,10 +1932,37 @@ export function compileTradeLink(spec, ctx = {}) {
   const enabledSuffixKeys = new Set();
 
   const VALID_GROUP_TYPES = new Set(['and', 'count', 'weight', 'weight2', 'not']);
+  const VALID_SORTS = new Set(['price_asc', 'price_desc', 'weight_desc']);
   const requestedGroupType = VALID_GROUP_TYPES.has(spec?.statGroupType) ? spec.statGroupType : 'and';
   const groupError = (text, reason) => unresolvedFilters.push({ rowId: null, text, reason, blocking: true });
   if (spec?.statGroupType != null && !VALID_GROUP_TYPES.has(spec.statGroupType)) {
     groupError('词条匹配方式', `不支持的词条组：${spec.statGroupType}。`);
+  }
+  if (spec?.sort != null && !VALID_SORTS.has(spec.sort)) {
+    groupError('排序方式', `不支持的排序方式：${spec.sort}。`);
+  }
+  if (spec?.category != null && spec.category !== '' && !rules.categoryById.has(spec.category)) {
+    groupError('装备类别', `不支持的装备类别：${spec.category}。`);
+  }
+  if (spec?.isUnique === true && !String(spec?.uniqueName ?? '').trim()) {
+    groupError('暗金装备', '暗金检索模式下缺少 uniqueName。');
+  }
+  if (spec?.isGem === true && !String(spec?.gemName ?? '').trim()) {
+    groupError('技能宝石', '宝石检索模式下缺少 gemName。');
+  }
+  if (rawStats !== undefined && !Array.isArray(rawStats)) {
+    groupError('词条列表', 'stats 必须是词条对象数组。');
+  }
+  const enabledStats = [];
+  if (Array.isArray(rawStats)) {
+    for (let i = 0; i < rawStats.length; i++) {
+      const s = rawStats[i];
+      if (!s || typeof s !== 'object' || Array.isArray(s)) {
+        unresolvedFilters.push({ rowId: null, text: `词条 #${i + 1}`, reason: '词条项必须是对象。', blocking: true });
+        continue;
+      }
+      if (s.enabled !== false) enabledStats.push(s);
+    }
   }
 
   for (const row of enabledStats) {
@@ -2403,7 +2430,14 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
     const fallbackLabel = entry?.label || entry?.uniqueName || entry?.baseName || entry?.item?.title || entry?.item?.baseName || entry?.category || `装备 #${index + 1}`;
     try {
       const unwrapped = entry?.spec && typeof entry.spec === 'object' ? { ...entry.spec, label: entry.label ?? entry.spec.label, id: entry.id ?? entry.spec.id, slotKey: entry.slotKey ?? entry.spec.slotKey } : entry;
-      const isFilterSpec = unwrapped?.schemaVersion === TRADE_FILTER_SCHEMA_VERSION || Array.isArray(unwrapped?.stats);
+      if (unwrapped?.schemaVersion && unwrapped.schemaVersion !== TRADE_FILTER_SCHEMA_VERSION) {
+        throw new Error(`不支持的筛选协议版本：${unwrapped.schemaVersion}`);
+      }
+      const isFilterSpec = Boolean(
+        unwrapped?.schemaVersion === TRADE_FILTER_SCHEMA_VERSION
+        || unwrapped?.stats !== undefined
+        || (entry?.spec && typeof entry.spec === 'object'),
+      );
       const draft = isFilterSpec
         ? { realm, league, currency, ...unwrapped, lang: unwrapped.lang || lang }
         : buildTradeDraftFromItem(unwrapped?.item ?? unwrapped, {

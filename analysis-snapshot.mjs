@@ -196,8 +196,14 @@ function normalizeSkills(skills, weaponSetState, lang = 'all') {
       displayLabel: group.displayLabel ?? null,
       displayNames: cleanLangMap(group.displayNames, group.displayLabel, lang),
       supportBindings: group.supportBindings ?? null,
-      gems: (group.gems ?? []).map(gem => {
-        const tradeable = Boolean(!gem.fromItem && !gem.fromNode && !/SkillGemAscendancy/.test(gem.gemId ?? '') && (gem.nameSpec || gem.name || gem.names?.en));
+      gems: (group.gems ?? []).map((gem, gemIdx) => {
+        const isGroupGrantedActive = Boolean((group.source || group.slot) && !gem.support && gemIdx === 0);
+        const isAscendancyGem = /SkillGemAscendancy/i.test(gem.gemId ?? '');
+        const isInnateSkill = /SkillGem(?:PlayerDefault|Innate)/i.test(gem.gemId ?? '');
+        const isMissingGemId = !gem.gemId && Boolean(gem.skillId);
+        const fromItem = Boolean(gem.fromItem || isGroupGrantedActive);
+        const fromNode = Boolean(gem.fromNode || isAscendancyGem);
+        const tradeable = Boolean(!fromItem && !fromNode && !isInnateSkill && !isMissingGemId && (gem.nameSpec || gem.name || gem.names?.en));
         return {
           gemId: gem.gemId ?? null,
           skillId: gem.skillId ?? null,
@@ -206,7 +212,7 @@ function normalizeSkills(skills, weaponSetState, lang = 'all') {
           names: cleanLangMap(gem.names, gem.name || gem.nameSpec, lang),
           support: Boolean(gem.support),
           tradeable,
-          tradeCategory: tradeable ? (gem.support ? 'gem.supportgem' : 'gem.activegem') : null,
+          tradeCategory: tradeable ? (gem.tradeCategory || (gem.support ? 'gem.supportgem' : 'gem.activegem')) : null,
           tradeOptionIds: Array.isArray(gem.tradeOptionIds) ? gem.tradeOptionIds : null,
           enabled: gem.enabled !== false,
           level: gem.level ?? null,
@@ -214,8 +220,8 @@ function normalizeSkills(skills, weaponSetState, lang = 'all') {
           quality: gem.quality ?? null,
           effectiveQuality: gem.effectiveQuality ?? gem.quality ?? null,
           corrupted: Boolean(gem.corrupted),
-          fromItem: Boolean(gem.fromItem),
-          fromNode: Boolean(gem.fromNode),
+          fromItem,
+          fromNode,
           supportTier: gem.supportTier ?? null,
           supportStats: Array.isArray(gem.supportStats) ? gem.supportStats : null,
           supportEffects: Array.isArray(gem.supportEffects)
@@ -556,11 +562,14 @@ function summarizeItemForDiff(item) {
     ...(item.affixes?.suffixes ?? []),
   ].filter(m => m.tier != null || m.affixLinkKey).map(m => ({
     affixType: m.affixType,
+    pool: m.pool ?? null,
+    tagKeys: Array.isArray(m.tagKeys) ? m.tagKeys : [],
     tier: m.tier,
     tierCount: m.tierCount,
     modId: m.modId ?? null,
     affixLinkKey: m.affixLinkKey ?? null,
     tradeStatIds: m.tradeStatIds ?? null,
+    tradeParts: m.tradeParts ?? null,
     rangeText: m.rangeText,
     text: m.text ?? m.lines?.[0] ?? null,
   }));
@@ -682,12 +691,29 @@ export function buildAnalysisBundle({ current, reference = null, goal = null } =
   };
 }
 
+function primaryDomainForAffix(affix) {
+  const tags = new Set(Array.isArray(affix?.tagKeys) ? affix.tagKeys : []);
+  const type = affix?.affixType ?? '';
+  if (tags.has('fractured')) return 'fractured';
+  if (tags.has('desecrated')) return 'desecrated';
+  if (tags.has('rune') || type === 'rune') return 'rune';
+  if (tags.has('enchant') || tags.has('anoint') || type === 'enchant') return 'enchant';
+  if (type === 'implicit' || tags.has('implicit') || tags.has('corrupted')) return 'implicit';
+  return 'explicit';
+}
+
 function hydrateAffixList(list, affixLinks) {
-  if (!Array.isArray(list) || !affixLinks) return;
+  if (!Array.isArray(list)) return;
   for (const affix of list) {
-    if (!affix?.affixLinkKey) continue;
+    if (!affix || typeof affix !== 'object') continue;
+    // Always clear previous hydrated IDs first so re-hydration never leaves stale IDs under new dataVersions.
+    affix.tradeStatIds = null;
+    affix.tradeParts = null;
+    if (!affixLinks || !affix.affixLinkKey) continue;
     const link = affixLinks[affix.affixLinkKey];
     if (!link?.parts?.length) continue;
+    // Domain safety: never stamp an explicit link onto fractured/desecrated/enchant/rune/implicit affixes.
+    if (link.domain && primaryDomainForAffix(affix) !== link.domain) continue;
     affix.tradeStatIds = link.parts.map(p => p.id);
     affix.tradeParts = link.parts.map(p => ({ id: p.id, start: p.start, count: p.count }));
   }
@@ -697,8 +723,11 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
   if (!snapshot || typeof snapshot !== 'object') return snapshot;
   if (dataVersions && snapshot.meta) {
     snapshot.meta.dataVersions = {
-      ...(snapshot.meta.dataVersions ?? {}),
-      ...Object.fromEntries(Object.entries(dataVersions).filter(([, v]) => v !== undefined)),
+      l10nPatch: snapshot.meta.dataVersions?.l10nPatch ?? null,
+      rulesVersion: dataVersions.rulesVersion ?? null,
+      mappingVersion: dataVersions.mappingVersion ?? null,
+      mappingFingerprint: dataVersions.mappingFingerprint ?? null,
+      affixLinksCreatedAt: dataVersions.affixLinksCreatedAt ?? null,
     };
   }
   const allItems = [
@@ -712,31 +741,41 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
     hydrateAffixList(item.affixes.suffixes, affixLinks);
     hydrateAffixList(item.affixes.others, affixLinks);
   }
-  if (gemsById || gemsByName) {
-    for (const group of snapshot.skills?.groups ?? []) {
-      for (const gem of group.gems ?? []) {
-        const hit = (gem.gemId && gemsById?.get(gem.gemId))
-          || (gem.name && gemsByName?.get(String(gem.name).toLowerCase()))
-          || null;
-        if (!hit) continue;
-        if (!gem.poe2dbSlug && (hit.poe2dbSlug || hit.slug)) gem.poe2dbSlug = hit.poe2dbSlug || hit.slug;
-        if (hit.tradeCategory) gem.tradeCategory = hit.tradeCategory;
+  for (const group of snapshot.skills?.groups ?? []) {
+    for (const gem of group.gems ?? []) {
+      gem.tradeOptionIds = null;
+      const hit = (gem.gemId && gemsById?.get(gem.gemId))
+        || (gem.name && gemsByName?.get(String(gem.name).toLowerCase()))
+        || null;
+      if (hit) {
+        if (hit.poe2dbSlug || hit.slug) gem.poe2dbSlug = hit.poe2dbSlug || hit.slug;
+        gem.tradeCategory = gem.tradeable
+          ? (hit.tradeCategory || (gem.support ? 'gem.supportgem' : 'gem.activegem'))
+          : null;
         if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
-          gem.tradeOptionIds = hit.tradeOptionIds;
+          gem.tradeOptionIds = [...hit.tradeOptionIds];
         }
+      } else {
+        gem.tradeCategory = gem.tradeable ? (gem.support ? 'gem.supportgem' : 'gem.activegem') : null;
       }
     }
   }
-  if (passiveLinksByNodeId && snapshot.passiveTree?.allocatedNodes) {
+  if (snapshot.passiveTree?.allocatedNodes) {
     const hydratedById = new Map();
     for (const node of snapshot.passiveTree.allocatedNodes) {
-      const hit = passiveLinksByNodeId.get(Number(node.id));
-      if (!hit) continue;
-      if (!node.poe2dbId && hit.poe2dbId) node.poe2dbId = hit.poe2dbId;
-      if (!node.poe2dbSlug && hit.poe2dbSlug) node.poe2dbSlug = hit.poe2dbSlug;
-      if (!node.dbUrls && hit.dbUrls) node.dbUrls = hit.dbUrls;
-      if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
-        node.tradeOptionIds = hit.tradeOptionIds;
+      const hit = passiveLinksByNodeId?.get(Number(node.id)) ?? null;
+      node.tradeOptionIds = null;
+      if (hit) {
+        node.poe2dbId = hit.poe2dbId ?? null;
+        node.poe2dbSlug = hit.poe2dbSlug ?? null;
+        node.dbUrls = hit.dbUrls ?? node.dbUrls ?? null;
+        if (Array.isArray(hit.tradeOptionIds) && hit.tradeOptionIds.length) {
+          node.tradeOptionIds = [...hit.tradeOptionIds];
+        }
+      } else if (passiveLinksByNodeId !== null) {
+        node.poe2dbId = null;
+        node.poe2dbSlug = null;
+        node.dbUrls = null;
       }
       hydratedById.set(Number(node.id), node);
     }
@@ -744,7 +783,7 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
       if (!Array.isArray(list)) continue;
       for (const summary of list) {
         const full = hydratedById.get(Number(summary.id));
-        if (full?.poe2dbId && !summary.poe2dbId) summary.poe2dbId = full.poe2dbId;
+        if (full) summary.poe2dbId = full.poe2dbId ?? null;
       }
     }
   }
@@ -761,10 +800,10 @@ export function hydrateSnapshotTradeIds(target, hydrationCtx = {}) {
   if (target.schemaVersion === ANALYSIS_BUNDLE_SCHEMA_VERSION) {
     hydrateSingleSnapshot(target.current, hydrationCtx);
     hydrateSingleSnapshot(target.reference, hydrationCtx);
-    if (target.diff?.equipment && hydrationCtx.affixLinks) {
+    if (target.diff?.equipment) {
       for (const slotDiff of target.diff.equipment) {
-        hydrateAffixList(slotDiff.current?.tieredAffixes, hydrationCtx.affixLinks);
-        hydrateAffixList(slotDiff.reference?.tieredAffixes, hydrationCtx.affixLinks);
+        hydrateAffixList(slotDiff.current?.tieredAffixes, hydrationCtx.affixLinks ?? null);
+        hydrateAffixList(slotDiff.reference?.tieredAffixes, hydrationCtx.affixLinks ?? null);
       }
     }
     return target;

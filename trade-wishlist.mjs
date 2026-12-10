@@ -134,7 +134,7 @@ function normalizeStore(raw) {
   };
 }
 
-const COMPILED_WISHLIST_VERSION = 3;
+const COMPILED_WISHLIST_VERSION = 4;
 
 async function readStore(ctx, lang = 'cn') {
   const p = filePathFor(ctx.dataDir);
@@ -172,15 +172,19 @@ async function writeStore(dataDir, store) {
 
 function summarizeItemForStorage(spec, ctx, lang = 'cn') {
   const rules = loadTradeRules(ctx);
-  const cleanSpec = {
+  const specForCompile = {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
     ...spec,
+    ...(spec?.stats === undefined ? { stats: [] } : {}),
+  };
+  const cleanSpec = {
+    ...specForCompile,
     stats: Array.isArray(spec?.stats) ? spec.stats : [],
   };
   let compiled = null;
   let compileError = null;
   try {
-    compiled = compileTradeLink({ ...cleanSpec, lang, allowDropUnresolved: false }, ctx);
+    compiled = compileTradeLink({ ...specForCompile, lang, allowDropUnresolved: false }, ctx);
   } catch (err) {
     compileError = err?.message || '编译筛选链接失败';
   }

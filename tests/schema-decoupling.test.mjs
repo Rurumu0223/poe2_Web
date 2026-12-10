@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,6 +9,7 @@ import { ANALYSIS_RESULT_JSON_SCHEMA, RESULT_SCHEMA_VERSION, validateAnalysisRes
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeLink, getSnapshotHydrationContext } from '../trade-search.mjs';
+import { importTradeWishlistBatch } from '../trade-wishlist.mjs';
 import { getVerifiedFourDomainLinks } from '../trade-affix-links.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -261,4 +264,151 @@ test('Step 2 four-domain verified links cover real gems, real passives, fixed-op
   assert.equal(tsNode.poe2dbSlug, 'Throatseeker');
   assert.ok(tsNode.tradeOptionIds.includes('enchant.stat_2954116742|56265'));
   assert.equal(snap.passiveTree.notables.find(n => n.id === 56265).poe2dbId, 'Throatseeker');
+});
+
+test('Codex review regressions: fractured domain safety, granted skills, re-hydration cleanup, and strict tradeSpecs validation', async t => {
+  // 1. [P1] Fractured affix sharing normal-pool affixLinkKey must NOT be hydrated with explicit stat ID
+  const ringRaw = { id: 101, type: 'Ring', rarity: 'RARE', baseName: 'Iron Ring', raw: 'Item Level: 82\nImplicits: 0\n+40% to Fire Resistance' };
+  const enrichedRing = { ...ringRaw, ...enrichItemAffixes({ rootDir: baseRoot, dataDir }, ringRaw) };
+  const normalSuffix = enrichedRing.affixData.groups.suffixes[0];
+  assert.ok(normalSuffix.affixLinkKey);
+  const fracturedRing = structuredClone(enrichedRing);
+  fracturedRing.affixData.groups.suffixes[0].tagKeys = ['fractured'];
+
+  const curBuild = {
+    slot: 'guide',
+    summary: { build: { level: 97, className: 'Witch' } },
+    equipment: {
+      slots: [{ name: 'Ring 1', label: 'Ring 1', selItemId: 101, shown: true }],
+      items: [fracturedRing],
+    },
+    skills: {
+      groups: [
+        {
+          // Item-granted skill group where PoB2 sets group.source=true & slot, NOT gem.fromItem!
+          index: 1,
+          source: true,
+          slot: 'Weapon 1',
+          displayLabel: 'Mirror of Refraction',
+          gems: [
+            { gemId: 'Metadata/Items/Gems/SkillGemMirrorOfRefraction', skillId: 'MirrorOfRefractionPlayer', name: 'Mirror of Refraction', support: false, level: 20, quality: 0 },
+            { gemId: 'Metadata/Items/Gems/SkillGemCooldownRecoverySupportTwo', skillId: 'SupportCooldownRecoveryPlayerTwo', name: 'Cooldown Recovery II', support: true, level: 1, quality: 0 },
+          ],
+        },
+        {
+          // Default weapon attack & missing gemId skill
+          index: 2,
+          source: false,
+          displayLabel: 'Bow Shot',
+          gems: [
+            { gemId: 'Metadata/Items/Gems/SkillGemPlayerDefaultBow', skillId: 'MeleeBowPlayer', name: 'Bow Shot', support: false, level: 20, quality: 0 },
+            { gemId: null, skillId: 'InnateGrantedSkill', name: 'Ice Nova', support: false, level: 1, quality: 0 },
+          ],
+        },
+      ],
+    },
+    tree: {
+      allocatedNodes: [56265],
+      nodes: [{ id: 56265, name: 'Throatseeker', notable: true, stats: [] }],
+    },
+  };
+  const refBuild = {
+    ...structuredClone(curBuild),
+    equipment: {
+      slots: [{ name: 'Ring 1', label: 'Ring 1', selItemId: 101, shown: true }],
+      items: [enrichedRing],
+    },
+  };
+
+  const bundle = buildAnalysisBundle({
+    current: normalizeBuildSnapshot(curBuild, { role: 'current', l10nPatch: '1.0.0' }),
+    reference: normalizeBuildSnapshot(refBuild, { role: 'reference', l10nPatch: '1.0.0' }),
+  });
+
+  // [P2 #3] Granted skills without fromItem must be non-tradeable, while socketed support in same group stays tradeable
+  const grantedMain = bundle.current.skills.groups[0].gems[0];
+  const socketedSup = bundle.current.skills.groups[0].gems[1];
+  const defaultBow = bundle.current.skills.groups[1].gems[0];
+  const missingGemId = bundle.current.skills.groups[1].gems[1];
+  assert.equal(grantedMain.fromItem, true);
+  assert.equal(grantedMain.tradeable, false);
+  assert.equal(grantedMain.tradeCategory, null);
+  assert.equal(socketedSup.tradeable, true);
+  assert.equal(socketedSup.tradeCategory, 'gem.supportgem');
+  assert.equal(defaultBow.tradeable, false);
+  assert.equal(defaultBow.tradeCategory, null);
+  assert.equal(missingGemId.tradeable, false);
+  assert.equal(missingGemId.tradeCategory, null);
+
+  const realHydration = getSnapshotHydrationContext(ctx);
+  hydrateSnapshotTradeIds(bundle, realHydration);
+
+  // [P1 #1] Fractured affix on current must remain null (never stamped explicit.stat_3372524247), while normal ref gets it!
+  assert.equal(bundle.current.equipment.items[0].affixes.suffixes[0].tradeStatIds, null);
+  assert.equal(bundle.diff.equipment[0].current.tieredAffixes[0].tradeStatIds, null);
+  assert.deepEqual(bundle.reference.equipment.items[0].affixes.suffixes[0].tradeStatIds, ['explicit.stat_3372524247']);
+  assert.deepEqual(bundle.diff.equipment[0].reference.tieredAffixes[0].tradeStatIds, ['explicit.stat_3372524247']);
+  // Hydration must also NEVER flip non-tradeable granted skill's tradeCategory back on
+  assert.equal(bundle.current.skills.groups[0].gems[0].tradeCategory, null);
+  assert.equal(bundle.current.skills.groups[1].gems[1].tradeCategory, null);
+  assert.equal(bundle.current.passiveTree.allocatedNodes[0].poe2dbId, 'Throatseeker');
+
+  // [P2 #4] Re-hydrating with newer version and empty maps must clear stale IDs everywhere (not keep v1 IDs under v2 stamp!)
+  hydrateSnapshotTradeIds(bundle, {
+    affixLinks: {},
+    gemsById: new Map(),
+    gemsByName: new Map(),
+    passiveLinksByNodeId: new Map(),
+    dataVersions: { mappingVersion: 'trade2-v2-clean', rulesVersion: '2.0.0', mappingFingerprint: 'ff'.repeat(32) },
+  });
+  assert.equal(bundle.reference.equipment.items[0].affixes.suffixes[0].tradeStatIds, null);
+  assert.equal(bundle.reference.equipment.items[0].affixes.suffixes[0].tradeParts, null);
+  assert.equal(bundle.diff.equipment[0].reference.tieredAffixes[0].tradeStatIds, null);
+  assert.equal(bundle.current.passiveTree.allocatedNodes[0].poe2dbId, null);
+  assert.equal(bundle.current.passiveTree.allocatedNodes[0].tradeOptionIds, null);
+  assert.equal(bundle.current.passiveTree.notables[0].poe2dbId, null);
+  assert.equal(bundle.reference.meta.dataVersions.mappingVersion, 'trade2-v2-clean');
+
+  // [P1 #2] Invalid tradeSpecs must be rejected by protocol validator AND never become ready:true in wishlist batch
+  const baseResult = (tradeSpecs) => ({
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    taskId: 'task_val_01',
+    summary: '检查无效筛选拦截',
+    items: [{
+      id: 'item_1',
+      category: 'equipment',
+      priority: 'high',
+      title: '测试项',
+      explanation: '验证筛选校验',
+      tradeSpecs,
+    }],
+  });
+  for (const invalidSpec of [
+    {},
+    { category: 'accessory.ring', stats: [] }, // missing schemaVersion
+    { schemaVersion: 'poe2-trade-filter/1.0', category: 'accessory.ring', stats: 'not-an-array' },
+    { schemaVersion: 'poe2-trade-filter/1.0', category: 'accessory.ring', stats: [{ min: 10 }] }, // missing statId
+    { schemaVersion: 'poe2-trade-filter/1.0', realm: 'mars', category: 'accessory.ring', stats: [] },
+    { schemaVersion: 'poe2-trade-filter/1.0', isGem: true, stats: [] }, // missing gemName
+    { schemaVersion: 'poe2-trade-filter/1.0', isUnique: true, stats: [] }, // missing uniqueName
+    { schemaVersion: 'poe2-trade-filter/1.0', stats: [] }, // no target at all
+  ]) {
+    const res = validateAnalysisResult(baseResult([invalidSpec]), 'task_val_01');
+    assert.equal(res.valid, false, `Expected invalid tradeSpec to be rejected: ${JSON.stringify(invalidSpec)}`);
+  }
+
+  // Even if invalid specs bypass protocol validation and hit wishlist batch directly, they must NOT become ready:true
+  const tmpDir = await mkdtemp(join(tmpdir(), 'poe2-wl-invalid-'));
+  t.after(() => rm(tmpDir, { recursive: true, force: true }));
+  const batchRes = await importTradeWishlistBatch({ baseRoot, dataDir: tmpDir }, {
+    items: [
+      { schemaVersion: 'poe2-trade-filter/1.0', category: 'accessory.ring', stats: 'not-an-array' },
+      { schemaVersion: 'poe2-trade-filter/1.0', category: 'nonexistent.cat', stats: [] },
+      { schemaVersion: 'poe2-trade-filter/1.0', isGem: true, stats: [] },
+    ],
+  });
+  for (const wlItem of batchRes.wishlist.items) {
+    assert.equal(wlItem.compiled.ready, false, `Invalid spec must never enter wishlist as ready:true (${wlItem.label})`);
+    assert.equal(wlItem.compiled.tradeUrl, null);
+  }
 });
