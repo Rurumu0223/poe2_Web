@@ -17,7 +17,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeUniqueTemplate, queryTradeBases, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -712,6 +712,20 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && url.pathname === '/api/trade/meta') {
       const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';
       return sendJson(response, 200, await getTradeMeta({ baseRoot, dataDir: dataRoot, installRoot }, { refreshLeagues }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/rules') {
+      return sendJson(response, 200, getTradeRulesSnapshot({ baseRoot, dataDir: dataRoot }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/reload') {
+      if (request.headers.origin && request.headers.origin !== origin) {
+        throw new HttpError(403, '热重载请求必须来自本机页面。');
+      }
+      clearAffixCache();
+      reloadTradeMapping();
+      return sendJson(response, 200, {
+        ok: true,
+        meta: await getTradeMeta({ baseRoot, dataDir: dataRoot, installRoot }, { refreshLeagues: false }),
+      });
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/stats/search') {
       const query = url.searchParams.get('q') ?? '';

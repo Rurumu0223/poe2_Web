@@ -28,6 +28,9 @@ const l10nOut = join(outRoot, 'l10n');
 mkdirSync(l10nOut, { recursive: true });
 copyFileSync(join(root, 'l10n', 'l10n-manifest.json'), join(l10nOut, 'l10n-manifest.json'));
 copyFileSync(join(root, 'l10n', 'poe2db-mods.json.gz'), join(l10nOut, 'poe2db-mods.json.gz'));
+if (existsSync(join(root, 'l10n', 'trade-rules.json'))) {
+  copyFileSync(join(root, 'l10n', 'trade-rules.json'), join(l10nOut, 'trade-rules.json'));
+}
 if (existsSync(join(root, 'l10n', 'trade2-mapping.json.gz'))) {
   copyFileSync(join(root, 'l10n', 'trade2-mapping.json.gz'), join(l10nOut, 'trade2-mapping.json.gz'));
 }

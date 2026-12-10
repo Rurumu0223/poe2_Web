@@ -449,6 +449,18 @@ export function startUpdateJob(target, ctx, { onAppUpdated } = {}) {
                 writeFile(join(cacheDir, 'poe2db-mods.json.gz'), res.body),
                 writeFile(join(cacheDir, 'l10n-manifest.json'), JSON.stringify(manifestToWrite, null, 2) + '\n', 'utf8'),
               ]);
+              // Sync optional companion trade rules & indices from the same l10n release (best-effort, non-blocking)
+              const baseReleaseUrl = probe.downloadUrl.replace(/\/[^/]+$/, '/');
+              const companions = ['trade-rules.json', 'trade2-mapping.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
+              await Promise.all(companions.map(async fileName => {
+                try {
+                  const compRes = await smartFetch(baseReleaseUrl + fileName, { timeoutMs: 20_000, retries: 0, headers: githubHeaders() });
+                  if (!compRes?.ok || !compRes.body?.length) return;
+                  if (fileName.endsWith('.gz')) JSON.parse(gunzipSync(compRes.body).toString('utf8'));
+                  else JSON.parse(compRes.body.toString('utf8'));
+                  await writeFile(join(cacheDir, fileName), compRes.body);
+                } catch { /* older releases may not include all companion files */ }
+              }));
               usedRemote = true;
             }
           } catch {

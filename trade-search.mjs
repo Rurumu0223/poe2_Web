@@ -3,92 +3,43 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
+import {
+  getMaxAffixPerSideFromRules,
+  getRealmAdapter,
+  loadTradeRules,
+  registerFeasibilityRule,
+  reloadTradeRules,
+  runFeasibilityPipeline,
+  stripBaseNamePrefix,
+} from './trade-rules.mjs';
+
+export { registerFeasibilityRule };
 
 export const TRADE_FILTER_SCHEMA_VERSION = 'poe2-trade-filter/1.0';
 export const TRADE_BATCH_SCHEMA_VERSION = 'poe2-trade-batch/1.0';
-
-export const CURRENCIES = [
-  { id: 'exalted', labels: { tw: '崇高石', cn: '崇高石', en: 'Exalted Orb' } },
-  { id: 'divine', labels: { tw: '神聖石', cn: '神圣石', en: 'Divine Orb' } },
-  { id: 'chaos', labels: { tw: '混沌石', cn: '混沌石', en: 'Chaos Orb' } },
-  { id: 'alch', labels: { tw: '點金石', cn: '点金石', en: 'Orb of Alchemy' } },
-  { id: 'regal', labels: { tw: '富豪石', cn: '富豪石', en: 'Regal Orb' } },
-  { id: 'annul', labels: { tw: '剝離石', cn: '剥离石', en: 'Orb of Annulment' } },
-];
-
-export const CATEGORIES = [
-  { id: 'armour.helmet', labels: { tw: '頭盔', cn: '头盔', en: 'Helmet' }, localGroup: 'armour' },
-  { id: 'armour.chest', labels: { tw: '胸甲', cn: '胸甲', en: 'Body Armour' }, localGroup: 'armour' },
-  { id: 'armour.gloves', labels: { tw: '手套', cn: '手套', en: 'Gloves' }, localGroup: 'armour' },
-  { id: 'armour.boots', labels: { tw: '鞋子', cn: '鞋子', en: 'Boots' }, localGroup: 'armour' },
-  { id: 'armour.shield', labels: { tw: '盾牌', cn: '盾牌', en: 'Shield' }, localGroup: 'armour' },
-  { id: 'armour.focus', labels: { tw: '法器', cn: '法器', en: 'Focus' }, localGroup: 'armour' },
-  { id: 'armour.buckler', labels: { tw: '輕盾', cn: '轻盾', en: 'Buckler' }, localGroup: 'armour' },
-  { id: 'armour.quiver', labels: { tw: '箭袋', cn: '箭袋', en: 'Quiver' }, localGroup: 'global' },
-  { id: 'accessory.amulet', labels: { tw: '項鍊', cn: '项链', en: 'Amulet' }, localGroup: 'global' },
-  { id: 'accessory.ring', labels: { tw: '戒指', cn: '戒指', en: 'Ring' }, localGroup: 'global' },
-  { id: 'accessory.belt', labels: { tw: '腰帶', cn: '腰带', en: 'Belt' }, localGroup: 'global' },
-  { id: 'weapon.wand', labels: { tw: '法杖', cn: '法杖', en: 'Wand' }, localGroup: 'weapon' },
-  { id: 'weapon.staff', labels: { tw: '長杖', cn: '长杖', en: 'Staff' }, localGroup: 'weapon' },
-  { id: 'weapon.warstaff', labels: { tw: '細杖', cn: '细杖', en: 'Quarterstaff' }, localGroup: 'weapon' },
-  { id: 'weapon.sceptre', labels: { tw: '權杖', cn: '权杖', en: 'Sceptre' }, localGroup: 'weapon' },
-  { id: 'weapon.bow', labels: { tw: '弓', cn: '弓', en: 'Bow' }, localGroup: 'weapon' },
-  { id: 'weapon.crossbow', labels: { tw: '十字弓', cn: '十字弓', en: 'Crossbow' }, localGroup: 'weapon' },
-  { id: 'weapon.spear', labels: { tw: '長矛', cn: '长矛', en: 'Spear' }, localGroup: 'weapon' },
-  { id: 'weapon.onemace', labels: { tw: '單手錘', cn: '单手锤', en: 'One Hand Mace' }, localGroup: 'weapon' },
-  { id: 'weapon.twomace', labels: { tw: '雙手錘', cn: '双手锤', en: 'Two Hand Mace' }, localGroup: 'weapon' },
-  { id: 'weapon.onesword', labels: { tw: '單手劍', cn: '单手剑', en: 'One Hand Sword' }, localGroup: 'weapon' },
-  { id: 'weapon.twosword', labels: { tw: '雙手劍', cn: '双手剑', en: 'Two Hand Sword' }, localGroup: 'weapon' },
-  { id: 'weapon.oneaxe', labels: { tw: '單手斧', cn: '单手斧', en: 'One Hand Axe' }, localGroup: 'weapon' },
-  { id: 'weapon.twoaxe', labels: { tw: '雙手斧', cn: '双手斧', en: 'Two Hand Axe' }, localGroup: 'weapon' },
-  { id: 'weapon.dagger', labels: { tw: '匕首', cn: '匕首', en: 'Dagger' }, localGroup: 'weapon' },
-  { id: 'weapon.claw', labels: { tw: '爪', cn: '爪', en: 'Claw' }, localGroup: 'weapon' },
-  { id: 'weapon.flail', labels: { tw: '連枷', cn: '连枷', en: 'Flail' }, localGroup: 'weapon' },
-  { id: 'weapon.talisman', labels: { tw: '護符武器', cn: '魔符', en: 'Talisman' }, localGroup: 'weapon' },
-  { id: 'jewel', labels: { tw: '珠寶', cn: '珠宝', en: 'Jewel' }, localGroup: 'global' },
-  { id: 'flask', labels: { tw: '藥劑', cn: '药剂', en: 'Flask' }, localGroup: 'global' },
-  { id: 'charm', labels: { tw: '護符', cn: '护符', en: 'Charm' }, localGroup: 'global' },
-];
-
-const categoryById = new Map(CATEGORIES.map(c => [c.id, c]));
-
-const DOMAIN_LABELS = {
-  explicit: { tw: '詞綴', cn: '词缀', en: 'Explicit' },
-  implicit: { tw: '基底', cn: '基底', en: 'Implicit' },
-  fractured: { tw: '破裂', cn: '破裂', en: 'Fractured' },
-  desecrated: { tw: '褻瀆', cn: '亵渎', en: 'Desecrated' },
-  rune: { tw: '符文', cn: '符文', en: 'Rune' },
-  augment: { tw: '符文', cn: '符文', en: 'Augment' },
-  enchant: { tw: '附魔', cn: '附魔', en: 'Enchant' },
-  crafted: { tw: '工藝', cn: '工艺', en: 'Crafted' },
-  pseudo: { tw: '合計', cn: '合计', en: 'Pseudo' },
-  sanctum: { tw: '聖所', cn: '圣所', en: 'Sanctum' },
-  skill: { tw: '技能', cn: '技能', en: 'Skill' },
-};
 
 const mappingCache = new Map();
 const uniquesIndexCache = new Map();
 const basesIndexCache = new Map();
 let liveLeagueCache = { fetchedAt: 0, realms: {} };
 
-const BASE_SUBTYPE_META = {
-  int: { order: 1, labels: { tw: '能量護盾 (INT)', cn: '能量护盾 (INT)', en: 'Energy Shield' } },
-  dex: { order: 2, labels: { tw: '閃避 (DEX)', cn: '闪避 (DEX)', en: 'Evasion' } },
-  str: { order: 3, labels: { tw: '護甲 (STR)', cn: '护甲 (STR)', en: 'Armour' } },
-  dex_int: { order: 4, labels: { tw: '閃避 + 護盾', cn: '闪避 + 护盾', en: 'Evasion / ES' } },
-  str_int: { order: 5, labels: { tw: '護甲 + 護盾', cn: '护甲 + 护盾', en: 'Armour / ES' } },
-  str_dex: { order: 6, labels: { tw: '護甲 + 閃避', cn: '护甲 + 闪避', en: 'Armour / Evasion' } },
-  str_dex_int: { order: 7, labels: { tw: '全防禦 (三屬性)', cn: '全防御 (三属性)', en: 'Armour / EV / ES' } },
-  life: { order: 8, labels: { tw: '生命藥劑', cn: '生命药剂', en: 'Life Flask' } },
-  mana: { order: 9, labels: { tw: '魔力藥劑', cn: '魔力药剂', en: 'Mana Flask' } },
-  default: { order: 10, labels: { tw: '通用基底', cn: '通用基底', en: 'Standard' } },
-};
-
 export function reloadTradeMapping() {
   mappingCache.clear();
   uniquesIndexCache.clear();
   basesIndexCache.clear();
   liveLeagueCache = { fetchedAt: 0, realms: {} };
+  reloadTradeRules();
+}
+
+export function getTradeRulesSnapshot(ctx = {}) {
+  const rules = loadTradeRules(ctx);
+  return {
+    source: rules.source,
+    rulesVersion: rules.rulesVersion,
+    gamePatch: rules.gamePatch,
+    updatedAt: rules.updatedAt,
+    rules: rules.raw,
+  };
 }
 
 function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
@@ -153,6 +104,7 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
 
 export function queryTradeBases(ctx, { category = null, subType = null, query = '' } = {}) {
   const idx = loadBasesIndex(ctx);
+  const rules = loadTradeRules(ctx);
   const raw = String(query ?? '').trim().toLowerCase();
   const inCat = category ? idx.bases.filter(b => b.category === category) : idx.bases;
 
@@ -160,7 +112,7 @@ export function queryTradeBases(ctx, { category = null, subType = null, query = 
   for (const b of inCat) {
     const prev = subMap.get(b.subType);
     if (!prev) {
-      const meta = BASE_SUBTYPE_META[b.subType] || BASE_SUBTYPE_META.default;
+      const meta = rules.baseSubTypes[b.subType] || rules.baseSubTypes.default || { order: 99, labels: { tw: b.subType, cn: b.subType, en: b.subType } };
       subMap.set(b.subType, {
         id: b.subType,
         order: meta.order,
@@ -505,29 +457,47 @@ export async function refreshLiveLeaguesIfStale(force = false) {
 
 export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
   const db = loadTradeMapping(ctx);
+  const rules = loadTradeRules(ctx);
+  const uIdx = loadUniquesIndex(ctx);
+  const bIdx = loadBasesIndex(ctx);
   const liveLeagues = refreshLeagues ? await refreshLiveLeaguesIfStale(true) : liveLeagueCache.realms;
-  const realms = Object.fromEntries(
-    Object.entries(db.realms).map(([id, cfg]) => [
-      id,
-      {
-        ...cfg,
-        leagues: liveLeagues[id]?.length ? liveLeagues[id] : cfg.leagues,
-        defaultLeague: (liveLeagues[id]?.[0] ?? cfg.leagues?.[0])?.id ?? 'Standard',
-      },
-    ]),
-  );
+  const realmIds = [...new Set([...Object.keys(rules.realmAdapters ?? {}), ...Object.keys(db.realms ?? {})])];
+  const realms = {};
+  for (const id of realmIds) {
+    const adapter = getRealmAdapter(rules, id, db.realms?.[id]);
+    if (!adapter) continue;
+    const cfg = adapter.config;
+    const leagues = liveLeagues[id]?.length ? liveLeagues[id] : cfg.leagues;
+    realms[id] = {
+      ...cfg,
+      prefillVerified: adapter.prefillVerified,
+      queryMode: adapter.queryMode,
+      leagues,
+      defaultLeague: (leagues?.[0])?.id ?? 'Standard',
+    };
+  }
   return {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
+    rulesVersion: rules.rulesVersion,
+    rulesSource: rules.source,
     mappingVersion: db.mappingVersion,
     gamePatch: db.gamePatch,
     updatedAt: db.updatedAt,
     mappingSource: db.source,
     statCount: db.statCount,
-    defaultRealm: 'intl',
+    uniqueCount: uIdx.uniqueCount ?? 0,
+    baseCount: bIdx.baseCount ?? 0,
+    dataBundle: {
+      tradeRules: { version: rules.rulesVersion, source: rules.source },
+      tradeMapping: { version: db.mappingVersion, source: db.source, count: db.statCount },
+      uniquesIndex: { version: uIdx.indexVersion ?? null, count: uIdx.uniqueCount ?? 0 },
+      basesIndex: { version: bIdx.indexVersion ?? null, count: bIdx.baseCount ?? 0 },
+    },
+    defaultRealm: rules.defaultRealm,
     realms,
-    categories: CATEGORIES,
-    currencies: CURRENCIES,
-    domainLabels: DOMAIN_LABELS,
+    categories: rules.categories,
+    currencies: rules.currencies,
+    domainLabels: rules.domainLabels,
   };
 }
 
@@ -571,18 +541,19 @@ export function inferTradeCategory(item) {
   return null;
 }
 
-function preferredDomainsForAffix(affix) {
+function preferredDomainsForAffix(affix, rules) {
+  const map = rules?.affixRules?.domainPriorityByTag ?? {};
   const tags = new Set(affix?.tagKeys ?? []);
   const type = affix?.affixType ?? '';
-  if (tags.has('fractured')) return ['fractured', 'explicit'];
-  if (tags.has('desecrated')) return ['desecrated', 'explicit'];
-  if (tags.has('rune') || type === 'rune') return ['rune', 'enchant', 'implicit'];
-  if (tags.has('enchant') || tags.has('anoint') || type === 'enchant') return ['enchant', 'implicit'];
-  if (type === 'implicit' || tags.has('implicit') || tags.has('corrupted')) return ['implicit', 'explicit'];
-  return ['explicit', 'desecrated', 'fractured', 'implicit'];
+  if (tags.has('fractured')) return map.fractured ?? ['fractured', 'explicit'];
+  if (tags.has('desecrated')) return map.desecrated ?? ['desecrated', 'explicit'];
+  if (tags.has('rune') || type === 'rune') return map.rune ?? ['rune', 'augment', 'enchant', 'implicit'];
+  if (tags.has('enchant') || tags.has('anoint') || type === 'enchant') return map.enchant ?? ['enchant', 'implicit'];
+  if (type === 'implicit' || tags.has('implicit') || tags.has('corrupted')) return map.implicit ?? ['implicit', 'explicit'];
+  return map.default ?? ['explicit', 'desecrated', 'fractured', 'implicit'];
 }
 
-function matchAffixToTradeStats(db, affix, categoryId) {
+function matchAffixToTradeStats(db, affix, categoryId, rules) {
   const lines = Array.isArray(affix?.lines) && affix.lines.length
     ? affix.lines
     : (affix?.text ? [affix.text] : []);
@@ -596,14 +567,13 @@ function matchAffixToTradeStats(db, affix, categoryId) {
     for (const line of lines) candidatesToTry.push(normalizeSkeleton(line));
   }
 
-  const domains = preferredDomainsForAffix(affix);
-  const localGroup = categoryById.get(categoryId)?.localGroup ?? 'global';
+  const domains = preferredDomainsForAffix(affix, rules);
+  const localGroup = rules?.categoryById?.get(categoryId)?.localGroup ?? 'global';
   const expectLocal = localGroup === 'armour' || localGroup === 'weapon';
 
-  // Special case: armour local defence stats vs weapon local attack stats
-  const isArmourLocalText = /\b(?:armour|evasion|energy shield|block chance|spirit)\b/i.test(joined);
-  const isWeaponLocalText = /\b(?:physical damage|attack speed|critical hit chance|accuracy rating|fire damage|cold damage|lightning damage)\b/i.test(joined)
-    && !/\b(?:to attacks|with spells|spell)\b/i.test(joined);
+  const isArmourLocalText = Boolean(rules?.armourLocalRegex?.test(joined));
+  const isWeaponLocalText = Boolean(rules?.weaponLocalRegex?.test(joined))
+    && !Boolean(rules?.weaponExcludeRegex?.test(joined));
   const preferLocalForThisMod = (localGroup === 'armour' && isArmourLocalText)
     || (localGroup === 'weapon' && isWeaponLocalText);
 
@@ -693,8 +663,8 @@ function suggestInitialMin(actualValues) {
   return null;
 }
 
-function getMaxAffixPerSide(category) {
-  return category === 'jewel' ? 2 : 3;
+function getMaxAffixPerSide(category, rules) {
+  return getMaxAffixPerSideFromRules(category, rules);
 }
 
 function classifyTradeRowGroup(row, ladder, isUnique) {
@@ -913,9 +883,10 @@ export function evaluateTradeStats(spec, ctx = {}) {
     };
   });
 
+  const rules = loadTradeRules(ctx);
   return {
     poolSlugs,
-    maxAffixPerSide: getMaxAffixPerSide(category),
+    maxAffixPerSide: getMaxAffixPerSide(category, rules),
     stats,
   };
 }
@@ -1041,13 +1012,15 @@ export function buildTradeDraftFromItem(item, {
   ctx = {},
 } = {}) {
   const db = loadTradeMapping(ctx);
-  const realmCfg = db.realms[realm] ?? db.realms.intl;
+  const rules = loadTradeRules(ctx);
+  const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
+  const realmCfg = realmAdapter.config;
   const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
   const category = inferTradeCategory(item);
   const isUnique = item?.rarity === 'UNIQUE' || Boolean(item?.affixData?.isUnique);
   const uniqueName = isUnique ? (item?.title || item?.name || null) : null;
   const rawBaseName = item?.baseName || null;
-  const baseName = rawBaseName ? rawBaseName.replace(/^(?:Superior|Exceptional|Runeforged)\s+/i, '').trim() : null;
+  const baseName = rawBaseName ? stripBaseNamePrefix(rawBaseName, rules) : null;
   const slug = item?.affixData?.slug ?? item?.slug ?? null;
   const limitBaseType = isUnique || Boolean(baseName);
   const groups = item?.affixData?.groups ?? item?.affixes ?? {};
@@ -1069,7 +1042,7 @@ export function buildTradeDraftFromItem(item, {
       );
 
   const stats = orderedAffixes.map((affix, idx) => {
-    const matched = matchAffixToTradeStats(db, affix, category);
+    const matched = matchAffixToTradeStats(db, affix, category, rules);
     const rawMin = suggestInitialMin(matched.actualValues);
     const min = rawMin != null && ratio !== 1 ? Math.floor(rawMin * ratio) : rawMin;
     const isRune = (affix.tagKeys ?? []).includes('rune') || affix.affixType === 'rune';
@@ -1133,7 +1106,7 @@ export function buildTradeDraftFromItem(item, {
     league: resolvedLeague,
     category,
     poolSlugs,
-    maxAffixPerSide: getMaxAffixPerSide(category),
+    maxAffixPerSide: getMaxAffixPerSide(category, rules),
     isUnique,
     uniqueName,
     baseName,
@@ -1262,7 +1235,7 @@ export function searchTradeStats(ctx, {
   };
 }
 
-function buildCopyChecklist(spec, appliedStats, realmCfg, lang = 'cn') {
+function buildCopyChecklist(spec, appliedStats, realmCfg, rules, lang = 'cn') {
   const L = {
     tw: { realm: '目標服', league: '賽季', unique: '傳奇暗金', base: '底材', cat: '類別', ilvl: '物品等級', corr: '腐化狀態', corrYes: '已腐化', corrNo: '未腐化', price: '價格上限', and: '詞條條件（全部滿足）：', count: n => `詞條條件（至少滿足 ${n} 條）：`, min: '最小', max: '最大' },
     cn: { realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别', ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限', and: '词条条件（全部满足）：', count: n => `词条条件（至少满足 ${n} 条）：`, min: '最小', max: '最大' },
@@ -1275,7 +1248,7 @@ function buildCopyChecklist(spec, appliedStats, realmCfg, lang = 'cn') {
   if (spec.isUnique && spec.uniqueName) {
     lines.push(`${L.unique}：${spec.uniqueName}${spec.baseName ? ` (${spec.baseName})` : ''}`);
   } else {
-    const catObj = categoryById.get(spec.category);
+    const catObj = rules.categoryById.get(spec.category);
     if (spec.limitBaseType && spec.baseName) lines.push(`${L.base}：${spec.baseName}`);
     else if (catObj) lines.push(`${L.cat}：${catObj.labels[lang] || catObj.labels.en} (${catObj.id})`);
   }
@@ -1283,7 +1256,7 @@ function buildCopyChecklist(spec, appliedStats, realmCfg, lang = 'cn') {
   if (spec.corrupted === 'true') lines.push(`${L.corr}：${L.corrYes}`);
   else if (spec.corrupted === 'false') lines.push(`${L.corr}：${L.corrNo}`);
   if (spec.priceMax != null && spec.priceMax !== '') {
-    const cur = CURRENCIES.find(c => c.id === spec.currency);
+    const cur = rules.currencies.find(c => c.id === spec.currency);
     lines.push(`${L.price}：<= ${spec.priceMax} ${cur?.labels?.[lang] || spec.currency}`);
   }
   if (appliedStats.length) {
@@ -1293,7 +1266,7 @@ function buildCopyChecklist(spec, appliedStats, realmCfg, lang = 'cn') {
       if (s.min != null) bounds.push(`${L.min} ${s.min}`);
       if (s.max != null) bounds.push(`${L.max} ${s.max}`);
       const label = s.texts?.[lang] || s.texts?.en || s.id;
-      lines.push(`  - [${DOMAIN_LABELS[s.domain]?.[lang] || s.domain}] ${label}${bounds.length ? ` (${bounds.join(', ')})` : ''}`);
+      lines.push(`  - [${rules.domainLabels[s.domain]?.[lang] || s.domain}] ${label}${bounds.length ? ` (${bounds.join(', ')})` : ''}`);
     }
   }
   return lines.join('\n');
@@ -1301,11 +1274,13 @@ function buildCopyChecklist(spec, appliedStats, realmCfg, lang = 'cn') {
 
 export function compileTradeLink(spec, ctx = {}) {
   const db = loadTradeMapping(ctx);
-  const realmId = String(spec?.realm || 'intl').toLowerCase();
-  const realmCfg = db.realms[realmId];
-  if (!realmCfg) {
+  const rules = loadTradeRules(ctx);
+  const realmId = String(spec?.realm || rules.defaultRealm || 'intl').toLowerCase();
+  const realmAdapter = getRealmAdapter(rules, realmId, db.realms?.[realmId]);
+  if (!realmAdapter) {
     throw new Error(`不支持的目标服务区：${realmId}`);
   }
+  const realmCfg = realmAdapter.config;
 
   const knownLeagues = liveLeagueCache.realms[realmId]?.length ? liveLeagueCache.realms[realmId] : realmCfg.leagues;
   const league = String(spec?.league || knownLeagues?.[0]?.id || 'Standard').trim();
@@ -1317,7 +1292,7 @@ export function compileTradeLink(spec, ctx = {}) {
   const enabledStats = (Array.isArray(spec?.stats) ? spec.stats : []).filter(s => s && s.enabled !== false);
   const appliedStats = [];
   const unresolvedFilters = [];
-  const feasibilityIssues = [];
+  const evaluatedRows = [];
   const lang = ['tw', 'cn', 'en'].includes(spec?.lang) ? spec.lang : 'cn';
   const target = {
     isUnique: Boolean(spec?.isUnique),
@@ -1384,55 +1359,7 @@ export function compileTradeLink(spec, ctx = {}) {
       else if (resolvedGroup === 'suffix') enabledSuffixCount++;
     }
     const rowLabel = row.textByLang?.[lang] || entry.texts?.[lang] || entry.texts.en;
-    if (ladder?.foreignUnique) {
-      const ownerStr = (ladder.foreignOwners ?? []).slice(0, 3).map(o => o[lang] || o.en).join(' / ');
-      feasibilityIssues.push({
-        code: 'foreign_unique_mod',
-        severity: 'warn',
-        rowId: row.rowId,
-        statId: entry.id,
-        text: rowLabel,
-        message: lang === 'en'
-          ? `Hint: "${rowLabel}" is exclusive to Unique(s): ${ownerStr || 'another Unique'} (still searchable if intended).`
-          : lang === 'tw'
-            ? `提示：「${rowLabel}」屬於其他暗金專屬詞條（${ownerStr || '其他暗金'}），當前目標裝備通常不會出現（仍可直接搜尋）。`
-            : `提示：「${rowLabel}」属于其他暗金专属词条（${ownerStr || '其他暗金'}），当前目标装备通常不会出现（仍可直接搜索）。`,
-      });
-    } else if (ladder?.poolChecked) {
-      if (!ladder.available) {
-        feasibilityIssues.push({
-          code: 'unavailable_on_slot',
-          severity: 'warn',
-          rowId: row.rowId,
-          statId: entry.id,
-          text: rowLabel,
-          message: lang === 'en'
-            ? `Hint: "${rowLabel}" does not roll in this slot's regular pool (still searchable if intended).`
-            : lang === 'tw'
-              ? `提示：「${rowLabel}」不在當前部位常規詞池中，可能無結果（不影響直接搜尋）。`
-              : `提示：「${rowLabel}」不在当前部位常规词池中，可能无结果（不影响直接搜索）。`,
-        });
-      } else if (minVal !== null) {
-        const evalRes = resolveTierForMinValue(minVal, ladder);
-        if (evalRes?.status === 'exceeds_max') {
-          feasibilityIssues.push({
-            code: 'exceeds_slot_max',
-            severity: 'warn',
-            rowId: row.rowId,
-            statId: entry.id,
-            text: rowLabel,
-            minVal,
-            maxRoll: ladder.maxRoll,
-            combinedMaxRoll: evalRes.combinedMaxRoll,
-            message: lang === 'en'
-              ? `Hint (T?): "${rowLabel}" min ${minVal} exceeds this ${target.isUnique ? 'unique roll' : 'slot'} cap (${evalRes.combinedMaxRoll}${ladder.hybridMax ? `, single T1 max ${ladder.maxRoll}` : ''}) — still searchable.`
-              : lang === 'tw'
-                ? `提示（T?）：「${rowLabel}」下限 ${minVal} 超出${target.isUnique ? '此暗金浮動' : '此部位詞池'}上限（最高 ${evalRes.combinedMaxRoll}${ladder.hybridMax ? `，單條 T1 最高 ${ladder.maxRoll}` : ''}），仍可直接搜尋。`
-                : `提示（T?）：「${rowLabel}」下限 ${minVal} 超出${target.isUnique ? '此暗金浮动' : '此部位词池'}上限（最高 ${evalRes.combinedMaxRoll}${ladder.hybridMax ? `，单条 T1 最高 ${ladder.maxRoll}` : ''}），仍可直接搜索。`,
-          });
-        }
-      }
-    }
+    evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
 
     const valueObj = {};
     if (minVal !== null) valueObj.min = minVal;
@@ -1452,35 +1379,19 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const groupType = spec?.statGroupType === 'count' ? 'count' : 'and';
-  const maxAffixPerSide = getMaxAffixPerSide(spec?.category);
-  if (!target.isUnique && groupType === 'and') {
-    if (enabledPrefixCount > maxAffixPerSide) {
-      feasibilityIssues.unshift({
-        code: 'prefix_overflow',
-        severity: 'error',
-        count: enabledPrefixCount,
-        limit: maxAffixPerSide,
-        message: lang === 'en'
-          ? `Selected ${enabledPrefixCount} Prefixes in AND mode, but this slot supports at most ${maxAffixPerSide} Prefixes.`
-          : lang === 'tw'
-            ? `AND 模式下已勾選 ${enabledPrefixCount} 條前綴，但此部位最多僅能擁有 ${maxAffixPerSide} 條前綴（建議改用 COUNT 模式或取消多餘詞條）。`
-            : `AND 模式下已勾选 ${enabledPrefixCount} 条前缀，但此部位最多仅能拥有 ${maxAffixPerSide} 条前缀（建议改用 COUNT 模式或取消多余词条）。`,
-      });
-    }
-    if (enabledSuffixCount > maxAffixPerSide) {
-      feasibilityIssues.unshift({
-        code: 'suffix_overflow',
-        severity: 'error',
-        count: enabledSuffixCount,
-        limit: maxAffixPerSide,
-        message: lang === 'en'
-          ? `Selected ${enabledSuffixCount} Suffixes in AND mode, but this slot supports at most ${maxAffixPerSide} Suffixes.`
-          : lang === 'tw'
-            ? `AND 模式下已勾選 ${enabledSuffixCount} 條後綴，但此部位最多僅能擁有 ${maxAffixPerSide} 條後綴（建議改用 COUNT 模式或取消多餘詞條）。`
-            : `AND 模式下已勾选 ${enabledSuffixCount} 条后缀，但此部位最多仅能拥有 ${maxAffixPerSide} 条后缀（建议改用 COUNT 模式或取消多余词条）。`,
-      });
-    }
-  }
+  const maxAffixPerSide = getMaxAffixPerSide(spec?.category, rules);
+  const feasibilityIssues = runFeasibilityPipeline({
+    rules,
+    spec,
+    target,
+    lang,
+    groupType,
+    maxAffixPerSide,
+    enabledPrefixCount,
+    enabledSuffixCount,
+    evaluatedRows,
+    resolveTierForMinValue,
+  });
 
   const requiresConfirmation = unresolvedFilters.length > 0 && !spec?.allowDropUnresolved;
 
@@ -1492,7 +1403,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
   if (spec?.isUnique && spec?.uniqueName) {
     setFilter('type_filters', 'rarity', { option: 'unique' });
-  } else if (spec?.category && categoryById.has(spec.category)) {
+  } else if (spec?.category && rules.categoryById.has(spec.category)) {
     setFilter('type_filters', 'category', { option: spec.category });
   }
 
@@ -1509,7 +1420,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
   const priceMax = spec?.priceMax !== null && spec?.priceMax !== undefined && spec?.priceMax !== '' ? Number(spec.priceMax) : null;
   if (Number.isFinite(priceMax) && priceMax > 0) {
-    const currency = CURRENCIES.some(c => c.id === spec?.currency) ? spec.currency : 'divine';
+    const currency = rules.currencies.some(c => c.id === spec?.currency) ? spec.currency : (rules.currencies[0]?.id || 'divine');
     setFilter('trade_filters', 'price', { option: currency, max: priceMax });
   }
 
@@ -1523,7 +1434,7 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const innerQuery = {
-    status: { option: spec?.statusOption === 'available' ? 'available' : 'securable' },
+    status: { option: spec?.statusOption === 'available' ? 'available' : (realmCfg.defaultStatusOption || 'securable') },
     stats: [statGroup],
   };
 
@@ -1543,19 +1454,18 @@ export function compileTradeLink(spec, ctx = {}) {
     sort: { price: 'asc' },
   };
 
-  const encodedLeague = encodeURIComponent(league);
-  const portalUrl = `${realmCfg.webBaseUrl}/${encodedLeague}`;
-  const prefillUrl = `${portalUrl}?q=${encodeURIComponent(JSON.stringify(queryPayload))}`;
-  const prefillVerified = Boolean(realmCfg.prefillVerified);
+  const { portalUrl, prefillUrl, tradeUrl } = realmAdapter.buildUrls(league, queryPayload);
+  const prefillVerified = realmAdapter.prefillVerified;
 
   if (!prefillVerified) {
-    warnings.push(`${realmCfg.label.cn} 尚未完成官方页面预填实测，已提供官方市集入口与可复制筛选清单。`);
+    warnings.push(`${realmCfg.label?.cn || realmCfg.id} 尚未完成官方页面预填实测，已提供官方市集入口与可复制筛选清单。`);
   }
 
-  const copyChecklist = buildCopyChecklist({ ...spec, league }, appliedStats, realmCfg, lang);
+  const copyChecklist = buildCopyChecklist({ ...spec, league }, appliedStats, realmCfg, rules, lang);
 
   return {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
+    rulesVersion: rules.rulesVersion,
     mappingVersion: db.mappingVersion,
     gamePatch: db.gamePatch,
     realm: realmId,
@@ -1563,7 +1473,7 @@ export function compileTradeLink(spec, ctx = {}) {
     prefillVerified,
     ready: !requiresConfirmation,
     requiresConfirmation,
-    tradeUrl: prefillVerified ? prefillUrl : portalUrl,
+    tradeUrl,
     prefillUrl,
     portalUrl,
     queryPayload,

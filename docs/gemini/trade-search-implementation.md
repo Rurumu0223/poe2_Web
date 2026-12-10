@@ -93,3 +93,21 @@
    * 筛选器中点击「按基底分类选底材 ▾」可按护盾/闪避/护甲/混合子分类查看底材数量、白板数值与需求等级；点击任意底材一键切换并锁定对应 PoE2DB 词池（重算所有词条 T 级与可行性提示），也支持「仅锁此类防御词池（不限单底材）」。
 3. **提示项与问题词条双向联动（悬停详显 + 点击定位闪烁）**：
    * 底部软提示（`#trade-feasibility-list`）与未映射提示（`#trade-unresolved-list`）每条均绑定对应 `data-row-id` 或前后缀分组：悬停时立即展开该条具体诊断并联动高亮目标词条（`.is-issue-hovered`），点击后平滑滚动定位至视口中央、播放双次琥珀金脉冲闪烁（`.is-issue-flash`），超上限/数值异常项并自动聚焦选中其 `最小` 输入框以便直接修改。
+
+---
+
+## 8. v1.4 架构重构：时效性规则与核心引擎彻底解耦（4 层开放体系）
+
+为应对 PoE2 赛季更迭、流放编年史新增词池、台服/国服预填验证状态变更及新底材/暗金上线，市集模块已完成 4 层开放解耦：
+
+| 层级 | 核心文件 / 产物 | 职责 | 未来版本更新方式 |
+| :--- | :--- | :--- | :--- |
+| **1. 时效性规则与离线数据包（热更新层）** | `l10n/trade-rules.json`<br>`l10n/trade2-mapping.json.gz`<br>`l10n/poe2db-mods.json.gz`<br>`l10n/uniques-index.json.gz`<br>`l10n/bases-index.json.gz` | 全部易变配置与静态数据：服务区预填开关与 URL、通货、31 装备类别→PoE2DB 81 类 slug 映射、单边前后缀上限（普通装 3 / 珠宝 2 / 药剂护符 1）、底材前缀清洗、显性词池优先级、校验器开关及三语词条/暗金/底材索引 | 优先读取 `.l10n-cache/*` 覆盖内置包；随 `l10n-latest` Release 自动同步，或改完 JSON 后调用 `POST /api/trade/reload` 零重启热加载，**无需改引擎代码或重打包客户端** |
+| **2. 规则加载与可插拔扩展层** | `trade-rules.mjs` | `loadTradeRules()` 校验与缓存、`getRealmAdapter()` 服务区链接适配器工厂、`registerFeasibilityRule()` / `runFeasibilityPipeline()` 可插拔校验管线 | 新增服务区适配或赛季特殊机制（如圣化例外规则）仅需注册独立校验插件或改 `trade-rules.json` |
+| **3. 无硬编码业务引擎层** | `mod-affixes.mjs`、`trade-search.mjs` | 纯逻辑编排（词条匹配、阶梯计算、单件/批量编译、底材/暗金检索），零硬编码类别/通货/词池/前缀规则 | 仅在协议结构变化时维护 |
+| **4. 开放接口与无状态前端层** | `server.mjs`（`/api/trade/meta`、`/api/trade/rules`、`/api/trade/reload`、`/api/trade/bases`、`/api/trade/uniques/*`、`/api/trade/evaluate`、`/api/trade/link`、`/api/trade/batch`）、`dist/trade-modal.js` | 前端完全消费接口返回的 `rulesVersion` / `categories` / `currencies` / `realms` / `domainLabels`，供网页与外部智能体共享同一数据源 | 随前端交互需求演进 |
+
+### 后续版本同步速查（无需动业务代码）
+* **台服 / 国服完成预填实测**：修改 `l10n/trade-rules.json` 中对应服的 `prefillVerified: true` 与 `queryMode: "prefill_q"`，热重载即生效。
+* **新赛季新增词池 / 新底材前缀 / 调整槽位上限**：编辑 `l10n/trade-rules.json` 的 `affixRules.explicitPoolOrder` / `baseNameStripPrefixes` / `categories[].maxAffixPerSide`。
+* **编年史 / GGG 官方词条与赛季更新**：运行 `scripts/sync-poe2db.mjs`、`scripts/sync-trade2-mapping.mjs`、`scripts/build-uniques-index.mjs`、`scripts/build-bases-index.mjs`，通过 `scripts/build-releases.mjs` 打包 `l10n` 发布即可由客户端一键热更新。

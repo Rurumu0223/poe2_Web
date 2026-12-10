@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
 import { fetchSingleSlug, syncL10nToDir } from './scripts/sync-poe2db.mjs';
+import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
 
 const poe2dbOrigins = {
   tw: 'https://poe2db.tw/tw/',
@@ -850,43 +851,9 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
   };
 }
 
-const categoryToSlugs = {
-  'armour.helmet': ['Helmets_str', 'Helmets_dex', 'Helmets_int', 'Helmets_str_dex', 'Helmets_str_int', 'Helmets_dex_int'],
-  'armour.chest': ['Body_Armours_str', 'Body_Armours_dex', 'Body_Armours_int', 'Body_Armours_str_dex', 'Body_Armours_str_int', 'Body_Armours_dex_int', 'Body_Armours_str_dex_int'],
-  'armour.gloves': ['Gloves_str', 'Gloves_dex', 'Gloves_int', 'Gloves_str_dex', 'Gloves_str_int', 'Gloves_dex_int'],
-  'armour.boots': ['Boots_str', 'Boots_dex', 'Boots_int', 'Boots_str_dex', 'Boots_str_int', 'Boots_dex_int'],
-  'armour.shield': ['Shields_str', 'Shields_str_dex', 'Shields_str_int'],
-  'armour.focus': ['Foci'],
-  'armour.buckler': ['Bucklers'],
-  'armour.quiver': ['Quivers'],
-  'accessory.amulet': ['Amulets'],
-  'accessory.ring': ['Rings'],
-  'accessory.belt': ['Belts'],
-  'weapon.wand': ['Wands'],
-  'weapon.staff': ['Staves'],
-  'weapon.warstaff': ['Quarterstaves'],
-  'weapon.sceptre': ['Sceptres'],
-  'weapon.bow': ['Bows'],
-  'weapon.crossbow': ['Crossbows'],
-  'weapon.spear': ['Spears'],
-  'weapon.onemace': ['One_Hand_Maces'],
-  'weapon.twomace': ['Two_Hand_Maces'],
-  'weapon.onesword': ['One_Hand_Swords'],
-  'weapon.twosword': ['Two_Hand_Swords'],
-  'weapon.oneaxe': ['One_Hand_Axes'],
-  'weapon.twoaxe': ['Two_Hand_Axes'],
-  'weapon.dagger': ['Daggers'],
-  'weapon.claw': ['Claws'],
-  'weapon.flail': ['Flails'],
-  'weapon.talisman': ['Talismans'],
-  jewel: ['Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost_Ruby', 'Time-Lost_Emerald', 'Time-Lost_Sapphire', 'Time-Lost_Diamond'],
-  flask: ['Life_Flasks', 'Mana_Flasks'],
-  charm: ['Charms'],
-};
-
-function resolveSingleBaseSlug(db, { slug, baseName }) {
+function resolveSingleBaseSlug(db, { slug, baseName }, rules) {
   if (slug && db.rawClasses[slug]) return slug;
-  const cleanBase = normalizeText(baseName).replace(/^(?:Runeforged|Exceptional|Superior)\s+/i, '');
+  const cleanBase = stripBaseNamePrefix(normalizeText(baseName), rules);
   if (cleanBase && db.baseToSlug[cleanBase] && db.rawClasses[db.baseToSlug[cleanBase]]) {
     return db.baseToSlug[cleanBase];
   }
@@ -898,10 +865,12 @@ function resolveSingleBaseSlug(db, { slug, baseName }) {
 export function resolveSlugsForTradeTarget({ rootDir, dataDir = rootDir, installRoot }, { slug, baseName, limitBaseType = false, lockPoolSlug = false, category = null } = {}) {
   const db = loadDatabase(rootDir, installRoot, dataDir);
   if (!db) return [];
-  const exactSlug = resolveSingleBaseSlug(db, { slug, baseName });
+  const rules = loadTradeRules({ rootDir, dataDir });
+  const exactSlug = resolveSingleBaseSlug(db, { slug, baseName }, rules);
   if ((limitBaseType || lockPoolSlug) && exactSlug) return [exactSlug];
-  if (category && categoryToSlugs[category]) {
-    const valid = categoryToSlugs[category].filter(s => Boolean(db.rawClasses[s]));
+  const catSlugs = category ? rules.categoryToSlugs[category] : null;
+  if (catSlugs?.length) {
+    const valid = catSlugs.filter(s => Boolean(db.rawClasses[s]));
     if (valid.length) return valid;
   }
   if (exactSlug) return [exactSlug];
@@ -932,8 +901,9 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   enText = '',
   domain = 'explicit',
 } = {}) {
-  // Non-explicit-affix domains (implicits, runes/augments, enchants, pseudo totals, granted skills) are not gated by explicit roll pools
-  if (['implicit', 'rune', 'augment', 'enchant', 'pseudo', 'skill', 'sanctum'].includes(domain)) {
+  const rules = loadTradeRules({ rootDir, dataDir });
+  // Non-explicit-affix domains (configured in l10n/trade-rules.json) are not gated by explicit roll pools
+  if (rules.nonExplicitRollDomainsSet.has(domain)) {
     return { poolChecked: false, available: true, slugs: [], affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
   }
   const db = loadDatabase(rootDir, installRoot, dataDir);
@@ -948,7 +918,9 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     return { poolChecked: false, available: true, slugs, affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
   }
 
-  const explicitPools = poolPriority.default.filter(p => p !== 'corrupted' && p !== 'corruption_upgrade');
+  const explicitPools = rules.affixRules.explicitPoolOrder?.length
+    ? rules.affixRules.explicitPoolOrder
+    : poolPriority.default.filter(p => p !== 'corrupted' && p !== 'corruption_upgrade');
   const poolOrder = domain === 'desecrated'
     ? ['desecrated', ...explicitPools.filter(p => p !== 'desecrated')]
     : explicitPools;

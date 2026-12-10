@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "rulesVersion": "1.0.0",
+  "gamePatch": "1.0.0",
+  "updatedAt": "2026-12-10T03:30:00Z",
+  "description": "PoE2 市集筛选器时效性规则配置（独立于业务引擎，支持 .l10n-cache/trade-rules.json 热更新覆盖）",
+  "defaultRealm": "intl",
+  "realmAdapters": {
+    "intl": {
+      "id": "intl",
+      "label": { "tw": "國際服 (GGG)", "cn": "国际服 (GGG)", "en": "International (GGG)" },
+      "webBaseUrl": "https://www.pathofexile.com/trade2/search/poe2",
+      "prefillVerified": true,
+      "queryMode": "prefill_q",
+      "defaultStatusOption": "securable"
+    },
+    "tw": {
+      "id": "tw",
+      "label": { "tw": "台服 (pathofexile.tw)", "cn": "台服 (pathofexile.tw)", "en": "Taiwan (pathofexile.tw)" },
+      "webBaseUrl": "https://pathofexile.tw/trade2/search/poe2",
+      "prefillVerified": false,
+      "queryMode": "portal_checklist",
+      "defaultStatusOption": "securable"
+    },
+    "cn": {
+      "id": "cn",
+      "label": { "tw": "國服 (騰訊 WeGame)", "cn": "国服 (腾讯 WeGame)", "en": "China (Tencent)" },
+      "webBaseUrl": "https://poe.game.qq.com/trade2/search/poe2",
+      "prefillVerified": false,
+      "queryMode": "portal_checklist",
+      "defaultStatusOption": "securable"
+    }
+  },
+  "currencies": [
+    { "id": "exalted", "labels": { "tw": "崇高石", "cn": "崇高石", "en": "Exalted Orb" } },
+    { "id": "divine", "labels": { "tw": "神聖石", "cn": "神圣石", "en": "Divine Orb" } },
+    { "id": "chaos", "labels": { "tw": "混沌石", "cn": "混沌石", "en": "Chaos Orb" } },
+    { "id": "alch", "labels": { "tw": "點金石", "cn": "点金石", "en": "Orb of Alchemy" } },
+    { "id": "regal", "labels": { "tw": "富豪石", "cn": "富豪石", "en": "Regal Orb" } },
+    { "id": "annul", "labels": { "tw": "剝離石", "cn": "剥离石", "en": "Orb of Annulment" } }
+  ],
+  "domainLabels": {
+    "explicit": { "tw": "詞綴", "cn": "词缀", "en": "Explicit" },
+    "implicit": { "tw": "基底", "cn": "基底", "en": "Implicit" },
+    "fractured": { "tw": "破裂", "cn": "破裂", "en": "Fractured" },
+    "desecrated": { "tw": "褻瀆", "cn": "亵渎", "en": "Desecrated" },
+    "rune": { "tw": "符文", "cn": "符文", "en": "Rune" },
+    "augment": { "tw": "符文", "cn": "符文", "en": "Augment" },
+    "enchant": { "tw": "附魔", "cn": "附魔", "en": "Enchant" },
+    "crafted": { "tw": "工藝", "cn": "工艺", "en": "Crafted" },
+    "pseudo": { "tw": "合計", "cn": "合计", "en": "Pseudo" },
+    "sanctum": { "tw": "聖所", "cn": "圣所", "en": "Sanctum" },
+    "skill": { "tw": "技能", "cn": "技能", "en": "Skill" }
+  },
+  "baseSubTypes": {
+    "int": { "order": 1, "labels": { "tw": "能量護盾 (INT)", "cn": "能量护盾 (INT)", "en": "Energy Shield" } },
+    "dex": { "order": 2, "labels": { "tw": "閃避 (DEX)", "cn": "闪避 (DEX)", "en": "Evasion" } },
+    "str": { "order": 3, "labels": { "tw": "護甲 (STR)", "cn": "护甲 (STR)", "en": "Armour" } },
+    "dex_int": { "order": 4, "labels": { "tw": "閃避 + 護盾", "cn": "闪避 + 护盾", "en": "Evasion / ES" } },
+    "str_int": { "order": 5, "labels": { "tw": "護甲 + 護盾", "cn": "护甲 + 护盾", "en": "Armour / ES" } },
+    "str_dex": { "order": 6, "labels": { "tw": "護甲 + 閃避", "cn": "护甲 + 闪避", "en": "Armour / Evasion" } },
+    "str_dex_int": { "order": 7, "labels": { "tw": "全防禦 (三屬性)", "cn": "全防御 (三属性)", "en": "Armour / EV / ES" } },
+    "life": { "order": 8, "labels": { "tw": "生命藥劑", "cn": "生命药剂", "en": "Life Flask" } },
+    "mana": { "order": 9, "labels": { "tw": "魔力藥劑", "cn": "魔力药剂", "en": "Mana Flask" } },
+    "default": { "order": 10, "labels": { "tw": "通用基底", "cn": "通用基底", "en": "Standard" } }
+  },
+  "categories": [
+    { "id": "armour.helmet", "labels": { "tw": "頭盔", "cn": "头盔", "en": "Helmet" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Helmets_str", "Helmets_dex", "Helmets_int", "Helmets_str_dex", "Helmets_str_int", "Helmets_dex_int"] },
+    { "id": "armour.chest", "labels": { "tw": "胸甲", "cn": "胸甲", "en": "Body Armour" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Body_Armours_str", "Body_Armours_dex", "Body_Armours_int", "Body_Armours_str_dex", "Body_Armours_str_int", "Body_Armours_dex_int", "Body_Armours_str_dex_int"] },
+    { "id": "armour.gloves", "labels": { "tw": "手套", "cn": "手套", "en": "Gloves" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Gloves_str", "Gloves_dex", "Gloves_int", "Gloves_str_dex", "Gloves_str_int", "Gloves_dex_int"] },
+    { "id": "armour.boots", "labels": { "tw": "鞋子", "cn": "鞋子", "en": "Boots" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Boots_str", "Boots_dex", "Boots_int", "Boots_str_dex", "Boots_str_int", "Boots_dex_int"] },
+    { "id": "armour.shield", "labels": { "tw": "盾牌", "cn": "盾牌", "en": "Shield" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Shields_str", "Shields_str_dex", "Shields_str_int"] },
+    { "id": "armour.focus", "labels": { "tw": "法器", "cn": "法器", "en": "Focus" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Foci"] },
+    { "id": "armour.buckler", "labels": { "tw": "輕盾", "cn": "轻盾", "en": "Buckler" }, "localGroup": "armour", "maxAffixPerSide": 3, "slugs": ["Bucklers"] },
+    { "id": "armour.quiver", "labels": { "tw": "箭袋", "cn": "箭袋", "en": "Quiver" }, "localGroup": "global", "maxAffixPerSide": 3, "slugs": ["Quivers"] },
+    { "id": "accessory.amulet", "labels": { "tw": "項鍊", "cn": "项链", "en": "Amulet" }, "localGroup": "global", "maxAffixPerSide": 3, "slugs": ["Amulets"] },
+    { "id": "accessory.ring", "labels": { "tw": "戒指", "cn": "戒指", "en": "Ring" }, "localGroup": "global", "maxAffixPerSide": 3, "slugs": ["Rings"] },
+    { "id": "accessory.belt", "labels": { "tw": "腰帶", "cn": "腰带", "en": "Belt" }, "localGroup": "global", "maxAffixPerSide": 3, "slugs": ["Belts"] },
+    { "id": "weapon.wand", "labels": { "tw": "法杖", "cn": "法杖", "en": "Wand" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Wands"] },
+    { "id": "weapon.staff", "labels": { "tw": "長杖", "cn": "长杖", "en": "Staff" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Staves"] },
+    { "id": "weapon.warstaff", "labels": { "tw": "細杖", "cn": "细杖", "en": "Quarterstaff" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Quarterstaves"] },
+    { "id": "weapon.sceptre", "labels": { "tw": "權杖", "cn": "权杖", "en": "Sceptre" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Sceptres"] },
+    { "id": "weapon.bow", "labels": { "tw": "弓", "cn": "弓", "en": "Bow" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Bows"] },
+    { "id": "weapon.crossbow", "labels": { "tw": "十字弓", "cn": "十字弓", "en": "Crossbow" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Crossbows"] },
+    { "id": "weapon.spear", "labels": { "tw": "長矛", "cn": "长矛", "en": "Spear" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Spears"] },
+    { "id": "weapon.onemace", "labels": { "tw": "單手錘", "cn": "单手锤", "en": "One Hand Mace" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["One_Hand_Maces"] },
+    { "id": "weapon.twomace", "labels": { "tw": "雙手錘", "cn": "双手锤", "en": "Two Hand Mace" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Two_Hand_Maces"] },
+    { "id": "weapon.onesword", "labels": { "tw": "單手劍", "cn": "单手剑", "en": "One Hand Sword" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["One_Hand_Swords"] },
+    { "id": "weapon.twosword", "labels": { "tw": "雙手劍", "cn": "双手剑", "en": "Two Hand Sword" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Two_Hand_Swords"] },
+    { "id": "weapon.oneaxe", "labels": { "tw": "單手斧", "cn": "单手斧", "en": "One Hand Axe" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["One_Hand_Axes"] },
+    { "id": "weapon.twoaxe", "labels": { "tw": "雙手斧", "cn": "双手斧", "en": "Two Hand Axe" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Two_Hand_Axes"] },
+    { "id": "weapon.dagger", "labels": { "tw": "匕首", "cn": "匕首", "en": "Dagger" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Daggers"] },
+    { "id": "weapon.claw", "labels": { "tw": "爪", "cn": "爪", "en": "Claw" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Claws"] },
+    { "id": "weapon.flail", "labels": { "tw": "連枷", "cn": "连枷", "en": "Flail" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Flails"] },
+    { "id": "weapon.talisman", "labels": { "tw": "護符武器", "cn": "魔符", "en": "Talisman" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Talismans"] },
+    { "id": "jewel", "labels": { "tw": "珠寶", "cn": "珠宝", "en": "Jewel" }, "localGroup": "global", "maxAffixPerSide": 2, "slugs": ["Ruby", "Emerald", "Sapphire", "Diamond", "Time-Lost_Ruby", "Time-Lost_Emerald", "Time-Lost_Sapphire", "Time-Lost_Diamond"] },
+    { "id": "flask", "labels": { "tw": "藥劑", "cn": "药剂", "en": "Flask" }, "localGroup": "global", "maxAffixPerSide": 1, "slugs": ["Life_Flasks", "Mana_Flasks"] },
+    { "id": "charm", "labels": { "tw": "護符", "cn": "护符", "en": "Charm" }, "localGroup": "global", "maxAffixPerSide": 1, "slugs": ["Charms"] }
+  ],
+  "affixRules": {
+    "defaultMaxAffixPerSide": 3,
+    "baseNameStripPrefixes": ["Superior", "Exceptional", "Runeforged", "Runemastered"],
+    "nonExplicitRollDomains": ["implicit", "rune", "augment", "enchant", "pseudo", "skill", "sanctum"],
+    "explicitPoolOrder": [
+      "normal",
+      "essence",
+      "perfect_essence",
+      "desecrated",
+      "breach_minion",
+      "breach_caster",
+      "breach_otherworldly",
+      "liquid",
+      "destruction",
+      "chronomancy",
+      "marksman",
+      "decay",
+      "soul",
+      "berserking",
+      "rotmother"
+    ],
+    "domainPriorityByTag": {
+      "fractured": ["fractured", "explicit"],
+      "desecrated": ["desecrated", "explicit"],
+      "rune": ["rune", "augment", "enchant", "implicit"],
+      "enchant": ["enchant", "implicit"],
+      "implicit": ["implicit", "explicit"],
+      "default": ["explicit", "desecrated", "fractured", "implicit"]
+    },
+    "localStatKeywords": {
+      "armour": ["armour", "evasion", "energy shield", "block chance", "spirit"],
+      "weapon": ["physical damage", "attack speed", "critical hit chance", "accuracy rating", "fire damage", "cold damage", "lightning damage"],
+      "weaponExclude": ["to attacks", "with spells", "spell"]
+    },
+    "feasibilityChecks": {
+      "enableSlotCap": true,
+      "enablePoolCheck": true,
+      "enableAffixOverflow": true,
+      "enableForeignUnique": true
+    }
+  }
+}

@@ -71,7 +71,7 @@ const TRADE_UI = {
     openOfficial: '在官方市集搜尋 ↗',
     openPortal: '開啟官方市集入口 ↗',
     emptyStatsHint: '目前未勾選任何詞條，將僅按底材 / 類別 / 暗金名稱搜尋。',
-    mappingMeta: (v, p, n) => `映射版本 v${v} · 遊戲資料 ${p} · 收錄 ${n} 條官方詞條`,
+    mappingMeta: (v, p, n, rv) => `映射 v${v}${rv ? ` · 規則 v${rv}` : ''} · 遊戲資料 ${p} · 收錄 ${n} 條官方詞條`,
     noResults: '找不到符合的官方詞條，可嘗試改用英文或縮短關鍵字。',
     ambiguousPick: '請選擇確切官方詞條：',
     groups: {
@@ -197,7 +197,7 @@ const TRADE_UI = {
     openOfficial: '在官方市集搜索 ↗',
     openPortal: '打开官方市集入口 ↗',
     emptyStatsHint: '当前未勾选任何词条，将仅按底材 / 类别 / 暗金名称搜索。',
-    mappingMeta: (v, p, n) => `映射版本 v${v} · 游戏数据 ${p} · 收录 ${n} 条官方词条`,
+    mappingMeta: (v, p, n, rv) => `映射 v${v}${rv ? ` · 规则 v${rv}` : ''} · 游戏数据 ${p} · 收录 ${n} 条官方词条`,
     noResults: '找不到匹配的官方词条，可尝试输入英文或缩短关键词。',
     ambiguousPick: '请选择确切官方词条：',
     groups: {
@@ -323,7 +323,7 @@ const TRADE_UI = {
     openOfficial: 'Search on Official Trade2 ↗',
     openPortal: 'Open Official Trade2 ↗',
     emptyStatsHint: 'No affix filters selected; searching by base type / category / unique name only.',
-    mappingMeta: (v, p, n) => `Mapping v${v} · Patch ${p} · ${n} official stats`,
+    mappingMeta: (v, p, n, rv) => `Mapping v${v}${rv ? ` · Rules v${rv}` : ''} · Patch ${p} · ${n} stats`,
     noResults: 'No matching official stats found.',
     ambiguousPick: 'Select exact official stat:',
     groups: {
@@ -631,7 +631,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     }));
     curSel.value = draft.currency || 'divine';
 
-    $('trade-mapping-meta').textContent = t.mappingMeta(meta.mappingVersion, meta.gamePatch, meta.statCount);
+    $('trade-mapping-meta').textContent = t.mappingMeta(meta.mappingVersion, meta.gamePatch, meta.statCount, meta.rulesVersion);
   }
 
   function renderItemPills() {
