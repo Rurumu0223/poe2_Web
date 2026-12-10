@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
-import { clearGemPackCache, foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
+import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
 import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, withL10nWrite } from './l10n-store.mjs';
 import { affixLinkKey } from './trade-affix-links.mjs';
@@ -774,11 +774,19 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     }
   }
 
+  const runeNames = {};
+  for (const runeEn of parsed.runes) {
+    if (!runeEn || runeNames[runeEn]) continue;
+    const translated = translateRuneName(engineDir, installRoot, runeEn, rootDir, dataDir);
+    if (translated) runeNames[runeEn] = translated;
+  }
+
   return {
     properties: parsed.properties,
     mods: parsed.mods,
     names,
     bases,
+    ...(Object.keys(runeNames).length ? { runeNames } : {}),
     poe2dbId,
     affixData: {
       slug,

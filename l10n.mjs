@@ -8,6 +8,7 @@ const sbiCache = new Map();
 const gemPackCache = new Map();
 const passivePackCache = new Map();
 const itemPackCache = new Map();
+const runePackCache = new Map();
 let hanFoldMap;
 
 function foldAccentKey(text) {
@@ -167,6 +168,7 @@ export function clearGemPackCache() {
   gemPackCache.clear();
   passivePackCache.clear();
   itemPackCache.clear();
+  runePackCache.clear();
 }
 
 function loadPoE2DBGemPack(rootDir, dataDir = rootDir) {
@@ -270,6 +272,62 @@ export function lookupPoE2DBItemNames(rootDir, dataDir = rootDir, { uniqueName, 
     names: item && { tw: item.tw?.name, cn: item.cn?.name },
     bases: baseName ? bases.get(normalizeKey(baseName)) : null,
   };
+}
+
+function stripHtmlText(html) {
+  return String(html ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function loadPoE2DBRunePack(rootDir, dataDir = rootDir) {
+  const key = `${rootDir ?? ''}|${dataDir ?? ''}`;
+  if (!rootDir && !dataDir) return null;
+  if (runePackCache.has(key)) return runePackCache.get(key);
+  const map = new Map();
+  for (const [path] of l10nFileCandidates(rootDir, dataDir, MODS_FILE)) {
+    if (!existsSync(path)) continue;
+    try {
+      const payload = JSON.parse(gunzipSync(readFileSync(path)).toString('utf8'));
+      for (const sec of Object.values(payload?.classes ?? {})) {
+        for (const bucket of ['socketable', 'bonded']) {
+          for (const row of (sec?.[bucket] ?? [])) {
+            const en = stripHtmlText(row?.n);
+            if (!en) continue;
+            const norm = normalizeKey(en);
+            if (map.has(norm)) continue;
+            const tw = stripHtmlText(row?.twName);
+            const cn = stripHtmlText(row?.cnName);
+            if (tw || cn) {
+              map.set(norm, { en, tw: tw || en, cn: cn || tw || en });
+            }
+          }
+        }
+      }
+      break;
+    } catch { /* ignore */ }
+  }
+  runePackCache.set(key, map);
+  return map;
+}
+
+export function translateRuneName(engineDir, installRoot, rawRune, rootDir = null, dataDir = rootDir) {
+  const en = cleanMarkup(rawRune);
+  if (!en) return null;
+  const runePack = loadPoE2DBRunePack(rootDir, dataDir);
+  const hit = runePack?.get(normalizeKey(en));
+  if (hit) {
+    return {
+      en,
+      tw: hit.tw || en,
+      cn: hit.cn || (hit.tw ? foldToSimplified(hit.tw, installRoot) : en),
+    };
+  }
+  const twDict = loadLocaleDict(engineDir, 'tw');
+  const cnDict = loadLocaleDict(engineDir, 'cn');
+  let tw = lookupName(twDict, 'items', en);
+  let cn = lookupName(cnDict, 'items', en);
+  if (!cn && tw) cn = foldToSimplified(tw, installRoot);
+  if (!tw && cn) tw = cn;
+  return { en, tw: tw || en, cn: cn || en };
 }
 
 export function translateItemNames(engineDir, installRoot, item, rootDir, dataDir = rootDir) {

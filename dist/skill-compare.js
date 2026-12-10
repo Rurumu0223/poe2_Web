@@ -289,8 +289,13 @@ export function renderSkillComparison(container, current, reference, { make, art
     }
     if (tier) button.append(make('small', 'gem-tier', tier));
     const corrupted = corruption(gem);
+    const gemEn = gem.names?.en || gem.nameSpec || gem.name || '';
+    const effects = effectValues(gem, lang);
+    const effectsEn = (gem?.supportEffects ?? []).map((eff, i) => eff?.textByLang?.en || gem.supportStats?.[i]).filter(Boolean);
     describeOnHover(button, {
       title: gemLabel(gem),
+      titleEn: gemEn,
+      copyEnText: gemEn,
       subtitle: side + ' · ' + (tier ? '辅助 ' + tier : '辅助'),
       alignLeft: side === '参照',
       dbUrls: gem.dbUrls,
@@ -299,8 +304,9 @@ export function renderSkillComparison(container, current, reference, { make, art
       properties: ['等级 ' + shown(gem.level), '品质 ' + shown(gem.quality, '%'), corrupted === '—' ? null : corrupted,
         gem.weaponSets && !gem.weaponSets.every(Boolean) ? weaponLabel(gem.weaponSets) : null,
         gem.enabled === false ? '停用' : gem.applied === false ? '未作用于该主动技能' : null].filter(Boolean),
-      mods: effectValues(gem, lang).map(effect => effect.fullText || [effect.label, effect.value].filter(Boolean).join(' · '))
+      mods: effects.map(effect => effect.fullText || [effect.label, effect.value].filter(Boolean).join(' · '))
         .concat(gem.supportDescription && !gem.supportStats?.length ? [gem.supportDescription] : []),
+      modsEn: effectsEn.length ? effectsEn : undefined,
     });
     return button;
   }
@@ -319,8 +325,10 @@ export function renderSkillComparison(container, current, reference, { make, art
     picker.setAttribute('aria-pressed', 'false');
     picker.setAttribute('aria-controls', 'skill-comparison-detail');
     const title = make('strong', '', gemLabel(active.gem));
+    const activeEn = active.gem.names?.en || active.gem.nameSpec || active.gem.name || '';
+    if (activeEn && activeEn !== title.textContent) title.dataset.enOriginal = activeEn;
     const origin = make('small', '', active.origin + (active.copies > 1 ? ' · ×' + active.copies : ''));
-    title.title = title.textContent;
+    if (!title.dataset.enOriginal) title.title = title.textContent;
     origin.title = origin.textContent;
     picker.append(title, make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
     const tradeBtn = makeGemTradeButton?.(active.gem, sideIndex === 0 ? 'current' : 'reference');

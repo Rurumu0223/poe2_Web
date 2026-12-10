@@ -309,6 +309,24 @@ input::file-selector-button { margin-right: 8px; border: 1px solid #47605d; back
 .db-link-labeled { padding: 0 6px; font-size: .72rem; height: 21px; }
 .db-link.trade-link { color: #e7ce8d; border-color: #5b4d33; background: #262118; }
 .db-link.trade-link:hover, .db-link.trade-link:focus-visible { border-color: #d6b663; color: #fff2cc; background: #3b311e; }
+.db-link.copy-en-link { color: #a7d0dc; border-color: #36505c; background: #19262c; }
+.db-link.copy-en-link:hover, .db-link.copy-en-link:focus-visible { border-color: #69b7cf; color: #e8faff; background: #233a44; }
+.db-link.copy-en-link.is-copied { border-color: #56c298; color: #dffef0; background: #1c4637; }
+.en-orig-popover { position: fixed; z-index: 9999; pointer-events: none; display: inline-flex; align-items: center; gap: 7px; max-width: min(460px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 7px; border: 1px solid #3f6d63; background: rgba(11, 18, 20, .96); box-shadow: 0 10px 26px rgba(0, 0, 0, .62); color: #dff5ee; font-size: .76rem; line-height: 1.38; }
+.en-orig-popover[hidden] { display: none; }
+.en-orig-popover.is-copied { border-color: #52c496; background: rgba(13, 35, 28, .97); color: #e4fff3; }
+.en-orig-badge { flex-shrink: 0; padding: 0 5px; border-radius: 4px; background: #1e3b36; border: 1px solid #3c7368; color: #9ae8cc; font-size: .66rem; font-weight: 700; letter-spacing: .04em; line-height: 1.48; }
+.en-orig-popover.is-copied .en-orig-badge { background: #1f533e; border-color: #56c298; color: #dffff0; }
+.en-orig-text { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .75rem; color: #e8f6f2; }
+.en-orig-hint { flex-shrink: 0; color: #84aba1; font-size: .68rem; white-space: nowrap; padding-left: 5px; border-left: 1px solid #2b4440; }
+.tooltip.scrollable [data-en-original][data-en-copyable="1"],
+.skill-heading h3[data-en-original],
+.trade-stat-text[data-en-original],
+.trade-item-summary[data-en-original] { cursor: pointer; text-decoration: underline dotted transparent; text-underline-offset: 3px; transition: text-decoration-color 120ms ease, color 120ms ease; }
+.tooltip.scrollable [data-en-original][data-en-copyable="1"]:hover,
+.skill-heading h3[data-en-original]:hover,
+.trade-stat-text[data-en-original]:hover,
+.trade-item-summary[data-en-original]:hover { text-decoration-color: rgba(128, 212, 182, .65); }
 .affix-group { border-top: 1px solid #453e33; margin-top: 8px; padding-top: 7px; }
 .affix-group-title { margin: 0 0 5px; font-size: .75rem; font-weight: 650; letter-spacing: .04em; color: var(--muted); }
 .affix-group[data-group="prefix"] .affix-group-title { color: #9adbc3; }

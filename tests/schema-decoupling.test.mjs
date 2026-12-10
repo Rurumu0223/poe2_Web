@@ -11,6 +11,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { ANALYSIS_RESULT_JSON_SCHEMA, RESULT_SCHEMA_VERSION, validateAnalysisResult } from '../agents/protocol.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 import { collectTreeNodes, passiveBenefitRows } from '../dist/passive-data.js';
+import { translateRuneName } from '../l10n.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { activateL10nFiles, L10N_FILES, TRADE_LINKS_FILE } from '../l10n-store.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, getSnapshotHydrationContext, searchTradeGems } from '../trade-search.mjs';
@@ -835,4 +836,34 @@ test('gem category search works without gemName and searchTradeGems filters by g
   const metaList = searchTradeGems(ctx, { category: 'gem.metagem', limit: 50 });
   assert.ok(metaList.items.length > 0, 'Expected Meta Gems in catalog');
   assert.ok(metaList.items.every(g => g.tradeCategory === 'gem.metagem'));
+});
+
+test('translateRuneName and enrichItemAffixes localize socketed runes from bundled PoE2DB pack', () => {
+  const rune = translateRuneName(null, baseRoot, 'Perfect Iron Rune', baseRoot, baseRoot);
+  assert.equal(rune.en, 'Perfect Iron Rune');
+  assert.equal(rune.tw, '完美鍛鐵符文');
+  assert.equal(rune.cn, '完美钢铁符文');
+
+  const enriched = enrichItemAffixes({ rootDir: baseRoot, dataDir: baseRoot, installRoot: baseRoot, engineDir: null }, {
+    rarity: 'RARE',
+    name: 'Honour Ward',
+    baseName: 'Kamasa Crown',
+    raw: [
+      'Rarity: RARE',
+      'Honour Ward',
+      'Kamasa Crown',
+      'Sockets: S S',
+      'Rune: Perfect Iron Rune',
+      'Rune: Perfect Iron Rune',
+      'Item Level: 80',
+      'Implicits: 1',
+      '{rune}40% increased Armour, Evasion and Energy Shield',
+      '+70 to maximum Energy Shield',
+    ].join('\n'),
+  });
+  assert.deepEqual(enriched.runeNames?.['Perfect Iron Rune'], {
+    en: 'Perfect Iron Rune',
+    tw: '完美鍛鐵符文',
+    cn: '完美钢铁符文',
+  });
 });

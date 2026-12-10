@@ -174,7 +174,14 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       icon.setAttribute('aria-hidden', 'true');
       icon.append(art(jewelIconNames(item), 'gear-art', '珠'));
       const label = make('span', 'jewel-name');
-      label.append(make('strong', '', name), make('small', '', [rLabel, base].filter(Boolean).join(' · ')));
+      const enTitle = item.names?.en || item.title || item.name || item.baseName || '';
+      const enBase = item.bases?.en || item.baseName || '';
+      const copyEnText = item.rarity === 'UNIQUE' ? (enTitle || enBase) : (enBase || enTitle);
+      const nameStrong = make('strong', '', name);
+      if (enTitle && enTitle !== name) nameStrong.dataset.enOriginal = enTitle;
+      const baseSmall = make('small', '', [rLabel, base].filter(Boolean).join(' · '));
+      if (enBase && enBase !== base) baseSmall.dataset.enOriginal = enBase;
+      label.append(nameStrong, baseSmall);
       picker.append(icon, label);
       const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
         ? `${item.affixData.prefixCount}${ui?.prefixShort ?? '前'} ${item.affixData.suffixCount}${ui?.suffixShort ?? '后'}` : '';
@@ -182,8 +189,15 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       const dbLabel = `${ui?.viewOnDb ?? '在流放编年史查看'} ${item.rarity === 'UNIQUE' ? name : (base || name)}`;
       describeOnHover(picker, {
         title: name,
-        subtitle: [rLabel, base, affixCounts, item.corrupted ? (ui?.corrupted ?? '已腐化') : null].filter(Boolean).join(' · '),
-        properties: [socketLabel(jewel), ...(item.properties ?? []).map(line => localProperty ? localProperty(line) : line)],
+        titleEn: enTitle,
+        copyEnText,
+        subtitleParts: [
+          rLabel,
+          base ? { text: base, en: enBase } : null,
+          affixCounts,
+          item.corrupted ? (ui?.corrupted ?? '已腐化') : null,
+        ],
+        properties: [socketLabel(jewel), ...(item.properties ?? []).map(line => localProperty ? localProperty(line, item.runeNames) : line)],
         mods: jewelMods(item),
         affixData: item.affixData,
         dbUrls: item.affixData?.dbUrls,

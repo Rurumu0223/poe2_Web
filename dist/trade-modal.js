@@ -917,7 +917,20 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       itemName,
       baseDisplay && baseDisplay !== itemName ? baseDisplay : '',
     ].filter(Boolean);
-    $('trade-item-summary').textContent = summaryParts.filter((part, idx) => idx === 0 || part !== summaryParts[idx - 1]).join(' · ');
+    const summaryEl = $('trade-item-summary');
+    summaryEl.textContent = summaryParts.filter((part, idx) => idx === 0 || part !== summaryParts[idx - 1]).join(' · ');
+    const summaryEn = gemMode
+      ? (draft.gemName || '')
+      : (draft.isUnique ? (draft.uniqueName || draft.baseName || '') : (draft.baseName || ''));
+    if (summaryEn) {
+      summaryEl.dataset.enOriginal = summaryEn;
+      summaryEl.dataset.enCopyable = '1';
+      summaryEl.dataset.enAlways = '1';
+    } else {
+      delete summaryEl.dataset.enOriginal;
+      delete summaryEl.dataset.enCopyable;
+      delete summaryEl.dataset.enAlways;
+    }
 
     renderItemPills();
 
@@ -1186,7 +1199,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
 
     const badgeSlot = make('span', 'trade-live-badge-slot');
     lineTop.append(badgeSlot);
-    lineTop.append(make('span', 'trade-stat-text', formatStatText(row)));
+    const statTextStr = formatStatText(row);
+    const statTextEl = make('span', 'trade-stat-text', statTextStr);
+    const statEn = row.officialTextByLang?.en || row.textByLang?.en || row.text || '';
+    if (statEn && statEn !== statTextStr) {
+      statTextEl.dataset.enOriginal = statEn;
+      statTextEl.dataset.enCopyable = '1';
+    }
+    lineTop.append(statTextEl);
     body.append(lineTop);
 
     const ladderHintEl = make('div', 'trade-ladder-hint');
@@ -1987,6 +2007,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
 
       const top = make('div', 'trade-base-card-top');
       const primary = b.names?.[l] || b.name;
+      if (primary !== b.name) card.dataset.enOriginal = b.name;
       top.append(make('strong', '', primary));
       if (b.lvl > 0) top.append(make('span', 'trade-base-lvl', `Lv ${b.lvl}`));
       card.append(top);

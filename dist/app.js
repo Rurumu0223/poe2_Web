@@ -186,6 +186,206 @@ function linkTooltipSource(row, entry, equipmentPanel) {
   row.addEventListener('blur', clear);
 }
 
+function makeCopyIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const rect = document.createElementNS(ns, 'rect');
+  rect.setAttribute('x', '9');
+  rect.setAttribute('y', '9');
+  rect.setAttribute('width', '13');
+  rect.setAttribute('height', '13');
+  rect.setAttribute('rx', '2');
+  svg.append(rect);
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1');
+  svg.append(path);
+  return svg;
+}
+
+function makeCheckIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.4');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M20 6 9 17l-5-5');
+  svg.append(path);
+  return svg;
+}
+
+async function copyTextToClipboard(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fallback below */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function makeCopyButton(textToCopy, label = '') {
+  if (!textToCopy) return null;
+  const tip = label || (itemLang === 'en' ? `Copy: ${textToCopy}` : itemLang === 'tw' ? `複製英文：${textToCopy}` : `复制英文：${textToCopy}`);
+  const btn = make('button', 'db-link copy-en-link');
+  btn.type = 'button';
+  btn.setAttribute('aria-label', tip);
+  btn.dataset.enOriginal = textToCopy;
+  btn.dataset.enAlways = '1';
+  btn.append(makeCopyIcon());
+  let resetTimer = null;
+  btn.addEventListener('click', async event => {
+    event.stopPropagation();
+    const ok = await copyTextToClipboard(textToCopy);
+    if (!ok) return;
+    btn.classList.add('is-copied');
+    btn.replaceChildren(makeCheckIcon());
+    showEnPopoverCopied(btn, textToCopy);
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      btn.classList.remove('is-copied');
+      btn.replaceChildren(makeCopyIcon());
+    }, 1400);
+  });
+  return btn;
+}
+
+const enPopover = make('div', 'en-orig-popover');
+enPopover.hidden = true;
+document.body.append(enPopover);
+let enPopoverAnchor = null;
+let enPopoverToastTimer = null;
+
+function mountEnPopoverHost() {
+  const openDialog = document.querySelector('dialog[open]');
+  const targetParent = openDialog || document.body;
+  if (enPopover.parentNode !== targetParent) targetParent.append(enPopover);
+}
+
+function placeEnPopover(anchor) {
+  if (!anchor || enPopover.hidden) return;
+  const rect = anchor.getBoundingClientRect();
+  if (!rect.width && !rect.height) {
+    enPopover.hidden = true;
+    return;
+  }
+  const margin = 8;
+  const pw = enPopover.offsetWidth;
+  const ph = enPopover.offsetHeight;
+  let left = rect.left;
+  if (left + pw > innerWidth - margin) left = Math.max(margin, innerWidth - pw - margin);
+  if (left < margin) left = margin;
+  let top = rect.top - ph - 6;
+  if (top < margin) top = Math.min(innerHeight - ph - margin, rect.bottom + 6);
+  enPopover.style.left = Math.round(left) + 'px';
+  enPopover.style.top = Math.round(top) + 'px';
+}
+
+function showEnPopover(anchor, text, { copied = false } = {}) {
+  if (!anchor || !text) return;
+  clearTimeout(enPopoverToastTimer);
+  enPopoverAnchor = anchor;
+  mountEnPopoverHost();
+  const copyable = anchor.dataset.enCopyable === '1' || anchor.classList.contains('copy-en-link');
+  enPopover.classList.toggle('is-copied', copied);
+  const badge = make('span', 'en-orig-badge', copied ? '✓' : 'EN');
+  const copiedPrefix = itemLang === 'tw' ? '已複製：' : itemLang === 'en' ? 'Copied: ' : '已复制：';
+  const content = make('span', 'en-orig-text', copied ? `${copiedPrefix}${text}` : text);
+  const nodes = [badge, content];
+  if (!copied && copyable) {
+    nodes.push(make('span', 'en-orig-hint', itemLang === 'tw' ? '點擊複製' : itemLang === 'en' ? 'Click to copy' : '点击复制'));
+  }
+  enPopover.replaceChildren(...nodes);
+  enPopover.hidden = false;
+  placeEnPopover(anchor);
+}
+
+function showEnPopoverCopied(anchor, text) {
+  showEnPopover(anchor, text, { copied: true });
+  enPopoverToastTimer = setTimeout(() => {
+    if (enPopoverAnchor === anchor) {
+      enPopover.classList.remove('is-copied');
+      hideEnPopover();
+    }
+  }, 1300);
+}
+
+function hideEnPopover() {
+  clearTimeout(enPopoverToastTimer);
+  enPopoverAnchor = null;
+  enPopover.hidden = true;
+}
+
+document.addEventListener('pointerover', event => {
+  if (event.pointerType === 'touch') return;
+  const target = event.target?.closest?.('[data-en-original]');
+  if (!target) {
+    if (enPopoverAnchor) hideEnPopover();
+    return;
+  }
+  const enText = target.dataset.enOriginal?.trim();
+  if (!enText) return;
+  if (itemLang === 'en' && target.dataset.enAlways !== '1') {
+    hideEnPopover();
+    return;
+  }
+  if (target === enPopoverAnchor && !enPopover.hidden) return;
+  showEnPopover(target, enText);
+});
+
+document.addEventListener('pointerout', event => {
+  if (!enPopoverAnchor) return;
+  const related = event.relatedTarget?.closest?.('[data-en-original]');
+  if (related === enPopoverAnchor) return;
+  if (!related) hideEnPopover();
+});
+
+document.addEventListener('scroll', () => {
+  if (enPopoverAnchor && !enPopover.hidden) placeEnPopover(enPopoverAnchor);
+}, true);
+
+document.addEventListener('close', () => hideEnPopover(), true);
+
+document.addEventListener('click', async event => {
+  const target = event.target?.closest?.('[data-en-original][data-en-copyable="1"]');
+  if (!target || (itemLang === 'en' && target.dataset.enAlways !== '1')) return;
+  if (event.target.closest('a, button:not(.copy-en-link)')) return;
+  const enText = target.dataset.enOriginal?.trim();
+  if (!enText) return;
+  event.stopPropagation();
+  const ok = await copyTextToClipboard(enText);
+  if (ok) showEnPopoverCopied(target, enText);
+});
+
 function makeDbIcon() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -342,6 +542,13 @@ function renderAffixRow(entry) {
   }
   const textWrap = make('span', 'affix-text');
   const lines = pickLang(entry.linesByLang, entry.lines) ?? [entry.text];
+  const enLines = entry.linesByLang?.en ?? entry.lines ?? (entry.text ? [entry.text] : []);
+  const enJoined = enLines.filter(Boolean).join(' / ');
+  const shownJoined = lines.filter(Boolean).join(' / ');
+  if (enJoined && enJoined !== shownJoined) {
+    textWrap.dataset.enOriginal = enJoined;
+    textWrap.dataset.enCopyable = '1';
+  }
   for (const [index, line] of lines.entries()) {
     if (index) textWrap.append(make('br'));
     textWrap.append(document.createTextNode(line));
@@ -400,8 +607,17 @@ function showTooltip(details, x, y) {
   tooltip.classList.toggle('item-tooltip', Boolean(details.affixData));
   tooltip.classList.toggle('scrollable', Boolean(pinned));
   const head = make('div', 'tooltip-head');
-  head.append(make('h3', '', details.title));
+  const titleEl = make('h3', '', details.title);
+  if (details.titleEn && details.titleEn !== details.title) {
+    titleEl.dataset.enOriginal = details.titleEn;
+    titleEl.dataset.enCopyable = '1';
+  }
+  head.append(titleEl);
   const headActions = make('div', 'tooltip-head-actions');
+  if (details.copyEnText) {
+    const copyBtn = makeCopyButton(details.copyEnText);
+    if (copyBtn) headActions.append(copyBtn);
+  }
   if (details.tradeItem) {
     const tradeBtn = makeTradeButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
     if (tradeBtn) headActions.append(tradeBtn);
@@ -417,17 +633,57 @@ function showTooltip(details, x, y) {
   if (titleDbLink) headActions.append(titleDbLink);
   if (headActions.childNodes.length) head.append(headActions);
   tooltip.replaceChildren(head);
-  if (details.subtitle) tooltip.append(make('p', 'detail', details.subtitle));
+  if (details.subtitleParts?.length) {
+    const subEl = make('p', 'detail');
+    details.subtitleParts.filter(Boolean).forEach((part, idx) => {
+      if (idx) subEl.append(document.createTextNode(' · '));
+      if (typeof part === 'object' && part.text) {
+        const span = make('span', part.en && part.en !== part.text ? 'en-orig-target' : '', part.text);
+        if (part.en && part.en !== part.text) {
+          span.dataset.enOriginal = part.en;
+          span.dataset.enCopyable = '1';
+        }
+        subEl.append(span);
+      } else {
+        subEl.append(document.createTextNode(String(part)));
+      }
+    });
+    tooltip.append(subEl);
+  } else if (details.subtitle) {
+    tooltip.append(make('p', 'detail', details.subtitle));
+  }
   if (details.properties?.length) {
     tooltip.append(make('hr'));
-    for (const line of details.properties) tooltip.append(make('p', 'properties', line));
+    for (const prop of details.properties) {
+      if (prop && typeof prop === 'object' && prop.text) {
+        const p = make('p', 'properties');
+        if (prop.prefix) p.append(document.createTextNode(prop.prefix + ' '));
+        const valSpan = make('span', prop.en && prop.en !== prop.text ? 'en-orig-target' : '', prop.text);
+        if (prop.en && prop.en !== prop.text) {
+          valSpan.dataset.enOriginal = prop.en;
+          valSpan.dataset.enCopyable = '1';
+        }
+        p.append(valSpan);
+        tooltip.append(p);
+      } else {
+        tooltip.append(make('p', 'properties', prop));
+      }
+    }
   }
   const affixSections = renderAffixGroups(details.affixData);
   if (affixSections.length) {
     tooltip.append(...affixSections);
   } else if (details.mods?.length) {
     tooltip.append(make('hr'));
-    for (const line of details.mods) tooltip.append(make('p', 'mods', line));
+    details.mods.forEach((line, idx) => {
+      const p = make('p', 'mods', line);
+      const enLine = details.modsEn?.[idx];
+      if (enLine && enLine !== line) {
+        p.dataset.enOriginal = enLine;
+        p.dataset.enCopyable = '1';
+      }
+      tooltip.append(p);
+    });
   }
   for (const section of details.sections ?? []) {
     const group = make('section', 'tooltip-section');
@@ -481,6 +737,7 @@ function hideTooltip() {
   highlightSource();
   pinned = null;
   tooltip.hidden = true;
+  hideEnPopover();
 }
 
 function describeOnHover(button, details) {
@@ -531,11 +788,16 @@ const gearSlots = [
   ['Ring 2', '戒指 II', 'ring2'], ['Belt', '腰带', 'belt'],
   ['Gloves', '手套', 'gloves'], ['Boots', '鞋履', 'boots'],
 ];
-function localProperty(line) {
+function localProperty(line, runeNames = null) {
   const index = line.indexOf(':');
   const name = line.slice(0, index);
+  const val = line.slice(index + 1).trim();
   const labels = currentUi().prop;
-  return labels[name] ? labels[name] + ' ' + line.slice(index + 1).trim() : line;
+  if (name === 'Rune' && runeNames?.[val]) {
+    const loc = pickLang(runeNames[val], val);
+    return { prefix: labels[name] || name, text: loc, en: val };
+  }
+  return labels[name] ? labels[name] + ' ' + val : line;
 }
 
 function makeGear(item, label, area, slotKey, isReference = false) {
@@ -558,10 +820,20 @@ function makeGear(item, label, area, slotKey, isReference = false) {
   tile.append(art(iconNames, 'gear-art', label.slice(0, 1)), make('span', 'gear-label', label));
   const affixCounts = !item.affixData?.isUnique && (item.affixData?.prefixCount || item.affixData?.suffixCount)
     ? `${item.affixData.prefixCount}${ui.prefixShort} ${item.affixData.suffixCount}${ui.suffixShort}` : '';
+  const enTitle = item.names?.en || item.title || item.name || item.baseName || '';
+  const enBase = item.bases?.en || item.baseName || '';
+  const copyEnText = item.rarity === 'UNIQUE' ? (enTitle || enBase) : (enBase || enTitle);
   describeOnHover(tile, {
     title: name,
-    subtitle: [ui.rarity[item.rarity], base, affixCounts, item.corrupted ? ui.corrupted : ''].filter(Boolean).join(' · '),
-    properties: item.properties.map(localProperty),
+    titleEn: enTitle,
+    copyEnText,
+    subtitleParts: [
+      ui.rarity[item.rarity],
+      base ? { text: base, en: enBase } : null,
+      affixCounts,
+      item.corrupted ? ui.corrupted : '',
+    ],
+    properties: item.properties.map(line => localProperty(line, item.runeNames)),
     mods: item.mods,
     affixData: item.affixData,
     dbUrls: item.affixData?.dbUrls,
@@ -859,7 +1131,13 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
     const name = (tiled ? passiveText(label) : label) || '技能组 ' + group.index;
     const row = make('article', 'skill-card' + (group.isMain ? ' is-main' : ''));
     const heading = make('div', 'skill-heading');
-    heading.append(make('h3', '', name));
+    const titleEl = make('h3', '', name);
+    const enGroupName = group.displayNames?.en || group.displayLabel || '';
+    if (enGroupName && enGroupName !== name) {
+      titleEl.dataset.enOriginal = enGroupName;
+      titleEl.dataset.enCopyable = '1';
+    }
+    heading.append(titleEl);
     if (group.isMain) heading.append(make('span', 'skill-state', '面板主技能'));
     else if (group.enabled === false) heading.append(make('span', 'skill-state muted', '已关闭'));
     row.append(heading);
@@ -882,8 +1160,14 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
       const supportMods = (gem.supportEffects ?? [])
         .map((eff, i) => eff ? pickLang(eff.textByLang, gem.supportStats?.[i]) : gem.supportStats?.[i])
         .filter(Boolean);
+      const gemEn = gem.names?.en || gem.nameSpec || gem.name || '';
+      const supportModsEn = (gem.supportEffects ?? [])
+        .map((eff, i) => eff?.textByLang?.en || gem.supportStats?.[i])
+        .filter(Boolean);
       describeOnHover(button, {
         title: label,
+        titleEn: gemEn,
+        copyEnText: gemEn,
         subtitle: gem.support ? '辅助技能' : '主动技能',
         dbUrls: gem.dbUrls,
         tradeGem: isTradeableGem(gem) ? gem : null,
@@ -892,6 +1176,7 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
           gem.reqLevel ? '需求等级 ' + gem.reqLevel : '', gem.enabled === false ? '已关闭' : '',
           gem.fromItem ? '由装备授予' : '', copies ? 'PoB2 记录数 ' + copies : ''].filter(Boolean),
         mods: supportMods.length ? supportMods : (gem.supportDescription ? [gem.supportDescription] : []),
+        modsEn: supportModsEn.length ? supportModsEn : undefined,
       });
       gems.append(button);
     }

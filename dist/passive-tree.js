@@ -433,6 +433,9 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const button = make('button', 'tree-source-button', name);
     button.type = 'button';
     button.dataset.nodeId = String(source.node.id);
+    if (source.node.rawName && source.node.rawName !== name) {
+      button.dataset.enOriginal = source.node.rawName;
+    }
     button.append(make('small', '', source.text));
     button.disabled = !graphTrees[side] || !graph.nodeMap.has(source.node.id);
     const preview = () => {
@@ -714,6 +717,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     } : null;
     renderTip({
       title: main.name,
+      titleEn: main.rawName,
+      copyEnText: main.rawName,
       subtitle: left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点',
       dbUrls: main.dbUrls,
       tradePassive,
@@ -721,6 +726,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       mods: changes ? ['当前 · ' + displayStats(main).join(' / '),
         '参照 · ' + displayStats(other).join(' / ')]
         : displayStats(main),
+      modsEn: changes ? undefined : main.stats,
     }, event.clientX, event.clientY);
   }
 
