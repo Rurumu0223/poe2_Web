@@ -9,23 +9,27 @@
   <script src="/app.js" type="module"></script>
 </head>
 <body>
-  <header class="site-header">
+  <header class="site-header" id="site-header">
     <div class="shell header-inner">
-      <a class="brand" href="/" aria-label="返回配装查看器">
-        <span class="brand-mark" aria-hidden="true">Ⅱ</span>
-        <span>配装查看器 <small>流放之路 2</small></span>
-      </a>
+      <div class="header-left">
+        <a class="brand" href="/" aria-label="返回配装查看器">
+          <span class="brand-mark" aria-hidden="true">Ⅱ</span>
+          <span>配装查看器 <small>流放之路 2</small></span>
+        </a>
+        <div class="header-scroll-context" id="header-scroll-context" hidden></div>
+      </div>
       <div class="header-actions">
-        <button class="connection" id="connection" type="button" role="status" title="点击打开前置准备与环境配置">检查本地引擎</button>
+        <button class="connection header-collapse-on-scroll" id="connection" type="button" role="status" title="点击打开前置准备与环境配置">检查本地引擎</button>
         <div class="segmented lang-switch" id="lang-switch" role="group" aria-label="装备与编年史语言">
           <button class="active" data-lang="tw" type="button" aria-pressed="true">繁中</button>
           <button data-lang="cn" type="button" aria-pressed="false">简中</button>
           <button data-lang="en" type="button" aria-pressed="false">EN</button>
         </div>
-        <button class="button" id="open-setup" type="button">环境配置</button>
-        <button class="button" id="update-l10n" type="button" title="检查并热更新编年史词缀包与图标索引">更新词库</button>
+        <button class="button header-collapse-on-scroll" id="open-setup" type="button">环境配置</button>
+        <button class="button header-collapse-on-scroll" id="update-l10n" type="button" title="检查并热更新编年史词缀包与图标索引">更新词库</button>
         <button class="button" id="open-history" type="button">配装库</button>
         <button class="button primary" id="open-import">导入配装</button>
+        <button class="button header-top-btn" id="scroll-top-btn" type="button" title="回到顶部" aria-label="回到顶部">↑</button>
       </div>
     </div>
   </header>
@@ -401,7 +405,10 @@
             <span class="trade-dirty-badge" id="trade-dirty-badge" hidden>● 有未保存修改</span>
           </div>
           <div class="trade-item-summary-wrap">
-            <p class="trade-item-summary" id="trade-item-summary"></p>
+            <div class="trade-item-summary-line">
+              <p class="trade-item-summary" id="trade-item-summary"></p>
+              <span id="trade-item-copy-slot"></span>
+            </div>
             <div class="trade-item-pills" id="trade-item-pills"></div>
           </div>
         </div>

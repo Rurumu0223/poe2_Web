@@ -246,7 +246,7 @@ function detailRows(current, reference) {
   return rows;
 }
 
-export function renderSkillComparison(container, current, reference, { make, art, describeOnHover, getLang, makeGemTradeButton }) {
+export function renderSkillComparison(container, current, reference, { make, art, describeOnHover, getLang, makeGemTradeButton, makeInlineCopyButton }) {
   const lang = getLang?.() ?? 'tw';
   const gemLabel = gem => nameOf(gem, lang);
   let highlight;
@@ -332,13 +332,14 @@ export function renderSkillComparison(container, current, reference, { make, art
     origin.title = origin.textContent;
     picker.append(title, make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
     const tradeBtn = makeGemTradeButton?.(active.gem, sideIndex === 0 ? 'current' : 'reference');
+    const copyBtn = activeEn && activeEn !== title.textContent ? makeInlineCopyButton?.(activeEn) : null;
     const gems = make('div', 'gem-row');
     const activeIcon = gemIcon(active.gem, active, side);
     const supportIcons = supports.map(pair => gemIcon(pair[sideIndex], null, side));
     gems.append(activeIcon, ...supportIcons);
-    if (tradeBtn) {
+    if (tradeBtn || copyBtn) {
       const headWrap = make('div', 'compare-skill-head-row');
-      headWrap.append(picker, tradeBtn);
+      headWrap.append(picker, ...[copyBtn, tradeBtn].filter(Boolean));
       card.append(headWrap, gems);
     } else {
       card.append(picker, gems);
@@ -501,7 +502,20 @@ export function renderSkillComparison(container, current, reference, { make, art
       picker.setAttribute('aria-pressed', 'true');
       card.classList.add('is-selected');
     }
-    heading.textContent = nameOf((left ?? right).gem);
+    const chosenGem = (left ?? right).gem;
+    const chosenName = gemLabel(chosenGem);
+    const chosenEn = chosenGem?.names?.en || chosenGem?.nameSpec || chosenGem?.name || '';
+    if (chosenEn && chosenEn !== chosenName) {
+      const span = make('span', '', chosenName);
+      span.dataset.enOriginal = chosenEn;
+      span.dataset.enCopyable = '1';
+      const nodes = [span];
+      const copyBtn = makeInlineCopyButton?.(chosenEn);
+      if (copyBtn) nodes.push(copyBtn);
+      heading.replaceChildren(...nodes);
+    } else {
+      heading.textContent = chosenName;
+    }
     const missing = left && right ? null : make('p', 'compare-skill-empty', left ? '参照配装没有这项技能。' : '当前配装没有这项技能。');
     content.replaceChildren(...[missing, skillDetail(left, right, supports, cards)].filter(Boolean));
     if (matchMedia('(max-width: 760px)').matches) middle.scrollIntoView({ block: 'nearest' });

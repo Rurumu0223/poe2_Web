@@ -94,7 +94,7 @@ function routeTo(id, parents) {
   return route;
 }
 
-export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, pickDbUrl, getLang }) {
+export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, makeCopyButton, pickDbUrl, getLang }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
   const loadedImages = new Map();
@@ -451,6 +451,10 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const tradeOptionIds = source.node.tradeOptionIds ?? null;
     const dbUrl = dbUrls && pickDbUrl ? pickDbUrl(dbUrls) : null;
     const actions = [];
+    if (source.node.rawName && source.node.rawName !== name && makeCopyButton) {
+      const cBtn = makeCopyButton(source.node.rawName);
+      if (cBtn) actions.push(cBtn);
+    }
     if (tradeOptionIds?.length && makePassiveTradeButton) {
       const tBtn = makePassiveTradeButton({
         id: source.node.id,

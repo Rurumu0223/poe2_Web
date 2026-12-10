@@ -202,7 +202,7 @@ function resolveItemRarity(item) {
   return 'rare';
 }
 
-export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, onEditItem }) {
+export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCopyButton, onOpenBlank, onEditItem }) {
   const $ = id => document.getElementById(id);
   const rail = $('trade-wishlist-drawer');
   const collapsedView = $('trade-wl-collapsed');
@@ -322,7 +322,13 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
       const titleRow = make('div', 'trade-wl-card-title-wrap');
       const srcTag = make('span', 'trade-wl-source-pill', t.sourceLabels[item.sourceTag] || item.sourceTag || t.sourceLabels.manual);
       srcTag.dataset.source = item.sourceTag || 'manual';
-      titleRow.append(make('strong', 'trade-wl-card-title', item.label || '—'), srcTag);
+      const titleEl = make('strong', 'trade-wl-card-title', item.label || '—');
+      const enName = item.spec?.uniqueName || item.spec?.gemName || item.spec?.baseName || '';
+      if (enName && enName !== titleEl.textContent) {
+        titleEl.dataset.enOriginal = enName;
+      }
+      const copyBtn = enName ? makeInlineCopyButton?.(enName) : null;
+      titleRow.append(titleEl, ...[copyBtn, srcTag].filter(Boolean));
 
       const metaRow = make('div', 'trade-wl-meta');
       metaRow.append(make('span', 'trade-wl-meta-chip', `${(comp.realm || item.spec?.realm || 'intl').toUpperCase()} · ${comp.league || item.spec?.league || 'Standard'}`));

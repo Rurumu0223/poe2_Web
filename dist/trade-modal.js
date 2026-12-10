@@ -575,7 +575,7 @@ function tierTone(tier) {
   return 'mid';
 }
 
-export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange }) {
+export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyButton, onWishlistChange }) {
   const dialog = document.getElementById('trade-dialog');
   const $ = id => document.getElementById(id);
 
@@ -943,14 +943,20 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     const summaryEn = gemMode
       ? (draft.gemName || '')
       : (draft.isUnique ? (draft.uniqueName || draft.baseName || '') : (draft.baseName || ''));
+    const copySlot = $('trade-item-copy-slot');
     if (summaryEn) {
       summaryEl.dataset.enOriginal = summaryEn;
       summaryEl.dataset.enCopyable = '1';
       summaryEl.dataset.enAlways = '1';
+      if (copySlot) {
+        const copyBtn = makeInlineCopyButton?.(summaryEn);
+        copySlot.replaceChildren(...(copyBtn ? [copyBtn] : []));
+      }
     } else {
       delete summaryEl.dataset.enOriginal;
       delete summaryEl.dataset.enCopyable;
       delete summaryEl.dataset.enAlways;
+      if (copySlot) copySlot.replaceChildren();
     }
 
     renderItemPills();
