@@ -11,6 +11,11 @@ const TRADE_UI = {
     category: '裝備類別',
     limitBase: '限定此底材',
     uniqueLocked: '傳奇暗金',
+    clearUniqueBtn: '切回常規裝備',
+    uniquePickerLabel: '切換/檢索暗金',
+    uniqueSearchPlaceholder: '搜尋傳奇暗金（支援繁中 / 簡中 / English，如 獵首、獨創、均衡之符、Headhunter）…',
+    noUniqueResults: '找不到相符的傳奇暗金。',
+    uniqueModCount: n => `${n} 條預設詞條`,
     ilvlMin: '物品等級 ≥',
     corrupted: '腐化狀態',
     corrAny: '不限',
@@ -28,6 +33,7 @@ const TRADE_UI = {
     relax100: '按原值 100%',
     relax90: '放寬 90%',
     relax80: '放寬 80%',
+    clearForeign: '清除置灰詞條',
     clearAll: '清空詞條',
     searchPlaceholder: '搜尋並新增詞條（支援繁中 / 簡中 / English / 別名如 跑速、法術傷害、電抗、護盾）…',
     actualValue: '裝備實測',
@@ -37,8 +43,8 @@ const TRADE_UI = {
     previewHeading: '即將送出的篩選預覽',
     unresolvedTitle: '以下已勾選詞條暫無法直接帶入官方市集，請先處理或確認移除：',
     removeUnresolved: '移除以上無法帶入詞條',
-    feasibilityTitle: '防搜空氣檢核：偵測到以下條件可能超出此部位上限或詞池範圍',
-    fixCapsBtn: '一鍵設為 T1 上限',
+    feasibilityTitle: '數值與詞池軟提示（僅供參考，不限制輸入或直接搜尋）',
+    fixCapsBtn: '一鍵設為上限',
     switchCountBtn: '改用 COUNT 模式',
     copyBtn: '複製篩選清單',
     copied: '已複製篩選清單',
@@ -57,23 +63,32 @@ const TRADE_UI = {
       other: '其他 / 合計 / 跨部位詞條',
     },
     slotCounter: (n, max) => `已選 ${n} / ${max}`,
-    slotOverflow: '超槽位上限！',
-    poolScopeUnique: '傳奇專屬詞條（不檢常規詞池）',
+    slotOverflow: '超槽位提示',
+    poolScopeUnique: name => `傳奇暗金：${name}（含預設浮動區間）`,
     poolScopeBase: s => `詞池鎖定：${s}（底材限定）`,
     poolScopeSingle: s => `詞池範圍：${s}`,
     poolScopeCat: (cat, n) => `詞池範圍：${cat}（${n} 類底材聯集）`,
     poolScopeNone: '未指定部位（不限詞池）',
     corruptedPill: '原裝已腐化',
     rarityLabels: { UNIQUE: '傳奇', RARE: '稀有', MAGIC: '魔法', NORMAL: '普通' },
-    unavailableBadge: '此部位無常規詞池',
-    unavailableHint: '當前裝備部位的常規詞綴池不含此詞條，直接搜尋極可能無結果',
-    overCapBadge: cap => `超上限（最高 ${cap}）`,
-    overCapHint: (val, cap, single) => single && single !== cap
-      ? `所填下限 ${val} 超出此部位含複合最高值 ${cap}（單條 T1 最高 ${single}）`
-      : `所填下限 ${val} 超出此部位 T1 上限 ${cap}，此詞條組合在該部位不會出現`,
-    setT1Btn: max => `設為 T1 上限 (${max})`,
+    unknownTierBadge: 'T?',
+    unavailableBadge: 'T? · 此部位無常規詞池',
+    unavailableHint: '提示：當前部位常規詞綴池不含此詞條（仍可保留或直接搜尋）',
+    foreignUniqueBadge: owners => `僅限暗金：${owners}`,
+    foreignUniqueHint: owners => `已自動置灰：此詞條屬於「${owners}」專屬詞條，當前目標裝備通常不會出現`,
+    overCapBadge: cap => `T? · 超上限 (${cap})`,
+    overCapHint: (val, cap, single, isUnique) => isUnique
+      ? `提示：所填下限 ${val} 超出此暗金浮動上限 ${cap}（仍可直接搜尋）`
+      : (single && single !== cap
+          ? `提示：所填下限 ${val} 超出此部位含複合最高值 ${cap}（單條 T1 最高 ${single}，仍可直接搜尋）`
+          : `提示：所填下限 ${val} 超出此部位常規 T1 上限 ${cap}（仍可直接搜尋）`),
+    setCapBtn: (max, isUnique) => isUnique ? `設為上限 (${max})` : `設為 T1 上限 (${max})`,
     hybridBadge: single => `複合疊加 (單條 T1 ≤ ${single})`,
     hybridHint: (single, cap) => `超過單條 T1 (${single})，需靠單條 + 複合雙詞條疊加（本部位理論上限 ${cap}）`,
+    uniqueRollBadge: range => `暗金區間 ${range}`,
+    uniqueRollHint: (range, max) => `此暗金浮動範圍 ${range}（最高 ${max}，輸入下限自動勾選篩選）`,
+    uniqueFixedBadge: '傳奇預設自帶',
+    uniqueBadge: '傳奇專屬',
     tierHint: (t, maxRoll, hybridMax) => `T${t.tier} 區間 ${t.rangeText} · 需 iLvl ${t.ilvlReq} · 單條最高 ${maxRoll}${hybridMax ? `（含複合 ${Number((maxRoll + hybridMax).toFixed(1))}）` : ''}`,
     blankGuide: (cnt, t1, maxRoll, hybridMax) => `共 ${cnt} 檔 · T1 ${t1.rangeText}（iLvl ${t1.ilvlReq}）· 最高 ${maxRoll}${hybridMax ? ` / 複合 ${Number((maxRoll + hybridMax).toFixed(1))}` : ''}`,
     ladderToggle: cnt => `T1–T${cnt} 階梯`,
@@ -81,7 +96,7 @@ const TRADE_UI = {
     searchSuffix: max => `後綴 · 最高 ${max}`,
     searchAvail: max => max != null ? `可用 · 最高 ${max}` : '此部位可用',
     searchUnavailable: '此部位無常規詞池',
-    uniqueBadge: '傳奇專屬',
+    searchUniqueExcl: owners => `暗金專屬：${owners}`,
     tagLabels: {
       implicit: '基底', anoint: '塗油', enchant: '附魔', rune: '符文', bonded: '羈絆',
       fractured: '破裂', desecrated: '褻瀆', essence: '精髓', perfect_essence: '完美精髓',
@@ -102,6 +117,11 @@ const TRADE_UI = {
     category: '装备类别',
     limitBase: '限定此底材',
     uniqueLocked: '传奇暗金',
+    clearUniqueBtn: '切回常规装备',
+    uniquePickerLabel: '切换/检索暗金',
+    uniqueSearchPlaceholder: '搜索传奇暗金（支持简中 / 繁中 / English，如 猎首、奇思妙想、均衡之符、Headhunter）…',
+    noUniqueResults: '找不到匹配的传奇暗金。',
+    uniqueModCount: n => `${n} 条默认词条`,
     ilvlMin: '物品等级 ≥',
     corrupted: '腐化状态',
     corrAny: '不限',
@@ -119,6 +139,7 @@ const TRADE_UI = {
     relax100: '按原值 100%',
     relax90: '放宽 90%',
     relax80: '放宽 80%',
+    clearForeign: '清除置灰词条',
     clearAll: '清空词条',
     searchPlaceholder: '搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、法术伤害、电抗、护盾）…',
     actualValue: '装备实测',
@@ -128,8 +149,8 @@ const TRADE_UI = {
     previewHeading: '即将送出的筛选预览',
     unresolvedTitle: '以下已勾选词条暂无法直接带入官方市集，请先处理或确认移除：',
     removeUnresolved: '移除以上无法带入词条',
-    feasibilityTitle: '防搜空气校验：检测到以下条件可能超出此部位上限或词池范围',
-    fixCapsBtn: '一键设为 T1 上限',
+    feasibilityTitle: '数值与词池软提示（仅供参考，不限制输入或直接搜索）',
+    fixCapsBtn: '一键设为上限',
     switchCountBtn: '改用 COUNT 模式',
     copyBtn: '复制筛选清单',
     copied: '已复制筛选清单',
@@ -148,23 +169,32 @@ const TRADE_UI = {
       other: '其他 / 合计 / 跨部位词条',
     },
     slotCounter: (n, max) => `已选 ${n} / ${max}`,
-    slotOverflow: '超槽位上限！',
-    poolScopeUnique: '传奇专属词条（不检常规词池）',
+    slotOverflow: '超槽位提示',
+    poolScopeUnique: name => `传奇暗金：${name}（含默认浮动区间）`,
     poolScopeBase: s => `词池锁定：${s}（底材限定）`,
     poolScopeSingle: s => `词池范围：${s}`,
     poolScopeCat: (cat, n) => `词池范围：${cat}（${n} 类底材并集）`,
     poolScopeNone: '未指定部位（不限词池）',
     corruptedPill: '原装已腐化',
     rarityLabels: { UNIQUE: '传奇', RARE: '稀有', MAGIC: '魔法', NORMAL: '普通' },
-    unavailableBadge: '此部位无常规词池',
-    unavailableHint: '当前装备部位的常规词缀池不含此词条，直接搜索极可能无结果',
-    overCapBadge: cap => `超上限（最高 ${cap}）`,
-    overCapHint: (val, cap, single) => single && single !== cap
-      ? `所填下限 ${val} 超出此部位含复合最高值 ${cap}（单条 T1 最高 ${single}）`
-      : `所填下限 ${val} 超出此部位 T1 上限 ${cap}，此词条组合在该部位不会出现`,
-    setT1Btn: max => `设为 T1 上限 (${max})`,
+    unknownTierBadge: 'T?',
+    unavailableBadge: 'T? · 此部位无常规词池',
+    unavailableHint: '提示：当前部位常规词缀池不含此词条（仍可保留或直接搜索）',
+    foreignUniqueBadge: owners => `仅限暗金：${owners}`,
+    foreignUniqueHint: owners => `已自动置灰：此词条属于「${owners}」专属词条，当前目标装备通常不会出现`,
+    overCapBadge: cap => `T? · 超上限 (${cap})`,
+    overCapHint: (val, cap, single, isUnique) => isUnique
+      ? `提示：所填下限 ${val} 超出此暗金浮动上限 ${cap}（仍可直接搜索）`
+      : (single && single !== cap
+          ? `提示：所填下限 ${val} 超出此部位含复合最高值 ${cap}（单条 T1 最高 ${single}，仍可直接搜索）`
+          : `提示：所填下限 ${val} 超出此部位常规 T1 上限 ${cap}（仍可直接搜索）`),
+    setCapBtn: (max, isUnique) => isUnique ? `设为上限 (${max})` : `设为 T1 上限 (${max})`,
     hybridBadge: single => `复合叠加 (单条 T1 ≤ ${single})`,
     hybridHint: (single, cap) => `超过单条 T1 (${single})，需靠单条 + 复合双词条叠加（本部位理论上限 ${cap}）`,
+    uniqueRollBadge: range => `暗金区间 ${range}`,
+    uniqueRollHint: (range, max) => `此暗金浮动范围 ${range}（最高 ${max}，输入下限自动勾选筛选）`,
+    uniqueFixedBadge: '传奇默认自带',
+    uniqueBadge: '传奇专属',
     tierHint: (t, maxRoll, hybridMax) => `T${t.tier} 区间 ${t.rangeText} · 需 iLvl ${t.ilvlReq} · 单条最高 ${maxRoll}${hybridMax ? `（含复合 ${Number((maxRoll + hybridMax).toFixed(1))}）` : ''}`,
     blankGuide: (cnt, t1, maxRoll, hybridMax) => `共 ${cnt} 档 · T1 ${t1.rangeText}（iLvl ${t1.ilvlReq}）· 最高 ${maxRoll}${hybridMax ? ` / 复合 ${Number((maxRoll + hybridMax).toFixed(1))}` : ''}`,
     ladderToggle: cnt => `T1–T${cnt} 阶梯`,
@@ -172,7 +202,7 @@ const TRADE_UI = {
     searchSuffix: max => `后缀 · 最高 ${max}`,
     searchAvail: max => max != null ? `可用 · 最高 ${max}` : '此部位可用',
     searchUnavailable: '此部位无常规词池',
-    uniqueBadge: '传奇专属',
+    searchUniqueExcl: owners => `暗金专属：${owners}`,
     tagLabels: {
       implicit: '基底', anoint: '涂油', enchant: '附魔', rune: '符文', bonded: '羁绊',
       fractured: '破裂', desecrated: '亵渎', essence: '精髓', perfect_essence: '完美精髓',
@@ -193,6 +223,11 @@ const TRADE_UI = {
     category: 'Category',
     limitBase: 'Restrict to this Base Type',
     uniqueLocked: 'Unique Item',
+    clearUniqueBtn: 'Switch to Rare/Normal',
+    uniquePickerLabel: 'Switch / Search Unique',
+    uniqueSearchPlaceholder: 'Search Unique item (EN / 简中 / 繁中, e.g. Headhunter, Ingenuity, Astramentis)…',
+    noUniqueResults: 'No matching Unique item found.',
+    uniqueModCount: n => `${n} default mods`,
     ilvlMin: 'Item Level ≥',
     corrupted: 'Corrupted',
     corrAny: 'Any',
@@ -210,6 +245,7 @@ const TRADE_UI = {
     relax100: 'Actual 100%',
     relax90: 'Relax 90%',
     relax80: 'Relax 80%',
+    clearForeign: 'Remove Dimmed Mods',
     clearAll: 'Clear All',
     searchPlaceholder: 'Search & add stat (supports EN / 简中 / 繁中 / aliases like Movement Speed, Spell Damage, ES)…',
     actualValue: 'Item actual',
@@ -219,8 +255,8 @@ const TRADE_UI = {
     previewHeading: 'Effective Query Preview',
     unresolvedTitle: 'These checked mods cannot be mapped directly — fix or remove before searching:',
     removeUnresolved: 'Remove unresolved mods',
-    feasibilityTitle: 'Feasibility Check: Some filters exceed this slot cap or roll pool',
-    fixCapsBtn: 'Clamp All to T1 Max',
+    feasibilityTitle: 'Soft Feasibility Hints (advisory only — input and search are never blocked)',
+    fixCapsBtn: 'Set to Max Cap',
     switchCountBtn: 'Switch to COUNT Mode',
     copyBtn: 'Copy Checklist',
     copied: 'Checklist Copied',
@@ -239,23 +275,32 @@ const TRADE_UI = {
       other: 'Other / Pseudo / Cross-Slot',
     },
     slotCounter: (n, max) => `${n} / ${max} selected`,
-    slotOverflow: 'Slot limit exceeded!',
-    poolScopeUnique: 'Unique Exclusive Pool',
+    slotOverflow: 'Over slot count',
+    poolScopeUnique: name => `Unique: ${name} (with roll ranges)`,
     poolScopeBase: s => `Mod Pool: ${s} (Base Locked)`,
     poolScopeSingle: s => `Mod Pool: ${s}`,
     poolScopeCat: (cat, n) => `Mod Pool: ${cat} (${n} base classes)`,
     poolScopeNone: 'Any Slot (Unchecked Pool)',
     corruptedPill: 'Corrupted',
     rarityLabels: { UNIQUE: 'Unique', RARE: 'Rare', MAGIC: 'Magic', NORMAL: 'Normal' },
-    unavailableBadge: 'Not in slot pool',
-    unavailableHint: 'This stat does not roll in the normal affix pool for the selected slot (likely 0 results).',
-    overCapBadge: cap => `Over cap (max ${cap})`,
-    overCapHint: (val, cap, single) => single && single !== cap
-      ? `Min ${val} exceeds combined slot cap ${cap} (single T1 max ${single})`
-      : `Min ${val} exceeds T1 cap ${cap} on this slot — impossible roll`,
-    setT1Btn: max => `Set T1 Max (${max})`,
+    unknownTierBadge: 'T?',
+    unavailableBadge: 'T? · Not in slot pool',
+    unavailableHint: 'Hint: This stat does not appear in the regular affix pool for this slot (still searchable).',
+    foreignUniqueBadge: owners => `Unique-only: ${owners}`,
+    foreignUniqueHint: owners => `Auto-dimmed: Exclusive to "${owners}", not present on the current target item.`,
+    overCapBadge: cap => `T? · Over cap (${cap})`,
+    overCapHint: (val, cap, single, isUnique) => isUnique
+      ? `Hint: Min ${val} exceeds this unique's roll cap ${cap} (still searchable).`
+      : (single && single !== cap
+          ? `Hint: Min ${val} exceeds combined slot cap ${cap} (single T1 max ${single}, still searchable).`
+          : `Hint: Min ${val} exceeds T1 cap ${cap} on this slot (still searchable).`),
+    setCapBtn: (max, isUnique) => isUnique ? `Set Max (${max})` : `Set T1 Max (${max})`,
     hybridBadge: single => `Hybrid Stack (T1 ≤ ${single})`,
     hybridHint: (single, cap) => `Above single T1 (${single}); requires Pure + Hybrid stack (max ${cap})`,
+    uniqueRollBadge: range => `Roll ${range}`,
+    uniqueRollHint: (range, max) => `Unique roll range ${range} (max ${max}; typing a min auto-enables filter)`,
+    uniqueFixedBadge: 'Default on Unique',
+    uniqueBadge: 'Unique',
     tierHint: (t, maxRoll, hybridMax) => `T${t.tier} (${t.rangeText}) · iLvl ${t.ilvlReq} · Single max ${maxRoll}${hybridMax ? ` (hybrid ${Number((maxRoll + hybridMax).toFixed(1))})` : ''}`,
     blankGuide: (cnt, t1, maxRoll, hybridMax) => `${cnt} tiers · T1 ${t1.rangeText} (iLvl ${t1.ilvlReq}) · Max ${maxRoll}${hybridMax ? ` / hybrid ${Number((maxRoll + hybridMax).toFixed(1))}` : ''}`,
     ladderToggle: cnt => `T1–T${cnt}`,
@@ -263,7 +308,7 @@ const TRADE_UI = {
     searchSuffix: max => `Suffix · max ${max}`,
     searchAvail: max => max != null ? `Valid · max ${max}` : 'Valid on slot',
     searchUnavailable: 'Not in slot pool',
-    uniqueBadge: 'Unique',
+    searchUniqueExcl: owners => `Unique-only: ${owners}`,
     tagLabels: {
       implicit: 'Implicit', anoint: 'Anoint', enchant: 'Enchant', rune: 'Rune', bonded: 'Bonded',
       fractured: 'Fractured', desecrated: 'Desecrated', essence: 'Essence', perfect_essence: 'Perfect Essence',
@@ -277,6 +322,18 @@ const TRADE_UI = {
 const GROUP_ORDER = ['unique', 'implicit', 'rune', 'prefix', 'suffix', 'other'];
 
 function resolveLiveTier(val, ladder) {
+  if (ladder?.foreignUnique) return { status: 'foreign_unique', owners: ladder.foreignOwners || [] };
+  if (ladder?.isUniqueRoll) {
+    if (val !== null && val !== undefined && Number.isFinite(val) && ladder.maxRoll != null && val > ladder.maxRoll) {
+      return { status: 'exceeds_max', val, maxRoll: ladder.maxRoll, combinedMaxRoll: ladder.maxRoll, isUnique: true };
+    }
+    return {
+      status: ladder.fixed ? 'unique_fixed' : 'unique_roll',
+      rangeText: ladder.rangeText,
+      minRoll: ladder.minRoll,
+      maxRoll: ladder.maxRoll,
+    };
+  }
   if (!ladder?.poolChecked) return { status: 'unchecked' };
   if (!ladder.available) return { status: 'unavailable' };
   const tiers = Array.isArray(ladder.tiers) ? ladder.tiers : [];
@@ -285,7 +342,7 @@ function resolveLiveTier(val, ladder) {
   }
   const combinedCap = ladder.combinedMaxRoll ?? ladder.maxRoll;
   if (combinedCap !== null && combinedCap !== undefined && val > combinedCap) {
-    return { status: 'exceeds_max', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap };
+    return { status: 'exceeds_max', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap, isUnique: false };
   }
   if (ladder.maxRoll !== null && ladder.maxRoll !== undefined && val > ladder.maxRoll) {
     return { status: 'hybrid_stack', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap };
@@ -323,11 +380,19 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   let compiled = null;
   let compileTimer = null;
   let searchTimer = null;
+  let uniqueSearchTimer = null;
   let customRowCounter = 1;
   const groupHeaderCounters = new Map();
 
   const ui = () => TRADE_UI[getLang?.()] || TRADE_UI.cn;
   const lang = () => getLang?.() || 'tw';
+
+  function formatOwnerList(owners) {
+    const l = lang();
+    const names = (owners ?? []).map(o => o?.[l] || o?.en || String(o)).filter(Boolean);
+    if (names.length <= 2) return names.join(' / ');
+    return `${names.slice(0, 2).join(' / ')} +${names.length - 2}`;
+  }
 
   function loadSavedRealm() {
     try {
@@ -369,12 +434,15 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   }
 
   function getRowGroup(row) {
+    if (row.tierLadder?.foreignUnique) {
+      return draft?.isUnique ? 'other' : 'other';
+    }
     if (draft?.isUnique) {
       if (row.group === 'rune' || row.domain === 'rune' || row.domain === 'augment') return 'rune';
       if (row.group === 'implicit' || row.domain === 'implicit' || row.domain === 'enchant') return 'implicit';
       return 'unique';
     }
-    if (GROUP_ORDER.includes(row.group)) return row.group;
+    if (GROUP_ORDER.includes(row.group) && row.group !== 'unique') return row.group;
     if (row.domain === 'rune' || row.domain === 'augment') return 'rune';
     if (row.domain === 'implicit' || row.domain === 'enchant') return 'implicit';
     if (row.tierLadder?.available && (row.tierLadder.affixType === 'prefix' || row.tierLadder.affixType === 'suffix')) {
@@ -398,6 +466,12 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         : t.slotCounter(count, maxPerSide);
       counterEl.classList.toggle('is-overflow', overflow);
     }
+    const clearForeignBtn = $('trade-clear-foreign');
+    if (clearForeignBtn) {
+      const foreignCnt = draft.stats.filter(r => r.tierLadder?.foreignUnique).length;
+      clearForeignBtn.hidden = foreignCnt === 0;
+      clearForeignBtn.textContent = `${t.clearForeign} (${foreignCnt})`;
+    }
   }
 
   function renderHeaderAndLabels() {
@@ -418,6 +492,9 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     $('trade-relax-90').textContent = t.relax90;
     $('trade-relax-80').textContent = t.relax80;
     $('trade-clear-stats').textContent = t.clearAll;
+    $('trade-clear-unique').textContent = t.clearUniqueBtn;
+    $('trade-unique-picker-label').textContent = t.uniquePickerLabel;
+    $('trade-unique-search').placeholder = t.uniqueSearchPlaceholder;
     $('trade-stat-search').placeholder = t.searchPlaceholder;
     $('trade-preview-heading').textContent = t.previewHeading;
     $('trade-copy-btn').textContent = t.copyBtn;
@@ -478,7 +555,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       return opt;
     }));
     catSel.value = draft.category || '';
-    catSel.disabled = Boolean(draft.isUnique);
+    // Keep category editable even on Unique so user can freely switch from Unique to any Rare category!
+    catSel.disabled = false;
 
     const curSel = $('trade-currency');
     curSel.replaceChildren(...meta.currencies.map(c => {
@@ -499,7 +577,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const src = draft.source ?? {};
     const pills = [];
 
-    const rarity = src.rarity || (draft.isUnique ? 'UNIQUE' : null);
+    const rarity = draft.isUnique ? 'UNIQUE' : (src.rarity === 'UNIQUE' ? 'RARE' : src.rarity);
     if (rarity && t.rarityLabels[rarity]) {
       const p = make('span', 'trade-meta-pill', t.rarityLabels[rarity]);
       p.dataset.rarity = rarity.toLowerCase();
@@ -515,7 +593,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     let scopeText = t.poolScopeNone;
     let scopeCls = 'trade-meta-pill is-pool';
     if (draft.isUnique) {
-      scopeText = t.poolScopeUnique;
+      const uDisplay = src.names?.[l] || draft.uniqueName || '';
+      scopeText = t.poolScopeUnique(uDisplay);
       scopeCls = 'trade-meta-pill is-unique-pool';
     } else if (draft.poolSlugs?.length === 1) {
       scopeText = draft.limitBaseType ? t.poolScopeBase(draft.poolSlugs[0]) : t.poolScopeSingle(draft.poolSlugs[0]);
@@ -534,7 +613,9 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const t = ui();
     const src = draft.source ?? {};
     const sideLabel = src.side === 'reference' ? t.sourceReference : t.sourceCurrent;
-    const itemName = src.names?.[l] || draft.uniqueName || src.bases?.[l] || draft.baseName || '—';
+    const itemName = draft.isUnique
+      ? (src.names?.[l] || draft.uniqueName || '—')
+      : (src.names?.[l] || src.bases?.[l] || draft.baseName || '—');
     const baseDisplay = src.bases?.[l] && src.bases?.[l] !== draft.baseName
       ? `${src.bases[l]} (${draft.baseName || ''})`
       : (draft.baseName || '—');
@@ -543,25 +624,29 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       sideLabel,
       src.slotKey || '',
       itemName,
-      draft.isUnique ? '' : baseDisplay,
+      draft.isUnique ? baseDisplay : baseDisplay,
     ].filter(Boolean).join(' · ');
 
     renderItemPills();
 
     const baseCheck = $('trade-limit-base');
     const baseWrap = $('trade-limit-base-wrap');
+    const clearUniqueBtn = $('trade-clear-unique');
     if (draft.isUnique) {
       baseWrap.hidden = false;
       baseCheck.checked = true;
       baseCheck.disabled = true;
-      $('trade-limit-base-label').textContent = `${t.uniqueLocked}：${draft.uniqueName || ''} (${draft.baseName || ''})`;
+      $('trade-limit-base-label').textContent = `${t.uniqueLocked}：${src.names?.[l] || draft.uniqueName || ''} (${draft.baseName || ''})`;
+      clearUniqueBtn.hidden = false;
     } else if (draft.baseName) {
       baseWrap.hidden = false;
       baseCheck.disabled = false;
       baseCheck.checked = Boolean(draft.limitBaseType);
       $('trade-limit-base-label').textContent = `${t.limitBase}：${baseDisplay}`;
+      clearUniqueBtn.hidden = true;
     } else {
       baseWrap.hidden = true;
+      clearUniqueBtn.hidden = true;
     }
 
     $('trade-ilvl').value = draft.minIlvl ?? '';
@@ -579,20 +664,27 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const liveVal = row.min !== null && row.min !== undefined && row.min !== '' ? Number(row.min) : null;
     const res = resolveLiveTier(liveVal, ladder);
 
-    refs.rowEl.classList.remove('is-over-cap', 'is-unavailable', 'is-hybrid-stack');
+    refs.rowEl.classList.remove('is-over-cap', 'is-unavailable', 'is-hybrid-stack', 'is-foreign-unique');
     refs.badgeSlot.replaceChildren();
     refs.ladderHintEl.textContent = '';
     refs.ladderHintEl.className = 'trade-ladder-hint';
     refs.ladderHintEl.hidden = true;
 
-    if (draft?.isUnique && getRowGroup(row) === 'unique') {
-      refs.badgeSlot.append(make('span', 'trade-unique-badge', t.uniqueBadge));
+    if (res.status === 'foreign_unique') {
+      const owners = formatOwnerList(res.owners);
+      refs.rowEl.classList.add('is-foreign-unique');
+      refs.badgeSlot.append(make('span', 'trade-live-badge is-foreign-unique', t.foreignUniqueBadge(owners || '—')));
+      refs.ladderHintEl.textContent = t.foreignUniqueHint(owners || '—');
+      refs.ladderHintEl.classList.add('is-muted-hint');
+      refs.ladderHintEl.hidden = false;
       return;
     }
 
     if (res.status === 'unavailable') {
       refs.rowEl.classList.add('is-unavailable');
-      refs.badgeSlot.append(make('span', 'trade-live-badge is-unavailable', t.unavailableBadge));
+      const b = make('span', 'trade-live-badge is-question', t.unavailableBadge);
+      b.title = t.unavailableHint;
+      refs.badgeSlot.append(b);
       refs.ladderHintEl.textContent = t.unavailableHint;
       refs.ladderHintEl.classList.add('is-warn');
       refs.ladderHintEl.hidden = false;
@@ -601,19 +693,42 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
 
     if (res.status === 'exceeds_max') {
       refs.rowEl.classList.add('is-over-cap');
-      refs.badgeSlot.append(make('span', 'trade-live-badge is-over-cap', t.overCapBadge(res.combinedMaxRoll)));
-      const fixBtn = make('button', 'trade-fix-cap-btn', t.setT1Btn(res.maxRoll));
-      fixBtn.type = 'button';
-      fixBtn.addEventListener('click', () => {
-        row.min = res.maxRoll;
-        refs.minIn.value = String(res.maxRoll);
-        updateRowLiveUi(row, refs);
-        scheduleCompile();
-      });
-      refs.badgeSlot.append(fixBtn);
-      refs.ladderHintEl.textContent = t.overCapHint(res.val, res.combinedMaxRoll, res.maxRoll);
-      refs.ladderHintEl.classList.add('is-danger');
+      const b = make('span', 'trade-live-badge is-question', t.overCapBadge(res.combinedMaxRoll));
+      b.title = t.overCapHint(res.val, res.combinedMaxRoll, res.maxRoll, res.isUnique);
+      refs.badgeSlot.append(b);
+      if (res.maxRoll != null) {
+        const fixBtn = make('button', 'trade-fix-cap-btn', t.setCapBtn(res.maxRoll, res.isUnique));
+        fixBtn.type = 'button';
+        fixBtn.addEventListener('click', () => {
+          row.min = res.maxRoll;
+          refs.minIn.value = String(res.maxRoll);
+          updateRowLiveUi(row, refs);
+          scheduleCompile();
+        });
+        refs.badgeSlot.append(fixBtn);
+      }
+      refs.ladderHintEl.textContent = t.overCapHint(res.val, res.combinedMaxRoll, res.maxRoll, res.isUnique);
+      refs.ladderHintEl.classList.add('is-warn');
       refs.ladderHintEl.hidden = false;
+      return;
+    }
+
+    if (res.status === 'unique_roll') {
+      refs.badgeSlot.append(make('span', 'trade-unique-badge', res.rangeText ? t.uniqueRollBadge(res.rangeText) : t.uniqueBadge));
+      if (res.rangeText && res.maxRoll != null) {
+        refs.ladderHintEl.textContent = t.uniqueRollHint(res.rangeText, res.maxRoll);
+        refs.ladderHintEl.hidden = false;
+      }
+      return;
+    }
+
+    if (res.status === 'unique_fixed') {
+      refs.badgeSlot.append(make('span', 'trade-unique-badge is-fixed', t.uniqueFixedBadge));
+      return;
+    }
+
+    if (draft?.isUnique && getRowGroup(row) === 'unique') {
+      refs.badgeSlot.append(make('span', 'trade-unique-badge', t.uniqueBadge));
       return;
     }
 
@@ -682,7 +797,6 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const body = make('div', 'trade-stat-body');
     const lineTop = make('div', 'trade-stat-top');
 
-    // Special source tag pills (fractured, desecrated, essence, corrupted, anoint, rune...)
     const shownTags = new Set();
     for (const tk of (row.tagKeys ?? [])) {
       if (tk === 'implicit' && groupKey === 'implicit') continue;
@@ -712,7 +826,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const subParts = [];
     if (row.actualValues?.length) {
       subParts.push(`${t.actualValue}: ${row.actualValues.join(' – ')}`);
-    } else if (row.group !== 'custom') {
+    } else if (row.group !== 'custom' && !row.defaultOnUnique) {
       subParts.push(t.noActualValue);
     }
     if (row.officialTextByLang?.en && row.officialTextByLang.en !== formatStatText(row)) {
@@ -720,9 +834,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     }
     if (subParts.length) body.append(make('div', 'trade-stat-sub', subParts.join(' · ')));
 
-    // Collapsible tier ladder quick-picker when multiple tiers exist
     let chipsWrap = null;
-    if (row.tierLadder?.poolChecked && row.tierLadder?.available && row.tierLadder.tiers?.length > 1) {
+    if (row.tierLadder?.poolChecked && row.tierLadder?.available && !row.tierLadder?.isUniqueRoll && row.tierLadder.tiers?.length > 1) {
       const details = make('details', 'trade-ladder-drawer');
       const summary = make('summary', '', t.ladderToggle(row.tierLadder.tiers.length));
       chipsWrap = make('div', 'trade-tier-chips');
@@ -776,7 +889,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       });
       ambWrap.append(sel);
       body.append(ambWrap);
-    } else if (row.reason && row.matchStatus === 'unmatched') {
+    } else if (row.reason && row.matchStatus === 'unmatched' && !row.defaultOnUnique) {
       body.append(make('div', 'trade-stat-warn', row.reason));
     }
 
@@ -804,11 +917,24 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const refs = { rowEl: el, badgeSlot, ladderHintEl, minIn, maxIn, chipsWrap };
     minIn.addEventListener('input', () => {
       row.min = minIn.value === '' ? null : Number(minIn.value);
+      // Typing a roll value into an unchecked non-foreign row auto-enables it for convenience
+      if (minIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
+        row.enabled = true;
+        check.checked = true;
+        el.classList.remove('is-disabled');
+        updateGroupCounters();
+      }
       updateRowLiveUi(row, refs);
       scheduleCompile();
     });
     maxIn.addEventListener('input', () => {
       row.max = maxIn.value === '' ? null : Number(maxIn.value);
+      if (maxIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
+        row.enabled = true;
+        check.checked = true;
+        el.classList.remove('is-disabled');
+        updateGroupCounters();
+      }
       scheduleCompile();
     });
 
@@ -826,6 +952,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
 
     if (!draft.stats.length) {
       listEl.replaceChildren(make('p', 'trade-empty-stats', t.emptyStatsHint));
+      updateGroupCounters();
       return;
     }
 
@@ -890,13 +1017,13 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     const issues = compiled.feasibilityIssues ?? [];
     feasBox.hidden = issues.length === 0;
     if (issues.length) {
-      const hasError = issues.some(i => i.severity === 'error');
-      feasBox.dataset.severity = hasError ? 'error' : 'warn';
+      // Always soft advisory styling — never blocks search
+      feasBox.dataset.severity = 'warn';
       $('trade-feasibility-title').textContent = t.feasibilityTitle;
       const fixBtn = $('trade-fix-caps');
       const countBtn = $('trade-switch-count');
       fixBtn.textContent = t.fixCapsBtn;
-      fixBtn.hidden = !issues.some(i => i.code === 'exceeds_slot_max');
+      fixBtn.hidden = !issues.some(i => i.code === 'exceeds_slot_max' && i.maxRoll != null);
       countBtn.textContent = t.switchCountBtn;
       countBtn.hidden = !issues.some(i => i.code === 'prefix_overflow' || i.code === 'suffix_overflow');
       feasList.replaceChildren(...issues.map(item => {
@@ -945,7 +1072,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     compileTimer = setTimeout(runCompile, 120);
   }
 
-  async function reevaluateDraftStats() {
+  async function reevaluateDraftStats(autoDisableForeign = true) {
     if (!draft) return;
     try {
       const evaluated = await api('/api/trade/evaluate', {
@@ -953,10 +1080,12 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           isUnique: draft.isUnique,
+          uniqueName: draft.uniqueName || null,
           category: draft.category,
           baseName: draft.baseName,
           limitBaseType: draft.limitBaseType,
           slug: draft.source?.slug || null,
+          autoDisableForeign,
           stats: draft.stats,
         }),
       });
@@ -964,9 +1093,115 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       draft.maxAffixPerSide = evaluated.maxAffixPerSide ?? (draft.category === 'jewel' ? 2 : 3);
       if (Array.isArray(evaluated.stats)) draft.stats = evaluated.stats;
     } catch { /* keep existing ladders on transient error */ }
-    renderItemPills();
+    renderItemBanner();
     renderStatsList();
     scheduleCompile();
+  }
+
+  async function selectUniqueItem(uniqueName) {
+    if (!draft || !uniqueName) return;
+    try {
+      const detail = await api('/api/trade/uniques/detail?name=' + encodeURIComponent(uniqueName));
+      draft.isUnique = true;
+      draft.uniqueName = detail.name;
+      draft.baseName = detail.baseName;
+      draft.category = detail.category || draft.category;
+      draft.limitBaseType = true;
+      draft.source = {
+        ...(draft.source ?? {}),
+        rarity: 'UNIQUE',
+        names: detail.names,
+        bases: detail.bases,
+      };
+      $('trade-category').value = draft.category || '';
+
+      // 1. Re-evaluate existing rows against the newly selected unique (auto-dims foreign unique exclusive mods!)
+      const evaluated = await api('/api/trade/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isUnique: true,
+          uniqueName: detail.name,
+          category: draft.category,
+          baseName: detail.baseName,
+          limitBaseType: true,
+          slug: null,
+          autoDisableForeign: true,
+          stats: draft.stats,
+        }),
+      });
+      const existingRows = Array.isArray(evaluated.stats) ? evaluated.stats : draft.stats;
+
+      // Keep foreign-unique dimmed rows (so user sees them grayed out!) + any user-kept matching rows, then attach new unique's default mods
+      const seenStatIds = new Set();
+      const seenEnTexts = new Set();
+      const merged = [];
+
+      // Put the newly selected unique's default mods first
+      for (const m of detail.stats ?? []) {
+        if (m.statId) seenStatIds.add(m.statId);
+        const enKey = String(m.textByLang?.en || '').toLowerCase().trim();
+        if (enKey) seenEnTexts.add(enKey);
+        merged.push(m);
+      }
+
+      // Retain existing rows that don't duplicate the new unique's default mods:
+      // - foreignUnique rows stay (dimmed & unchecked) so the cross-unique dimming is crystal clear
+      // - non-unique / manually added enabled rows stay too
+      for (const oldRow of existingRows) {
+        const enKey = String(oldRow.textByLang?.en || '').toLowerCase().trim();
+        if ((oldRow.statId && seenStatIds.has(oldRow.statId)) || (enKey && seenEnTexts.has(enKey))) {
+          continue;
+        }
+        if (oldRow.tierLadder?.foreignUnique || oldRow.enabled) {
+          merged.push(oldRow);
+        }
+      }
+
+      draft.poolSlugs = [];
+      draft.stats = merged;
+      $('trade-unique-search').value = '';
+      $('trade-unique-results').hidden = true;
+      renderItemBanner();
+      renderStatsList();
+      scheduleCompile();
+    } catch (error) {
+      onNotice?.(error.message || '无法加载暗金词条模板。');
+    }
+  }
+
+  async function runUniqueSearch(q) {
+    const box = $('trade-unique-results');
+    const l = lang();
+    const t = ui();
+    try {
+      const params = new URLSearchParams({ q, limit: '20' });
+      if (draft?.category) params.set('category', draft.category);
+      const res = await api('/api/trade/uniques/search?' + params.toString());
+      if (!res.items?.length) {
+        box.replaceChildren(make('div', 'trade-search-empty', t.noUniqueResults));
+        box.hidden = false;
+        return;
+      }
+      box.replaceChildren(...res.items.map(u => {
+        const btn = make('button', 'trade-search-option trade-unique-option');
+        btn.type = 'button';
+        const top = make('div', 'trade-search-opt-top');
+        const left = make('div', 'trade-search-opt-left');
+        const primary = u.names?.[l] || u.name;
+        left.append(make('span', 'trade-unique-badge', t.rarityLabels.UNIQUE), make('strong', '', primary));
+        if (primary !== u.name) left.append(make('span', 'trade-unique-en', u.name));
+        top.append(left, make('span', 'trade-search-slot-pill', t.uniqueModCount(u.modCount)));
+        btn.append(top);
+        const baseDisp = u.bases?.[l] && u.bases[l] !== u.baseName ? `${u.bases[l]} (${u.baseName})` : u.baseName;
+        btn.append(make('small', '', baseDisp));
+        btn.addEventListener('click', () => selectUniqueItem(u.name));
+        return btn;
+      }));
+      box.hidden = false;
+    } catch {
+      box.hidden = true;
+    }
   }
 
   async function runStatSearch(q) {
@@ -1002,7 +1237,9 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         left.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
         top.append(left);
 
-        if (info?.poolChecked) {
+        if (info?.foreignUnique && info.exclusiveOwners?.length) {
+          top.append(make('span', 'trade-search-slot-pill is-foreign-unique', t.searchUniqueExcl(formatOwnerList(info.exclusiveOwners))));
+        } else if (info?.poolChecked) {
           let pillText = '';
           let pillCls = 'trade-search-slot-pill';
           if (!info.available) {
@@ -1026,7 +1263,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         btn.addEventListener('click', () => {
           const ladder = item.tierLadder || null;
           let targetGroup = 'other';
-          if (draft.isUnique) targetGroup = 'unique';
+          if (ladder?.foreignUnique) targetGroup = 'other';
+          else if (draft.isUnique) targetGroup = 'unique';
           else if (item.domain === 'rune' || item.domain === 'augment') targetGroup = 'rune';
           else if (item.domain === 'implicit' || item.domain === 'enchant') targetGroup = 'implicit';
           else if (ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
@@ -1034,7 +1272,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
           }
           draft.stats.push({
             rowId: `custom_${customRowCounter++}`,
-            enabled: true,
+            enabled: !ladder?.foreignUnique,
             group: targetGroup,
             affixType: ladder?.affixType || item.domain,
             tagKeys: [],
@@ -1099,17 +1337,30 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   $('trade-category').addEventListener('change', () => {
     if (!draft) return;
     draft.category = $('trade-category').value || null;
-    // Switching category automatically clears base lock when user explicitly moves to a different gear type
-    if (draft.limitBaseType && draft.baseName) {
+    if (draft.isUnique) {
+      // Switching category exits unique mode and auto-dims exclusive unique mods
+      draft.isUnique = false;
+      draft.uniqueName = null;
+      draft.limitBaseType = false;
+      $('trade-limit-base').checked = false;
+    } else if (draft.limitBaseType && draft.baseName) {
       draft.limitBaseType = false;
       $('trade-limit-base').checked = false;
     }
-    reevaluateDraftStats();
+    reevaluateDraftStats(true);
+  });
+  $('trade-clear-unique').addEventListener('click', () => {
+    if (!draft) return;
+    draft.isUnique = false;
+    draft.uniqueName = null;
+    draft.limitBaseType = false;
+    $('trade-limit-base').checked = false;
+    reevaluateDraftStats(true);
   });
   $('trade-limit-base').addEventListener('change', () => {
     if (!draft) return;
     draft.limitBaseType = $('trade-limit-base').checked;
-    reevaluateDraftStats();
+    reevaluateDraftStats(true);
   });
   $('trade-ilvl').addEventListener('input', () => {
     if (!draft) return;
@@ -1156,6 +1407,12 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   $('trade-relax-100').addEventListener('click', () => applyRelax(100));
   $('trade-relax-90').addEventListener('click', () => applyRelax(90));
   $('trade-relax-80').addEventListener('click', () => applyRelax(80));
+  $('trade-clear-foreign').addEventListener('click', () => {
+    if (!draft) return;
+    draft.stats = draft.stats.filter(row => !row.tierLadder?.foreignUnique);
+    renderStatsList();
+    scheduleCompile();
+  });
   $('trade-clear-stats').addEventListener('click', () => {
     if (!draft) return;
     for (const row of draft.stats) row.enabled = false;
@@ -1195,6 +1452,15 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     scheduleCompile();
   });
 
+  const uniqueInput = $('trade-unique-search');
+  uniqueInput.addEventListener('focus', () => {
+    if (!uniqueInput.value.trim()) runUniqueSearch('');
+  });
+  uniqueInput.addEventListener('input', () => {
+    clearTimeout(uniqueSearchTimer);
+    uniqueSearchTimer = setTimeout(() => runUniqueSearch(uniqueInput.value), 160);
+  });
+
   const searchInput = $('trade-stat-search');
   searchInput.addEventListener('focus', () => {
     if (!searchInput.value.trim()) runStatSearch('');
@@ -1203,8 +1469,10 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => runStatSearch(searchInput.value), 160);
   });
+
   dialog.addEventListener('click', event => {
-    if (!event.target.closest('.trade-search-wrap')) $('trade-search-results').hidden = true;
+    if (!event.target.closest('.trade-unique-search-wrap')) $('trade-unique-results').hidden = true;
+    if (!event.target.closest('.trade-search-wrap:not(.trade-unique-search-wrap)')) $('trade-search-results').hidden = true;
   });
 
   $('trade-copy-btn').addEventListener('click', async () => {
@@ -1236,6 +1504,8 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
         body: JSON.stringify({ item, side, slotKey, realm, league }),
       });
       compiled = null;
+      $('trade-unique-search').value = '';
+      $('trade-unique-results').hidden = true;
       $('trade-stat-search').value = '';
       $('trade-search-results').hidden = true;
       renderHeaderAndLabels();

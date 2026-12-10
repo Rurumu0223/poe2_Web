@@ -31,6 +31,9 @@ copyFileSync(join(root, 'l10n', 'poe2db-mods.json.gz'), join(l10nOut, 'poe2db-mo
 if (existsSync(join(root, 'l10n', 'trade2-mapping.json.gz'))) {
   copyFileSync(join(root, 'l10n', 'trade2-mapping.json.gz'), join(l10nOut, 'trade2-mapping.json.gz'));
 }
+if (existsSync(join(root, 'l10n', 'uniques-index.json.gz'))) {
+  copyFileSync(join(root, 'l10n', 'uniques-index.json.gz'), join(l10nOut, 'uniques-index.json.gz'));
+}
 
 // 2. assets package (for Release tag: assets-latest)
 const assetsOut = join(outRoot, 'assets');

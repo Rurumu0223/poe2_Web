@@ -432,10 +432,13 @@
       </div>
 
       <div class="trade-subbar">
-        <label class="trade-checkbox" id="trade-limit-base-wrap">
-          <input id="trade-limit-base" type="checkbox">
-          <span id="trade-limit-base-label">限定此底材</span>
-        </label>
+        <div class="trade-base-controls">
+          <label class="trade-checkbox" id="trade-limit-base-wrap">
+            <input id="trade-limit-base" type="checkbox">
+            <span id="trade-limit-base-label">限定此底材</span>
+          </label>
+          <button class="button trade-clear-unique-btn" id="trade-clear-unique" type="button" hidden>切回常规装备</button>
+        </div>
         <div class="trade-mode-group">
           <label class="trade-inline-field">
             <span id="trade-lbl-mode">词条匹配方式</span>
@@ -451,6 +454,14 @@
         </div>
       </div>
 
+      <div class="trade-unique-picker-wrap">
+        <span class="trade-unique-picker-label" id="trade-unique-picker-label">切换/检索暗金</span>
+        <div class="trade-search-wrap trade-unique-search-wrap">
+          <input id="trade-unique-search" class="trade-stat-search trade-unique-search" type="search" autocomplete="off" placeholder="搜索传奇暗金（支持简中 / 繁中 / English，如 猎首、奇思妙想、均衡之符、Headhunter）…">
+          <div id="trade-unique-results" class="trade-search-results" hidden></div>
+        </div>
+      </div>
+
       <section class="trade-affix-section">
         <div class="trade-affix-head">
           <h3 id="trade-affix-heading">筛选词条与数值范围</h3>
@@ -458,6 +469,7 @@
             <button class="button" id="trade-relax-100" type="button">按原值 100%</button>
             <button class="button" id="trade-relax-90" type="button">放宽 90%</button>
             <button class="button" id="trade-relax-80" type="button">放宽 80%</button>
+            <button class="button" id="trade-clear-foreign" type="button" hidden>清除置灰词条</button>
             <button class="button" id="trade-clear-stats" type="button">清空词条</button>
           </div>
         </div>

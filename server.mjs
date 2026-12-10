@@ -17,7 +17,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, searchTradeStats } from './trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeUniqueTemplate, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -726,6 +726,18 @@ const server = createServer(async (request, response) => {
         { baseRoot, dataDir: dataRoot, installRoot },
         { query, domain, limit, category, baseName, limitBaseType, slug, isUnique },
       ));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/uniques/search') {
+      const query = url.searchParams.get('q') ?? '';
+      const category = url.searchParams.get('category') || null;
+      const limit = Number(url.searchParams.get('limit') || 20);
+      return sendJson(response, 200, searchTradeUniques({ baseRoot, dataDir: dataRoot }, { query, category, limit }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/uniques/detail') {
+      const name = url.searchParams.get('name') ?? '';
+      const detail = getTradeUniqueTemplate({ baseRoot, dataDir: dataRoot, installRoot }, { name });
+      if (!detail) throw new HttpError(404, `暗金索引中找不到：${name}`);
+      return sendJson(response, 200, detail);
     }
     if (request.method === 'POST' && url.pathname === '/api/trade/evaluate') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {

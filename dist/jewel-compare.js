@@ -75,7 +75,7 @@ export function jewelBenefitRows(jewels, lang = 'tw') {
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
 
-export function setupJewelComparison(container, { make, art, makeDbLink, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, openTradeSearch, canFocusNode, focusNode }) {
+export function setupJewelComparison(container, { make, art, makeDbLink, makeTradeButton, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, openTradeSearch, canFocusNode, focusNode }) {
   let rendered;
 
   function render(current, reference, comparing, socketed, force = false) {
@@ -206,8 +206,11 @@ export function setupJewelComparison(container, { make, art, makeDbLink, localPr
         focusNode(jewel.nodeId, side);
       });
       actions.append(location);
-      if (openTradeSearch) {
-        const tradeBtn = make('button', 'trade-trigger-btn', ui?.tradeShort ?? '在市集搜索');
+      if (makeTradeButton) {
+        const tradeBtn = makeTradeButton(item, side === 1 ? 'reference' : 'current', 'Jewel ' + jewel.nodeId, ui?.tradeShort ?? '市集');
+        if (tradeBtn) actions.append(tradeBtn);
+      } else if (openTradeSearch) {
+        const tradeBtn = make('button', 'db-link db-link-labeled trade-link', ui?.tradeShort ?? '市集');
         tradeBtn.type = 'button';
         tradeBtn.title = ui?.tradeTip ?? '在官方市集搜索';
         tradeBtn.addEventListener('click', () => {

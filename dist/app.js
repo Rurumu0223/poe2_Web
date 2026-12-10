@@ -65,7 +65,7 @@ const uiText = {
     maxRoll: '滿',
     dbSite: '流放編年史',
     dbShort: '編年史',
-    tradeShort: '在市集搜尋',
+    tradeShort: '市集',
     tradeTip: '以當前裝備詞綴構造官方市集篩選條件',
     pinHint: '點擊固定提示後可查流放編年史或在市集搜尋',
     pinnedHint: '已固定 · 可點擊編年史或在市集搜尋',
@@ -92,7 +92,7 @@ const uiText = {
     maxRoll: '满',
     dbSite: '流放编年史',
     dbShort: '编年史',
-    tradeShort: '在市集搜索',
+    tradeShort: '市集',
     tradeTip: '以当前装备词缀构造官方市集筛选条件',
     pinHint: '点击固定提示后可查流放编年史或在市集搜索',
     pinnedHint: '已固定 · 可点击编年史或在市集搜索',
@@ -208,6 +208,48 @@ function makeDbIcon() {
   return svg;
 }
 
+function makeTradeIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [cx, cy] of [[8, 20], [18, 20]]) {
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', String(cx));
+    circle.setAttribute('cy', String(cy));
+    circle.setAttribute('r', '1.3');
+    svg.append(circle);
+  }
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M2.5 3h2.4l2.2 11a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.95-1.55L21 7H6');
+  svg.append(path);
+  return svg;
+}
+
+function makeTradeButton(item, side, slotKey, text = '') {
+  if (!item) return null;
+  const ui = currentUi();
+  const btn = make('button', text ? 'db-link db-link-labeled trade-link' : 'db-link trade-link');
+  btn.type = 'button';
+  btn.title = ui.tradeTip || '在官方市集搜索';
+  btn.setAttribute('aria-label', ui.tradeTip || '在官方市集搜索');
+  btn.append(makeTradeIcon());
+  if (text) btn.append(make('span', '', text));
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    hideTooltip();
+    tradeModal.openForItem(item, { side: side || 'current', slotKey: slotKey || null });
+  });
+  return btn;
+}
+
 function makeDbLink(url, label, text = '') {
   if (!url || !url.startsWith('https://poe2db.tw/')) return null;
   const link = make('a', text ? 'db-link db-link-labeled' : 'db-link');
@@ -310,18 +352,8 @@ function showTooltip(details, x, y) {
   head.append(make('h3', '', details.title));
   const headActions = make('div', 'tooltip-head-actions');
   if (details.tradeItem) {
-    const tradeBtn = make('button', 'trade-trigger-btn', ui.tradeShort);
-    tradeBtn.type = 'button';
-    tradeBtn.title = ui.tradeTip;
-    tradeBtn.addEventListener('click', event => {
-      event.stopPropagation();
-      hideTooltip();
-      tradeModal.openForItem(details.tradeItem, {
-        side: details.tradeSide || 'current',
-        slotKey: details.tradeSlotKey || null,
-      });
-    });
-    headActions.append(tradeBtn);
+    const tradeBtn = makeTradeButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
+    if (tradeBtn) headActions.append(tradeBtn);
   }
   const titleUrl = pickDbUrl(details.dbUrls, details.dbUrl);
   const titleDbLink = makeDbLink(titleUrl, details.dbLabel || (`${ui.viewOnDb} ${details.title}`));
@@ -845,7 +877,7 @@ function showSkillView(tiled) {
 const tradeModal = setupTradeModal({ api, make, getLang: () => itemLang, onNotice: notice });
 const passiveTree = setupPassiveTree({ $, make, art, showTooltip, hideTooltip, getLang: () => itemLang });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
-  make, art, makeDbLink, localProperty, describeOnHover, hideTooltip,
+  make, art, makeDbLink, makeTradeButton, localProperty, describeOnHover, hideTooltip,
   getLang: () => itemLang,
   getUi: currentUi,
   getItemTitle: itemTitle,
