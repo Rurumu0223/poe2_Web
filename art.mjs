@@ -149,9 +149,12 @@ function lookupIndexedPath(rootDir, dataDir, cacheDir, name) {
   ];
   for (const candidate of variants) {
     if (!candidate) continue;
+    const key = candidate.toLowerCase();
+    // PoE2DB may omit apostrophes from indexed names such as Atziris Rule.
     const hit = idx.exact.get(candidate)
       ?? discovered.get(candidate)
-      ?? idx.lower.get(candidate.toLowerCase());
+      ?? idx.lower.get(key)
+      ?? idx.lower.get(key.replace(/['’]/g, ''));
     if (hit) return hit;
   }
   return null;

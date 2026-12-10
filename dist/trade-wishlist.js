@@ -27,8 +27,8 @@ const WISHLIST_UI = {
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} 條待確認`,
     feasWarn: n => `${n} 條提示`,
-    modeChipWeight: (v2, min) => `${v2 ? '加權V2' : '加權'}${min != null ? ` ≥${min}` : ''}`,
-    modeChipCount: min => `至少 ${min || 1} 條`,
+    modeChipWeight: (v2, bounds) => `${v2 ? '加權 V2' : '加權'}${bounds}`,
+    modeChipCount: bounds => `計數${bounds}`,
     modeChipNot: '排除模式',
     rolePrefixAnd: '[必選] ',
     rolePrefixNot: '[排除] ',
@@ -62,8 +62,8 @@ const WISHLIST_UI = {
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} 条待确认`,
     feasWarn: n => `${n} 条提示`,
-    modeChipWeight: (v2, min) => `${v2 ? '加权V2' : '加权'}${min != null ? ` ≥${min}` : ''}`,
-    modeChipCount: min => `至少 ${min || 1} 条`,
+    modeChipWeight: (v2, bounds) => `${v2 ? '加权 V2' : '加权'}${bounds}`,
+    modeChipCount: bounds => `计数${bounds}`,
     modeChipNot: '排除模式',
     rolePrefixAnd: '[必选] ',
     rolePrefixNot: '[排除] ',
@@ -97,8 +97,8 @@ const WISHLIST_UI = {
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} unresolved`,
     feasWarn: n => `${n} hints`,
-    modeChipWeight: (v2, min) => `${v2 ? 'Weight V2' : 'Weighted'}${min != null ? ` ≥${min}` : ''}`,
-    modeChipCount: min => `Count ≥${min || 1}`,
+    modeChipWeight: (v2, bounds) => `${v2 ? 'Weight V2' : 'Weighted'}${bounds}`,
+    modeChipCount: bounds => `Count${bounds}`,
     modeChipNot: 'NOT',
     rolePrefixAnd: '[AND] ',
     rolePrefixNot: '[NOT] ',
@@ -304,10 +304,11 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
       if (sum.priceMax != null) {
         metaRow.append(make('span', 'trade-wl-meta-chip is-price', `${t.pricePrefix} ${sum.priceMax} ${sum.currency || ''}`));
       }
+      const formatBounds = (min, max) => `${min != null ? ` ≥${min}` : ''}${max != null ? ` ≤${max}` : ''}`;
       if (sum.statGroupType === 'weight' || sum.statGroupType === 'weight2') {
-        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipWeight(sum.statGroupType === 'weight2', sum.weightMin)));
+        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipWeight(sum.statGroupType === 'weight2', formatBounds(sum.weightMin, sum.weightMax))));
       } else if (sum.statGroupType === 'count') {
-        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipCount(sum.countMin)));
+        metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipCount(formatBounds(sum.countMin, sum.countMax))));
       } else if (sum.statGroupType === 'not') {
         metaRow.append(make('span', 'trade-wl-meta-chip is-mode', t.modeChipNot));
       }
@@ -415,7 +416,7 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
     const pendingCount = items.length - purchasedCount;
 
     const badge = $('trade-dock-count');
-    badge.textContent = String(pendingCount > 0 ? pendingCount : items.length);
+    badge.textContent = String(pendingCount);
     badge.classList.toggle('has-items', pendingCount > 0);
 
     $('trade-wl-sub').textContent = t.statsLine(pendingCount, items.length);
@@ -472,8 +473,8 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
     if (!list.length) return;
     const text = list.map((item, i) => [
       `[${i + 1}] ${item.label}${item.purchased ? ' (已购)' : ''}`,
-      item.compiled?.copyChecklist || '',
-      item.compiled?.tradeUrl ? `链接：${item.compiled.tradeUrl}` : '',
+      item.compiled?.ready ? item.compiled.copyChecklist : ui().cartBlockedTip,
+      item.compiled?.ready && item.compiled.tradeUrl ? `链接：${item.compiled.tradeUrl}` : '',
     ].filter(Boolean).join('\n')).join('\n\n---\n\n');
     try {
       await navigator.clipboard.writeText(text);

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { l10nFileCandidates } from './l10n-store.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rulesCache = new Map();
@@ -88,7 +89,7 @@ function isStringArray(v) {
   return Array.isArray(v) && v.every(item => typeof item === 'string');
 }
 
-function validateRulesPayload(raw) {
+export function validateRulesPayload(raw) {
   if (!isPlainObject(raw) || raw.schema !== 1) return false;
   if (!Array.isArray(raw.categories) || !raw.categories.length) return false;
   if (!raw.categories.every(c => isPlainObject(c) && typeof c.id === 'string' && c.id && isPlainObject(c.labels) && (c.slugs === undefined || isStringArray(c.slugs)))) {
@@ -177,8 +178,7 @@ export function loadTradeRules({ rootDir, baseRoot, dataDir } = {}) {
   if (rulesCache.has(key)) return rulesCache.get(key);
 
   const candidates = [
-    [join(resolvedData, '.l10n-cache', 'trade-rules.json'), 'cache'],
-    [join(resolvedBase, 'l10n', 'trade-rules.json'), 'builtin'],
+    ...l10nFileCandidates(resolvedBase, resolvedData, 'trade-rules.json'),
     [join(__dirname, 'l10n', 'trade-rules.json'), 'module-builtin'],
   ];
 

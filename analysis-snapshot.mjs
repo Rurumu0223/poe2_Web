@@ -44,6 +44,7 @@ function normalizeAffixRecord(record, lang = 'all') {
     tierCount: record.tierCount ?? null,
     tierLabel: record.tierNote || (record.tier ? `T${record.tier}` : null),
     modId: record.modId ?? null,
+    affixLinkKey: record.affixLinkKey ?? null,
     ilvlReq: record.ilvlReq ?? null,
     rangeText: record.rangeText ?? null,
     rollPct: typeof record.rollPct === 'number' ? record.rollPct : null,
@@ -65,6 +66,7 @@ function normalizeItem(item, slotByItemId, lang = 'all') {
   const slotKey = slotInfo?.name ?? slotInfo?.slot ?? item.usedIn?.[0] ?? item.primarySlot ?? null;
   return {
     id: item.id,
+    poe2dbId: item.poe2dbId ?? null,
     slotKey,
     slotLabel: slotInfo?.label ?? null,
     slotLabelZh: slotInfo?.labelZh ?? null,

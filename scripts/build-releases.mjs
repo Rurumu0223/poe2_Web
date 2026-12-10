@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const outRoot = resolve(root, '..', 'releases');
@@ -26,9 +27,17 @@ function zipDirectory(sourceDir, zipPath) {
 
 // 1. l10n package (for Release tag: l10n-latest)
 const l10nOut = join(outRoot, 'l10n');
+const linksPath = join(root, 'l10n', 'trade-affix-links.json.gz');
+if (existsSync(linksPath)) {
+  const { sources } = JSON.parse(gunzipSync(readFileSync(linksPath)));
+  for (const [key, file] of [['mods', 'poe2db-mods.json.gz'], ['market', 'trade2-mapping.json.gz']]) {
+    const actual = createHash('sha256').update(readFileSync(join(root, 'l10n', file))).digest('hex');
+    if (actual !== sources?.[key]?.sha256) throw new Error(`市集关联与 ${file} 版本不同，请先运行 node scripts/build-trade-affix-links.mjs`);
+  }
+}
 mkdirSync(l10nOut, { recursive: true });
 copyFileSync(join(root, 'l10n', 'poe2db-mods.json.gz'), join(l10nOut, 'poe2db-mods.json.gz'));
-const companionFiles = ['trade-rules.json', 'trade2-mapping.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
+const companionFiles = ['trade-rules.json', 'trade2-mapping.json.gz', 'trade-affix-links.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
 const companionsMeta = {};
 for (const fileName of companionFiles) {
   const srcPath = join(root, 'l10n', fileName);

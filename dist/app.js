@@ -463,7 +463,7 @@ function art(names, className, fallback) {
   image.hidden = true;
   image.addEventListener('load', () => { glyph.hidden = true; image.hidden = false; });
   image.addEventListener('error', () => image.remove());
-  image.src = '/api/icon?name=' + encodeURIComponent(candidates.join('|'));
+  image.src = '/api/icon?v=2&name=' + encodeURIComponent(candidates.join('|'));
   container.append(image);
   return container;
 }
@@ -1619,6 +1619,55 @@ async function reloadActiveBuildsAfterUpdate() {
   }
 }
 
+function setTradeUpdateButtons(busy) {
+  for (const id of ['trade-data-rebuild', 'trade-data-sync']) $(id).disabled = busy;
+}
+
+let tradeDataCheckSeq = 0;
+let tradeDataCheckingRemote = false;
+
+async function loadTradeDataStatus(remote = false) {
+  if (tradeDataCheckingRemote) return;
+  const seq = ++tradeDataCheckSeq;
+  const btn = $('trade-data-check');
+  if (remote) {
+    tradeDataCheckingRemote = true;
+    btn.disabled = true;
+  }
+  const time = value => value ? new Date(value).toLocaleString() : '—';
+  try {
+    const result = await api(`/api/trade/data/status${remote ? '?remote=1' : ''}`);
+    if (seq !== tradeDataCheckSeq) return;
+    const { pob2, engine, poe2db, market, links, release } = result;
+    const remoteCli = pob2.cliUpdate?.cli;
+    const remoteEngine = pob2.engineUpdate;
+    const storedEngine = pob2.lastEngineCheck;
+    const engineVersion = remoteEngine?.localPobVersion || storedEngine?.localVersion;
+    const sampleDiffs = poe2db?.samples?.filter(sample => sample.state === 'different').length || 0;
+    const sampleCount = poe2db?.samples?.filter(sample => sample.state !== 'unavailable').length || 0;
+    const marketDiff = market?.remote;
+    const marketCheck = marketDiff ? ` · 上游新增 ${marketDiff.added}、移除 ${marketDiff.removed}、变更 ${marketDiff.changed}` : ' · 上游暂未取到';
+    const pobDetails = [pob2.version, remoteCli?.latest ? `上游 CLI ${remoteCli.latest}` : null,
+      engineVersion ? `本机引擎 ${engineVersion}` : null,
+      storedEngine?.dataVersion ? `数据 ${storedEngine.dataVersion}` : null,
+      remote ? (remoteEngine?.remotePobVersion ? `上游引擎 ${remoteEngine.remotePobVersion}` : '上游引擎版本未取到') : null,
+      engine ? `${time(engine.updatedAt)} · ${engine.usedByLinks ? '与关联表一致' : '本机引擎可用于重建'}` : null,
+      remote && !remoteCli ? '上游 CLI 未取到' : null].filter(Boolean);
+    $('trade-data-status').replaceChildren(
+      kvRow('PoB2', pobDetails.join(' · ') || '未检测到本机引擎'),
+      kvRow('编年史', poe2db ? `${poe2db.patch || '版本未知'} · ${time(poe2db.updatedAt)}${remote ? ` · 上游 ${poe2db.upstreamPatch || '未知'}${sampleCount ? ` · 抽查 ${sampleCount} 类，${sampleDiffs} 类有变化` : ''}` : ''}` : '未加载词池'),
+      kvRow('官方市集词条', market ? `${market.version || '版本未知'} · ${market.count} 条 · ${time(market.updatedAt)} · ${market.source || '来源未知'}${remote ? marketCheck : ''}` : '未加载'),
+      kvRow('已核验关联', links ? `${links.coverage.linked} / ${links.coverage.total} 条 · ${links.compatible ? '已生效' : '需重建'} · ${time(links.createdAt)}` : '尚未生成'),
+      ...(release ? [kvRow('远端词库包', release.message)] : []),
+    );
+  } catch (error) {
+    if (seq === tradeDataCheckSeq) $('trade-data-status').replaceChildren(kvRow('版本检查', error.message));
+  } finally {
+    if (remote) tradeDataCheckingRemote = false;
+    if (seq === tradeDataCheckSeq) btn.disabled = false;
+  }
+}
+
 async function waitForBackendReload(targetVersion) {
   const prevStamp = lastServerStamp;
   const prevVersion = lastAppVersion;
@@ -1657,7 +1706,7 @@ async function waitForBackendReload(targetVersion) {
 async function pollUpdateJob(target) {
   try {
     const { job } = await api('/api/updates/progress?target=' + encodeURIComponent(target));
-    if (!job) return;
+    if (!job || !updatePollTimers.has(target)) return;
     renderUpdateProgress(target, job);
 
     if (target === 'l10n' && !setupOpen) {
@@ -1680,6 +1729,9 @@ async function pollUpdateJob(target) {
         const topBtn = $('update-l10n');
         topBtn.disabled = false;
         topBtn.textContent = '更新词库';
+        setTradeUpdateButtons(false);
+        tradeModal.invalidateMeta();
+        await Promise.all([loadTradeDataStatus(), tradeWishlist.load()]);
       }
       await reloadActiveBuildsAfterUpdate();
       await checkRemoteUpdatesUI({ silent: true });
@@ -1698,6 +1750,7 @@ async function pollUpdateJob(target) {
         const topBtn = $('update-l10n');
         topBtn.disabled = false;
         topBtn.textContent = '更新词库';
+        setTradeUpdateButtons(false);
       }
       setSetupFeedback(job.error || '更新失败。');
       if (!setupOpen) notice(job.error || '更新失败。');
@@ -1707,7 +1760,7 @@ async function pollUpdateJob(target) {
   }
 }
 
-async function startPackageUpdate(target) {
+async function startPackageUpdate(target, mode = 'release') {
   if (updatePollTimers.has(target)) return;
   const btn = $(`upd-btn-${target}`);
   if (btn) {
@@ -1715,6 +1768,7 @@ async function startPackageUpdate(target) {
     btn.textContent = '更新中…';
   }
   if (target === 'l10n') {
+    setTradeUpdateButtons(true);
     $('update-l10n').disabled = true;
     $('update-l10n').textContent = '更新中…';
   }
@@ -1723,7 +1777,7 @@ async function startPackageUpdate(target) {
     const { job } = await api('/api/updates/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target }),
+      body: JSON.stringify({ target, mode }),
     });
     renderUpdateProgress(target, job);
     const timer = setInterval(() => pollUpdateJob(target), 260);
@@ -1733,6 +1787,7 @@ async function startPackageUpdate(target) {
     renderUpdateProgress(target, { status: 'error', percent: 0, message: error.message });
     if (btn) btn.disabled = false;
     if (target === 'l10n') {
+      setTradeUpdateButtons(false);
       $('update-l10n').disabled = false;
       $('update-l10n').textContent = '更新词库';
     }
@@ -1785,6 +1840,7 @@ function showSetupPage(open, { refreshData = true } = {}) {
   $('open-setup').classList.toggle('primary', setupOpen);
   if (setupOpen && refreshData) {
     loadSetupOverview();
+    loadTradeDataStatus();
     checkRemoteUpdatesUI({ silent: true });
   }
 }
@@ -1935,10 +1991,13 @@ $('empty-setup').addEventListener('click', () => showSetupPage(true));
 $('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('正在重新检测本机环境与 Git 远端版本…');
-  await Promise.all([loadSetupOverview(), checkRemoteUpdatesUI({ silent: true })]);
+  await Promise.all([loadSetupOverview(), loadTradeDataStatus(), checkRemoteUpdatesUI({ silent: true })]);
   setSetupFeedback('检测完成。');
 });
 $('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
+$('trade-data-check').addEventListener('click', () => loadTradeDataStatus(true));
+$('trade-data-rebuild').addEventListener('click', () => startPackageUpdate('l10n', 'local'));
+$('trade-data-sync').addEventListener('click', () => startPackageUpdate('l10n', 'upstream'));
 for (const target of ['app', 'l10n', 'assets']) {
   $(`upd-btn-${target}`).addEventListener('click', () => startPackageUpdate(target));
 }

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const DEFAULT_PORT: u16 = 4387;
+const PLANNED_RELOAD_EXIT_CODE: i32 = 75;
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const CHILD_POLL: Duration = Duration::from_millis(100);
@@ -165,17 +166,23 @@ struct Ready {
     pid: u32,
 }
 
+pub enum ServiceExit {
+    PlannedReload { preferred_port: u16 },
+    Unexpected,
+}
+
 pub struct Service {
     pub origin: String,
+    pub port: u16,
     token: String,
     child: Child,
     _job: Job,
 }
 
 impl Service {
-    pub fn start(paths: &Paths, settings: &Settings) -> Result<Self> {
+    pub fn start(paths: &Paths, settings: &Settings, preferred_port: Option<u16>) -> Result<Self> {
         // Never adopt a service already running on the preferred port.
-        let port = choose_port(DEFAULT_PORT)?;
+        let port = choose_port(preferred_port.unwrap_or(DEFAULT_PORT))?;
         match Self::start_on_port(paths, settings, port) {
             Err(_) if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err() => {
                 Self::start_on_port(paths, settings, choose_port(0)?)
@@ -246,6 +253,7 @@ impl Service {
 
         let mut service = Self {
             origin,
+            port,
             token,
             child,
             _job: job,
@@ -282,8 +290,21 @@ impl Service {
         Err("10 秒内未收到本地服务的 READY 握手".into())
     }
 
-    pub fn exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+    fn exited(&mut self) -> bool {
+        self.poll_exit().is_some()
+    }
+
+    pub fn poll_exit(&mut self) -> Option<ServiceExit> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) if status.code() == Some(PLANNED_RELOAD_EXIT_CODE) => {
+                // READY already confirmed the port that RELOAD repeats.
+                Some(ServiceExit::PlannedReload {
+                    preferred_port: self.port,
+                })
+            }
+            _ => Some(ServiceExit::Unexpected),
+        }
     }
 
     pub fn stop(mut self, http: &LocalHttp, paths: &Paths) {
@@ -324,6 +345,65 @@ fn choose_port(preferred: u16) -> io::Result<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_75_reuses_the_listening_port_or_falls_back_when_taken() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let payload = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("payload");
+        let paths = Paths {
+            data: data.path().into(),
+            root: data.path().into(),
+            node: payload.join("node.exe"),
+        };
+        fs::write(
+            paths.root.join("server.mjs"),
+            r#"import { createServer } from 'node:http';
+const port = Number(process.env.POB_GUIDE_PORT);
+const origin = `http://127.0.0.1:${port}`;
+const server = createServer((request, response) => {
+  response.setHeader('Connection', 'close');
+  response.end('{}');
+  if (request.url === '/reload') {
+    console.log('RELOAD ' + JSON.stringify({ reason: 'app-update', version: '0.2.1', preferredPort: port }));
+    server.close(() => process.exit(75));
+  } else if (request.url === '/api/shutdown') {
+    server.close(() => process.exit(0));
+  }
+});
+server.listen(port, '127.0.0.1', () => {
+  console.log('READY ' + JSON.stringify({ port, origin, pid: process.pid }));
+});"#,
+        )?;
+
+        let http = LocalHttp::new()?;
+        let settings = Settings::default();
+        let mut running = Service::start(&paths, &settings, Some(0))?;
+        let original_port = running.port;
+        for occupied in [false, true] {
+            let _: serde_json::Value = http.get(&running.origin, "/reload")?;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let preferred_port = loop {
+                match running.poll_exit() {
+                    Some(ServiceExit::PlannedReload { preferred_port }) => break preferred_port,
+                    Some(ServiceExit::Unexpected) => panic!("exit 75 was reported as a crash"),
+                    None => {
+                        assert!(Instant::now() < deadline, "Node did not exit for reload");
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                }
+            };
+            assert_eq!(preferred_port, original_port);
+            let _occupant = if occupied {
+                Some(TcpListener::bind((Ipv4Addr::LOCALHOST, preferred_port))?)
+            } else {
+                None
+            };
+            running = Service::start(&paths, &settings, Some(preferred_port))?;
+            assert_eq!(running.port != preferred_port, occupied);
+        }
+        running.stop(&http, &paths);
+        Ok(())
+    }
 
     #[test]
     fn starts_the_web_payload_and_stops_the_owned_node() -> Result<()> {

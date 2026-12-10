@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
 
 const dictCache = new Map();
 const sbiCache = new Map();
 const gemPackCache = new Map();
+const itemPackCache = new Map();
 let hanFoldMap;
 
 const poe2dbOrigins = {
@@ -152,15 +154,14 @@ function loadStatsById(engineDir) {
 
 export function clearGemPackCache() {
   gemPackCache.clear();
+  itemPackCache.clear();
 }
 
 function loadPoE2DBGemPack(rootDir, dataDir = rootDir) {
   const cacheKey = `${rootDir ?? ''}|${dataDir ?? ''}`;
   if (!rootDir && !dataDir) return null;
   if (gemPackCache.has(cacheKey)) return gemPackCache.get(cacheKey);
-  const candidates = [];
-  if (dataDir) candidates.push(join(dataDir, '.l10n-cache', 'poe2db-mods.json.gz'));
-  if (rootDir) candidates.push(join(rootDir, 'l10n', 'poe2db-mods.json.gz'));
+  const candidates = l10nFileCandidates(rootDir, dataDir, MODS_FILE).map(([path]) => path);
   const map = new Map();
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -185,20 +186,57 @@ function lookupName(dict, mapName, raw) {
   return map.get(raw) ?? map.get(normalizeKey(raw)) ?? null;
 }
 
-export function translateItemNames(engineDir, installRoot, item) {
+export function lookupPoE2DBItemNames(rootDir, dataDir = rootDir, { uniqueName, baseName } = {}) {
+  const key = `${rootDir ?? ''}|${dataDir ?? ''}`;
+  if (!itemPackCache.has(key)) {
+    const uniques = new Map();
+    const bases = new Map();
+    for (const [path] of l10nFileCandidates(rootDir, dataDir, MODS_FILE)) {
+      try {
+        const payload = JSON.parse(gunzipSync(readFileSync(path)));
+        for (const [id, record] of Object.entries(payload.items ?? {})) {
+          if (!record.en?.name || !record.en?.base) continue;
+          const uniqueKey = normalizeKey(record.en.name);
+          const sameName = uniques.get(uniqueKey);
+          uniques.set(uniqueKey, !uniques.has(uniqueKey) || sameName?.id === id ? { id, ...record } : null);
+          const baseKey = normalizeKey(record.en.base);
+          const base = bases.get(baseKey) ?? { en: record.en.base };
+          for (const lang of ['tw', 'cn']) if (record[lang]?.base) {
+            if (base[lang] === undefined) base[lang] = record[lang].base;
+            else if (base[lang] !== record[lang].base) base[lang] = null;
+          }
+          bases.set(baseKey, base);
+        }
+        break;
+      } catch { /* Older or unavailable packs fall back to PoB2 dictionaries. */ }
+    }
+    itemPackCache.set(key, { uniques, bases });
+  }
+  const { uniques, bases } = itemPackCache.get(key);
+  const item = uniqueName ? uniques.get(normalizeKey(uniqueName)) : null;
+  return {
+    id: item?.id ?? null,
+    names: item && { tw: item.tw?.name, cn: item.cn?.name },
+    bases: baseName ? bases.get(normalizeKey(baseName)) : null,
+  };
+}
+
+export function translateItemNames(engineDir, installRoot, item, rootDir, dataDir = rootDir) {
   const twDict = loadLocaleDict(engineDir, 'tw');
   const cnDict = loadLocaleDict(engineDir, 'cn');
 
   const enBase = item.baseName || '';
+  const enTitle = item.title || item.name || enBase;
+  const chronicle = lookupPoE2DBItemNames(rootDir, dataDir, { uniqueName: item.rarity === 'UNIQUE' ? enTitle : null, baseName: enBase });
   const strippedBase = enBase.replace(/^(?:Runeforged|Exceptional|Superior)\s+/i, '');
   const isRuneforged = /^Runeforged\s+/i.test(enBase);
 
-  let twBase = lookupName(twDict, 'items', enBase);
+  let twBase = chronicle.bases?.tw || lookupName(twDict, 'items', enBase);
   if (!twBase && isRuneforged) {
     const inner = lookupName(twDict, 'items', strippedBase);
     if (inner) twBase = '符文鑄造' + inner;
   }
-  let cnBase = lookupName(cnDict, 'items', enBase) || item.baseNameZh || null;
+  let cnBase = chronicle.bases?.cn || lookupName(cnDict, 'items', enBase) || item.baseNameZh || null;
   if (!cnBase && isRuneforged) {
     const inner = lookupName(cnDict, 'items', strippedBase);
     if (inner) cnBase = '符文' + inner;
@@ -206,13 +244,12 @@ export function translateItemNames(engineDir, installRoot, item) {
   if (!cnBase && twBase) cnBase = foldToSimplified(twBase, installRoot);
   if (!twBase && cnBase) twBase = cnBase;
 
-  const enTitle = item.title || item.name || enBase;
   let twTitle = enTitle;
   let cnTitle = item.titleZh || enTitle;
 
   if (item.rarity === 'UNIQUE') {
-    const twU = lookupName(twDict, 'uniques', enTitle);
-    const cnU = lookupName(cnDict, 'uniques', enTitle) || (item.titleZh && item.titleZh !== enTitle ? item.titleZh : null);
+    const twU = chronicle.names?.tw || lookupName(twDict, 'uniques', enTitle);
+    const cnU = chronicle.names?.cn || lookupName(cnDict, 'uniques', enTitle) || (item.titleZh && item.titleZh !== enTitle ? item.titleZh : null);
     twTitle = twU || cnU || enTitle;
     cnTitle = cnU || (twU ? foldToSimplified(twU, installRoot) : enTitle);
   } else if (item.rarity === 'NORMAL') {
@@ -221,6 +258,7 @@ export function translateItemNames(engineDir, installRoot, item) {
   }
 
   return {
+    poe2dbId: chronicle.id,
     names: { en: enTitle, tw: twTitle || enTitle, cn: cnTitle || enTitle },
     bases: { en: enBase, tw: twBase || enBase, cn: cnBase || enBase },
   };

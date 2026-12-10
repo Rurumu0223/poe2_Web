@@ -98,18 +98,25 @@ try {
 
     $release = Join-Path $tauri "target/$target/release"
     $out = Join-Path $desktop 'out'
-    $portable = Join-Path $out 'poe2-web-desktop-portable'
-    Remove-StagingDirectory $portable
-    New-Item -ItemType Directory -Path $portable -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $release 'poe2-web-desktop.exe') -Destination $portable
-    Copy-Item -LiteralPath $payload -Destination $portable -Recurse
     $installers = @(Get-ChildItem -LiteralPath (Join-Path $release 'bundle/nsis') -Filter '*-setup.exe' -File)
     if ($installers.Count -eq 0) { throw 'Tauri did not emit an NSIS installer.' }
-    $installers | Copy-Item -Destination $out -Force
     $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json).version
-    $portableZip = Join-Path $out "poe2-web-desktop-$version-x64-portable.zip"
-    Compress-Archive -LiteralPath $portable -DestinationPath $portableZip -CompressionLevel Optimal -Force
-    Write-Host "Windows build ready: $out"
+    # Each build gets its own directory so a running portable copy keeps its payload.
+    $buildName = 'build-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
+    $staging = Join-Path $out ".$buildName.tmp"
+    $portable = Join-Path $staging 'poe2-web-desktop-portable'
+    try {
+        New-Item -ItemType Directory -Path $portable -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $release 'poe2-web-desktop.exe') -Destination $portable
+        Copy-Item -LiteralPath $payload -Destination $portable -Recurse
+        $installers | Copy-Item -Destination $staging
+        $portableZip = Join-Path $staging "poe2-web-desktop-$version-x64-portable.zip"
+        Compress-Archive -LiteralPath $portable -DestinationPath $portableZip -CompressionLevel Optimal
+        Rename-Item -LiteralPath $staging -NewName $buildName
+    } finally {
+        Remove-StagingDirectory $staging
+    }
+    Write-Host "Windows build ready: $(Join-Path $out $buildName)"
 } finally {
     Pop-Location
     $env:PATH = $previousPath

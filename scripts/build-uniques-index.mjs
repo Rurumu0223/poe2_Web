@@ -6,11 +6,6 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const pobRoot = process.env.POB2_INSTALL_ROOT || resolve(rootDir, '..', 'pob4agents2');
-const uniquesDir = join(pobRoot, 'runtime', 'engine', 'PoE2', 'Data', 'Uniques');
-const twUniquesPath = join(pobRoot, 'runtime', 'engine', 'Data', 'poe2', 'zh-rTW', 'uniques.json');
-const cnUniquesPath = join(pobRoot, 'runtime', 'engine', 'Data', 'poe2', 'zh-rCN', 'uniques.json');
-const twItemsPath = join(pobRoot, 'runtime', 'engine', 'Data', 'poe2', 'zh-rTW', 'items.json');
-const cnItemsPath = join(pobRoot, 'runtime', 'engine', 'Data', 'poe2', 'zh-rCN', 'items.json');
 const tradeMappingPath = join(rootDir, 'l10n', 'trade2-mapping.json.gz');
 const poe2dbModsPath = join(rootDir, 'l10n', 'poe2db-mods.json.gz');
 const outPath = join(rootDir, 'l10n', 'uniques-index.json.gz');
@@ -125,10 +120,10 @@ function loadJsonEntries(filePath) {
   }
 }
 
-function buildNormalSkeletonSet() {
+function buildNormalSkeletonSet(modsBytes) {
   const set = new Set();
-  if (!existsSync(poe2dbModsPath)) return set;
-  const db = JSON.parse(gunzipSync(readFileSync(poe2dbModsPath)).toString('utf8'));
+  if (!modsBytes) return set;
+  const db = JSON.parse(gunzipSync(modsBytes).toString('utf8'));
   const explicitPools = new Set([
     'normal', 'essence', 'perfect_essence', 'desecrated',
     'breach_minion', 'breach_caster', 'breach_otherworldly',
@@ -149,8 +144,8 @@ function buildNormalSkeletonSet() {
   return set;
 }
 
-function buildTradeLookup() {
-  const payload = JSON.parse(gunzipSync(readFileSync(tradeMappingPath)).toString('utf8'));
+function buildTradeLookup(marketBytes) {
+  const payload = JSON.parse(gunzipSync(marketBytes).toString('utf8'));
   const bySkel = new Map();
   for (const raw of payload.stats ?? []) {
     const skel = normalizeSkeleton(raw.en);
@@ -293,16 +288,18 @@ function parseUniqueBlock(blockText, fileName, { twUniques, cnUniques, twItems, 
   };
 }
 
-function main() {
+export function buildUniquesIndex({ engineDir, modsBytes, marketBytes }) {
+  const uniquesDir = join(engineDir, 'PoE2', 'Data', 'Uniques');
+  const localePath = (locale, file) => join(engineDir, 'Data', 'poe2', locale, file);
   if (!existsSync(uniquesDir)) {
     throw new Error(`找不到 PoB2 暗金数据目录：${uniquesDir}`);
   }
-  const twUniques = loadJsonEntries(twUniquesPath);
-  const cnUniques = loadJsonEntries(cnUniquesPath);
-  const twItems = loadJsonEntries(twItemsPath);
-  const cnItems = loadJsonEntries(cnItemsPath);
-  const normalSkels = buildNormalSkeletonSet();
-  const { bySkel, gamePatch } = buildTradeLookup();
+  const twUniques = loadJsonEntries(localePath('zh-rTW', 'uniques.json'));
+  const cnUniques = loadJsonEntries(localePath('zh-rCN', 'uniques.json'));
+  const twItems = loadJsonEntries(localePath('zh-rTW', 'items.json'));
+  const cnItems = loadJsonEntries(localePath('zh-rCN', 'items.json'));
+  const normalSkels = buildNormalSkeletonSet(modsBytes);
+  const { bySkel, gamePatch } = buildTradeLookup(marketBytes);
 
   const uniquesByName = new Map();
   const files = readdirSync(uniquesDir).filter(f => f.endsWith('.lua')).sort();
@@ -319,6 +316,7 @@ function main() {
   }
 
   const uniques = [...uniquesByName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (!uniques.length) throw new Error('PoB2 暗金数据为空。');
   const exclByStatId = new Map();
   const exclBySkel = new Map();
   let matchedMods = 0;
@@ -366,9 +364,7 @@ function main() {
   };
 
   const gz = gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 9 });
-  writeFileSync(outPath, gz);
-  console.log('Generated:', outPath);
-  console.log({
+  return { bytes: gz, summary: {
     uniqueCount: uniques.length,
     totalMods,
     matchedMods,
@@ -377,7 +373,13 @@ function main() {
     exclusiveStatIds: exclByStatId.size,
     exclusiveSkeletons: exclBySkel.size,
     gzKB: Number((gz.length / 1024).toFixed(1)),
-  });
+  } };
 }
 
-main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const engineDir = process.env.POB2_ENGINE_DIR || join(pobRoot, 'runtime', 'engine');
+  const { bytes, summary } = buildUniquesIndex({ engineDir, marketBytes: readFileSync(tradeMappingPath),
+    modsBytes: existsSync(poe2dbModsPath) ? readFileSync(poe2dbModsPath) : null });
+  writeFileSync(outPath, bytes);
+  console.log('Generated:', outPath, summary);
+}

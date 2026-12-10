@@ -173,6 +173,22 @@
         <article class="panel setup-card setup-card-wide">
           <div class="setup-card-head">
             <div>
+              <h3>市集词缀关联</h3>
+              <p class="setup-sub">查看编年史、PoB2 与官方市集词条的来源，或用本机数据重建关联。</p>
+            </div>
+            <button class="button" id="trade-data-check" type="button">检查上游版本</button>
+          </div>
+          <div class="setup-kv" id="trade-data-status" aria-live="polite"></div>
+          <div class="setup-card-actions">
+            <button class="button" id="trade-data-rebuild" type="button">用本机数据重建</button>
+            <button class="button primary" id="trade-data-sync" type="button">同步上游并重建</button>
+            <a class="button" href="https://github.com/exilemoulei/pob4agents/releases" target="_blank" rel="noopener noreferrer">PoB2 发布页</a>
+          </div>
+        </article>
+
+        <article class="panel setup-card setup-card-wide">
+          <div class="setup-card-head">
+            <div>
               <h3>3. 本地服务、网络代理与配装库</h3>
               <p class="setup-sub">当前进程模式、数据目录及系统代理自动接管状态。</p>
             </div>
@@ -457,11 +473,11 @@
           <div class="trade-inline-bounds" id="trade-count-wrap" hidden>
             <label class="trade-inline-field">
               <span>N ≥</span>
-              <input id="trade-count-min" type="number" min="1" max="20" value="1">
+              <input id="trade-count-min" type="number" min="0">
             </label>
             <label class="trade-inline-field">
               <span>≤</span>
-              <input id="trade-count-max" type="number" min="1" max="20" placeholder="不限">
+              <input id="trade-count-max" type="number" min="0" placeholder="不限">
             </label>
           </div>
           <label class="trade-inline-field">

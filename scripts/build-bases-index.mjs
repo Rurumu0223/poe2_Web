@@ -6,9 +6,6 @@ import { gzipSync } from 'node:zlib';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const pobRoot = process.env.POB2_INSTALL_ROOT || resolve(rootDir, '..', 'pob4agents2');
-const basesDir = join(pobRoot, 'runtime', 'engine', 'PoE2', 'Data', 'Bases');
-const twItemsPath = join(pobRoot, 'runtime', 'engine', 'Data', 'poe2', 'zh-rTW', 'items.json');
-const cnItemsPath = join(pobRoot, 'runtime', 'engine', 'Data', 'poe2', 'zh-rCN', 'items.json');
 const outPath = join(rootDir, 'l10n', 'bases-index.json.gz');
 
 const SKIP_FILES = new Set(['fishing.lua', 'incursionlimb.lua', 'traptool.lua']);
@@ -136,12 +133,13 @@ function resolveSlug(category, subType, name) {
   return SIMPLE_CAT_SLUG[category] || null;
 }
 
-function main() {
+export function buildBasesIndex({ engineDir }) {
+  const basesDir = join(engineDir, 'PoE2', 'Data', 'Bases');
   if (!existsSync(basesDir)) {
     throw new Error(`找不到 PoB2 底材目录：${basesDir}`);
   }
-  const twItems = loadJsonEntries(twItemsPath);
-  const cnItems = loadJsonEntries(cnItemsPath);
+  const twItems = loadJsonEntries(join(engineDir, 'Data', 'poe2', 'zh-rTW', 'items.json'));
+  const cnItems = loadJsonEntries(join(engineDir, 'Data', 'poe2', 'zh-rCN', 'items.json'));
 
   const bases = [];
   const seen = new Set();
@@ -225,6 +223,7 @@ function main() {
     if (defB !== defA) return defB - defA;
     return a.n.localeCompare(b.n);
   });
+  if (!bases.length) throw new Error('PoB2 底材数据为空。');
 
   const payload = {
     schema: 1,
@@ -236,19 +235,12 @@ function main() {
   };
 
   const gz = gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 9 });
-  writeFileSync(outPath, gz);
-
-  const byCatSub = new Map();
-  for (const b of bases) {
-    const k = `${b.cat} [${b.sub}]`;
-    byCatSub.set(k, (byCatSub.get(k) || 0) + 1);
-  }
-  console.log('Generated:', outPath, `(${bases.length} bases, ${(gz.length / 1024).toFixed(1)} KB)`);
-  for (const [k, v] of [...byCatSub.entries()].sort()) {
-    if (k.startsWith('armour.helmet') || k.startsWith('armour.chest') || k.startsWith('armour.boots') || k.startsWith('armour.shield')) {
-      console.log(' ', k.padEnd(32), v);
-    }
-  }
+  return { bytes: gz, count: bases.length };
 }
 
-main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const engineDir = process.env.POB2_ENGINE_DIR || join(pobRoot, 'runtime', 'engine');
+  const { bytes, count } = buildBasesIndex({ engineDir });
+  writeFileSync(outPath, bytes);
+  console.log('Generated:', outPath, `(${count} bases, ${(bytes.length / 1024).toFixed(1)} KB)`);
+}

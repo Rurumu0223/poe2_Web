@@ -142,8 +142,8 @@ function extractArtPairs(html, map) {
   }
 }
 
-async function fetchText(url, retries = 2) {
-  const response = await smartFetch(url, { timeoutMs: 20000, retries });
+async function fetchText(url, { retries = 2, timeoutMs = 20000 } = {}) {
+  const response = await smartFetch(url, { timeoutMs, retries });
   if (!response?.ok) throw new Error(`HTTP ${response?.status ?? 'ERR'} for ${url}`);
   return response.body.toString('utf8');
 }
@@ -164,10 +164,25 @@ function parseEntrySignature(mod) {
   const gen = Number(mod.ModGenerationTypeID) || 0;
   const level = Number(mod.Level) || 1;
   const fams = Array.isArray(mod.ModFamilyList) ? mod.ModFamilyList : [];
-  return `${gen}|${level}|${fams.join(',')}`;
+  const numbers = stripModHtml(mod.str).match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
+  return JSON.stringify([gen, level, fams, numbers.map(Number)]);
 }
 
-function mergeSlugLanguages(usData, twData, cnData) {
+function makeLocaleIndex(list) {
+  const byId = new Map();
+  const bySignature = new Map();
+  for (const mod of list) {
+    const key = mod.hover;
+    if (key) byId.set(key, byId.has(key) ? null : mod);
+    else {
+      const sig = parseEntrySignature(mod);
+      bySignature.set(sig, bySignature.has(sig) ? null : mod);
+    }
+  }
+  return { byId, bySignature };
+}
+
+export function mergeSlugLanguages(usData, twData, cnData) {
   const pools = {};
   for (const poolKey of modPoolKeys) {
     const usList = Array.isArray(usData?.[poolKey]) ? usData[poolKey] : [];
@@ -175,48 +190,15 @@ function mergeSlugLanguages(usData, twData, cnData) {
     const cnList = Array.isArray(cnData?.[poolKey]) ? cnData[poolKey] : [];
     if (!usList.length) continue;
 
-    const twBySig = new Map();
-    const cnBySig = new Map();
-    for (const [index, mod] of twList.entries()) {
-      const sig = parseEntrySignature(mod);
-      if (!twBySig.has(sig)) twBySig.set(sig, []);
-      twBySig.get(sig).push({ index, mod });
-    }
-    for (const [index, mod] of cnList.entries()) {
-      const sig = parseEntrySignature(mod);
-      if (!cnBySig.has(sig)) cnBySig.set(sig, []);
-      cnBySig.get(sig).push({ index, mod });
-    }
-    const twUsed = new Map();
-    const cnUsed = new Map();
+    const usIndex = makeLocaleIndex(usList);
+    const locales = { tw: makeLocaleIndex(twList), cn: makeLocaleIndex(cnList) };
 
     const merged = [];
-    for (const [index, mod] of usList.entries()) {
+    for (const mod of usList) {
       const en = stripModHtml(mod.str);
       if (!en) continue;
       const sig = parseEntrySignature(mod);
 
-      let twMod = twList[index] && parseEntrySignature(twList[index]) === sig ? twList[index] : null;
-      if (!twMod) {
-        const bucket = twBySig.get(sig) ?? [];
-        const offset = twUsed.get(sig) ?? 0;
-        if (offset < bucket.length) {
-          twMod = bucket[offset].mod;
-          twUsed.set(sig, offset + 1);
-        }
-      }
-      let cnMod = cnList[index] && parseEntrySignature(cnList[index]) === sig ? cnList[index] : null;
-      if (!cnMod) {
-        const bucket = cnBySig.get(sig) ?? [];
-        const offset = cnUsed.get(sig) ?? 0;
-        if (offset < bucket.length) {
-          cnMod = bucket[offset].mod;
-          cnUsed.set(sig, offset + 1);
-        }
-      }
-
-      const tw = twMod ? stripModHtml(twMod.str) : null;
-      const cn = cnMod ? stripModHtml(cnMod.str) : null;
       const record = {
         g: Number(mod.ModGenerationTypeID) || 0,
         l: Number(mod.Level) || 1,
@@ -225,8 +207,18 @@ function mergeSlugLanguages(usData, twData, cnData) {
         en,
       };
       if (mod.Name) record.n = mod.Name;
-      if (tw && tw !== en) record.tw = tw;
-      if (cn && cn !== en) record.cn = cn;
+      if (mod.hover) record.h = mod.hover;
+      record.localeMatch = {};
+      for (const [lang, localized] of Object.entries(locales)) {
+        const match = mod.hover
+          ? (usIndex.byId.get(mod.hover) && localized.byId.get(mod.hover))
+          : (usIndex.bySignature.get(sig) && localized.bySignature.get(sig));
+        if (!match) continue;
+        const text = stripModHtml(match.str);
+        if (text && text !== en) record[lang] = text;
+        if (match.Name && match.Name !== mod.Name) record[`${lang}Name`] = match.Name;
+        record.localeMatch[lang] = mod.hover ? 'id' : 'signature';
+      }
       merged.push(record);
     }
     if (merged.length) pools[poolKey] = merged;
@@ -234,12 +226,27 @@ function mergeSlugLanguages(usData, twData, cnData) {
   return pools;
 }
 
-export async function fetchSingleSlug(slug) {
+function itemAnchors(html) {
+  const items = new Map();
+  for (const match of html.matchAll(/<a\b[^>]*\bhref="\/(?:us|tw|cn)\/([^"/?#]+)"[^>]*>\s*<span class="uniqueName">([^<]+)<\/span>\s*<span class="uniqueTypeLine">([^<]+)<\/span>\s*<\/a>/g)) {
+    const [, id, name, base] = match;
+    items.set(id, { name: decodeEntities(name), base: decodeEntities(base) });
+  }
+  return items;
+}
+
+export function mergeItemLanguages(usHtml, twHtml, cnHtml) {
+  const tw = itemAnchors(twHtml);
+  const cn = itemAnchors(cnHtml);
+  return Object.fromEntries([...itemAnchors(usHtml)].map(([id, en]) => [id, { en, tw: tw.get(id), cn: cn.get(id) }]));
+}
+
+export async function fetchSingleSlug(slug, fetchOptions) {
   const encoded = encodeURIComponent(slug);
   const [usHtml, twHtml, cnHtml] = await Promise.all([
-    fetchText(`https://poe2db.tw/us/${encoded}`),
-    fetchText(`https://poe2db.tw/tw/${encoded}`),
-    fetchText(`https://poe2db.tw/cn/${encoded}`),
+    fetchText(`https://poe2db.tw/us/${encoded}`, fetchOptions),
+    fetchText(`https://poe2db.tw/tw/${encoded}`, fetchOptions),
+    fetchText(`https://poe2db.tw/cn/${encoded}`, fetchOptions),
   ]);
   const art = new Map();
   const og = usHtml.match(/<meta\s+property=["']og:image["']\s+content=["']https:\/\/cdn\.poe2db\.tw\/image\/(Art\/(?:2DItems|2DArt\/SkillIcons)\/[^"']+)["']/i);
@@ -250,25 +257,49 @@ export async function fetchSingleSlug(slug) {
     extractModsView(twHtml),
     extractModsView(cnHtml),
   );
-  return { pools, art };
+  return { pools, art, items: mergeItemLanguages(usHtml, twHtml, cnHtml) };
 }
 
-export async function syncL10nToDir(outDir, { slugs, log = false, onProgress } = {}) {
+export async function probePoe2dbPatch(fetchOptions) {
+  const html = await fetchText('https://poe2db.tw/tw/', fetchOptions);
+  return html.match(/版本\s*(\d+\.\d+\.\d+[a-z]?)/i)?.[1] ?? null;
+}
+
+export async function probePoe2dbSamples(localClasses) {
+  const slugs = ['Rings', 'Boots_int', 'One_Hand_Maces'].filter(slug => localClasses?.[slug]);
+  return Promise.all(slugs.map(async slug => {
+    try {
+      const { pools } = await fetchSingleSlug(slug, { timeoutMs: 7000, retries: 0 });
+      if (!Object.keys(pools).length) return { slug, state: 'unavailable' };
+      const matches = JSON.stringify(pools) === JSON.stringify(localClasses[slug]);
+      return { slug, state: matches ? 'same' : 'different' };
+    } catch { return { slug, state: 'unavailable' }; }
+  }));
+}
+
+async function fetchUniqueItemNames() {
+  const [us, tw, cn] = await Promise.all(['us', 'tw', 'cn'].map(lang => fetchText(`https://poe2db.tw/${lang}/Unique_item`).catch(() => '')));
+  return mergeItemLanguages(us, tw, cn);
+}
+
+export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, requireComplete = false, previousGems = {}, previousItems = {} } = {}) {
   if (!slugs?.length) throw new Error('未找到可用装备大类列表。');
   onProgress?.({ phase: 'probe', completed: 0, total: slugs.length + 2, percent: 2, message: '正在探测流放编年史最新版本…' });
-  const homeHtml = await fetchText('https://poe2db.tw/tw/').catch(() => '');
-  const versionMatch = homeHtml.match(/版本\s*(0\.\d+\.\d+[a-z]?|1\.\d+\.\d+[a-z]?)/i);
-  const patch = versionMatch ? versionMatch[1] : '1.0.0';
+  const patch = await probePoe2dbPatch().catch(() => null);
   if (log) console.log(`Syncing l10n for ${slugs.length} slugs from poe2db.tw (patch ${patch})...`);
 
   const classes = {};
+  const itemGroups = {};
   const artMap = new Map();
+  const failed = [];
   let done = 0;
 
   await runPool(slugs, 4, async slug => {
     try {
-      const { pools, art } = await fetchSingleSlug(slug);
+      const { pools, art, items } = await fetchSingleSlug(slug);
+      if (!Object.keys(pools).length) throw new Error('没有取得装备词池');
       classes[slug] = pools;
+      itemGroups[slug] = items;
       for (const [k, v] of art) if (!artMap.has(k)) artMap.set(k, v);
       done++;
       const percent = Math.min(88, Math.round((done / slugs.length) * 84) + 4);
@@ -277,6 +308,7 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress } =
         console.log(`  l10n slugs ${done}/${slugs.length}`);
       }
     } catch (error) {
+      failed.push(slug);
       if (log) console.error(`  failed ${slug}: ${error.message}`);
     }
   });
@@ -284,13 +316,23 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress } =
   if (!Object.keys(classes).length) {
     throw new Error('无法从流放编年史同步词缀汉化数据，请检查网络连接。');
   }
+  if (requireComplete && failed.length) throw new Error(`编年史以下部位同步失败：${failed.join('、')}`);
 
   onProgress?.({ phase: 'gems', completed: slugs.length, total: slugs.length + 2, percent: 91, message: '正在同步技能与辅助宝石三语词库…' });
-  const gems = await fetchTriLingualGems(log);
+  const [freshGems, uniqueNames] = await Promise.all([fetchTriLingualGems(log), fetchUniqueItemNames()]);
+  const gems = { ...previousGems, ...freshGems };
+  const items = { ...previousItems };
+  for (const slug of slugs) for (const [id, record] of Object.entries(itemGroups[slug] ?? {})) {
+    items[id] = { ...items[id], ...Object.fromEntries(Object.entries(record).filter(([, value]) => value)) };
+  }
+  for (const [id, record] of Object.entries(uniqueNames)) {
+    items[id] = { ...items[id], ...Object.fromEntries(Object.entries(record).filter(([, value]) => value)) };
+  }
   onProgress?.({ phase: 'write', completed: slugs.length + 1, total: slugs.length + 2, percent: 96, message: '正在压缩并写入本地词库缓存…' });
   const updatedAt = new Date().toISOString();
   const modsPayload = {
     schema: 1,
+    sourceSchema: 2,
     patch,
     updatedAt,
     source: 'poe2db.tw ModsView & Gems (us/tw/cn)',
@@ -298,6 +340,7 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress } =
     gemCount: Object.keys(gems).length,
     classes,
     gems,
+    items,
   };
 
   await mkdir(outDir, { recursive: true });

@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateStatFallback } from './l10n.mjs';
-import { fetchSingleSlug, syncL10nToDir } from './scripts/sync-poe2db.mjs';
+import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
+import { l10nFileCandidates, MODS_FILE, readL10nOverrides, withL10nWrite } from './l10n-store.mjs';
+import { affixLinkKey } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
 
 const poe2dbOrigins = {
@@ -13,7 +14,6 @@ const poe2dbOrigins = {
   cn: 'https://poe2db.tw/cn/',
   en: 'https://poe2db.tw/us/',
 };
-const defaultL10nBaseUrl = 'https://github.com/Rurumu0223/poe2_Web/releases/download/l10n-latest/';
 const propertyPattern = /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Sockets:|Rune:|Requirements?:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Radius:|Limited to:|Charm Slots:)/i;
 const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Rune:|Implicits:|ExplicitMods:|Locked:|Variant:|Selected Variant:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Radius:|Limited to:|Charm Slots:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Requirements?:)/i;
 const statusLines = new Set(['corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
@@ -264,6 +264,7 @@ function compileClassPools(poolsObj) {
       if (!grouped.has(groupKey)) grouped.set(groupKey, []);
       grouped.get(groupKey).push({
         modId: mod.modId,
+        affixLinkKey: affixLinkKey(poolName, raw),
         name: mod.name,
         level: mod.level,
         weight: mod.weight,
@@ -279,6 +280,7 @@ function compileClassPools(poolsObj) {
 
     const bySkeleton = new Map();
     const byHybridLine = new Map();
+    const byAffixKey = new Map();
     for (const list of grouped.values()) {
       list.sort((a, b) => b.level - a.level || b.maxSum - a.maxSum || b.idNum - a.idNum);
       const tierCount = list.length;
@@ -287,6 +289,7 @@ function compileClassPools(poolsObj) {
         entry.tierCount = tierCount;
         entry.topTier = list[0];
         entry.bottomTier = list[list.length - 1];
+        if (entry.affixLinkKey) byAffixKey.set(entry.affixLinkKey, entry);
         if (!bySkeleton.has(entry.skeletonKey)) bySkeleton.set(entry.skeletonKey, []);
         bySkeleton.get(entry.skeletonKey).push(entry);
         if (entry.lineCount > 1 && Array.isArray(entry.lineParts)) {
@@ -298,7 +301,7 @@ function compileClassPools(poolsObj) {
         }
       }
     }
-    pools.set(poolName, { bySkeleton, byHybridLine });
+    pools.set(poolName, { bySkeleton, byHybridLine, byAffixKey });
   }
   return { pools };
 }
@@ -321,11 +324,11 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
   const key = `${rootDir ?? ''}|${dataDir ?? ''}|${installRoot ?? ''}`;
   if (dbCache.has(key)) return dbCache.get(key);
 
-  const cacheDir = dataDir ? join(dataDir, '.l10n-cache') : null;
-  const builtinPath = rootDir ? join(rootDir, 'l10n', 'poe2db-mods.json.gz') : null;
   const legacyBuiltinPath = rootDir ? join(rootDir, 'data', 'poe2db-mods.json.gz') : null;
-  const cachedPath = cacheDir ? join(cacheDir, 'poe2db-mods.json.gz') : null;
-  const overridesPath = cacheDir ? join(cacheDir, 'overrides.json') : null;
+  const primaryCandidates = [
+    ...l10nFileCandidates(rootDir, dataDir, MODS_FILE),
+    ...(legacyBuiltinPath ? [[legacyBuiltinPath, 'builtin']] : []),
+  ];
   const fallbackCandidates = installRoot ? [
     join(installRoot, 'bin', 'assets', 'ssot', 'data', 'modsview_weights.json.gz'),
     join(installRoot, 'assets', 'ssot', 'data', 'modsview_weights.json.gz'),
@@ -333,17 +336,11 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
 
   let payload = null;
   let source = 'none';
-  if (cachedPath && existsSync(cachedPath)) {
-    try {
-      payload = JSON.parse(gunzipSync(readFileSync(cachedPath)).toString('utf8'));
-      source = 'cache';
-    } catch { /* fall through */ }
-  }
-  for (const candidate of [builtinPath, legacyBuiltinPath]) {
+  for (const [candidate, tag] of primaryCandidates) {
     if (!payload && candidate && existsSync(candidate)) {
       try {
         payload = JSON.parse(gunzipSync(readFileSync(candidate)).toString('utf8'));
-        source = 'builtin';
+        source = tag;
       } catch { /* fall through */ }
     }
   }
@@ -362,12 +359,7 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
     }
   }
 
-  let overrides = {};
-  if (overridesPath && existsSync(overridesPath)) {
-    try {
-      overrides = JSON.parse(readFileSync(overridesPath, 'utf8')).classes ?? {};
-    } catch { /* ignore */ }
-  }
+  const overrides = readL10nOverrides(dataDir, payload?.updatedAt)?.classes ?? {};
 
   const rawClasses = { ...(payload?.classes ?? {}), ...overrides };
   const db = {
@@ -401,69 +393,21 @@ export function getL10nStatus(rootDir, installRoot, dataDir = rootDir) {
   };
 }
 
-export async function updateL10nBundle(rootDir, installRoot, baseUrl = process.env.POE2_L10N_URL || defaultL10nBaseUrl, dataDir = rootDir) {
-  const cacheDir = join(dataDir, '.l10n-cache');
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
-  let remoteWorked = false;
-
-  try {
-    const manifestRes = await fetch(normalizedBase + 'l10n-manifest.json', { signal: AbortSignal.timeout(8000) });
-    if (manifestRes.ok) {
-      const manifest = await manifestRes.json();
-      const fileName = manifest?.file || 'poe2db-mods.json.gz';
-      if (manifest?.kind === 'l10n' || manifest?.sha256) {
-        const res = await fetch(normalizedBase + fileName, { signal: AbortSignal.timeout(25000) });
-        if (!res.ok) throw new Error(`无法下载汉化词缀包（HTTP ${res.status}）。`);
-        const modsGz = Buffer.from(await res.arrayBuffer());
-        if (manifest.sha256) {
-          const actual = createHash('sha256').update(modsGz).digest('hex');
-          if (actual !== manifest.sha256) throw new Error('汉化词缀包校验失败，已中止更新。');
-        }
-        JSON.parse(gunzipSync(modsGz).toString('utf8'));
-        await mkdir(cacheDir, { recursive: true });
-        await Promise.all([
-          writeFile(join(cacheDir, 'poe2db-mods.json.gz'), modsGz),
-          writeFile(join(cacheDir, 'l10n-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8'),
-        ]);
-        remoteWorked = true;
-      }
-    }
-  } catch {
-    // Fall back to direct poe2db.tw l10n sync when remote Release is private or unreachable.
-  }
-
-  if (!remoteWorked) {
-    const db = loadDatabase(rootDir, installRoot, dataDir);
-    const slugs = Object.keys(db.rawClasses);
-    await syncL10nToDir(cacheDir, { slugs, log: false });
-  }
-
-  clearAffixCache();
-  return { ...getL10nStatus(rootDir, installRoot, dataDir), updateMethod: remoteWorked ? 'l10n-release' : 'live-poe2db' };
-}
-
 export async function updateL10nSlug(rootDir, installRoot, slug, dataDir = rootDir) {
   if (!slug || !/^[A-Za-z0-9_-]{2,48}$/.test(slug)) {
     throw new Error('装备大类标识无效。');
   }
-  const { pools } = await fetchSingleSlug(slug);
-  if (!Object.keys(pools).length) {
-    throw new Error(`流放编年史未返回 ${slug} 的词缀数据。`);
-  }
-  const cacheDir = join(dataDir, '.l10n-cache');
-  const overridesPath = join(cacheDir, 'overrides.json');
-  let existing = { updatedAt: null, classes: {} };
-  if (existsSync(overridesPath)) {
-    try {
-      existing = JSON.parse(readFileSync(overridesPath, 'utf8'));
-    } catch { /* reset */ }
-  }
-  existing.updatedAt = new Date().toISOString();
-  existing.classes = { ...(existing.classes ?? {}), [slug]: pools };
-  await mkdir(cacheDir, { recursive: true });
-  await writeFile(overridesPath, JSON.stringify(existing), 'utf8');
-  clearAffixCache();
-  return getL10nStatus(rootDir, installRoot, dataDir);
+  return withL10nWrite(async () => {
+    const { pools } = await fetchSingleSlug(slug);
+    if (!Object.keys(pools).length) throw new Error(`流放编年史未返回 ${slug} 的词缀数据。`);
+    const cacheDir = join(dataDir, '.l10n-cache');
+    const existing = readL10nOverrides(dataDir, loadDatabase(rootDir, installRoot, dataDir).updatedAt);
+    const overrides = { updatedAt: new Date().toISOString(), classes: { ...existing?.classes, [slug]: pools } };
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(join(cacheDir, 'overrides.json'), JSON.stringify(overrides), 'utf8');
+    clearAffixCache();
+    return getL10nStatus(rootDir, installRoot, dataDir);
+  });
 }
 
 function getCompiledClass(db, slug) {
@@ -735,6 +679,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     rollPct,
     ilvlReq: entry?.level ?? null,
     modId: entry?.modId ?? null,
+    affixLinkKey: entry?.affixLinkKey ?? null,
     dbUrl: dbUrls?.tw ?? null,
     dbUrls,
     isJewel,
@@ -753,7 +698,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
   const dbUrls = isUnique
     ? (dbUrlsFor(uniqueName) ?? baseDbUrls)
     : (slug ? dbUrlsFor(slug, 'ModifiersCalc') : baseDbUrls);
-  const { names, bases } = translateItemNames(engineDir, installRoot, item);
+  const { names, bases, poe2dbId } = translateItemNames(engineDir, installRoot, item, rootDir, dataDir);
 
   const groups = { implicits: [], prefixes: [], suffixes: [], others: [] };
   const primaryRune = parsed.runes[0] ?? null;
@@ -834,6 +779,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     mods: parsed.mods,
     names,
     bases,
+    poe2dbId,
     affixData: {
       slug,
       isJewel,
@@ -900,6 +846,8 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   category = null,
   enText = '',
   domain = 'explicit',
+  linkedParts = [],
+  knownAffixes = {},
 } = {}) {
   const rules = loadTradeRules({ rootDir, dataDir });
   // Non-explicit-affix domains (configured in l10n/trade-rules.json) are not gated by explicit roll pools
@@ -927,14 +875,25 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
 
   let chosenPool = null;
   let collected = [];
+  const getHits = (pool, hybrid) => {
+    const hits = hybrid
+      ? (pool.byHybridLine.get(skel) ?? []).map(hit => ({ ...hit.entry, ranges: hit.ranges, isHybridOnly: true }))
+      : (pool.bySkeleton.get(skel) ?? []);
+    const fallback = hits.filter(hit => knownAffixes[hit.affixLinkKey]?.domain !== domain);
+    const verified = linkedParts.flatMap(({ key, count, ranges }) => {
+      const entry = pool.byAffixKey.get(key);
+      if (!entry || (entry.lineCount > count) !== hybrid) return [];
+      return [{ ...entry, ranges, isHybridOnly: hybrid }];
+    });
+    return [...verified, ...fallback];
+  };
   for (const poolName of poolOrder) {
     const hits = [];
     for (const s of slugs) {
       const compiled = getCompiledClass(db, s);
       const pool = compiled?.pools?.get(poolName);
       if (!pool) continue;
-      const list = pool.bySkeleton.get(skel);
-      if (list?.length) hits.push(...list);
+      hits.push(...getHits(pool, false));
     }
     if (hits.length) {
       chosenPool = poolName;
@@ -950,15 +909,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
       for (const s of slugs) {
         const compiled = getCompiledClass(db, s);
         const pool = compiled?.pools?.get(poolName);
-        const hList = pool?.byHybridLine?.get(skel);
-        if (!hList?.length) continue;
-        for (const h of hList) {
-          hybridHits.push({
-            ...h.entry,
-            ranges: h.ranges,
-            isHybridOnly: true,
-          });
-        }
+        if (pool) hybridHits.push(...getHits(pool, true));
       }
       if (hybridHits.length) {
         chosenPool = poolName;
@@ -1051,9 +1002,8 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     for (const s of slugs) {
       const compiled = getCompiledClass(db, s);
       const pool = compiled?.pools?.get(chosenPool);
-      const hList = pool?.byHybridLine?.get(skel);
-      if (!hList?.length) continue;
-      for (const h of hList) {
+      if (!pool) continue;
+      for (const h of getHits(pool, true)) {
         const { max } = summarizeRanges(h.ranges);
         if (Number.isFinite(max) && max > hybridMax) hybridMax = max;
       }

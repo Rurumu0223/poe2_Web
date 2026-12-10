@@ -5,7 +5,7 @@ mod windows;
 
 use semver::Version;
 use serde::Deserialize;
-use service::{L10nStatus, LocalHttp, Paths, PobStatus, Service, Settings};
+use service::{L10nStatus, LocalHttp, Paths, PobStatus, Service, ServiceExit, Settings};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -79,17 +79,36 @@ fn serve(
         fail(&app, "无法读取 PoB2 路径设置", error);
         Settings::default()
     });
-    let mut service = start_service(&app, &paths, &settings, &origin);
+    let mut service = start_service(&app, &paths, &settings, &origin, None);
     let mut last_crash = None;
 
     loop {
-        match actions.recv_timeout(Duration::from_millis(500)) {
+        let action = actions.recv_timeout(Duration::from_millis(500));
+        let exit = match &action {
+            Ok(Action::Open) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                service.as_mut().and_then(Service::poll_exit)
+            }
+            _ => None,
+        };
+        if let Some(ServiceExit::PlannedReload { preferred_port }) = exit {
+            drop(service.take());
+            paths.log(&format!("本体更新请求重启，优先复用端口 {preferred_port}"));
+            service = start_service(&app, &paths, &settings, &origin, Some(preferred_port));
+            if let Some(service) = &service {
+                if service.port != preferred_port || matches!(action, Ok(Action::Open)) {
+                    open(&app, &format!("{}/", service.origin));
+                }
+            }
+            continue;
+        }
+
+        match action {
             Ok(Action::Open) => {
-                if service.as_mut().is_some_and(Service::exited) {
+                if exit.is_some() {
                     service = None;
                 }
                 if service.is_none() {
-                    service = start_service(&app, &paths, &settings, &origin);
+                    service = start_service(&app, &paths, &settings, &origin, None);
                 }
                 if let Some(service) = &service {
                     open(&app, &format!("{}/", service.origin));
@@ -97,7 +116,7 @@ fn serve(
             }
             Ok(Action::Restart) => {
                 stop_service(&mut service, &http, &paths, &origin);
-                service = start_service(&app, &paths, &settings, &origin);
+                service = start_service(&app, &paths, &settings, &origin, None);
                 last_crash = None;
                 if let Some(service) = &service {
                     inform(&app, "本地服务已重启", &service.origin);
@@ -113,7 +132,7 @@ fn serve(
                 }
                 settings = candidate;
                 stop_service(&mut service, &http, &paths, &origin);
-                service = start_service(&app, &paths, &settings, &origin);
+                service = start_service(&app, &paths, &settings, &origin, None);
                 last_crash = None;
                 if service.is_some() {
                     show_pob_status(&app);
@@ -125,7 +144,7 @@ fn serve(
                 return;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if !service.as_mut().is_some_and(Service::exited) {
+                if exit.is_none() {
                     continue;
                 }
                 service = None;
@@ -140,7 +159,7 @@ fn serve(
                     );
                 } else {
                     last_crash = Some(Instant::now());
-                    service = start_service(&app, &paths, &settings, &origin);
+                    service = start_service(&app, &paths, &settings, &origin, None);
                 }
             }
         }
@@ -152,9 +171,10 @@ fn start_service(
     paths: &Paths,
     settings: &Settings,
     origin: &Mutex<Option<String>>,
+    preferred_port: Option<u16>,
 ) -> Option<Service> {
     *origin.lock().unwrap() = None;
-    match Service::start(paths, settings) {
+    match Service::start(paths, settings, preferred_port) {
         Ok(service) => {
             *origin.lock().unwrap() = Some(service.origin.clone());
             Some(service)

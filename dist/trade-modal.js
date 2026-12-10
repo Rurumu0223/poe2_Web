@@ -58,9 +58,9 @@ const TRADE_UI = {
     weightMaxLbl: '≤',
     weightEst: val => val > 0 ? `目前估算 ≈ ${val}` : '填入權重或數值後自動估算',
     weightFill90: '按 90% 填總分',
-    weightClearMins: '清空單條下限',
-    weightHintV1: 'V1 規則：單條若填了「最小/最大」，該詞條仍須單獨達標；若只想按總分篩選（如三抗任選），點右側「清空單條下限」。',
-    weightHintV2: 'V2 規則：單條上下限僅作軟約束，只要所有詞條的 Σ(數值 × 權重) 達到總分即命中（支援負權重扣分）。',
+    weightClearMins: '清空加權詞條下限',
+    weightHintV1: '總分按數值乘權重計算。必須出現且達標的詞條請設為「必選」。',
+    weightHintV2: '總分由官方 V2 計算。單條上下限會一併送出，必須出現且達標的詞條請設為「必選」。',
     weightPlaceholder: '權重',
     roleMain: m => (m === 'weight' || m === 'weight2') ? '加權' : (m === 'count' ? '計數' : (m === 'not' ? '排除' : '必選')),
     roleAnd: '必選',
@@ -216,9 +216,9 @@ const TRADE_UI = {
     weightMaxLbl: '≤',
     weightEst: val => val > 0 ? `当前估算 ≈ ${val}` : '填入权重或数值后自动估算',
     weightFill90: '按 90% 填总分',
-    weightClearMins: '清空单条下限',
-    weightHintV1: 'V1 规则：单条若填了「最小/最大」，该词条仍须单独达标；若只想按总分筛选（如三抗任选），点右侧「清空单条下限」。',
-    weightHintV2: 'V2 规则：单条上下限仅作软约束，只要所有词条的 Σ(数值 × 权重) 达到总分即命中（支持负权重扣分）。',
+    weightClearMins: '清空加权词条下限',
+    weightHintV1: '总分按数值乘权重计算。必须出现且达标的词条请设为「必选」。',
+    weightHintV2: '总分由官方 V2 计算。单条上下限会一并送出，必须出现且达标的词条请设为「必选」。',
     weightPlaceholder: '权重',
     roleMain: m => (m === 'weight' || m === 'weight2') ? '加权' : (m === 'count' ? '计数' : (m === 'not' ? '排除' : '必选')),
     roleAnd: '必选',
@@ -374,9 +374,9 @@ const TRADE_UI = {
     weightMaxLbl: '≤',
     weightEst: val => val > 0 ? `Est. Score ≈ ${val}` : 'Set weights/values to estimate sum',
     weightFill90: 'Fill 90% Sum',
-    weightClearMins: 'Clear Row Mins',
-    weightHintV1: 'V1: Individual min/max still strictly apply. Click "Clear Row Mins" to search purely by combined weighted sum (e.g. any resistances).',
-    weightHintV2: 'V2: Individual min/max are soft bounds; items pass once total Σ(value × weight) meets the target sum (negative weights supported).',
+    weightClearMins: 'Clear Weighted Row Mins',
+    weightHintV1: 'The sum uses each value times its weight. Use AND for stats that must be present and meet their bounds.',
+    weightHintV2: 'Trade2 evaluates the V2 sum with the supplied row bounds. Use AND for stats that must be present and meet their bounds.',
     weightPlaceholder: 'Wt',
     roleMain: m => (m === 'weight' || m === 'weight2') ? 'Weight' : (m === 'count' ? 'Count' : (m === 'not' ? 'NOT' : 'AND')),
     roleAnd: 'AND',
@@ -537,6 +537,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   let compileSeq = 0;
   let compiledSeq = 0;
   let evaluateSeq = 0;
+  let evaluationPending = false;
+  let pendingTarget = null;
   let compileTimer = null;
   let searchTimer = null;
   let uniqueSearchTimer = null;
@@ -546,7 +548,6 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   let customRowCounter = 1;
   let editingWishlistId = null;
   let isDirty = false;
-  let suppressDirty = false;
   let isSavingWishlist = false;
   const groupHeaderCounters = new Map();
 
@@ -569,7 +570,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   }
 
   function markDirty() {
-    if (suppressDirty || !editingWishlistId) return;
+    if (!editingWishlistId) return;
     if (!isDirty) {
       isDirty = true;
       syncDirtyUI();
@@ -578,6 +579,11 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
 
   const ui = () => TRADE_UI[getLang?.()] || TRADE_UI.cn;
   const lang = () => getLang?.() || 'tw';
+
+  function readNumericInput(input) {
+    if (input.validity.badInput) return 'invalid';
+    return input.value === '' ? null : Number(input.value);
+  }
 
   function formatOwnerList(owners) {
     const l = lang();
@@ -647,17 +653,18 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     if (!draft) return;
     const t = ui();
     const maxPerSide = draft.maxAffixPerSide || (draft.category === 'jewel' ? 2 : 3);
-    const isAnd = (draft.statGroupType || 'and') === 'and';
     for (const side of ['prefix', 'suffix']) {
       const counterEl = groupHeaderCounters.get(side);
       if (!counterEl) continue;
       const units = new Set(
         draft.stats
-          .filter(r => r.enabled && getRowGroup(r) === side)
+          .filter(r => r.enabled !== false && r.statId && r.matchStatus !== 'unmatched'
+            && (r.matchStatus !== 'ambiguous' || r.ambiguityConfirmed) && getRowGroup(r) === side
+            && (r.groupRole && r.groupRole !== 'main' ? r.groupRole : (draft.statGroupType || 'and')) === 'and')
           .map(r => r.hybridGroupId || r.rowId),
       );
       const count = units.size;
-      const overflow = !draft.isUnique && isAnd && count > maxPerSide;
+      const overflow = !draft.isUnique && count > maxPerSide;
       counterEl.textContent = overflow
         ? `${t.slotCounter(count, maxPerSide)} · ${t.slotOverflow}`
         : t.slotCounter(count, maxPerSide);
@@ -882,7 +889,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     const mode = draft.statGroupType || 'and';
     $('trade-mode').value = mode;
     $('trade-count-wrap').hidden = mode !== 'count';
-    $('trade-count-min').value = draft.countMin ?? 1;
+    $('trade-count-min').value = draft.countMin ?? '';
     const countMaxIn = $('trade-count-max');
     if (countMaxIn) countMaxIn.value = draft.countMax ?? '';
     const sortSel = $('trade-sort');
@@ -908,13 +915,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     if (mode !== 'weight' && mode !== 'weight2') return 0;
     let sum = 0;
     for (const row of draft.stats) {
-      if (!row || row.enabled === false) continue;
+      if (!row || row.enabled === false || !row.statId || row.matchStatus === 'unmatched'
+        || (row.matchStatus === 'ambiguous' && !row.ambiguityConfirmed)) continue;
       if (row.groupRole === 'and' || row.groupRole === 'not') continue;
       const w = (row.weight !== null && row.weight !== undefined && row.weight !== '') ? Number(row.weight) : 1;
       if (!Number.isFinite(w)) continue;
       const baseVal = (row.min !== null && row.min !== undefined && row.min !== '' && Number.isFinite(Number(row.min)))
         ? Number(row.min)
-        : (Array.isArray(row.actualValues) && row.actualValues.length ? Number(row.actualValues[0]) : 0);
+        : (row.actualValues?.length === 1 ? Number(row.actualValues[0]) : 0);
       if (Number.isFinite(baseVal)) sum += baseVal * w;
     }
     return Math.round(sum * 100) / 100;
@@ -1142,12 +1150,18 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       const ambWrap = make('div', 'trade-ambiguous-wrap');
       ambWrap.append(make('span', '', t.ambiguousPick));
       const sel = make('select', 'trade-ambiguous-select');
-      for (const c of row.candidates) {
-        const opt = make('option', '', `[${c.domain}] ${c.texts?.[l] || c.texts?.en} (${c.texts?.en})`);
+      const placeholder = make('option', '', t.ambiguousPick);
+      placeholder.value = '';
+      placeholder.disabled = true;
+      sel.append(placeholder);
+      const labels = row.candidates.map(c => `[${c.domain}] ${c.texts?.[l] || c.texts?.en} (${c.texts?.en})`);
+      for (const [i, c] of row.candidates.entries()) {
+        const label = labels[i];
+        const opt = make('option', '', labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${label} · ${c.id}`);
         opt.value = c.id;
         sel.append(opt);
       }
-      sel.value = row.statId || row.candidates[0].id;
+      sel.value = row.ambiguityConfirmed ? row.statId : '';
       sel.addEventListener('change', async () => {
         const chosen = row.candidates.find(c => c.id === sel.value);
         if (chosen) {
@@ -1206,7 +1220,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       weightIn.placeholder = t.weightPlaceholder;
       weightIn.value = row.weight ?? 1;
       weightIn.addEventListener('input', () => {
-        row.weight = weightIn.value === '' ? null : Number(weightIn.value);
+        row.weight = readNumericInput(weightIn);
         if (weightIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
           row.enabled = true;
           check.checked = true;
@@ -1242,7 +1256,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
 
     const refs = { rowEl: el, badgeSlot, ladderHintEl, minIn, maxIn, chipsWrap };
     minIn.addEventListener('input', () => {
-      row.min = minIn.value === '' ? null : Number(minIn.value);
+      row.min = readNumericInput(minIn);
       // Typing a roll value into an unchecked non-foreign row auto-enables it for convenience
       if (minIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
         row.enabled = true;
@@ -1255,7 +1269,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       scheduleCompile();
     });
     maxIn.addEventListener('input', () => {
-      row.max = maxIn.value === '' ? null : Number(maxIn.value);
+      row.max = readNumericInput(maxIn);
       if (maxIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
         row.enabled = true;
         check.checked = true;
@@ -1442,7 +1456,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       return;
     }
 
-    copyBtn.disabled = false;
+    copyBtn.disabled = (compiled.unresolvedFilters ?? []).some(item => item.blocking);
 
     previewEl.textContent = compiled.copyChecklist || '';
 
@@ -1473,6 +1487,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     if (unresolved.length) {
       $('trade-unresolved-title').textContent = t.unresolvedTitle;
       $('trade-drop-unresolved').textContent = t.removeUnresolved;
+      $('trade-drop-unresolved').hidden = !unresolved.some(item => item.rowId && !item.blocking);
       warnList.replaceChildren(...unresolved.map(item => buildInteractiveIssueItem(item, {
         code: 'unresolved',
         tagText: t.issueTags.unresolved,
@@ -1487,7 +1502,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     if (warnings.length) extraWarn.textContent = warnings.join(' ');
 
     openBtn.textContent = compiled.prefillVerified ? t.openOfficial : t.openPortal;
-    openBtn.disabled = Boolean(compiled.requiresConfirmation);
+    openBtn.disabled = Boolean(compiled.requiresConfirmation || !compiled.tradeUrl);
   }
 
   function invalidateCompiled() {
@@ -1504,7 +1519,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   }
 
   async function runCompile(expectedSeq = null) {
-    if (!draft) return;
+    if (!draft || evaluationPending) return;
     const seq = expectedSeq ?? invalidateCompiled();
     try {
       const result = await api('/api/trade/link', {
@@ -1527,16 +1542,24 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     }
   }
 
-  function scheduleCompile() {
-    markDirty();
+  function scheduleCompile(edited = true) {
+    if (edited) markDirty();
     clearTimeout(compileTimer);
     const seq = invalidateCompiled();
     compileTimer = setTimeout(() => runCompile(seq), 120);
   }
 
-  async function reevaluateDraftStats(autoDisableForeign = true) {
+  function reevaluateDraftStats(autoDisableForeign = true, edited = true) {
+    pendingTarget = refreshDraftStats(autoDisableForeign, edited);
+    return pendingTarget;
+  }
+
+  async function refreshDraftStats(autoDisableForeign, edited) {
     if (!draft) return;
+    if (edited) markDirty();
     const myEvalSeq = ++evaluateSeq;
+    evaluationPending = true;
+    const requestedRows = draft.stats.map(row => ({ row, statId: row.statId }));
     invalidateCompiled();
     try {
       const evaluated = await api('/api/trade/evaluate', {
@@ -1557,83 +1580,85 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       if (myEvalSeq !== evaluateSeq) return;
       draft.poolSlugs = evaluated.poolSlugs ?? [];
       draft.maxAffixPerSide = evaluated.maxAffixPerSide ?? (draft.category === 'jewel' ? 2 : 3);
-      if (Array.isArray(evaluated.stats)) draft.stats = evaluated.stats;
+      evaluated.stats?.forEach((result, i) => {
+        const requested = requestedRows[i];
+        if (!requested || requested.row.statId !== requested.statId || !draft.stats.includes(requested.row)) return;
+        requested.row.group = result.group;
+        requested.row.tierLadder = result.tierLadder;
+        if (autoDisableForeign && result.tierLadder?.foreignUnique) requested.row.enabled = false;
+      });
     } catch {
       if (myEvalSeq !== evaluateSeq) return;
     }
+    evaluationPending = false;
     renderItemBanner();
     renderStatsList();
-    scheduleCompile();
+    scheduleCompile(false);
   }
 
-  async function selectUniqueItem(uniqueName) {
+  function selectUniqueItem(uniqueName) {
+    pendingTarget = applyUniqueItem(uniqueName);
+    return pendingTarget;
+  }
+
+  async function applyUniqueItem(uniqueName) {
     if (!draft || !uniqueName) return;
+    const seq = ++evaluateSeq;
+    evaluationPending = true;
+    invalidateCompiled();
     try {
       const detail = await api('/api/trade/uniques/detail?name=' + encodeURIComponent(uniqueName));
+      if (seq !== evaluateSeq || !dialog.open) return;
       draft.isUnique = true;
       draft.uniqueName = detail.name;
       draft.baseName = detail.baseName;
       draft.category = detail.category || draft.category;
       draft.limitBaseType = true;
+      draft.lockPoolSlug = false;
+      draft.slug = null;
       draft.source = {
         ...(draft.source ?? {}),
+        slug: null,
         rarity: 'UNIQUE',
         names: detail.names,
         bases: detail.bases,
       };
       $('trade-category').value = draft.category || '';
 
-      // 1. Re-evaluate existing rows against the newly selected unique (auto-dims foreign unique exclusive mods!)
-      const evaluated = await api('/api/trade/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          isUnique: true,
-          uniqueName: detail.name,
-          category: draft.category,
-          baseName: detail.baseName,
-          limitBaseType: true,
-          slug: null,
-          autoDisableForeign: true,
-          stats: draft.stats,
-        }),
+      const previousRows = new Set(draft.stats);
+      const templateRows = (detail.stats ?? []).map(template => {
+        const previous = [...previousRows].find(row => row.statId && (row.statId === template.statId
+          || (row.ambiguityConfirmed && template.candidates?.some(candidate => candidate.id === row.statId))));
+        if (!previous) return template;
+        previousRows.delete(previous);
+        return {
+          ...template,
+          ...(previous.ambiguityConfirmed ? {
+            statId: previous.statId,
+            ambiguityConfirmed: true,
+            matchStatus: 'matched',
+            officialTextByLang: previous.officialTextByLang,
+            reason: null,
+          } : {}),
+          enabled: previous.enabled,
+          min: previous.min,
+          max: previous.max,
+          weight: previous.weight,
+          groupRole: previous.groupRole,
+          actualValues: previous.actualValues,
+        };
       });
-      const existingRows = Array.isArray(evaluated.stats) ? evaluated.stats : draft.stats;
-
-      // Keep foreign-unique dimmed rows (so user sees them grayed out!) + any user-kept matching rows, then attach new unique's default mods
-      const seenStatIds = new Set();
-      const seenEnTexts = new Set();
-      const merged = [];
-
-      // Put the newly selected unique's default mods first
-      for (const m of detail.stats ?? []) {
-        if (m.statId) seenStatIds.add(m.statId);
-        const enKey = String(m.textByLang?.en || '').toLowerCase().trim();
-        if (enKey) seenEnTexts.add(enKey);
-        merged.push(m);
-      }
-
-      // Retain existing rows that don't duplicate the new unique's default mods:
-      // - foreignUnique rows stay (dimmed & unchecked) so the cross-unique dimming is crystal clear
-      // - non-unique / manually added enabled rows stay too
-      for (const oldRow of existingRows) {
-        const enKey = String(oldRow.textByLang?.en || '').toLowerCase().trim();
-        if ((oldRow.statId && seenStatIds.has(oldRow.statId)) || (enKey && seenEnTexts.has(enKey))) {
-          continue;
-        }
-        if (oldRow.tierLadder?.foreignUnique || oldRow.enabled) {
-          merged.push(oldRow);
-        }
-      }
-
       draft.poolSlugs = [];
-      draft.stats = merged;
+      draft.stats = [...templateRows, ...previousRows];
       $('trade-unique-search').value = '';
       $('trade-unique-results').hidden = true;
       renderItemBanner();
       renderStatsList();
-      scheduleCompile();
+      await reevaluateDraftStats(true);
     } catch (error) {
+      if (seq !== evaluateSeq) return;
+      evaluationPending = false;
+      scheduleCompile(false);
       onNotice?.(error.message || '无法加载暗金词条模板。');
     }
   }
@@ -1938,11 +1963,13 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     const customLabel = labelIn?.value?.trim() || null;
     const wasEditing = Boolean(editingWishlistId);
     isSavingWishlist = true;
+    dialog.inert = true;
     if (btn) {
       btn.disabled = true;
       btn.textContent = ui().savingBtn;
     }
     try {
+      await pendingTarget;
       const res = await api('/api/trade/wishlist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1956,6 +1983,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       if (res?.item?.id) editingWishlistId = res.item.id;
       isDirty = false;
       isSavingWishlist = false;
+      dialog.inert = false;
       syncDirtyUI();
       onWishlistChange?.(res.wishlist, res.item, { openDrawer: !wasEditing && !autoSaved });
       if (closeAfter) {
@@ -1974,6 +2002,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       return true;
     } catch (error) {
       isSavingWishlist = false;
+      dialog.inert = false;
       if (btn) btn.disabled = false;
       syncDirtyUI();
       onNotice?.(error.message || '保存预购清单失败。');
@@ -1982,6 +2011,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   }
 
   async function handleRequestClose() {
+    if (isSavingWishlist) return;
     if (editingWishlistId && isDirty) {
       await persistWishlist({ closeAfter: true, autoSaved: true });
       return;
@@ -1991,10 +2021,18 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
 
   $('close-trade').addEventListener('click', () => { handleRequestClose(); });
   dialog.addEventListener('cancel', event => {
-    if (editingWishlistId && isDirty) {
+    if (isSavingWishlist || (editingWishlistId && isDirty)) {
       event.preventDefault();
       handleRequestClose();
     }
+  });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    evaluateSeq++;
+    evaluationPending = false;
+    pendingTarget = null;
+    clearTimeout(compileTimer);
+    invalidateCompiled();
   });
   $('trade-wishlist-label')?.addEventListener('input', () => markDirty());
   $('trade-discard-wishlist-btn')?.addEventListener('click', () => {
@@ -2078,9 +2116,6 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   $('trade-mode').addEventListener('change', () => {
     if (!draft) return;
     draft.statGroupType = $('trade-mode').value;
-    if (draft.statGroupType === 'count' && !draft.countMin) {
-      draft.countMin = Math.max(1, draft.stats.filter(s => s.enabled).length - 1);
-    }
     if (draft.statGroupType === 'weight' || draft.statGroupType === 'weight2') {
       for (const row of draft.stats) {
         if (row.weight === undefined || row.weight === null) row.weight = 1;
@@ -2091,16 +2126,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     updateGroupCounters();
     scheduleCompile();
   });
-  $('trade-count-min').addEventListener('input', () => {
-    if (!draft) return;
-    draft.countMin = Math.max(1, Number($('trade-count-min').value) || 1);
-    scheduleCompile();
-  });
-  $('trade-count-max')?.addEventListener('input', () => {
-    if (!draft) return;
-    draft.countMax = $('trade-count-max').value === '' ? null : Math.max(1, Number($('trade-count-max').value) || 1);
-    scheduleCompile();
-  });
+  for (const bound of ['min', 'max']) {
+    const input = $(`trade-count-${bound}`);
+    input.addEventListener('input', () => {
+      if (!draft) return;
+      draft[bound === 'min' ? 'countMin' : 'countMax'] = readNumericInput(input);
+      scheduleCompile();
+    });
+  }
   $('trade-sort')?.addEventListener('change', () => {
     if (!draft) return;
     draft.sort = $('trade-sort').value || 'price_asc';
@@ -2108,12 +2141,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   });
   $('trade-weight-min')?.addEventListener('input', () => {
     if (!draft) return;
-    draft.weightMin = $('trade-weight-min').value === '' ? null : Number($('trade-weight-min').value);
+    const input = $('trade-weight-min');
+    draft.weightMin = readNumericInput(input);
     scheduleCompile();
   });
   $('trade-weight-max')?.addEventListener('input', () => {
     if (!draft) return;
-    draft.weightMax = $('trade-weight-max').value === '' ? null : Number($('trade-weight-max').value);
+    const input = $('trade-weight-max');
+    draft.weightMax = readNumericInput(input);
     scheduleCompile();
   });
   $('trade-weight-fill-90')?.addEventListener('click', () => {
@@ -2129,7 +2164,6 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     for (const row of draft.stats) {
       if (row.groupRole !== 'and' && row.groupRole !== 'not') {
         row.min = null;
-        row.max = null;
       }
     }
     renderStatsList();
@@ -2159,7 +2193,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   });
   $('trade-drop-unresolved').addEventListener('click', () => {
     if (!draft || !compiled?.unresolvedFilters?.length) return;
-    const badIds = new Set(compiled.unresolvedFilters.map(u => u.rowId));
+    const badIds = new Set(compiled.unresolvedFilters.filter(u => u.rowId && !u.blocking).map(u => u.rowId));
     for (const row of draft.stats) {
       if (badIds.has(row.rowId)) row.enabled = false;
     }
@@ -2183,10 +2217,9 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     if (!draft) return;
     draft.statGroupType = 'count';
     draft.countMin = Math.max(1, Math.min(draft.maxAffixPerSide || 3, draft.stats.filter(s => s.enabled).length - 1));
-    $('trade-mode').value = 'count';
-    $('trade-count-wrap').hidden = false;
-    $('trade-count-min').value = draft.countMin;
-    updateGroupCounters();
+    draft.countMax = null;
+    renderItemBanner();
+    renderStatsList();
     scheduleCompile();
   });
 
@@ -2344,19 +2377,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     try {
       await ensureMeta(false);
       draft = JSON.parse(JSON.stringify(spec));
-      draft.stats = Array.isArray(draft.stats) ? draft.stats : [];
+      draft.stats = Array.isArray(draft.stats) ? draft.stats.map(row => ({ ...row, enabled: row.enabled !== false })) : [];
       resetDialogChrome(wishlistId, label);
       renderHeaderAndLabels();
       populateMetaSelects();
       renderItemBanner();
       renderStatsList();
       if (!dialog.open) dialog.showModal();
-      suppressDirty = true;
-      try {
-        await reevaluateDraftStats(false);
-      } finally {
-        suppressDirty = false;
-      }
+      await reevaluateDraftStats(false, false);
     } catch (error) {
       onNotice?.(error.message || '无法加载该预购清单筛选条件。');
     }
@@ -2372,5 +2400,5 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     runCompile();
   }
 
-  return { openForItem, openBlank, openFromSpec, rerenderLang };
+  return { openForItem, openBlank, openFromSpec, rerenderLang, invalidateMeta: () => { meta = null; } };
 }

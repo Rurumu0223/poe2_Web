@@ -2,7 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
+import { lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
+import { l10nFileCandidates, TRADE_MAPPING_FILE } from './l10n-store.mjs';
+import { getVerifiedTradeAffixLinks, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
   getRealmAdapter,
@@ -46,10 +49,7 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
   const key = `${baseRoot ?? ''}|${dataDir ?? ''}`;
   if (basesIndexCache.has(key)) return basesIndexCache.get(key);
 
-  const candidates = [
-    dataDir ? join(dataDir, '.l10n-cache', 'bases-index.json.gz') : null,
-    baseRoot ? join(baseRoot, 'l10n', 'bases-index.json.gz') : null,
-  ].filter(Boolean);
+  const candidates = l10nFileCandidates(baseRoot, dataDir, 'bases-index.json.gz').map(([path]) => path);
 
   let payload = null;
   for (const p of candidates) {
@@ -71,10 +71,11 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
 
   const categoryCounts = {};
   const bases = payload.bases.map(b => {
+    const chronicle = lookupPoE2DBItemNames(baseRoot, dataDir, { baseName: b.n }).bases;
     categoryCounts[b.cat] = (categoryCounts[b.cat] || 0) + 1;
     return {
       name: b.n,
-      names: { en: b.n, tw: b.tw || b.n, cn: b.cn || b.tw || b.n },
+      names: { en: b.n, tw: chronicle?.tw || b.tw || b.n, cn: chronicle?.cn || b.cn || b.tw || b.n },
       category: b.cat,
       subType: b.sub || 'default',
       slug: b.slug || null,
@@ -88,7 +89,7 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
       aps: b.aps ?? null,
       crit: b.crit ?? null,
       imp: b.imp ?? null,
-      searchBlob: [b.n, b.tw, b.cn, b.imp].filter(Boolean).join(' ').toLowerCase(),
+      searchBlob: [b.n, b.tw, b.cn, chronicle?.tw, chronicle?.cn, b.imp].filter(Boolean).join(' ').toLowerCase(),
     };
   });
 
@@ -145,14 +146,11 @@ export function queryTradeBases(ctx, { category = null, subType = null, query = 
   };
 }
 
-function loadUniquesIndex({ baseRoot, dataDir = baseRoot } = {}) {
-  const key = `${baseRoot ?? ''}|${dataDir ?? ''}`;
+function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
+  const key = `${baseRoot ?? ''}|${dataDir ?? ''}|${installRoot ?? ''}`;
   if (uniquesIndexCache.has(key)) return uniquesIndexCache.get(key);
 
-  const candidates = [
-    dataDir ? join(dataDir, '.l10n-cache', 'uniques-index.json.gz') : null,
-    baseRoot ? join(baseRoot, 'l10n', 'uniques-index.json.gz') : null,
-  ].filter(Boolean);
+  const candidates = l10nFileCandidates(baseRoot, dataDir, 'uniques-index.json.gz').map(([path]) => path);
 
   let payload = null;
   for (const p of candidates) {
@@ -172,26 +170,62 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot } = {}) {
     return empty;
   }
 
+  let mapping;
+  try {
+    mapping = loadTradeMapping({ baseRoot, dataDir, installRoot });
+  } catch { /* Unique names and raw tiers remain available without a market mapping. */ }
+
+  const exclByStatId = new Map(Object.entries(payload.exclByStatId ?? {}));
+  const exclBySkel = new Map(Object.entries(payload.exclBySkel ?? {}));
+  const mergeIndexedRows = (rows, owner) => mergeTradeStatRows(rows, mapping, m => m.en, (parts, text) => {
+    const first = parts[0];
+    if (parts.some(m => m.d !== first.d || (m.tags ?? []).join('|') !== (first.tags ?? []).join('|'))) return null;
+    const matches = findTradeStatMatches(mapping, text, first.d);
+    if (!matches.length) return null;
+    const ids = matches.map(({ entry }) => entry.id);
+    const exclusive = parts.some(m => m.excl);
+    if (exclusive) {
+      for (const id of ids) {
+        const owners = exclByStatId.get(id) ?? [];
+        if (!owners.includes(owner)) exclByStatId.set(id, [...owners, owner]);
+      }
+    }
+    const rolls = sharedTradeRolls(matches);
+    const [roll] = rolls.length === 1 ? rolls : [];
+    return {
+      ...first, en: text, statId: ids.length === 1 ? ids[0] : null,
+      candidateIds: ids.length > 1 ? ids : undefined,
+      min: roll?.[0] ?? null, max: roll?.[1] ?? null,
+      range: roll ? (roll[0] === roll[1] ? String(roll[0]) : `${roll[0]}–${roll[1]}`) : null,
+      fixed: Boolean(roll && roll[0] === roll[1]), isRange: false, excl: exclusive,
+    };
+  });
+
   const byNameLower = new Map();
   const uniques = payload.uniques.map(u => {
+    const chronicle = lookupPoE2DBItemNames(baseRoot, dataDir, { uniqueName: u.n, baseName: u.b });
     const rec = {
       name: u.n,
-      names: { en: u.n, tw: u.tw || u.n, cn: u.cn || u.tw || u.n },
+      poe2dbId: chronicle.id,
+      names: { en: u.n, tw: chronicle.names?.tw || u.tw || u.n, cn: chronicle.names?.cn || u.cn || u.tw || u.n },
       baseName: u.b,
-      bases: { en: u.b, tw: u.btw || u.b, cn: u.bcn || u.btw || u.b },
+      bases: { en: u.b, tw: chronicle.bases?.tw || u.btw || u.b, cn: chronicle.bases?.cn || u.bcn || u.btw || u.b },
       category: u.cat || null,
-      imp: Array.isArray(u.imp) ? u.imp : [],
-      exp: Array.isArray(u.exp) ? u.exp : [],
-      searchBlob: [u.n, u.tw, u.cn, u.b, u.btw, u.bcn].filter(Boolean).join(' ').toLowerCase(),
+      imp: mergeIndexedRows(Array.isArray(u.imp) ? u.imp : [], u.n),
+      exp: mergeIndexedRows(Array.isArray(u.exp) ? u.exp : [], u.n),
+      searchBlob: [u.n, u.tw, u.cn, u.b, u.btw, u.bcn, chronicle.id, chronicle.names?.tw, chronicle.names?.cn,
+        chronicle.bases?.tw, chronicle.bases?.cn].filter(Boolean).join(' ').toLowerCase(),
     };
     byNameLower.set(u.n.toLowerCase(), rec);
     if (u.tw) byNameLower.set(u.tw.toLowerCase(), rec);
     if (u.cn) byNameLower.set(u.cn.toLowerCase(), rec);
     return rec;
   });
-
-  const exclByStatId = new Map(Object.entries(payload.exclByStatId ?? {}));
-  const exclBySkel = new Map(Object.entries(payload.exclBySkel ?? {}));
+  for (const rec of uniques) {
+    for (const key of [rec.poe2dbId, rec.names.tw, rec.names.cn]) {
+      if (key && !byNameLower.has(key.toLowerCase())) byNameLower.set(key.toLowerCase(), rec);
+    }
+  }
 
   const compiled = {
     indexVersion: payload.indexVersion || '1.0.0',
@@ -243,19 +277,43 @@ function findMatchingModOnUnique(uRec, row) {
   return null;
 }
 
-function normalizeSkeleton(text) {
-  return String(text ?? '')
-    .replace(/\[([^|\]]+)\|([^\]]+)\]/g, '$2')
-    .replace(/\[([^\]]+)\]/g, '$1')
-    .replace(/\r?\n/g, ' ')
-    .replace(/[—–]/g, '-')
-    .replace(/\(Local\)/gi, '')
-    .replace(/(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?![A-Za-z0-9_])/g, '#')
-    .replace(/\+#/g, '#')
-    .replace(/#/g, ' # ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+function mergeTradeStatRows(rows, mapping, getText, merge) {
+  if (!mapping) return rows;
+  const result = [];
+  for (let i = 0; i < rows.length; i++) {
+    let combined;
+    // Prefer the longest complete official stat over matches for individual lines.
+    for (let count = Math.min(mapping.maxStatLines, rows.length - i); count >= 2; count--) {
+      const parts = rows.slice(i, i + count);
+      combined = merge(parts, parts.map(getText).join(' '));
+      if (combined) {
+        i += count - 1;
+        break;
+      }
+    }
+    result.push(combined ?? rows[i]);
+  }
+  return result;
+}
+
+function findTradeStatMatches(mapping, text, domain) {
+  const candidates = mapping?.bySkeleton.get(normalizeSkeleton(text)) ?? [];
+  const result = [];
+  for (const entry of candidates) {
+    if (domain && entry.domain !== domain) continue;
+    const rolls = tradeRolls(entry.texts.en, text);
+    if (rolls) result.push({ entry, rolls });
+  }
+  return result;
+}
+
+function sharedTradeRolls(matches) {
+  const rolls = matches[0]?.rolls ?? [];
+  return matches.every(match => JSON.stringify(match.rolls) === JSON.stringify(rolls)) ? rolls : [];
+}
+
+function scalarTradeRolls(matches) {
+  return sharedTradeRolls(matches).filter(([min, max]) => min === max).map(([value]) => value);
 }
 
 function extractNumbers(lines) {
@@ -270,7 +328,7 @@ function extractNumbers(lines) {
   return nums;
 }
 
-function validateMappingPayload(payload) {
+export function validateMappingPayload(payload) {
   return Boolean(
     payload
     && typeof payload === 'object'
@@ -351,19 +409,21 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   const key = `${baseRoot}|${dataDir}|${installRoot ?? ''}`;
   if (mappingCache.has(key)) return mappingCache.get(key);
 
-  const candidates = [
-    dataDir ? [join(dataDir, '.l10n-cache', 'trade2-mapping.json.gz'), 'cache'] : null,
-    baseRoot ? [join(baseRoot, 'l10n', 'trade2-mapping.json.gz'), 'builtin'] : null,
-  ].filter(Boolean);
+  const candidates = l10nFileCandidates(baseRoot, dataDir, TRADE_MAPPING_FILE);
 
   let payload = null;
+  let links = null;
+  let fingerprint = null;
   let source = 'none';
   for (const [filePath, tag] of candidates) {
     if (!existsSync(filePath)) continue;
     try {
-      const parsed = JSON.parse(gunzipSync(readFileSync(filePath)).toString('utf8'));
+      const bytes = readFileSync(filePath);
+      const parsed = JSON.parse(gunzipSync(bytes).toString('utf8'));
       if (validateMappingPayload(parsed)) {
         payload = parsed;
+        fingerprint = hashData(bytes);
+        links = getVerifiedTradeAffixLinks({ baseRoot, dataDir }, fingerprint);
         source = tag;
         break;
       }
@@ -374,23 +434,33 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     payload = buildFallbackFromPob2Meta(installRoot);
     if (payload) source = 'pob2-fallback';
   }
+  fingerprint ??= hashData(JSON.stringify(payload));
   if (!payload) {
     throw new Error('无法加载 Trade2 市集词条映射包（l10n/trade2-mapping.json.gz）。');
   }
 
   const byId = new Map();
   const bySkeleton = new Map();
+  const affixPartsByStat = new Map();
+  for (const [key, link] of Object.entries(links?.links ?? {})) for (const part of link.parts) {
+    const parts = affixPartsByStat.get(part.id) ?? [];
+    parts.push({ key, count: part.count, ranges: part.ranges });
+    affixPartsByStat.set(part.id, parts);
+  }
   const searchable = [];
+  let maxStatLines = 2;
 
   for (const raw of payload.stats) {
     const isLocal = /\(Local\)/i.test(raw.en);
     const skel = normalizeSkeleton(raw.en);
+    maxStatLines = Math.max(maxStatLines, String(raw.en ?? '').split('\n').length);
     const texts = {
       en: raw.en,
       tw: raw.tw || raw.en,
       cn: raw.cn || raw.tw || raw.en,
     };
-    const aliases = Array.isArray(raw.a) ? raw.a : [];
+    const preferredAliases = Array.isArray(raw.a) ? raw.a : [];
+    const aliases = [...new Set([...preferredAliases, ...(links?.aliases?.[raw.id] ?? [])])];
     const entry = {
       id: raw.id,
       domain: raw.d || 'explicit',
@@ -398,6 +468,7 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       skeleton: skel,
       texts,
       aliases,
+      popular: preferredAliases.length > 0,
       options: Array.isArray(raw.opt) ? raw.opt : null,
       searchBlob: [raw.id, texts.en, texts.tw, texts.cn, ...aliases].join(' ').toLowerCase(),
     };
@@ -416,17 +487,26 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   const compiled = {
     source,
     mappingVersion: payload.mappingVersion || '1.0.0',
+    fingerprint,
     gamePatch: payload.gamePatch || '1.0.0',
     updatedAt: payload.updatedAt || null,
     originSource: payload.source || null,
     statCount: searchable.length,
     realms: payload.realms,
+    maxStatLines,
+    affixLinks: links?.links ?? {},
+    affixPartsByStat,
+    affixLinkCoverage: links?.coverage ?? null,
     byId,
     bySkeleton,
     searchable,
   };
   mappingCache.set(key, compiled);
   return compiled;
+}
+
+export function getTradeMappingRevision(ctx) {
+  return loadTradeMapping(ctx).fingerprint;
 }
 
 export async function refreshLiveLeaguesIfStale(force = false) {
@@ -490,6 +570,7 @@ export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
     dataBundle: {
       tradeRules: { version: rules.rulesVersion, source: rules.source },
       tradeMapping: { version: db.mappingVersion, source: db.source, count: db.statCount },
+      tradeAffixLinks: db.affixLinkCoverage,
       uniquesIndex: { version: uIdx.indexVersion ?? null, count: uIdx.uniqueCount ?? 0 },
       basesIndex: { version: bIdx.indexVersion ?? null, count: bIdx.baseCount ?? 0 },
     },
@@ -559,11 +640,40 @@ function isDamageRangeLine(text) {
     || /[+-]?\d+(?:\.\d+)?\s+to\s+[+-]?\d+(?:\.\d+)?\s+(?:physical|fire|cold|lightning|chaos|elemental)\s+damage/i.test(s);
 }
 
+function resolveLinkedAffix(db, affix, rawLines, rules) {
+  const link = db.affixLinks[affix.affixLinkKey];
+  if (!link?.parts?.length || preferredDomainsForAffix(affix, rules)[0] !== link.domain) return null;
+  let offset = 0;
+  const rows = [];
+  for (const part of link.parts) {
+    const entry = db.byId.get(part.id);
+    if (!entry || entry.domain !== link.domain || part.start !== offset || part.count < 1) return null;
+    offset += part.count;
+    if (offset > rawLines.length) return null;
+    const lines = rawLines.slice(part.start, offset);
+    const text = lines.join(' ');
+    const rolls = tradeRolls(entry.texts.en, text);
+    if (!rolls || rolls.some(([min, max]) => min !== max)) return null;
+    const localized = affix.linesByLang;
+    const linesByLang = localized && Object.fromEntries(['en', 'tw', 'cn'].map(lang => [lang,
+      localized[lang]?.length === rawLines.length ? localized[lang].slice(part.start, offset) : [entry.texts[lang]],
+    ]));
+    rows.push({
+      affix: { ...affix, text, lines, linesByLang },
+      match: {
+        matchStatus: 'matched', statId: entry.id, domain: entry.domain, officialTexts: entry.texts,
+        actualValues: rolls.map(([value]) => value), reason: null, candidates: [], matchMethod: 'affix-id',
+      },
+    });
+  }
+  return offset === rawLines.length ? rows : null;
+}
+
 function matchAffixToTradeStats(db, affix, categoryId, rules) {
   const lines = Array.isArray(affix?.lines) && affix.lines.length
     ? affix.lines
     : (affix?.text ? [affix.text] : []);
-  const actualValues = Array.isArray(affix?.values) && affix.values.length
+  let actualValues = Array.isArray(affix?.values) && affix.values.length
     ? affix.values
     : extractNumbers(lines);
 
@@ -580,7 +690,11 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
   const preferLocalForThisMod = (localGroup === 'armour' && isArmourLocalText)
     || (localGroup === 'weapon' && isWeaponLocalText);
 
-  const matchedEntries = fullSkel ? (db.bySkeleton.get(fullSkel) ?? []) : [];
+  const skeletonMatches = db.bySkeleton.get(fullSkel) ?? [];
+  const isMultiline = lines.length > 1 || affix.joinedTradeStat || /\r?\n/.test(joined)
+    || skeletonMatches.some(entry => /\r?\n/.test(entry.texts.en));
+  const exactMatches = isMultiline ? findTradeStatMatches(db, joined) : null;
+  const matchedEntries = exactMatches?.map(({ entry }) => entry) ?? skeletonMatches;
 
   if (!matchedEntries.length) {
     return {
@@ -607,6 +721,7 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
   // Exclude option-based stats if non-option exact match exists
   const nonOpt = domainHits.filter(e => !e.options);
   if (nonOpt.length) domainHits = nonOpt;
+  if (exactMatches) actualValues = scalarTradeRolls(exactMatches.filter(({ entry }) => domainHits.includes(entry)));
 
   if (domainHits.length === 1) {
     const hit = domainHits[0];
@@ -816,6 +931,7 @@ function buildRowTierLadder(row, target, ctx = {}) {
   }
 
   const enText = row?.officialTextByLang?.en || row?.textByLang?.en || '';
+  const linked = row.statId ? loadTradeMapping(ctx) : null;
   const ladder = lookupStatTierLadder(
     { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot },
     {
@@ -826,6 +942,8 @@ function buildRowTierLadder(row, target, ctx = {}) {
       category: target?.category || null,
       enText,
       domain: row?.domain || 'explicit',
+      linkedParts: linked?.affixPartsByStat.get(row.statId),
+      knownAffixes: linked?.affixLinks,
     },
   );
 
@@ -869,7 +987,7 @@ export function evaluateTradeStats(spec, ctx = {}) {
   const stats = rows.map(row => {
     const tierLadder = buildRowTierLadder(row, target, ctx);
     const group = classifyTradeRowGroup(row, tierLadder, isUnique);
-    const enabled = (autoDisableForeign && tierLadder.foreignUnique) ? false : row.enabled;
+    const enabled = row.enabled !== false && !(autoDisableForeign && tierLadder.foreignUnique);
     return {
       ...row,
       enabled,
@@ -949,7 +1067,9 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
   };
 
   const makeModRow = (m, isImp, idx) => {
-    const entry = m.statId ? db.byId.get(m.statId) : null;
+    const candidates = (m.candidateIds ?? (m.statId ? [m.statId] : [])).map(id => db.byId.get(id)).filter(Boolean);
+    const entry = candidates[0];
+    const ambiguous = candidates.length > 1;
     const textByLang = {
       en: m.en,
       tw: entry?.texts?.tw || m.tw || m.en,
@@ -970,9 +1090,10 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
       modId: null,
       statId: entry ? entry.id : null,
       domain: entry ? entry.domain : (isImp ? 'implicit' : 'explicit'),
-      matchStatus: entry ? 'matched' : 'unmatched',
-      reason: entry ? null : '此暗金默认词条暂未对应单一官方 Trade2 数值词条（按暗金名搜索时会自动包含）。',
-      candidates: entry ? [{ id: entry.id, domain: entry.domain, texts: entry.texts, isLocal: entry.isLocal }] : [],
+      matchStatus: ambiguous ? 'ambiguous' : (entry ? 'matched' : 'unmatched'),
+      reason: ambiguous ? '此完整词条对应多个同名官方筛选项，请确认后再搜索。'
+        : (entry ? null : '此暗金默认词条暂未对应单一官方 Trade2 数值词条（按暗金名搜索时会自动包含）。'),
+      candidates: candidates.map(({ id, domain, texts, isLocal }) => ({ id, domain, texts, isLocal })),
       actualValues: [],
       min: null,
       max: null,
@@ -990,6 +1111,7 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
 
   return {
     name: rec.name,
+    poe2dbId: rec.poe2dbId,
     names: rec.names,
     baseName: rec.baseName,
     bases: rec.bases,
@@ -1020,12 +1142,46 @@ export function buildTradeDraftFromItem(item, {
   const limitBaseType = isUnique || Boolean(baseName);
   const groups = item?.affixData?.groups ?? item?.affixes ?? {};
 
-  const orderedAffixes = [
+  const affixes = [
     ...(groups.implicits ?? []).map(a => ({ ...a, _group: 'implicit' })),
     ...(groups.prefixes ?? []).map(a => ({ ...a, _group: 'prefix' })),
     ...(groups.suffixes ?? []).map(a => ({ ...a, _group: 'suffix' })),
     ...(groups.others ?? []).map(a => ({ ...a, _group: isUnique ? 'unique' : 'other' })),
   ];
+  const orderedAffixes = mergeTradeStatRows(
+    affixes,
+    db,
+    affix => affix.lines?.join(' ') || affix.text || '',
+    (parts, text) => {
+      const first = parts[0];
+      if (parts.some(affix => db.affixLinks[affix.affixLinkKey])) return null;
+      const modIds = new Set(parts.map(a => a.modId).filter(Boolean));
+      if (modIds.size > 1 || parts.some(a => first._group !== a._group || first.affixType !== a.affixType
+        || (first.tagKeys ?? []).join('|') !== (a.tagKeys ?? []).join('|'))) return null;
+      const allMatches = findTradeStatMatches(db, text);
+      const domains = preferredDomainsForAffix(first, rules);
+      const domain = domains.find(value => allMatches.some(({ entry }) => entry.domain === value));
+      if (!domain) return null;
+      const matches = allMatches.filter(({ entry }) => entry.domain === domain);
+      const entry = matches[0].entry;
+      const values = scalarTradeRolls(matches);
+      const localized = s => {
+        let index = 0;
+        return s.replace(/\s*\r?\n\s*/g, ' ').replace(/#/g, () => String(values[index++] ?? '#'));
+      };
+      return {
+        ...first,
+        text,
+        lines: [text],
+        joinedTradeStat: true,
+        linesByLang: {
+          en: [text],
+          tw: [localized(entry.texts.tw)],
+          cn: [localized(entry.texts.cn)],
+        },
+      };
+    },
+  );
 
   const ratio = Number.isFinite(Number(relaxPct)) && Number(relaxPct) > 0 ? Number(relaxPct) / 100 : 1;
   const target = { isUnique, uniqueName, category, baseName, limitBaseType, slug };
@@ -1076,6 +1232,8 @@ export function buildTradeDraftFromItem(item, {
       tierLabel: affix.tierNote || affix.tierLabel || (affix.tier ? `T${affix.tier}` : null),
       rangeText: isHybridPart ? null : (affix.rangeText ?? null),
       modId: affix.modId ?? null,
+      affixLinkKey: affix.affixLinkKey ?? null,
+      matchMethod: matched.matchMethod ?? null,
       statId: matched.statId,
       domain: matched.domain,
       matchStatus,
@@ -1100,6 +1258,14 @@ export function buildTradeDraftFromItem(item, {
     const rawLines = Array.isArray(affix?.lines) && affix.lines.length
       ? affix.lines
       : (affix?.text ? [affix.text] : []);
+    const linked = resolveLinkedAffix(db, affix, rawLines, rules);
+    if (linked) {
+      const hybridGroupId = linked.length > 1 ? `hyb_${idx + 1}` : null;
+      for (const row of linked) {
+        stats.push(buildDraftRow(row.affix, row.match, `mod_${rowSeq++}`, { isHybridPart: Boolean(hybridGroupId), hybridGroupId }));
+      }
+      continue;
+    }
     const fullMatch = matchAffixToTradeStats(db, affix, category, rules);
 
     if (rawLines.length > 1 && fullMatch.matchStatus === 'unmatched') {
@@ -1187,7 +1353,8 @@ export function searchTradeStats(ctx, {
     const ladder = checkSlot
       ? lookupStatTierLadder(
           { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot },
-          { slug, baseName, limitBaseType: Boolean(limitBaseType), category, enText: entry.texts.en, domain: entry.domain },
+          { slug, baseName, limitBaseType: Boolean(limitBaseType), category, enText: entry.texts.en, domain: entry.domain,
+            linkedParts: db.affixPartsByStat.get(entry.id), knownAffixes: db.affixLinks },
         )
       : null;
     const finalLadder = ladder
@@ -1223,7 +1390,7 @@ export function searchTradeStats(ctx, {
   };
 
   if (!raw) {
-    const popular = db.searchable.filter(e => e.aliases.length > 0 && (!domain || e.domain === domain));
+    const popular = db.searchable.filter(e => e.popular && (!domain || e.domain === domain));
     const enriched = popular.slice(0, Math.min(popular.length, cap * 2)).map(enrichItem);
     if (checkSlot) {
       enriched.sort((a, b) => Number(Boolean(b.slotInfo?.available)) - Number(Boolean(a.slotInfo?.available)));
@@ -1278,6 +1445,11 @@ export function searchTradeStats(ctx, {
     total: scored.length,
     items: enriched.slice(0, cap).map(x => x.item),
   };
+}
+
+function optionalTradeNumber(value) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return null;
+  return typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
 }
 
 function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
@@ -1380,7 +1552,7 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
     if (grp.type === 'weight' || grp.type === 'weight2') {
       lines.push(L.weight(grp.type === 'weight2', grp.min, grp.max));
     } else if (grp.type === 'count') {
-      lines.push(L.count(grp.min || 1, grp.max));
+      lines.push(L.count(grp.min ?? 1, grp.max));
     } else if (grp.type === 'not') {
       lines.push(L.not);
     } else {
@@ -1434,17 +1606,22 @@ export function compileTradeLink(spec, ctx = {}) {
 
   const VALID_GROUP_TYPES = new Set(['and', 'count', 'weight', 'weight2', 'not']);
   const requestedGroupType = VALID_GROUP_TYPES.has(spec?.statGroupType) ? spec.statGroupType : 'and';
+  const groupError = (text, reason) => unresolvedFilters.push({ rowId: null, text, reason, blocking: true });
+  if (spec?.statGroupType != null && !VALID_GROUP_TYPES.has(spec.statGroupType)) {
+    groupError('词条匹配方式', `不支持的词条组：${spec.statGroupType}。`);
+  }
 
   for (const row of enabledStats) {
-    const minVal = row.min !== null && row.min !== undefined && row.min !== '' ? Number(row.min) : null;
-    const maxVal = row.max !== null && row.max !== undefined && row.max !== '' ? Number(row.max) : null;
+    const minVal = optionalTradeNumber(row.min);
+    const maxVal = optionalTradeNumber(row.max);
+    if (row.groupRole != null && !['main', 'and', 'not'].includes(row.groupRole)) {
+      unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '不支持的词条角色，请设为跟随主组、必选或排除。' });
+      continue;
+    }
     const rowRole = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
     const effectiveRowGroup = rowRole === 'main' ? requestedGroupType : rowRole;
     const isWeightedRow = effectiveRowGroup === 'weight' || effectiveRowGroup === 'weight2';
-    const rawWeight = isWeightedRow
-      ? (row.weight !== null && row.weight !== undefined && row.weight !== '' ? Number(row.weight) : 1)
-      : null;
-    const weightVal = rawWeight !== null && Number.isFinite(rawWeight) ? Math.round(rawWeight * 10000) / 10000 : rawWeight;
+    const weightVal = isWeightedRow ? (optionalTradeNumber(row.weight) ?? 1) : null;
 
     if (minVal !== null && !Number.isFinite(minVal)) {
       unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '最小值不是有效数字。' });
@@ -1501,7 +1678,7 @@ export function compileTradeLink(spec, ctx = {}) {
       else if (resolvedGroup === 'suffix') enabledSuffixKeys.add(slotUnitKey);
     }
     const rowLabel = row.textByLang?.[lang] || entry.texts?.[lang] || entry.texts.en;
-    evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
+    if (effectiveRowGroup !== 'not') evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
 
     const valueObj = {};
     if (isWeightedRow) valueObj.weight = weightVal;
@@ -1531,7 +1708,6 @@ export function compileTradeLink(spec, ctx = {}) {
   const secondaryAndStats = requestedGroupType === 'and' ? [] : appliedStats.filter(s => s.groupRole === 'and');
   const secondaryNotStats = requestedGroupType === 'not' ? [] : appliedStats.filter(s => s.groupRole === 'not');
 
-  let effectiveGroupType = requestedGroupType;
   let effectiveCountMin = null;
   let effectiveCountMax = null;
   let effectiveWeightMin = null;
@@ -1541,10 +1717,17 @@ export function compileTradeLink(spec, ctx = {}) {
   const groupedRender = [];
 
   if (requestedGroupType === 'count') {
-    const reqMin = Math.max(1, Math.floor(Number(spec?.countMin) || 1));
-    const rawMax = spec?.countMax !== null && spec?.countMax !== undefined && spec?.countMax !== '' ? Math.floor(Number(spec.countMax)) : null;
-    if (mainStats.length === 0) {
-      effectiveGroupType = secondaryAndStats.length ? 'and' : 'and';
+    const rawMin = optionalTradeNumber(spec?.countMin);
+    const rawMax = optionalTradeNumber(spec?.countMax);
+    const min = rawMin ?? (rawMax === null ? 1 : 0);
+    const validBound = value => Number.isSafeInteger(value) && value >= 0;
+    if (!validBound(min) || (rawMax !== null && !validBound(rawMax))) {
+      groupError('COUNT 条数', '最少和最多条数必须为非负整数。');
+    } else if (rawMax !== null && rawMax < min) {
+      groupError('COUNT 上限', `最多 ${rawMax} 条小于最少 ${min} 条。`);
+    } else if (min > mainStats.length && (rawMin !== null || mainStats.length > 0 || enabledStats.some(row => (row.groupRole ?? 'main') === 'main'))) {
+      groupError('COUNT 下限', `要求至少 ${min} 条，当前只有 ${mainStats.length} 条可用的计数词条。`);
+    } else if (mainStats.length === 0) {
       warnings.push(
         lang === 'en'
           ? 'COUNT mode has 0 active valid stat filters; no empty COUNT group emitted.'
@@ -1553,48 +1736,23 @@ export function compileTradeLink(spec, ctx = {}) {
             : 'COUNT 模式下当前没有已勾选的有效词条，已自动省略空 COUNT 条件。',
       );
     } else {
-      if (reqMin > mainStats.length) {
-        effectiveCountMin = mainStats.length;
-        warnings.push(
-          lang === 'en'
-            ? `COUNT min (${reqMin}) exceeds active valid stats (${mainStats.length}); adjusted to COUNT >= ${effectiveCountMin} in both preview and official query.`
-            : lang === 'tw'
-              ? `COUNT 要求至少滿足 ${reqMin} 條，但目前僅有 ${mainStats.length} 條有效詞條，已同步調整為至少滿足 ${effectiveCountMin} 條（預覽與實際查詢一致）。`
-              : `COUNT 要求至少满足 ${reqMin} 条，但当前仅有 ${mainStats.length} 条有效词条，已同步调整为至少满足 ${effectiveCountMin} 条（预览与实际查询一致）。`,
-        );
-      } else {
-        effectiveCountMin = reqMin;
-      }
-      if (rawMax !== null && Number.isFinite(rawMax) && rawMax > 0) {
-        if (rawMax < effectiveCountMin) {
-          unresolvedFilters.push({ rowId: null, text: 'COUNT 上限', reason: `COUNT 最多条数 (${rawMax}) 小于最少条数 (${effectiveCountMin})。` });
-        } else {
-          effectiveCountMax = rawMax;
-        }
-      }
+      effectiveCountMin = min;
+      effectiveCountMax = rawMax;
       const cVal = { min: effectiveCountMin };
       if (effectiveCountMax != null) cVal.max = effectiveCountMax;
       statsPayload.push({ type: 'count', value: cVal, filters: mainStats.map(s => s.filterObj) });
       groupedRender.push({ type: 'count', min: effectiveCountMin, max: effectiveCountMax, stats: mainStats });
     }
   } else if (requestedGroupType === 'weight' || requestedGroupType === 'weight2') {
-    const rawWMin = spec?.weightMin !== null && spec?.weightMin !== undefined && spec?.weightMin !== '' ? Number(spec.weightMin) : null;
-    const rawWMax = spec?.weightMax !== null && spec?.weightMax !== undefined && spec?.weightMax !== '' ? Number(spec.weightMax) : null;
-    if (rawWMin !== null && !Number.isFinite(rawWMin)) {
-      unresolvedFilters.push({ rowId: null, text: '加权总分下限', reason: '加权总分下限不是有效数字。' });
-    } else if (rawWMin !== null) {
-      effectiveWeightMin = Math.round(rawWMin * 100) / 100;
-    }
-    if (rawWMax !== null && !Number.isFinite(rawWMax)) {
-      unresolvedFilters.push({ rowId: null, text: '加权总分上限', reason: '加权总分上限不是有效数字。' });
-    } else if (rawWMax !== null) {
-      effectiveWeightMax = Math.round(rawWMax * 100) / 100;
-    }
-    if (effectiveWeightMin !== null && effectiveWeightMax !== null && effectiveWeightMin > effectiveWeightMax) {
-      unresolvedFilters.push({ rowId: null, text: '加权总分区间', reason: `加权总分下限 (${effectiveWeightMin}) 大于上限 (${effectiveWeightMax})。` });
-    }
-    if (mainStats.length === 0) {
-      effectiveGroupType = 'and';
+    const min = optionalTradeNumber(spec?.weightMin);
+    const max = optionalTradeNumber(spec?.weightMax);
+    if ((min !== null && !Number.isFinite(min)) || (max !== null && !Number.isFinite(max))) {
+      groupError('加权总分', '总分上下限必须为有效数字。');
+    } else if (min !== null && max !== null && min > max) {
+      groupError('加权总分区间', `总分下限 (${min}) 大于上限 (${max})。`);
+    } else if (mainStats.length === 0 && (min !== null || max !== null)) {
+      groupError('加权总分', '已设置总分范围，但当前没有可用的加权词条。');
+    } else if (mainStats.length === 0) {
       warnings.push(
         lang === 'en'
           ? 'Weighted Sum mode has 0 active weighted stats; no empty weight group emitted.'
@@ -1603,6 +1761,8 @@ export function compileTradeLink(spec, ctx = {}) {
             : '加权求和模式下当前没有已勾选的加权词条，已自动省略空加权条件。',
       );
     } else {
+      effectiveWeightMin = min;
+      effectiveWeightMax = max;
       const wVal = {};
       if (effectiveWeightMin !== null) wVal.min = effectiveWeightMin;
       if (effectiveWeightMax !== null) wVal.max = effectiveWeightMax;
@@ -1614,7 +1774,6 @@ export function compileTradeLink(spec, ctx = {}) {
     }
   } else if (requestedGroupType === 'not') {
     if (mainStats.length === 0) {
-      effectiveGroupType = 'and';
       warnings.push(
         lang === 'en'
           ? 'NOT mode has 0 active stat filters; no empty NOT group emitted.'
@@ -1644,6 +1803,7 @@ export function compileTradeLink(spec, ctx = {}) {
   if (statsPayload.length === 0) {
     statsPayload.push({ type: 'and', filters: [] });
   }
+  const effectiveGroupType = statsPayload[0].type;
 
   const hasWeightedAt0 = statsPayload[0]?.type === 'weight' || statsPayload[0]?.type === 'weight2';
   const requestedSort = ['price_asc', 'price_desc', 'weight_desc'].includes(spec?.sort) ? spec.sort : 'price_asc';
@@ -1693,7 +1853,8 @@ export function compileTradeLink(spec, ctx = {}) {
     resolveTierForMinValue,
   });
 
-  const requiresConfirmation = unresolvedFilters.length > 0 && !spec?.allowDropUnresolved;
+  const hasBlockingErrors = unresolvedFilters.some(filter => filter.blocking);
+  const requiresConfirmation = hasBlockingErrors || (unresolvedFilters.length > 0 && !spec?.allowDropUnresolved);
 
   const filtersBlock = {};
   const setFilter = (group, key, val) => {
@@ -1745,7 +1906,7 @@ export function compileTradeLink(spec, ctx = {}) {
     sort: sortObj,
   };
 
-  const { portalUrl, prefillUrl, tradeUrl } = realmAdapter.buildUrls(league, queryPayload);
+  const { portalUrl, prefillUrl, tradeUrl } = realmAdapter.buildUrls(league, hasBlockingErrors ? null : queryPayload);
   const prefillVerified = realmAdapter.prefillVerified;
 
   if (!prefillVerified) {
@@ -1764,16 +1925,17 @@ export function compileTradeLink(spec, ctx = {}) {
     schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
     rulesVersion: rules.rulesVersion,
     mappingVersion: db.mappingVersion,
+    mappingFingerprint: db.fingerprint,
     gamePatch: db.gamePatch,
     realm: realmId,
     league,
     prefillVerified,
     ready: !requiresConfirmation,
     requiresConfirmation,
-    tradeUrl,
-    prefillUrl,
+    tradeUrl: hasBlockingErrors ? null : tradeUrl,
+    prefillUrl: hasBlockingErrors ? null : prefillUrl,
     portalUrl,
-    queryPayload,
+    queryPayload: hasBlockingErrors ? null : queryPayload,
     appliedSummary: {
       isUnique: Boolean(spec?.isUnique && spec?.uniqueName),
       uniqueName: spec?.uniqueName || null,

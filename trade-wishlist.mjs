@@ -7,6 +7,7 @@ import {
   compileTradeBatch,
   compileTradeLink,
   evaluateTradeStats,
+  getTradeMappingRevision,
 } from './trade-search.mjs';
 import { loadTradeRules } from './trade-rules.mjs';
 
@@ -117,17 +118,26 @@ function normalizeStore(raw) {
   };
 }
 
-async function readStore(dataDir) {
-  const p = filePathFor(dataDir);
+const COMPILED_WISHLIST_VERSION = 3;
+
+async function readStore(ctx, lang = 'cn') {
+  const p = filePathFor(ctx.dataDir);
   if (!existsSync(p)) {
     return { schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION, updatedAt: null, items: [] };
   }
+  let parsed;
   try {
-    const parsed = JSON.parse(await readFile(p, 'utf8'));
-    return normalizeStore(parsed);
+    parsed = JSON.parse(await readFile(p, 'utf8'));
   } catch {
     return { schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION, updatedAt: null, items: [] };
   }
+  const store = normalizeStore(parsed);
+  let mappingFingerprint = null;
+  try { mappingFingerprint = getTradeMappingRevision(ctx); } catch { /* Recompile to a blocked link if the database is unavailable. */ }
+  store.items = store.items.map(item => mappingFingerprint && item.compiled?.mappingFingerprint === mappingFingerprint
+    && item.compiled?.validationVersion === COMPILED_WISHLIST_VERSION
+    ? item : { ...item, compiled: summarizeItemForStorage(item.spec, ctx, lang).compiled });
+  return store;
 }
 
 async function writeStore(dataDir, store) {
@@ -154,7 +164,7 @@ function summarizeItemForStorage(spec, ctx, lang = 'cn') {
   let compiled = null;
   let compileError = null;
   try {
-    compiled = compileTradeLink({ ...cleanSpec, lang }, ctx);
+    compiled = compileTradeLink({ ...cleanSpec, lang, allowDropUnresolved: false }, ctx);
   } catch (err) {
     compileError = err?.message || '编译筛选链接失败';
   }
@@ -167,12 +177,14 @@ function summarizeItemForStorage(spec, ctx, lang = 'cn') {
     rarity: visual.rarity,
     compiled: compiled
       ? {
+          validationVersion: COMPILED_WISHLIST_VERSION,
+          mappingFingerprint: compiled.mappingFingerprint,
           ready: compiled.ready,
           requiresConfirmation: compiled.requiresConfirmation,
           prefillVerified: compiled.prefillVerified,
           realm: compiled.realm,
           league: compiled.league,
-          tradeUrl: compiled.tradeUrl,
+          tradeUrl: compiled.ready ? compiled.tradeUrl : null,
           portalUrl: compiled.portalUrl,
           appliedSummary: compiled.appliedSummary,
           unresolvedCount: compiled.unresolvedFilters?.length ?? 0,
@@ -181,6 +193,7 @@ function summarizeItemForStorage(spec, ctx, lang = 'cn') {
           copyChecklist: compiled.copyChecklist || '',
         }
       : {
+          validationVersion: COMPILED_WISHLIST_VERSION,
           ready: false,
           requiresConfirmation: true,
           prefillVerified: false,
@@ -199,7 +212,7 @@ function summarizeItemForStorage(spec, ctx, lang = 'cn') {
 }
 
 export async function listTradeWishlist(ctx, { lang = 'cn' } = {}) {
-  const store = await readStore(ctx.dataDir);
+  const store = await readStore(ctx, lang);
   return {
     schemaVersion: TRADE_WISHLIST_SCHEMA_VERSION,
     updatedAt: store.updatedAt,
@@ -212,7 +225,7 @@ export async function listTradeWishlist(ctx, { lang = 'cn' } = {}) {
 
 export async function upsertTradeWishlistItem(ctx, {
   id = null,
-  label = null,
+  label,
   note = null,
   purchased = null,
   sourceTag = null,
@@ -223,7 +236,9 @@ export async function upsertTradeWishlistItem(ctx, {
     throw new Error('缺少市集筛选 spec 数据。');
   }
   return withLock(async () => {
-    const store = await readStore(ctx.dataDir);
+    const store = await readStore(ctx, lang);
+    const existingIdx = id ? store.items.findIndex(item => item.id === id) : -1;
+    if (id && existingIdx < 0) throw new Error('此预购条目已不存在。');
     const evaluated = evaluateTradeStats({ ...spec, autoDisableForeign: false }, ctx);
     const enrichedSpec = {
       ...spec,
@@ -234,14 +249,14 @@ export async function upsertTradeWishlistItem(ctx, {
     const { spec: cleanSpec, defaultLabel, iconName, fallbackIconName, rarity, compiled } = summarizeItemForStorage(enrichedSpec, ctx, lang);
     const now = new Date().toISOString();
 
-    const existingIdx = id ? store.items.findIndex(item => item.id === id) : -1;
+    const customLabel = typeof label === 'string' ? label.trim() : '';
     let savedItem;
     if (existingIdx >= 0) {
       const prev = store.items[existingIdx];
       savedItem = {
         ...prev,
-        label: (typeof label === 'string' && label.trim()) ? label.trim() : (prev.customLabel ? prev.label : defaultLabel),
-        customLabel: (typeof label === 'string' && label.trim()) ? true : Boolean(prev.customLabel),
+        label: customLabel || (label === undefined && prev.customLabel ? prev.label : defaultLabel),
+        customLabel: Boolean(customLabel || (label === undefined && prev.customLabel)),
         note: note !== null ? String(note).trim() : (prev.note || ''),
         purchased: purchased !== null ? Boolean(purchased) : Boolean(prev.purchased),
         sourceTag: sourceTag || prev.sourceTag || 'manual',
@@ -256,8 +271,8 @@ export async function upsertTradeWishlistItem(ctx, {
     } else {
       savedItem = {
         id: makeItemId(),
-        label: (typeof label === 'string' && label.trim()) ? label.trim() : defaultLabel,
-        customLabel: Boolean(typeof label === 'string' && label.trim()),
+        label: customLabel || defaultLabel,
+        customLabel: Boolean(customLabel),
         note: note ? String(note).trim() : '',
         purchased: Boolean(purchased),
         sourceTag: sourceTag || (cleanSpec.source?.itemId ? (cleanSpec.source?.side === 'reference' ? 'reference' : 'current') : 'manual'),
@@ -293,7 +308,7 @@ export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
   const compiledBatch = compileTradeBatch({ ...batchSpec, lang }, ctx);
 
   return withLock(async () => {
-    const store = await readStore(ctx.dataDir);
+    const store = await readStore(ctx, lang);
     const now = new Date().toISOString();
     const added = [];
     const failed = [];
@@ -342,7 +357,7 @@ export async function importTradeWishlistBatch(ctx, batchSpec = {}) {
 export async function updateTradeWishlistEntry(ctx, { id, purchased = undefined, label = undefined, note = undefined } = {}) {
   if (!id) throw new Error('缺少预购清单条目 ID。');
   return withLock(async () => {
-    const store = await readStore(ctx.dataDir);
+    const store = await readStore(ctx);
     const idx = store.items.findIndex(item => item.id === id);
     if (idx < 0) return null;
     const prev = store.items[idx];
@@ -371,7 +386,7 @@ export async function updateTradeWishlistEntry(ctx, { id, purchased = undefined,
 
 export async function deleteTradeWishlistEntries(ctx, { id = null, clearPurchased = false, clearAll = false } = {}) {
   return withLock(async () => {
-    const store = await readStore(ctx.dataDir);
+    const store = await readStore(ctx);
     if (clearAll) {
       store.items = [];
     } else if (clearPurchased) {
@@ -394,7 +409,7 @@ export async function deleteTradeWishlistEntries(ctx, { id = null, clearPurchase
 
 export async function refreshTradeWishlistAll(ctx, { lang = 'cn', realm = null, league = null } = {}) {
   return withLock(async () => {
-    const store = await readStore(ctx.dataDir);
+    const store = await readStore(ctx, lang);
     const now = new Date().toISOString();
     store.items = store.items.map(item => {
       const nextSpec = {

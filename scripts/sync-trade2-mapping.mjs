@@ -8,8 +8,7 @@ import { smartFetch } from '../net-fetch.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const l10nDir = join(root, 'l10n');
-const pob2MetaDir = join(root, '..', 'pob4agents2', 'bin', 'assets', 'ssot', 'trade2_meta', 'drifted_1_0');
-const hanFoldPath = join(root, '..', 'pob4agents2', 'bin', 'assets', 'ssot', 'data', 'han_fold.json');
+const defaultInstall = join(root, '..', 'pob4agents2');
 
 const STAT_ALIASES = {
   'explicit.stat_2250533757': ['移速', '跑速', '移动速度', '移動速度', 'ms', 'movement speed'],
@@ -45,7 +44,7 @@ const STAT_ALIASES = {
   'pseudo.pseudo_total_energy_shield': ['总护盾', '合计护盾', 'total es'],
 };
 
-function loadHanFold() {
+function loadHanFold(hanFoldPath) {
   if (!existsSync(hanFoldPath)) return null;
   try {
     const raw = JSON.parse(readFileSync(hanFoldPath, 'utf8'));
@@ -71,8 +70,8 @@ function readJson(filePath) {
   }
 }
 
-async function fetchJson(url) {
-  const res = await smartFetch(url, { timeoutMs: 15000, retries: 1 });
+async function fetchJson(url, { timeoutMs = 15000, retries = 1 } = {}) {
+  const res = await smartFetch(url, { timeoutMs, retries });
   if (!res?.ok) return null;
   try {
     return JSON.parse(res.body.toString('utf8'));
@@ -80,6 +79,8 @@ async function fetchJson(url) {
     return null;
   }
 }
+
+const intlStatsUrl = 'https://www.pathofexile.com/api/trade2/data/stats';
 
 function flattenGroups(payload) {
   const groups = Array.isArray(payload?.result) ? payload.result : [];
@@ -99,36 +100,53 @@ function flattenGroups(payload) {
   return map;
 }
 
-export async function buildTrade2Mapping({ outDir = l10nDir, log = true } = {}) {
-  const t2s = loadHanFold();
+export async function probeTrade2Stats(localStats = []) {
+  const remote = flattenGroups(await fetchJson(intlStatsUrl, { timeoutMs: 7000, retries: 0 }));
+  if (!remote.size) return null;
+  const local = new Map(localStats.map(stat => [stat.id, stat]));
+  let added = 0;
+  let changed = 0;
+  for (const [id, stat] of remote) {
+    const prev = local.get(id);
+    if (!prev) added++;
+    else if (prev.en !== stat.text || prev.d !== stat.domain || JSON.stringify(prev.opt ?? []) !== JSON.stringify(stat.option ?? [])) changed++;
+  }
+  const removed = [...local.keys()].filter(id => !remote.has(id)).length;
+  return { count: remote.size, added, removed, changed };
+}
+
+export async function buildTrade2Mapping({ outDir = l10nDir, log = true, installRoot = defaultInstall, gamePatch = null, requireLive = false, previous = null } = {}) {
+  const assetCandidates = [join(installRoot, 'bin', 'assets', 'ssot'), join(installRoot, 'assets', 'ssot')];
+  const assets = assetCandidates.find(existsSync);
+  const t2s = assets ? loadHanFold(join(assets, 'data', 'han_fold.json')) : null;
+  const getOffline = file => assets && (readJson(join(assets, 'trade2_meta', 'drifted_1_0', file)) || readJson(join(assets, 'trade2_meta', file)));
   if (log) console.log('Fetching live GGG Trade2 static stats & leagues (intl/tw) + local cn fallback...');
 
   const [intlStatsLive, twStatsLive, intlLeaguesLive, twLeaguesLive] = await Promise.all([
-    fetchJson('https://www.pathofexile.com/api/trade2/data/stats'),
+    fetchJson(intlStatsUrl),
     fetchJson('https://pathofexile.tw/api/trade2/data/stats'),
     fetchJson('https://www.pathofexile.com/api/trade2/data/leagues'),
     fetchJson('https://pathofexile.tw/api/trade2/data/leagues'),
   ]);
 
-  const intlStatsFallback = readJson(join(pob2MetaDir, 'intl_stats.json'));
-  const twStatsFallback = readJson(join(pob2MetaDir, 'tw_stats.json'));
-  const cnStatsFallback = readJson(join(pob2MetaDir, 'cn_stats.json'));
-  const intlLeaguesFallback = readJson(join(pob2MetaDir, 'intl_leagues.json'));
-  const twLeaguesFallback = readJson(join(pob2MetaDir, 'tw_leagues.json'));
-  const cnLeaguesFallback = readJson(join(pob2MetaDir, 'cn_leagues.json'));
-
-  const intlMap = flattenGroups(intlStatsLive || intlStatsFallback);
-  const twMap = flattenGroups(twStatsLive || twStatsFallback);
-  const cnMap = flattenGroups(cnStatsFallback);
+  const intlLive = flattenGroups(intlStatsLive);
+  const twLive = flattenGroups(twStatsLive);
+  if (requireLive && !intlLive.size) throw new Error('国际服 Trade2 词条元数据暂不可用。');
+  const intlMap = intlLive.size ? intlLive : flattenGroups(getOffline('intl_stats.json'));
+  const twMap = twLive.size ? twLive : flattenGroups(getOffline('tw_stats.json'));
+  const cnMap = flattenGroups(getOffline('cn_stats.json'));
 
   if (!intlMap.size) {
     throw new Error('无法获取国际服 Trade2 词条元数据。');
   }
 
   const stats = [];
+  const previousStats = new Map((previous?.stats ?? []).map(stat => [stat.id, stat]));
   for (const [id, entry] of intlMap) {
-    const twText = twMap.get(id)?.text ?? null;
-    const cnDirect = cnMap.get(id)?.text ?? null;
+    const previousRecord = previousStats.get(id);
+    const previousText = previousRecord?.en === entry.text && previousRecord.d === entry.domain ? previousRecord : null;
+    const twText = twMap.get(id)?.text ?? previousText?.tw ?? null;
+    const cnDirect = cnMap.get(id)?.text ?? previousText?.cn ?? null;
     const cnText = cnDirect || (twText ? foldTwToCn(twText, t2s) : null);
     const record = {
       id,
@@ -152,17 +170,18 @@ export async function buildTrade2Mapping({ outDir = l10nDir, log = true } = {}) 
   };
 
   // Merge live leagues with fallback seasonal leagues only if live has non-standard, otherwise keep live exact
-  const intlLeagues = pickLeagues(intlLeaguesLive, intlLeaguesFallback, [{ id: 'Standard', text: 'Standard' }]);
-  const twLeagues = pickLeagues(twLeaguesLive, twLeaguesFallback, [{ id: '標準模式', text: '標準模式' }]);
-  const cnLeagues = pickLeagues(null, cnLeaguesFallback, [{ id: '标准模式', text: '标准模式' }]);
+  const intlLeagues = pickLeagues(intlLeaguesLive, getOffline('intl_leagues.json'), [{ id: 'Standard', text: 'Standard' }]);
+  const twLeagues = pickLeagues(twLeaguesLive, getOffline('tw_leagues.json'), [{ id: '標準模式', text: '標準模式' }]);
+  const cnLeagues = pickLeagues(null, getOffline('cn_leagues.json'), [{ id: '标准模式', text: '标准模式' }]);
 
   const updatedAt = new Date().toISOString();
   const payload = {
     schema: 1,
-    mappingVersion: '1.0.0',
-    gamePatch: '1.0.0',
+    mappingVersion: null,
+    gamePatch,
     updatedAt,
-    source: intlStatsLive ? 'pathofexile.com + pathofexile.tw Trade2 API + pob4agents2 cn_stats' : 'pob4agents2 offline trade2_meta',
+    source: intlLive.size ? 'pathofexile.com Trade2' : 'pob4agents2 offline trade2_meta',
+    localeSources: { en: intlLive.size ? 'official' : 'pob4agents2', tw: twLive.size ? 'official' : (twMap.size ? 'pob4agents2' : null), cn: cnMap.size ? 'pob4agents2' : 'tw-fallback' },
     statCount: stats.length,
     realms: {
       intl: {
@@ -189,6 +208,8 @@ export async function buildTrade2Mapping({ outDir = l10nDir, log = true } = {}) 
     },
     stats,
   };
+  const statsById = [...stats].sort((a, b) => a.id.localeCompare(b.id));
+  payload.mappingVersion = `trade2-${createHash('sha256').update(JSON.stringify({ stats: statsById, realms: payload.realms })).digest('hex').slice(0, 12)}`;
 
   await mkdir(outDir, { recursive: true });
   const gz = gzipSync(Buffer.from(JSON.stringify(payload)), { level: 9 });

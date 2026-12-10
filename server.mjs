@@ -7,19 +7,20 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getIcon } from './art.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
 import { buildAnalysisBundle, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
 import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
-import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nBundle, updateL10nSlug } from './mod-affixes.mjs';
+import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
 import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
-import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
+import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -128,7 +129,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -164,12 +165,12 @@ class HttpError extends Error {
   }
 }
 
-async function cli(args, { online = false, text = false } = {}) {
+async function cli(args, { online = false, text = false, timeout = 45000 } = {}) {
   const env = { ...process.env };
   if (runtimeHint) env.POB2_RUNTIME_DIR = runtimeHint;
   if (online) delete env.POB2_OFFLINE;
   else env.POB2_OFFLINE = '1';
-  const options = { env, cwd: root, windowsHide: true, timeout: 45000, maxBuffer: 4_000_000 };
+  const options = { env, cwd: root, windowsHide: true, timeout, maxBuffer: 4_000_000 };
   const command = text ? args : [...args, '--json'];
   let output;
   try {
@@ -198,6 +199,12 @@ async function cli(args, { online = false, text = false } = {}) {
 function enginePaths(info) {
   const runtime = info?.runtimeDir || runtimeHint || defaultRuntime;
   return { runtime, engineDir: info?.engineDir || join(runtime, 'engine') };
+}
+
+async function tradeDataContext() {
+  const info = await cli(['status', '--no-start']).catch(() => null);
+  const { runtime, engineDir } = enginePaths(info);
+  return { rootDir: root, baseRoot, dataDir: dataRoot, installRoot, engineDir, runtime };
 }
 
 function powershellString(value) {
@@ -629,10 +636,15 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       const mode = input?.mode ?? 'bundle';
       try {
-        const updated = mode === 'slug'
-          ? await updateL10nSlug(baseRoot, installRoot, input?.slug, dataRoot)
-          : await updateL10nBundle(baseRoot, installRoot, undefined, dataRoot);
-        return sendJson(response, 200, updated);
+        if (mode === 'slug') {
+          const updated = await updateL10nSlug(baseRoot, installRoot, input?.slug, dataRoot);
+          reloadTradeMapping();
+          return sendJson(response, 200, updated);
+        }
+        const job = startUpdateJob('l10n', await tradeDataContext());
+        while (!['done', 'error'].includes(job.status)) await delay(200);
+        if (job.status === 'error') throw new Error(job.error);
+        return sendJson(response, 200, job.result);
       } catch (error) {
         throw new HttpError(502, error?.message || '词库更新失败，请检查网络连接。');
       }
@@ -653,13 +665,17 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       const target = String(input?.target ?? '').trim().toLowerCase();
+      const l10nMode = input?.mode ?? 'release';
       if (!['app', 'l10n', 'assets'].includes(target)) {
         throw new HttpError(400, '更新目标必须是 app、l10n 或 assets。');
       }
+      if (target === 'l10n' && !['release', 'local', 'upstream'].includes(l10nMode)) {
+        throw new HttpError(400, '词库更新方式必须为 release、local 或 upstream。');
+      }
       const job = startUpdateJob(
         target,
-        { rootDir: root, baseRoot, dataDir: dataRoot, installRoot },
-        { onAppUpdated: ({ overlayDir, version }) => triggerAppReload(overlayDir, version) },
+        target === 'l10n' ? await tradeDataContext() : { rootDir: root, baseRoot, dataDir: dataRoot, installRoot },
+        { l10nMode, onAppUpdated: ({ overlayDir, version }) => triggerAppReload(overlayDir, version) },
       );
       return sendJson(response, 202, { job });
     }
@@ -714,6 +730,22 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && url.pathname === '/api/trade/meta') {
       const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';
       return sendJson(response, 200, await getTradeMeta({ baseRoot, dataDir: dataRoot, installRoot }, { refreshLeagues }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/trade/data/status') {
+      const remote = url.searchParams.get('remote') === '1';
+      const ctx = await tradeDataContext();
+      const [data, version, engineUpdate, cliUpdate, updateState] = await Promise.all([
+        getTradeDataStatus(ctx, { remote }),
+        cli(['--version'], { text: true }).catch(() => null),
+        remote ? cli(['update', '--check'], { online: true, timeout: 12000 }).catch(() => null) : null,
+        remote ? cli(['update', '--check', '--cli'], { online: true, timeout: 12000 }).catch(() => null) : null,
+        readFile(join(ctx.runtime, 'update_state.json'), 'utf8').then(JSON.parse).catch(() => null),
+      ]);
+      const checkedEngine = updateState?.engineDir && resolve(updateState.engineDir) === resolve(ctx.engineDir) ? updateState : null;
+      return sendJson(response, 200, { ...data, pob2: { version, engineUpdate, cliUpdate, lastEngineCheck: checkedEngine && {
+        localVersion: checkedEngine.localPobVersion, remoteVersion: checkedEngine.remotePobVersion,
+        dataVersion: checkedEngine.dataVersion, checkedAt: checkedEngine.checkedAt,
+      } } });
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/rules') {
       return sendJson(response, 200, getTradeRulesSnapshot({ baseRoot, dataDir: dataRoot }));

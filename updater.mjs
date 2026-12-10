@@ -1,20 +1,27 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { reloadArtIndex } from './art.mjs';
 import { clearAffixCache, getL10nStatus } from './mod-affixes.mjs';
 import { smartFetch } from './net-fetch.mjs';
-import { syncL10nToDir } from './scripts/sync-poe2db.mjs';
-import { reloadTradeMapping } from './trade-search.mjs';
+import { probePoe2dbPatch, probePoe2dbSamples, syncL10nToDir } from './scripts/sync-poe2db.mjs';
+import { buildTrade2Mapping, probeTrade2Stats } from './scripts/sync-trade2-mapping.mjs';
+import { buildUniquesIndex } from './scripts/build-uniques-index.mjs';
+import { buildBasesIndex } from './scripts/build-bases-index.mjs';
+import { activeL10nDir, activateL10nFiles, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
+import { buildTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { reloadTradeMapping, validateMappingPayload } from './trade-search.mjs';
+import { validateRulesPayload } from './trade-rules.mjs';
 import { reloadTreeData } from './tree.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
-const L10N_COMPANION_FILES = ['trade-rules.json', 'trade2-mapping.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz'];
+const L10N_COMPANION_FILES = L10N_FILES.filter(file => file !== MODS_FILE && file !== 'l10n-manifest.json');
 
 function sha256Buffer(buf) {
   return createHash('sha256').update(buf).digest('hex');
@@ -23,9 +30,7 @@ function sha256Buffer(buf) {
 function inspectLocalCompanions(baseRoot, dataDir) {
   const result = {};
   for (const fileName of L10N_COMPANION_FILES) {
-    const cachePath = join(dataDir, '.l10n-cache', fileName);
-    const builtinPath = join(baseRoot, 'l10n', fileName);
-    const chosen = existsSync(cachePath) ? [cachePath, 'cache'] : (existsSync(builtinPath) ? [builtinPath, 'builtin'] : null);
+    const chosen = l10nFileCandidates(baseRoot, dataDir, fileName).find(([p]) => existsSync(p)) || null;
     if (!chosen) continue;
     try {
       const buf = readFileSync(chosen[0]);
@@ -90,7 +95,7 @@ export function getLocalPackageVersions({ rootDir, baseRoot = rootDir, dataDir =
   const appManifest = (runningOverlay ? overlayManifest : rootManifest) || overlayManifest || rootManifest || baseManifest || {};
   const appCommit = appManifest.commit || readLocalGitCommit(baseRoot);
 
-  const l10nCacheManifest = readJsonSafe(join(dataDir, '.l10n-cache', 'l10n-manifest.json'));
+  const l10nCacheManifest = readJsonSafe(join(activeL10nDir(dataDir), 'l10n-manifest.json'));
   const l10nBuiltinManifest = readJsonSafe(join(baseRoot, 'l10n', 'l10n-manifest.json'));
   const l10nStatus = getL10nStatus(baseRoot, installRoot, dataDir);
   const l10nManifest = (l10nStatus.source === 'cache' ? l10nCacheManifest : l10nBuiltinManifest) || l10nCacheManifest || l10nBuiltinManifest || {};
@@ -246,7 +251,8 @@ async function probeRemoteL10n(localL10n) {
   const base = normalizeBaseUrl(process.env.POE2_L10N_URL?.trim() || `https://github.com/${repo}/releases/download/l10n-latest/`);
   const releaseUrl = `https://github.com/${repo}/releases/tag/l10n-latest`;
 
-  let res = await fetchJsonRemote(base + 'l10n-manifest.json', { headers: githubHeaders() });
+  const headers = process.env.POE2_L10N_URL?.trim() ? {} : githubHeaders();
+  let res = await fetchJsonRemote(base + 'l10n-manifest.json', { headers });
   let remoteSource = process.env.POE2_L10N_URL?.trim() ? 'mirror' : 'github-release';
 
   if (!res.ok && !process.env.POE2_L10N_URL?.trim()) {
@@ -271,6 +277,7 @@ async function probeRemoteL10n(localL10n) {
     const remoteCompanions = res.data.companions && typeof res.data.companions === 'object' ? res.data.companions : null;
     if (remoteCompanions) {
       for (const [compName, compMeta] of Object.entries(remoteCompanions)) {
+        if (compName === TRADE_LINKS_FILE && localL10n.companions?.[compName]?.source === 'cache') continue;
         const localComp = localL10n.companions?.[compName];
         const remoteCompSha = compMeta?.sha256 || null;
         const remoteCompVer = compMeta?.version || null;
@@ -286,7 +293,7 @@ async function probeRemoteL10n(localL10n) {
     let remoteRulesVersion = remoteCompanions?.['trade-rules.json']?.version || null;
     if (!changedCompanions.includes('trade-rules.json')) {
       try {
-        const rulesRes = await smartFetch(remoteBase + 'trade-rules.json', { timeoutMs: 5000, retries: 0, headers: githubHeaders() });
+        const rulesRes = await smartFetch(remoteBase + 'trade-rules.json', { timeoutMs: 5000, retries: 0, headers });
         if (rulesRes?.ok && rulesRes.body?.length) {
           const parsedRules = JSON.parse(rulesRes.body.toString('utf8'));
           const remoteRulesSha = sha256Buffer(rulesRes.body);
@@ -302,7 +309,10 @@ async function probeRemoteL10n(localL10n) {
     }
 
     const isClear = samePatch && sameHash && changedCompanions.length === 0;
-    const message = isClear
+    const localNewer = samePatch && !sameHash && Date.parse(localL10n.updatedAt) > Date.parse(res.data.updatedAt);
+    const message = localNewer
+      ? '本机编年史词库的采集时间较新，已保留本机版本。'
+      : isClear
       ? '与远端汉化词库完全一致'
       : (!samePatch || !sameHash)
         ? `远端词库已更新（v${remoteVer}${changedCompanions.length ? `，含 ${changedCompanions.join('、')}` : ''}）`
@@ -320,7 +330,8 @@ async function probeRemoteL10n(localL10n) {
       remoteSha: res.data.sha256 ? res.data.sha256.slice(0, 8) : null,
       remoteSource,
       changedCompanions,
-      state: isClear ? 'clear' : 'outdated',
+      state: isClear || localNewer ? 'clear' : 'outdated',
+      localNewer,
       canAutoUpdate: true,
       downloadUrl: remoteBase + fileName,
       sha256: res.data.sha256 || null,
@@ -416,6 +427,192 @@ export async function checkAllUpdates(ctx) {
   };
 }
 
+export async function getTradeDataStatus(ctx, { remote = false } = {}) {
+  const inputs = readTradeAffixInputs(ctx);
+  const versions = getLocalPackageVersions(ctx);
+  const [engine, upstreamPatch, samples, release, marketRemote] = await Promise.all([
+    inspectTradeEngine(ctx.engineDir),
+    remote ? probePoe2dbPatch({ timeoutMs: 7000, retries: 0 }).catch(() => null) : null,
+    remote ? probePoe2dbSamples(inputs.mods?.payload.classes) : [],
+    remote ? probeRemoteL10n(versions.l10n) : null,
+    remote ? probeTrade2Stats(inputs.market?.payload.stats).catch(() => null) : null,
+  ]);
+  const sources = inputs.links?.payload.sources;
+  const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256);
+  return {
+    engine: engine && { ...engine, usedByLinks: engine.sha256 === sources?.engine?.sha256 },
+    poe2db: inputs.mods && { source: inputs.mods.source, patch: inputs.mods.payload.patch, updatedAt: inputs.mods.payload.updatedAt, upstreamPatch, samples },
+    market: inputs.market && { source: inputs.market.payload.source, version: inputs.market.payload.mappingVersion, updatedAt: inputs.market.payload.updatedAt, count: inputs.market.payload.stats.length, remote: marketRemote },
+    release: release && { state: release.state, version: release.remoteVersion, changedCompanions: release.changedCompanions ?? [], message: release.message },
+    links: inputs.links && { compatible, source: inputs.links.source, createdAt: inputs.links.payload.createdAt, coverage: inputs.links.payload.coverage },
+  };
+}
+
+function decodeL10nFile(file, bytes) {
+  const json = JSON.parse(file.endsWith('.gz') ? gunzipSync(bytes) : bytes);
+  const valid = file === MODS_FILE ? Object.keys(json.classes ?? {}).length > 0
+    : file === TRADE_MAPPING_FILE ? validateMappingPayload(json)
+    : file === TRADE_LINKS_FILE ? validateTradeAffixLinks(json)
+    : file === 'uniques-index.json.gz' ? Array.isArray(json.uniques)
+    : file === 'bases-index.json.gz' ? Array.isArray(json.bases)
+    : file === 'trade-rules.json' ? validateRulesPayload(json)
+    : json && typeof json === 'object';
+  if (!valid) throw new Error(`${file} 的数据格式无效。`);
+  return json;
+}
+
+async function readCurrentL10n(ctx) {
+  const files = new Map();
+  for (const file of L10N_FILES) for (const [path] of l10nFileCandidates(ctx.baseRoot, ctx.dataDir, file)) {
+    try {
+      const bytes = await readFile(path);
+      decodeL10nFile(file, bytes);
+      files.set(file, bytes);
+      break;
+    } catch { /* The built-in package remains available. */ }
+  }
+  return files;
+}
+
+async function downloadL10nRelease(probe, files, job) {
+  const base = probe.downloadUrl.replace(/\/[^/]+$/, '/');
+  const headers = probe.remoteSource === 'mirror' ? {} : githubHeaders();
+  const expected = probe.manifest?.companions ?? {};
+  const known = [MODS_FILE, ...L10N_COMPANION_FILES];
+  job.phase = 'download';
+  job.percent = 8;
+  job.message = '正在下载词库与市集数据并校验完整性…';
+  const downloads = await Promise.all(known.map(async file => {
+    const required = file === MODS_FILE || Object.hasOwn(expected, file);
+    const metadata = file === MODS_FILE ? { sha256: probe.sha256 } : expected[file];
+    const url = file === MODS_FILE ? probe.downloadUrl : base + file;
+    try {
+      const response = await smartFetch(url, { timeoutMs: 45000, retries: 0, headers });
+      if (!response?.ok || !response.body?.length) throw new Error('下载失败');
+      if (metadata?.sha256 && sha256Buffer(response.body) !== metadata.sha256) throw new Error('SHA-256 校验失败');
+      decodeL10nFile(file, response.body);
+      return [file, response.body];
+    } catch (error) {
+      if (required) throw new Error(`${file} ${error.message}，已保留原词库。`);
+      return null;
+    }
+  }));
+  for (const downloaded of downloads) if (downloaded) files.set(...downloaded);
+  return downloads.some(entry => entry?.[0] === TRADE_LINKS_FILE);
+}
+
+async function refreshUpstreamL10n(ctx, files, job) {
+  const previous = decodeL10nFile(MODS_FILE, files.get(MODS_FILE));
+  const temp = await mkdtemp(join(tmpdir(), 'poe2-l10n-'));
+  try {
+    const synced = await syncL10nToDir(temp, {
+      slugs: Object.keys(previous.classes), previousGems: previous.gems, previousItems: previous.items, requireComplete: true,
+      onProgress: progress => {
+        job.phase = 'sync';
+        job.percent = Math.min(78, Math.round(progress.percent * 0.8));
+        job.message = progress.message;
+      },
+    });
+    files.set(MODS_FILE, await readFile(join(temp, MODS_FILE)));
+    job.percent = 80;
+    job.message = '正在同步官方市集词条元数据…';
+    try {
+      const previous = files.has(TRADE_MAPPING_FILE) ? decodeL10nFile(TRADE_MAPPING_FILE, files.get(TRADE_MAPPING_FILE)) : null;
+      await buildTrade2Mapping({ outDir: temp, installRoot: ctx.installRoot, gamePatch: synced.patch, log: false, requireLive: true, previous });
+      const bytes = await readFile(join(temp, TRADE_MAPPING_FILE));
+      decodeL10nFile(TRADE_MAPPING_FILE, bytes);
+      files.set(TRADE_MAPPING_FILE, bytes);
+      return null;
+    } catch (error) {
+      if (!files.has(TRADE_MAPPING_FILE)) throw error;
+      return '官方市集词条暂时无法同步，本次沿用本地官方词条快照。';
+    }
+  } finally {
+    for (const file of [MODS_FILE, TRADE_MAPPING_FILE, 'l10n-manifest.json']) await unlink(join(temp, file)).catch(() => {});
+    await rmdir(temp).catch(() => {});
+  }
+}
+
+async function updateL10nFiles(ctx, mode, job) {
+  return withL10nWrite(async () => {
+    const files = await readCurrentL10n(ctx);
+    if (!files.has(MODS_FILE) || !files.has(TRADE_MAPPING_FILE)) throw new Error('缺少可用的编年史词池或官方市集词条包。');
+    let updateMethod = mode;
+    let marketNote = null;
+    let downloadedLinks = false;
+    job.phase = 'check';
+    job.percent = 3;
+    if (mode === 'release') {
+      job.message = '正在检查远端汉化词库版本…';
+      const probe = await probeRemoteL10n(getLocalPackageVersions(ctx).l10n);
+      if (probe.localNewer) {
+        const existing = readTradeAffixInputs(ctx);
+        return { updateMethod: 'unchanged', updateNote: probe.message, links: existing.links?.payload.coverage,
+          ...getL10nStatus(ctx.baseRoot, ctx.installRoot, ctx.dataDir) };
+      }
+      if (probe.downloadUrl) {
+        downloadedLinks = await downloadL10nRelease(probe, files, job);
+        updateMethod = probe.remoteSource;
+      } else {
+        marketNote = await refreshUpstreamL10n(ctx, files, job);
+        updateMethod = 'upstream';
+      }
+    } else if (mode === 'upstream') {
+      marketNote = await refreshUpstreamL10n(ctx, files, job);
+    }
+
+    if (mode === 'local') {
+      const mods = decodeL10nFile(MODS_FILE, files.get(MODS_FILE));
+      const overrides = readL10nOverrides(ctx.dataDir, mods.updatedAt);
+      if (overrides) files.set(MODS_FILE, gzipSync(JSON.stringify({ ...mods, updatedAt: overrides.updatedAt, classes: { ...mods.classes, ...overrides.classes } })));
+    }
+    const modsBytes = files.get(MODS_FILE);
+    const marketBytes = files.get(TRADE_MAPPING_FILE);
+    let linkData = files.has(TRADE_LINKS_FILE) ? decodeL10nFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)) : null;
+    const compatible = linkData && linkData.sources.mods?.sha256 === sha256Buffer(modsBytes)
+      && linkData.sources.market?.sha256 === sha256Buffer(marketBytes);
+    if (downloadedLinks && !compatible) throw new Error('发布的关联包与词库版本不一致，已保留原词库。');
+    const engine = await inspectTradeEngine(ctx.engineDir);
+    if (mode === 'local' && !engine) throw new Error('请先配置已初始化的 PoB2 引擎，再重建关联。');
+    if (engine && (mode !== 'release' || !compatible)) {
+      job.phase = 'build';
+      job.percent = 91;
+      job.message = '正在用 PoB2 交易哈希重建词缀、中文别名与官方市集的关联…';
+      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir: ctx.engineDir });
+      if (rebuilt.payload.sources.engine.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
+      files.set('uniques-index.json.gz', buildUniquesIndex({ engineDir: ctx.engineDir, modsBytes, marketBytes }).bytes);
+      files.set('bases-index.json.gz', buildBasesIndex({ engineDir: ctx.engineDir }).bytes);
+      const verified = await inspectTradeEngine(ctx.engineDir);
+      if (verified?.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
+      files.set(TRADE_LINKS_FILE, rebuilt.bytes);
+      linkData = rebuilt.payload;
+    } else if (!compatible) {
+      files.delete(TRADE_LINKS_FILE);
+      linkData = null;
+    }
+
+    const mods = decodeL10nFile(MODS_FILE, modsBytes);
+    const companions = {};
+    for (const file of L10N_COMPANION_FILES) {
+      if (!files.has(file)) continue;
+      companions[file] = { size: files.get(file).length, sha256: sha256Buffer(files.get(file)) };
+    }
+    if (files.has('trade-rules.json')) companions['trade-rules.json'].version = decodeL10nFile('trade-rules.json', files.get('trade-rules.json')).rulesVersion;
+    files.set('l10n-manifest.json', Buffer.from(JSON.stringify({
+      schema: 1, kind: 'l10n', patch: mods.patch, updatedAt: mods.updatedAt,
+      slugCount: Object.keys(mods.classes).length, gemCount: Object.keys(mods.gems ?? {}).length,
+      file: MODS_FILE, size: modsBytes.length, sha256: sha256Buffer(modsBytes), companions,
+    }, null, 2)));
+    job.phase = 'apply';
+    job.percent = 97;
+    job.message = '正在切换已校验的数据版本…';
+    await activateL10nFiles(ctx.dataDir, files);
+    clearAffixCache();
+    reloadTradeMapping();
+    return { updateMethod, marketNote, links: linkData?.coverage ?? null, ...getL10nStatus(ctx.baseRoot, ctx.installRoot, ctx.dataDir) };
+  });
+}
+
 async function expandZipWindows(zipPath, destDir) {
   await mkdir(destDir, { recursive: true });
   const ps = `Expand-Archive -LiteralPath '${zipPath.replaceAll("'", "''")}' -DestinationPath '${destDir.replaceAll("'", "''")}' -Force`;
@@ -461,7 +658,7 @@ export function listUpdateJobs() {
   return Object.fromEntries([...activeJobs.entries()]);
 }
 
-export function startUpdateJob(target, ctx, { onAppUpdated } = {}) {
+export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release' } = {}) {
   if (!['app', 'l10n', 'assets'].includes(target)) {
     throw new Error(`不支持的更新目标：${target}`);
   }
@@ -477,109 +674,15 @@ export function startUpdateJob(target, ctx, { onAppUpdated } = {}) {
       const { rootDir, baseRoot = rootDir, dataDir = rootDir, installRoot } = ctx;
 
       if (target === 'l10n') {
-        job.phase = 'check';
-        job.percent = 3;
-        job.message = '正在检查远端汉化词库版本…';
-        const local = getLocalPackageVersions(ctx);
-        const probe = await probeRemoteL10n(local.l10n);
-        const cacheDir = join(dataDir, '.l10n-cache');
-        let usedRemote = false;
-
-        if (probe.downloadUrl) {
-          job.phase = 'download';
-          job.message = '正在下载汉化词库包…';
-          try {
-            const res = await smartFetch(probe.downloadUrl, {
-              timeoutMs: 45_000,
-              retries: 1,
-              headers: githubHeaders(),
-              onProgress: ({ receivedBytes, totalBytes, percent }) => {
-                job.receivedBytes = receivedBytes;
-                job.totalBytes = totalBytes;
-                if (percent != null) job.percent = Math.min(86, Math.max(5, Math.round(percent * 0.82) + 4));
-              },
-            });
-            if (res?.ok && res.body?.length > 1000) {
-              job.phase = 'verify';
-              job.percent = 90;
-              job.message = '正在校验词库完整性…';
-              if (probe.sha256) {
-                const actual = createHash('sha256').update(res.body).digest('hex');
-                if (actual !== probe.sha256) throw new Error('汉化词缀包 SHA-256 校验失败');
-              }
-              JSON.parse(gunzipSync(res.body).toString('utf8'));
-              job.phase = 'apply';
-              job.percent = 95;
-              job.message = '正在落盘并热加载新词库…';
-              await mkdir(cacheDir, { recursive: true });
-              const manifestToWrite = probe.manifest || {
-                kind: 'l10n',
-                patch: probe.remoteVersion || '1.0.0',
-                sha256: createHash('sha256').update(res.body).digest('hex'),
-                updatedAt: new Date().toISOString(),
-              };
-              await Promise.all([
-                writeFile(join(cacheDir, 'poe2db-mods.json.gz'), res.body),
-                writeFile(join(cacheDir, 'l10n-manifest.json'), JSON.stringify(manifestToWrite, null, 2) + '\n', 'utf8'),
-              ]);
-              // Sync optional companion trade rules & indices from the same l10n release (best-effort, hash-verified when manifest specifies sha256)
-              const baseReleaseUrl = probe.downloadUrl.replace(/\/[^/]+$/, '/');
-              const expectedCompanions = probe.manifest?.companions && typeof probe.manifest.companions === 'object'
-                ? probe.manifest.companions
-                : {};
-              await Promise.all(L10N_COMPANION_FILES.map(async fileName => {
-                try {
-                  const compRes = await smartFetch(baseReleaseUrl + fileName, { timeoutMs: 20_000, retries: 0, headers: githubHeaders() });
-                  if (!compRes?.ok || !compRes.body?.length) return;
-                  const expectedSha = expectedCompanions[fileName]?.sha256;
-                  if (expectedSha && sha256Buffer(compRes.body) !== expectedSha) return;
-                  if (fileName.endsWith('.gz')) JSON.parse(gunzipSync(compRes.body).toString('utf8'));
-                  else JSON.parse(compRes.body.toString('utf8'));
-                  await writeFile(join(cacheDir, fileName), compRes.body);
-                } catch { /* older releases may not include all companion files */ }
-              }));
-              usedRemote = true;
-            }
-          } catch {
-            usedRemote = false;
-          }
-        }
-
-        if (!usedRemote) {
-          const statusNow = getL10nStatus(baseRoot, installRoot, dataDir);
-          const builtinGz = join(baseRoot, 'l10n', 'poe2db-mods.json.gz');
-          let slugs = [];
-          if (existsSync(builtinGz)) {
-            const payload = JSON.parse(gunzipSync(readFileSync(builtinGz)).toString('utf8'));
-            slugs = Object.keys(payload?.classes ?? {});
-          }
-          if (!slugs.length) throw new Error('找不到内置词缀大类列表，无法同步。');
-          job.phase = 'sync';
-          job.receivedBytes = 0;
-          job.totalBytes = null;
-          await syncL10nToDir(cacheDir, {
-            slugs,
-            log: false,
-            onProgress: (p) => {
-              if (p.percent != null) job.percent = p.percent;
-              if (p.message) job.message = p.message;
-            },
-          });
-          job.result = { updateMethod: 'poe2db-live', previousPatch: statusNow.patch };
-        } else {
-          job.result = { updateMethod: probe.remoteSource };
-        }
-
-        clearAffixCache();
-        reloadTradeMapping();
-        const refreshed = getL10nStatus(baseRoot, installRoot, dataDir);
+        const result = await updateL10nFiles({ rootDir, baseRoot, dataDir, installRoot, engineDir: ctx.engineDir }, l10nMode, job);
         job.status = 'done';
         job.phase = 'done';
         job.percent = 100;
         job.autoReload = 'data';
         job.finishedAt = new Date().toISOString();
-        job.result = { ...job.result, ...refreshed };
-        job.message = `汉化词库已更新至 v${refreshed.patch || '1.0.0'}（${refreshed.slugCount} 类），正在自动刷新页面词缀…`;
+        job.result = result;
+        const note = result.marketNote ? ` ${result.marketNote}` : '';
+        job.message = result.updateNote || `词库已生效，已关联 ${result.links?.linked ?? 0} 条词缀记录。${note}`;
         return;
       }
 

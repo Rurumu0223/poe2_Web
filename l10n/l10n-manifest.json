@@ -2,12 +2,12 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.0",
-  "updatedAt": "2026-12-09T15:37:06.597Z",
+  "updatedAt": "2026-12-10T06:59:53.670Z",
   "slugCount": 81,
   "gemCount": 790,
   "file": "poe2db-mods.json.gz",
-  "size": 1041968,
-  "sha256": "1f29ecc5f881a5081dfc924e538af9b5a500e6cd3588d58dcfd97e3017d5a228",
+  "size": 1634016,
+  "sha256": "8a6a9c955137785572ae16978d5b1c2f3626eee1f830c6359931546e534748e6",
   "companions": {
     "trade-rules.json": {
       "size": 10896,
@@ -15,16 +15,20 @@
       "version": "1.0.0"
     },
     "trade2-mapping.json.gz": {
-      "size": 279067,
-      "sha256": "d16bd98304f65c8507fe1ab0a9fd9583668bbd4dfeb64369f8954a29868572c1"
+      "size": 278808,
+      "sha256": "ca11bb43cd8f7fc8d31e5a636041eb5e79d857f8d355c43a4bd49fc7136920b2"
     },
     "uniques-index.json.gz": {
       "size": 133111,
-      "sha256": "96add76f9fb021db33a9f4497dabea6bcfc2895a38b81ffb4c8e17c67dfc992c"
+      "sha256": "a86af9b15e0425aa093fc1019a5b26abca670a471a8b22f41dd09b73bac6882e"
     },
     "bases-index.json.gz": {
       "size": 30574,
-      "sha256": "5b7826d5210dc7633f788dba87a9eb35df542e87b42fa54cbb6cd5792c806f61"
+      "sha256": "2d53ad76a8bcd9764a24033d8760cb5aa7c8a5ed196bc3ab9e318247ecd3b2f6"
+    },
+    "trade-affix-links.json.gz": {
+      "size": 35904,
+      "sha256": "ef73efa10c27fc1053be91fe47c47e6be2f5ea6dae86e47e062bdfa1a1ddd6e5"
     }
   }
 }
