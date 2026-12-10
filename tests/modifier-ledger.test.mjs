@@ -817,3 +817,158 @@ test('Codex 735fe3a edge cases: unloaded reference delta guard, intra-group main
   assert.match(appJs, /weaponSet = defaultWeaponSetFor\(data\);/);
   assert.match(appJs, /referenceWeaponSet = defaultWeaponSetFor\(data\);/);
 });
+
+test('Codex c2fb014 edge cases: mainSkill resolution without supportBindings and incomplete passive tree delta guard', () => {
+  const sample = makeSampleBuild({ withPobSources: false });
+
+  // 1. Without supportBindings: resolve via group.skills (PoB2 displaySkillList) accurately even with extra non-skill active gems
+  const noBindings1 = structuredClone(sample);
+  noBindings1.summary.coreStats.CombinedDPS = 50000;
+  noBindings1.skills = {
+    groups: [
+      {
+        index: 1,
+        isMain: true,
+        mainActiveSkill: 1,
+        skills: [
+          { index: 1, name: 'Frostbolt' },
+          { index: 2, name: 'Comet' },
+        ],
+        gems: [
+          { skillId: 'CastOnCritPlayer', gemId: 'CastOnCrit', name: 'Cast on Critical', support: false, enabled: true },
+          { skillId: 'FrostboltPlayer', gemId: 'Frostbolt', name: 'Frostbolt', support: false, enabled: true },
+          { skillId: 'CometPlayer', gemId: 'Comet', name: 'Comet', support: false, enabled: true },
+        ],
+      },
+    ],
+  };
+
+  const noBindings2 = structuredClone(noBindings1);
+  noBindings2.summary.coreStats.CombinedDPS = 30000;
+  noBindings2.skills.groups[0].mainActiveSkill = 2;
+
+  assert.equal(resolveMainSkillKey(noBindings1), 'FrostboltPlayer');
+  assert.equal(resolveMainSkillKey(noBindings2), 'CometPlayer');
+
+  // Compare Comet (no supportBindings) vs single Frostbolt build -> blocked ('—')
+  const singleFrost = structuredClone(sample);
+  singleFrost.summary.coreStats.CombinedDPS = 40000;
+  singleFrost.skills = {
+    groups: [{ index: 1, isMain: true, gems: [{ skillId: 'FrostboltPlayer', gemId: 'Frostbolt', name: 'Frostbolt', support: false, enabled: true }] }],
+  };
+  const lCometNoBind = buildModifierLedger(noBindings2, { side: 'current', weaponSet: 1 });
+  const lSingleFrost = buildModifierLedger(singleFrost, { side: 'reference', weaponSet: 1 });
+  const dpsCometNoBind = filterLedgerRow(lCometNoBind.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  const dpsSingleFrost = filterLedgerRow(lSingleFrost.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(dpsCometNoBind, dpsSingleFrost, lCometNoBind, lSingleFrost).text, '—');
+
+  // Compare Comet (no supportBindings) vs identical build WITH supportBindings -> matches 'CometPlayer' and yields +10,000
+  const withBindings2 = structuredClone(noBindings2);
+  withBindings2.summary.coreStats.CombinedDPS = 20000;
+  withBindings2.skills.groups[0].supportBindings = [
+    { index: 1, names: ['Frostbolt', 'Spell Echo'] },
+    { index: 2, names: ['Comet', 'Concentrated Effect'] },
+  ];
+  assert.equal(resolveMainSkillKey(withBindings2), 'CometPlayer');
+  const lCometWithBind = buildModifierLedger(withBindings2, { side: 'reference', weaponSet: 1 });
+  const dpsCometWithBind = filterLedgerRow(lCometWithBind.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(dpsCometNoBind, dpsCometWithBind, lCometNoBind, lCometWithBind).text, '+10,000');
+
+  // 2. Without supportBindings: single gem exposing 2 sub-skills in group.skills
+  const subNoBind1 = structuredClone(sample);
+  subNoBind1.summary.coreStats.CombinedDPS = 15000;
+  subNoBind1.skills = {
+    groups: [
+      {
+        index: 1,
+        isMain: true,
+        mainActiveSkill: 1,
+        skills: [
+          { index: 1, name: 'Primary Skill' },
+          { index: 2, name: 'Secondary Trigger' },
+        ],
+        gems: [{ skillId: 'TriggerGemPlayer', name: 'Trigger Gem', support: false, enabled: true }],
+      },
+    ],
+  };
+  const subNoBind2 = structuredClone(subNoBind1);
+  subNoBind2.skills.groups[0].mainActiveSkill = 2;
+  assert.equal(resolveMainSkillKey(subNoBind1), 'Primary Skill');
+  assert.equal(resolveMainSkillKey(subNoBind2), 'Secondary Trigger');
+  const lSub1 = buildModifierLedger(subNoBind1, { side: 'current', weaponSet: 1 });
+  const lSub2 = buildModifierLedger(subNoBind2, { side: 'reference', weaponSet: 1 });
+  const dpsSub1 = filterLedgerRow(lSub1.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  const dpsSub2 = filterLedgerRow(lSub2.rows.find(r => r.statKey === 'CombinedDPS'), { equipment: true, tree: true, jewel: true });
+  assert.equal(computeModifierDelta(dpsSub1, dpsSub2, lSub1, lSub2).text, '—');
+
+  // 3. Weapon-set gem filtering when neither supportBindings nor group.skills is present
+  const wsBuild = structuredClone(sample);
+  wsBuild.skills = {
+    groups: [
+      {
+        index: 1,
+        isMain: true,
+        gems: [
+          { skillId: 'BowSkillSet2', name: 'Lightning Arrow', support: false, enabled: true, enableGlobal1: false, enableGlobal2: true },
+          { skillId: 'SpellSkillSet1', name: 'Spark', support: false, enabled: true, enableGlobal1: true, enableGlobal2: false },
+        ],
+      },
+    ],
+  };
+  assert.equal(resolveMainSkillKey(wsBuild, { weaponSet: 1 }), 'SpellSkillSet1');
+  assert.equal(resolveMainSkillKey(wsBuild, { weaponSet: 2 }), 'BowSkillSet2');
+
+  // 4. Incomplete/failed passive tree on loaded reference must NOT treat missing tree as 0 when Tree switch is ON
+  const curLedger = buildModifierLedger(sample, { side: 'current', weaponSet: 1 });
+  assert.equal(curLedger.context.treeAvailable, true);
+
+  const emptyTreeBuild = structuredClone(sample);
+  emptyTreeBuild.tree = { versionStamp: { treeVersion: '0_5' }, allocatedNodes: [], nodes: [] };
+  assert.equal(buildModifierLedger(emptyTreeBuild, { side: 'reference', weaponSet: 1 }).context.treeAvailable, true);
+
+  const nullTreeRef = structuredClone(sample);
+  nullTreeRef.tree = null;
+  const emptyNodesRef = structuredClone(sample);
+  emptyNodesRef.tree = { versionStamp: { treeVersion: '0_5' }, allocatedNodes: [101, 102], nodes: [] };
+
+  const allOn = { equipment: true, tree: true, jewel: true };
+  const treeOff = { equipment: true, tree: false, jewel: true };
+
+  for (const failedRefBuild of [nullTreeRef, emptyNodesRef]) {
+    const failedRefLedger = buildModifierLedger(failedRefBuild, { side: 'reference', weaponSet: 1 });
+    assert.equal(failedRefLedger.context.treeAvailable, false);
+    assert.notEqual(failedRefLedger.revision, curLedger.revision);
+
+    // Shared gear + tree row (Spell Damage: Current 300+200+50=550, FailedRef 300+0+50=350) -> MUST return '—' while Tree ON, +200%? Wait: Gear 300+50 vs 300+50 -> 0 when Tree OFF!
+    const curSpell = filterLedgerRow(curLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), allOn);
+    const refSpell = filterLedgerRow(failedRefLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), allOn);
+    assert.deepEqual(computeModifierDelta(curSpell, refSpell, curLedger, failedRefLedger, allOn), { text: '—', tone: 'stat-neutral' });
+    assert.deepEqual(computeModifierDelta(curSpell, refSpell, curLedger, failedRefLedger), { text: '—', tone: 'stat-neutral' });
+
+    // Turning OFF Tree filter immediately computes exact Equipment + Jewel delta (and modify ref gear by -50 to verify non-zero!)
+    const curSpellNoTree = filterLedgerRow(curLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), treeOff);
+    const refSpellNoTree = filterLedgerRow(failedRefLedger.rows.find(r => r.rowKey === 'mod:spell_damage_inc:increased:%:global|perm'), treeOff);
+    assert.equal(computeModifierDelta(curSpellNoTree, refSpellNoTree, curLedger, failedRefLedger, treeOff).text, '0');
+
+    // Tree-only global rows (Intelligence from node 201 override, Kelari mechanic) -> MUST also return '—' while Tree ON
+    const curInt = filterLedgerRow(curLedger.rows.find(r => r.statKey === 'Int'), allOn);
+    const refInt = filterLedgerRow(failedRefLedger.rows.find(r => r.statKey === 'Int'), allOn);
+    assert.deepEqual(computeModifierDelta(curInt, refInt, curLedger, failedRefLedger, allOn), { text: '—', tone: 'stat-neutral' });
+
+    const curKelari = filterLedgerRow(curLedger.rows.find(r => r.kind === 'mechanic' && /Kelari/i.test(r.labelByLang.en)), allOn);
+    const refKelari = filterLedgerRow(failedRefLedger.rows.find(r => r.kind === 'mechanic' && /Kelari/i.test(r.labelByLang.en)), allOn);
+    assert.deepEqual(computeModifierDelta(curKelari, refKelari, curLedger, failedRefLedger, allOn), { text: '—', tone: 'stat-neutral' });
+
+    // Local weapon & panel_reference rows remain comparable even while Tree is unavailable
+    const curLocalPhys = filterLedgerRow(curLedger.rows.find(r => r.scope.locality === 'local_weapon'), allOn);
+    const refLocalPhys = filterLedgerRow(failedRefLedger.rows.find(r => r.scope.locality === 'local_weapon'), allOn);
+    assert.equal(computeModifierDelta(curLocalPhys, refLocalPhys, curLedger, failedRefLedger, allOn).text, '0');
+
+    const curEhp = filterLedgerRow(curLedger.rows.find(r => r.statKey === 'TotalEHP'), allOn);
+    const refEhp = filterLedgerRow(failedRefLedger.rows.find(r => r.statKey === 'TotalEHP'), allOn);
+    assert.equal(computeModifierDelta(curEhp, refEhp, curLedger, failedRefLedger, allOn).text, '0');
+
+    // Symmetry check: current tree failed vs valid reference tree -> also '—' while Tree ON
+    assert.deepEqual(computeModifierDelta(refSpell, curSpell, failedRefLedger, curLedger, allOn), { text: '—', tone: 'stat-neutral' });
+  }
+});

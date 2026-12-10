@@ -780,6 +780,7 @@ export function computeLedgerRevision(ledger) {
     schemaVersion: ledger.schemaVersion,
     weaponSet: ledger.context?.weaponSet ?? 1,
     treeVersion: ledger.context?.treeVersion ?? null,
+    treeAvailable: ledger.context?.treeAvailable !== false,
     engineRevision: ledger.context?.engineRevision ?? null,
     rows: (ledger.rows ?? []).map(r => [
       r.rowKey,
@@ -795,51 +796,99 @@ export function computeLedgerRevision(ledger) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
 }
 
-export function resolveMainSkillKey(buildData) {
+export function resolveMainSkillKey(buildData, { weaponSet = null } = {}) {
   const group = buildData?.skills?.groups?.find(g => g.isMain);
   if (!group) return null;
+  const activeWeaponSet = Number(weaponSet) || resolveCoreStatsWeaponSet(buildData);
   const gems = Array.isArray(group.gems) ? group.gems : [];
-  const activeGems = gems.filter(g => !g.support && g.enabled !== false);
+  const enabledActiveGems = gems.filter(g => !g.support && g.enabled !== false);
+  const wsActiveGems = enabledActiveGems.filter(g => (activeWeaponSet === 2 ? g.enableGlobal2 !== false : g.enableGlobal1 !== false));
+  const activeGems = wsActiveGems.length ? wsActiveGems : enabledActiveGems;
   const allActiveGems = activeGems.length ? activeGems : gems.filter(g => !g.support);
+
   const rawIndex = Number(group.mainActiveSkill);
   const hasExplicitIndex = Number.isInteger(rawIndex) && rawIndex >= 1;
+  const effectiveIndex = hasExplicitIndex ? rawIndex : 1;
+
+  const gemKeyOf = g => g?.skillId || g?.gemId || g?.nameSpec || g?.name || null;
+  const gemNamesOf = g => [g?.name, g?.nameSpec, g?.names?.en].filter(Boolean).map(n => String(n).trim());
+
+  const hasSupportBindings = Array.isArray(group.supportBindings) && group.supportBindings.length > 0;
+  const hasGroupSkills = Array.isArray(group.skills) && group.skills.length > 0;
+
+  const binding = hasSupportBindings
+    ? group.supportBindings.find(entry => Number(entry?.index) === effectiveIndex) ?? null
+    : null;
+  const bindingName = binding?.names?.[0]?.trim() || null;
+
+  const skillsHaveIndex = hasGroupSkills && group.skills.some(entry => entry && typeof entry === 'object' && entry.index != null);
+  const skillEntry = hasGroupSkills
+    ? (skillsHaveIndex
+      ? (group.skills.find(entry => Number(entry?.index) === effectiveIndex) ?? null)
+      : (group.skills[effectiveIndex - 1] ?? null))
+    : null;
+  const skillEntryId = skillEntry && typeof skillEntry === 'object' ? (skillEntry.skillId || null) : null;
+  const skillEntryName = typeof skillEntry === 'string'
+    ? (skillEntry.trim() || null)
+    : (skillEntry?.name ? String(skillEntry.name).trim() : null);
+
+  const authoritativeName = bindingName || skillEntryName || null;
 
   let chosenGem = null;
   let baseId = null;
-  if (hasExplicitIndex) {
-    const binding = Array.isArray(group.supportBindings)
-      ? group.supportBindings.find(entry => Number(entry?.index) === rawIndex)
-      : null;
-    const bindingName = binding?.names?.[0]?.trim() || null;
-    const skillEntry = Array.isArray(group.skills) ? (group.skills[rawIndex - 1] ?? null) : null;
-    chosenGem = bindingName
-      ? (allActiveGems.find(g => [g.name, g.nameSpec, g.names?.en].filter(Boolean).some(n => String(n).trim() === bindingName)) ?? null)
-      : (activeGems[rawIndex - 1] ?? allActiveGems[rawIndex - 1] ?? null);
+
+  if (skillEntryId || authoritativeName) {
+    if (skillEntryId) {
+      chosenGem = allActiveGems.find(g => g.skillId === skillEntryId || g.gemId === skillEntryId) ?? null;
+    }
+    if (!chosenGem && authoritativeName) {
+      chosenGem = allActiveGems.find(g => gemNamesOf(g).includes(authoritativeName)) ?? null;
+    }
 
     if (chosenGem) {
-      const gemKey = chosenGem.skillId || chosenGem.gemId || chosenGem.nameSpec || chosenGem.name || null;
-      const gemNames = [chosenGem.name, chosenGem.nameSpec, chosenGem.names?.en].filter(Boolean).map(n => String(n).trim());
-      if (bindingName && gemNames.length && !gemNames.includes(bindingName)) {
-        baseId = gemKey ? `${gemKey}:${bindingName}` : bindingName;
-      } else if (gemKey && rawIndex > 1 && allActiveGems.filter(g => (g.skillId || g.gemId || g.nameSpec || g.name) === gemKey).length > 1) {
-        baseId = `${gemKey}#${rawIndex}`;
+      const gemKey = gemKeyOf(chosenGem);
+      const duplicateGemCount = gemKey ? allActiveGems.filter(g => gemKeyOf(g) === gemKey).length : 0;
+      const bindingDupCount = bindingName && hasSupportBindings
+        ? group.supportBindings.filter(e => e?.names?.[0]?.trim() === bindingName).length
+        : 0;
+      const skillsDupCount = skillEntryName && hasGroupSkills
+        ? group.skills.filter(e => (typeof e === 'string' ? e.trim() : e?.name?.trim()) === skillEntryName).length
+        : 0;
+      if (gemKey && effectiveIndex > 1 && (duplicateGemCount > 1 || bindingDupCount > 1 || skillsDupCount > 1)) {
+        baseId = `${gemKey}#${effectiveIndex}`;
       } else {
         baseId = gemKey;
       }
     } else {
-      const skillKey = bindingName
-        || (typeof skillEntry === 'string' ? skillEntry.trim() : (skillEntry?.skillId || skillEntry?.name || null));
-      const firstGemKey = activeGems[0]?.skillId || activeGems[0]?.gemId || activeGems[0]?.nameSpec || activeGems[0]?.name || null;
-      if (skillKey) {
-        baseId = rawIndex > 1 && firstGemKey && skillKey === firstGemKey ? `${skillKey}#${rawIndex}` : skillKey;
+      const skillKey = skillEntryId || authoritativeName;
+      const bindingDupCount = bindingName && hasSupportBindings
+        ? group.supportBindings.filter(e => e?.names?.[0]?.trim() === bindingName).length
+        : 0;
+      const skillsDupCount = skillEntryName && hasGroupSkills
+        ? group.skills.filter(e => (typeof e === 'string' ? e.trim() : e?.name?.trim()) === skillEntryName).length
+        : 0;
+      if (effectiveIndex > 1 && (bindingDupCount > 1 || skillsDupCount > 1)) {
+        baseId = `${skillKey}#${effectiveIndex}`;
       } else {
-        const fb = firstGemKey || group.displayNames?.en || group.displayLabel || null;
-        baseId = fb ? (rawIndex > 1 ? `${fb}#${rawIndex}` : fb) : null;
+        baseId = skillKey;
       }
+    }
+  } else if (hasSupportBindings || hasGroupSkills) {
+    const fb = group.displayNames?.en || group.displayLabel || gemKeyOf(activeGems[0] ?? allActiveGems[0] ?? gems[0]) || null;
+    baseId = fb ? (effectiveIndex > 1 ? `${fb}#${effectiveIndex}` : fb) : null;
+  } else if (hasExplicitIndex) {
+    chosenGem = activeGems[rawIndex - 1] ?? allActiveGems[rawIndex - 1] ?? null;
+    if (chosenGem) {
+      const gemKey = gemKeyOf(chosenGem);
+      const duplicateGemCount = gemKey ? allActiveGems.filter(g => gemKeyOf(g) === gemKey).length : 0;
+      baseId = gemKey && rawIndex > 1 && duplicateGemCount > 1 ? `${gemKey}#${rawIndex}` : gemKey;
+    } else {
+      const fb = gemKeyOf(activeGems[0] ?? allActiveGems[0] ?? gems[0]) || group.displayNames?.en || group.displayLabel || null;
+      baseId = fb ? (rawIndex > 1 ? `${fb}#${rawIndex}` : fb) : null;
     }
   } else {
     chosenGem = activeGems[0] ?? allActiveGems[0] ?? gems[0] ?? null;
-    baseId = chosenGem?.skillId || chosenGem?.gemId || chosenGem?.nameSpec || chosenGem?.name || group.displayNames?.en || group.displayLabel || null;
+    baseId = gemKeyOf(chosenGem) || group.displayNames?.en || group.displayLabel || null;
   }
 
   if (!baseId) return null;
@@ -908,7 +957,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
     && coreStatsMatchesWeaponSet
     && (!pobStatSources.weaponSet || Number(pobStatSources.weaponSet) === activeWeaponSet),
   );
-  const mainSkillKey = resolveMainSkillKey(buildData);
+  const mainSkillKey = resolveMainSkillKey(buildData, { weaponSet: activeWeaponSet });
   const slotGateRequired = Boolean(buildData?.slotGate?.required);
 
   const rowMap = new Map();
@@ -1058,6 +1107,17 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
 
   // 3. Allocated Passive Tree Sources (filtered by weaponSet mode, no T-tier!)
   const tree = buildData?.tree;
+  let treeAvailable = false;
+  if (tree && typeof tree === 'object' && Array.isArray(tree.allocatedNodes)) {
+    if (tree.allocatedNodes.length === 0) {
+      treeAvailable = true;
+    } else if (Array.isArray(tree.nodes) && tree.nodes.length > 0) {
+      treeAvailable = true;
+    } else {
+      const overrides = tree.overrides && typeof tree.overrides === 'object' ? tree.overrides : null;
+      treeAvailable = Boolean(overrides && tree.allocatedNodes.every(id => Array.isArray(overrides[Number(id)]?.stats)));
+    }
+  }
   if (tree && Array.isArray(tree.allocatedNodes)) {
     const graphNodeById = new Map((tree.nodes ?? []).map(n => [Number(n.id), n]));
     const seenNodeIds = new Set();
@@ -1190,6 +1250,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
       slotGateRequired,
       gamePatch,
       treeVersion,
+      treeAvailable,
       engineRevision: pobMatchesWeaponSet ? (pobStatSources?.engineRevision ?? null) : null,
       pobBreakdownAvailable: Boolean(pobMatchesWeaponSet && pobStatSources?.stats && Object.keys(pobStatSources.stats).length),
       pobWeaponSet: pobStatSources?.weaponSet ?? null,

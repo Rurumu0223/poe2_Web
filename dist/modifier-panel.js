@@ -40,6 +40,9 @@ const UI_TEXT = {
     refSide: '參照配裝',
     deltaTitle: '差值來源對比',
     missingZeroNote: '該側無此詞條來源',
+    treeUnavailableNote: '天賦資料讀取失敗，未計入天賦貢獻',
+    treeDeltaPausedNote: '天賦讀取失敗，全域詞條差值已暫停（關閉天賦篩選後可比對裝備與珠寶）',
+    treeOnlyUnavailable: '天賦資料讀取失敗，無法統計天賦來源。',
   },
   cn: {
     allOff: '请选择至少一种来源（装备、天赋或珠宝）',
@@ -79,6 +82,9 @@ const UI_TEXT = {
     refSide: '参照配装',
     deltaTitle: '差值来源对比',
     missingZeroNote: '该侧无此词条来源',
+    treeUnavailableNote: '天赋数据读取失败，未计入天赋贡献',
+    treeDeltaPausedNote: '天赋读取失败，全局词条差值已暂停（关闭天赋筛选后可比对装备与珠宝）',
+    treeOnlyUnavailable: '天赋数据读取失败，无法统计天赋来源。',
   },
   en: {
     allOff: 'Select at least one source (Gear, Passives, or Jewels)',
@@ -118,6 +124,9 @@ const UI_TEXT = {
     refSide: 'Reference Build',
     deltaTitle: 'Comparison Sources',
     missingZeroNote: 'No source on this side',
+    treeUnavailableNote: 'Passive tree failed to load; tree contributions omitted',
+    treeDeltaPausedNote: 'Passive tree unavailable; global deltas paused (turn off Tree filter to compare gear & jewels)',
+    treeOnlyUnavailable: 'Passive tree data failed to load; tree sources are unavailable.',
   },
 };
 
@@ -183,11 +192,21 @@ export function canCompareCombinedDps(curLedger, refLedger) {
   return true;
 }
 
-export function computeModifierDelta(curRow, refRow, curLedger, refLedger) {
+export function computeModifierDelta(curRow, refRow, curLedger, refLedger, activeSources = null) {
   if (!curLedger || !refLedger) return { text: '—', tone: 'stat-neutral' };
   const sample = curRow || refRow;
   if (!sample) return { text: '—', tone: 'stat-neutral' };
   if (sample.statKey === 'CombinedDPS' && !canCompareCombinedDps(curLedger, refLedger)) {
+    return { text: '—', tone: 'stat-neutral' };
+  }
+  const treeIncluded = activeSources ? Boolean(activeSources.tree) : true;
+  const isGlobalRow = !sample.scope?.locality || sample.scope.locality === 'global';
+  if (
+    treeIncluded
+    && sample.kind !== 'panel_reference'
+    && isGlobalRow
+    && (curLedger.context?.treeAvailable === false || refLedger.context?.treeAvailable === false)
+  ) {
     return { text: '—', tone: 'stat-neutral' };
   }
   if (sample.kind === 'panel_reference') {
@@ -570,7 +589,7 @@ export function setupModifierPanel({
     return sections;
   }
 
-  function makeTooltipDetails(filteredRow, sideIdx, lang, t) {
+  function makeTooltipDetails(filteredRow, sideIdx, lang, t, sideLedger = null) {
     const label = pickLang(filteredRow.labelByLang, lang, filteredRow.rowKey);
     const labelEn = filteredRow.labelByLang?.en || '';
     const valStr = formatRowValue(filteredRow, filteredRow.filteredValue, filteredRow.filteredValueMin, filteredRow.filteredValueMax);
@@ -581,6 +600,19 @@ export function setupModifierPanel({
       subParts.push(t.panelRef(formatPanelRef(filteredRow.statKey, filteredRow.panelRefValue)));
     }
     const sections = buildSectionsForSide(filteredRow, sideIdx, lang, t);
+    const isGlobalRow = !filteredRow.scope?.locality || filteredRow.scope.locality === 'global';
+    if (
+      activeSources.tree
+      && isGlobalRow
+      && filteredRow.kind !== 'panel_reference'
+      && sideLedger?.context?.treeAvailable === false
+    ) {
+      sections.push({
+        title: t.groupTree,
+        tone: 'tree',
+        entries: [{ label: t.treeUnavailableNote }],
+      });
+    }
     return {
       title: `${label} · ${valStr}`,
       titleEn: labelEn && labelEn !== label ? labelEn : undefined,
@@ -717,10 +749,19 @@ export function setupModifierPanel({
       });
 
     const totalSourcesShown = pairedRows.reduce((s, p) => s + (p.cur?.filteredSourceCount ?? 0), 0);
-    summaryBar.textContent = t.summary(pairedRows.length, totalSourcesShown);
+    const curTreeUnavailable = curLedger.context?.treeAvailable === false;
+    const refTreeUnavailable = Boolean(comparing && refLedger?.context?.treeAvailable === false);
+    const treeMissingWithTreeOn = Boolean(activeSources.tree && (curTreeUnavailable || refTreeUnavailable));
+    const treeNotice = treeMissingWithTreeOn
+      ? (comparing ? t.treeDeltaPausedNote : t.treeUnavailableNote)
+      : null;
+    summaryBar.textContent = treeNotice
+      ? `${t.summary(pairedRows.length, totalSourcesShown)} · ${treeNotice}`
+      : t.summary(pairedRows.length, totalSourcesShown);
 
     if (!pairedRows.length) {
-      listEl.replaceChildren(make('p', 'modifier-empty', t.noMatch));
+      const onlyTreeSelected = activeSources.tree && !activeSources.equipment && !activeSources.jewel && !searchQuery;
+      listEl.replaceChildren(make('p', onlyTreeSelected && treeMissingWithTreeOn ? 'modifier-empty is-warn' : 'modifier-empty', onlyTreeSelected && treeMissingWithTreeOn ? t.treeOnlyUnavailable : t.noMatch));
       return;
     }
 
@@ -767,13 +808,13 @@ export function setupModifierPanel({
             const btn = make('button', 'stat-value', valText);
             btn.type = 'button';
             const pinKey = `mod-row:${sideIdx}:${key}`;
-            const details = makeTooltipDetails(sideRow, sideIdx, lang, t);
+            const details = makeTooltipDetails(sideRow, sideIdx, lang, t, sideIdx === 1 ? refLedger : curLedger);
             describeOnHover(btn, { ...details, pinKey });
             pinnedRefreshers.set(pinKey, () => refreshPinnedTooltip?.(pinKey, details));
             td.append(btn);
           }
 
-          const delta = computeModifierDelta(cur, ref, curLedger, refLedger);
+          const delta = computeModifierDelta(cur, ref, curLedger, refLedger, activeSources);
           const deltaTd = make('td', delta.tone);
           if (delta.text !== '—') {
             const dBtn = make('button', 'stat-value', delta.text);
@@ -818,7 +859,7 @@ export function setupModifierPanel({
         const btn = make('button', 'stat-value', valText);
         btn.type = 'button';
         const pinKey = `mod-row:0:${key}`;
-        const details = makeTooltipDetails(cur, 0, lang, t);
+        const details = makeTooltipDetails(cur, 0, lang, t, curLedger);
         describeOnHover(btn, { ...details, pinKey });
         pinnedRefreshers.set(pinKey, () => refreshPinnedTooltip?.(pinKey, details));
         const valStrong = make('strong', '');
