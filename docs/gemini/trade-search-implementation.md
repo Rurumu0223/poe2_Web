@@ -35,9 +35,10 @@
 | 方法与路径 | 说明 |
 | :--- | :--- |
 | `GET /api/trade/meta` | 返回映射版本、三服配置与赛季列表（支持 `?refreshLeagues=1`）、装备类别与通货三语表 |
-| `GET /api/trade/stats/search?q=...` | 中/繁/英/别名多语言实时词条检索 |
-| `POST /api/trade/draft` | 由单件装备生成可编辑草稿（`poe2-trade-filter/1.0`），含每条词缀的 `actualValues`、`statId`、`matchStatus`、`candidates` |
-| `POST /api/trade/link` | 将 `poe2-trade-filter/1.0` 编译为官方 Trade2 `queryPayload`、`tradeUrl`、`appliedSummary`、`unresolvedFilters`、`copyChecklist` |
+| `GET /api/trade/stats/search?q=...` | 中/繁/英/别名多语言实时词条检索；支持附带 `category`/`baseName`/`limitBaseType`/`slug`/`isUnique` 参数返回每条词条在当前部位的 `slotInfo` 与 `tierLadder`（当前部位可用词条优先排序） |
+| `POST /api/trade/evaluate` | 当用户切换装备类别或「限定此底材」时，按 PoE2DB 81 个底材词池批量重算所有词条的 `tierLadder`、前后缀归属 `group`、`poolSlugs` 与单边最大词缀数 `maxAffixPerSide` |
+| `POST /api/trade/draft` | 由单件装备生成可编辑草稿（`poe2-trade-filter/1.0`），含每条词缀的 `actualValues`、`statId`、`matchStatus`、`candidates`、`group` 与 `tierLadder` |
+| `POST /api/trade/link` | 将 `poe2-trade-filter/1.0` 编译为官方 Trade2 `queryPayload`、`tradeUrl`、`appliedSummary`、`unresolvedFilters`、`feasibilityIssues`、`copyChecklist` |
 | `POST /api/trade/batch` | **批量装备清单接口（`poe2-trade-batch/1.0`）**：一次传入多件装备或筛选结构，返回每件装备独立的 `draft` 与 `linkResult` 列表 |
 
 ---
@@ -50,3 +51,19 @@
   * 实测未匹配词条显式拦截（`requiresConfirmation: true`）及 `POST /api/trade/batch` 4 件装备一次性批量生成链接。
 * **浏览器验收**：实测鞋子数值编辑（移动速度 `min: 25`、最大生命 `80–100`）、繁中下输入 `跑速` 与英文 `Fire Resistance` 双语检索、切换简中打开暗金魔血，全程 **0 控制台报错、0 接口错误**。
 * **托盘打包兼容性**：`desktop/build.ps1 -Action Prepare` 自动收录 `trade-search.mjs`、`dist/trade-modal.js`、`l10n/trade2-mapping.json.gz`，`cargo test` 通过。
+
+---
+
+## 5. v1.1 升级：装备结构分层着色、动态实时 T 级阶梯与防搜空气校验
+
+1. **按 PoE2 真实装备结构分组着色**：
+   * 筛选词条不再以扁平长列表展示，改为按 **传奇暗金专属（铜橙） / 基底与附魔（金） / 插槽符文（天蓝） / 前缀 Prefix（翡翠青，`已选 X / 3`，珠宝 `X / 2`） / 后缀 Suffix（淡紫，`已选 Y / 3`，珠宝 `Y / 2`） / 其他与跨部位（灰蓝）** 分组卡片呈现，同时保留 `破裂 / 亵渎 / 精髓 / 腐化 / 时空` 等特殊来源标签色。
+   * 弹窗头部新增稀有度、物品等级 `iLvl`、原装腐化状态及当前绑定的 PoE2DB 词池范围胶囊（底材限定 vs 类别全底材并集 vs 传奇专属）。
+2. **输入即变 T 级 + 可展开阶梯快选（零失焦）**：
+   * `mod-affixes.mjs` 新增 `resolveSlugsForTradeTarget` 与 `lookupStatTierLadder`（支持全 15 类显性/ crafting 词池及多行复合词缀 `hybridMax` / `combinedMaxRoll` 上限计算）。
+   * 用户在 `最小` 框中实时键入数值时，行内徽章原地刷新为对应 `T1`（金）/ `T2–T3`（青）/ `T4+`（灰）及区间与所需 `iLvl`（输入框不失焦）；点击行内 `T1–TN 阶梯` 可展开各档区间直接点击填入。
+3. **部位绑定上限与防搜空气校验（`feasibilityIssues`）**：
+   * **超上限拦截**：填写下限超过当前部位单条 T1 与复合词缀理论上限时（如鞋子跑速填 `99`、戒指生命填 `130`、法杖法伤填 `300`），行内与顶部防搜空气横幅立即红框告警，并提供行内/全局 **「设为 T1 上限」** 一键修正按钮；若数值介于单条 T1 与复合上限之间（如法杖法伤 `150`），则精准提示 **「复合叠加区间」** 而非误报。
+   * **跨部位词池校验**：切换装备类别或从下拉检索跨部位词条时，自动调用 `POST /api/trade/evaluate` 与带部位参数的检索接口；不在当前部位词池中的词条立即标示 **「此部位无常规词池」**。
+   * **前后缀槽位溢出校验**：`AND` 模式下勾选前缀或后缀超过部位上限（常规装备 3 / 珠宝 2）时，分组计数器变红并告警，提供 **「改用 COUNT 模式」** 一键切换。
+   * **传奇暗金豁免**：传奇装备自动跳过常规词池校验并以铜橙色卡片展示专属词条，零误报。

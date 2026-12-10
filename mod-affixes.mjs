@@ -117,12 +117,14 @@ function compileTemplate(rawStatText) {
   const ranges = [];
   const lineRegexes = [];
   const skeletons = [];
+  const lineParts = [];
   const tokenPattern = /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?\d+(?:\.\d+)?)/g;
 
   for (const line of rawLines) {
     let pattern = '';
     let skeleton = '';
     let last = 0;
+    const lineRanges = [];
     for (const match of line.matchAll(tokenPattern)) {
       const literal = line.slice(last, match.index);
       pattern += escapeRegex(literal).replace(/\\\+/g, '\\+?').replace(/\\ /g, '\\s+');
@@ -130,12 +132,16 @@ function compileTemplate(rawStatText) {
       if (match[1] !== undefined && match[2] !== undefined) {
         const a = Number(match[1]);
         const b = Number(match[2]);
-        ranges.push([Math.min(a, b), Math.max(a, b)]);
+        const pair = [Math.min(a, b), Math.max(a, b)];
+        ranges.push(pair);
+        lineRanges.push(pair);
         pattern += '([+-]?\\d+(?:\\.\\d+)?)';
         skeleton += '#';
       } else {
         const value = Number(match[3]);
-        ranges.push([value, value]);
+        const pair = [value, value];
+        ranges.push(pair);
+        lineRanges.push(pair);
         pattern += '([+-]?\\d+(?:\\.\\d+)?)';
         skeleton += '#';
       }
@@ -144,8 +150,10 @@ function compileTemplate(rawStatText) {
     const tail = line.slice(last);
     pattern += escapeRegex(tail).replace(/\\\+/g, '\\+?').replace(/\\ /g, '\\s+');
     skeleton += tail;
+    const normSkel = skeleton.toLowerCase().replace(/\+#/g, '#').replace(/\s+/g, ' ').trim();
     lineRegexes.push(new RegExp('^' + pattern + '$', 'i'));
-    skeletons.push(skeleton.toLowerCase().replace(/\+#/g, '#').replace(/\s+/g, ' ').trim());
+    skeletons.push(normSkel);
+    lineParts.push({ skeleton: normSkel, ranges: lineRanges });
   }
 
   const maxSum = ranges.reduce((sum, [, max]) => sum + Math.abs(max), 0);
@@ -153,6 +161,7 @@ function compileTemplate(rawStatText) {
     lineCount: rawLines.length,
     lines: rawLines,
     lineRegexes,
+    lineParts,
     skeletonKey: skeletons.join('\n'),
     ranges,
     maxSum,
@@ -268,6 +277,7 @@ function compileClassPools(poolsObj) {
     }
 
     const bySkeleton = new Map();
+    const byHybridLine = new Map();
     for (const list of grouped.values()) {
       list.sort((a, b) => b.level - a.level || b.maxSum - a.maxSum || b.idNum - a.idNum);
       const tierCount = list.length;
@@ -278,9 +288,16 @@ function compileClassPools(poolsObj) {
         entry.bottomTier = list[list.length - 1];
         if (!bySkeleton.has(entry.skeletonKey)) bySkeleton.set(entry.skeletonKey, []);
         bySkeleton.get(entry.skeletonKey).push(entry);
+        if (entry.lineCount > 1 && Array.isArray(entry.lineParts)) {
+          for (const part of entry.lineParts) {
+            if (!part.skeleton) continue;
+            if (!byHybridLine.has(part.skeleton)) byHybridLine.set(part.skeleton, []);
+            byHybridLine.get(part.skeleton).push({ entry, ranges: part.ranges });
+          }
+        }
       }
     }
-    pools.set(poolName, { bySkeleton });
+    pools.set(poolName, { bySkeleton, byHybridLine });
   }
   return { pools };
 }
@@ -830,5 +847,261 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       suffixCount: groups.suffixes.length,
       groups,
     },
+  };
+}
+
+const categoryToSlugs = {
+  'armour.helmet': ['Helmets_str', 'Helmets_dex', 'Helmets_int', 'Helmets_str_dex', 'Helmets_str_int', 'Helmets_dex_int'],
+  'armour.chest': ['Body_Armours_str', 'Body_Armours_dex', 'Body_Armours_int', 'Body_Armours_str_dex', 'Body_Armours_str_int', 'Body_Armours_dex_int', 'Body_Armours_str_dex_int'],
+  'armour.gloves': ['Gloves_str', 'Gloves_dex', 'Gloves_int', 'Gloves_str_dex', 'Gloves_str_int', 'Gloves_dex_int'],
+  'armour.boots': ['Boots_str', 'Boots_dex', 'Boots_int', 'Boots_str_dex', 'Boots_str_int', 'Boots_dex_int'],
+  'armour.shield': ['Shields_str', 'Shields_str_dex', 'Shields_str_int'],
+  'armour.focus': ['Foci'],
+  'armour.buckler': ['Bucklers'],
+  'armour.quiver': ['Quivers'],
+  'accessory.amulet': ['Amulets'],
+  'accessory.ring': ['Rings'],
+  'accessory.belt': ['Belts'],
+  'weapon.wand': ['Wands'],
+  'weapon.staff': ['Staves'],
+  'weapon.warstaff': ['Quarterstaves'],
+  'weapon.sceptre': ['Sceptres'],
+  'weapon.bow': ['Bows'],
+  'weapon.crossbow': ['Crossbows'],
+  'weapon.spear': ['Spears'],
+  'weapon.onemace': ['One_Hand_Maces'],
+  'weapon.twomace': ['Two_Hand_Maces'],
+  'weapon.onesword': ['One_Hand_Swords'],
+  'weapon.twosword': ['Two_Hand_Swords'],
+  'weapon.oneaxe': ['One_Hand_Axes'],
+  'weapon.twoaxe': ['Two_Hand_Axes'],
+  'weapon.dagger': ['Daggers'],
+  'weapon.claw': ['Claws'],
+  'weapon.flail': ['Flails'],
+  'weapon.talisman': ['Talismans'],
+  jewel: ['Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost_Ruby', 'Time-Lost_Emerald', 'Time-Lost_Sapphire', 'Time-Lost_Diamond'],
+  flask: ['Life_Flasks', 'Mana_Flasks'],
+  charm: ['Charms'],
+};
+
+function resolveSingleBaseSlug(db, { slug, baseName }) {
+  if (slug && db.rawClasses[slug]) return slug;
+  const cleanBase = normalizeText(baseName).replace(/^(?:Runeforged|Exceptional|Superior)\s+/i, '');
+  if (cleanBase && db.baseToSlug[cleanBase] && db.rawClasses[db.baseToSlug[cleanBase]]) {
+    return db.baseToSlug[cleanBase];
+  }
+  const direct = cleanBase.replace(/\s+/g, '_');
+  if (direct && db.rawClasses[direct]) return direct;
+  return null;
+}
+
+export function resolveSlugsForTradeTarget({ rootDir, dataDir = rootDir, installRoot }, { slug, baseName, limitBaseType = false, category = null } = {}) {
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  if (!db) return [];
+  const exactSlug = resolveSingleBaseSlug(db, { slug, baseName });
+  if (limitBaseType && exactSlug) return [exactSlug];
+  if (category && categoryToSlugs[category]) {
+    const valid = categoryToSlugs[category].filter(s => Boolean(db.rawClasses[s]));
+    if (valid.length) return valid;
+  }
+  if (exactSlug) return [exactSlug];
+  return [];
+}
+
+function summarizeRanges(ranges) {
+  if (!Array.isArray(ranges) || !ranges.length) return { min: null, max: null, isRangeMod: false };
+  if (ranges.length === 1) {
+    return { min: ranges[0][0], max: ranges[0][1], isRangeMod: false };
+  }
+  if (ranges.length === 2) {
+    return {
+      min: Number(((ranges[0][0] + ranges[1][0]) / 2).toFixed(1)),
+      max: Number(((ranges[0][1] + ranges[1][1]) / 2).toFixed(1)),
+      isRangeMod: true,
+    };
+  }
+  return { min: ranges[0][0], max: ranges[0][1], isRangeMod: false };
+}
+
+export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }, {
+  slug = null,
+  baseName = null,
+  limitBaseType = false,
+  category = null,
+  enText = '',
+  domain = 'explicit',
+} = {}) {
+  // Non-explicit-affix domains (implicits, runes/augments, enchants, pseudo totals, granted skills) are not gated by explicit roll pools
+  if (['implicit', 'rune', 'augment', 'enchant', 'pseudo', 'skill', 'sanctum'].includes(domain)) {
+    return { poolChecked: false, available: true, slugs: [], affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
+  }
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  const slugs = resolveSlugsForTradeTarget({ rootDir, dataDir, installRoot }, { slug, baseName, limitBaseType, category });
+  if (!db || !slugs.length || !enText) {
+    return { poolChecked: false, available: true, slugs, affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
+  }
+
+  const cleanedEn = String(enText).replace(/\s*\(Local\)/gi, '').trim();
+  const skel = lineSkeleton(cleanedEn);
+  if (!skel) {
+    return { poolChecked: false, available: true, slugs, affixType: null, pool: null, minRoll: null, maxRoll: null, tierCount: 0, tiers: [] };
+  }
+
+  const explicitPools = poolPriority.default.filter(p => p !== 'corrupted' && p !== 'corruption_upgrade');
+  const poolOrder = domain === 'desecrated'
+    ? ['desecrated', ...explicitPools.filter(p => p !== 'desecrated')]
+    : explicitPools;
+
+  let chosenPool = null;
+  let collected = [];
+  for (const poolName of poolOrder) {
+    const hits = [];
+    for (const s of slugs) {
+      const compiled = getCompiledClass(db, s);
+      const pool = compiled?.pools?.get(poolName);
+      if (!pool) continue;
+      const list = pool.bySkeleton.get(skel);
+      if (list?.length) hits.push(...list);
+    }
+    if (hits.length) {
+      chosenPool = poolName;
+      collected = hits;
+      break;
+    }
+  }
+
+  if (!collected.length) {
+    // Fallback: check if this line only exists as part of a multi-line hybrid mod on this slot
+    for (const poolName of poolOrder) {
+      const hybridHits = [];
+      for (const s of slugs) {
+        const compiled = getCompiledClass(db, s);
+        const pool = compiled?.pools?.get(poolName);
+        const hList = pool?.byHybridLine?.get(skel);
+        if (!hList?.length) continue;
+        for (const h of hList) {
+          hybridHits.push({
+            ...h.entry,
+            ranges: h.ranges,
+            isHybridOnly: true,
+          });
+        }
+      }
+      if (hybridHits.length) {
+        chosenPool = poolName;
+        collected = hybridHits;
+        break;
+      }
+    }
+  }
+
+  if (!collected.length) {
+    return {
+      poolChecked: true,
+      available: false,
+      slugs,
+      affixType: null,
+      pool: null,
+      minRoll: null,
+      maxRoll: null,
+      hybridMax: null,
+      combinedMaxRoll: null,
+      tierCount: 0,
+      tiers: [],
+    };
+  }
+
+  // Pick dominant affixType (prefix vs suffix)
+  const typeCounts = new Map();
+  for (const e of collected) {
+    if (e.affixType === 'prefix' || e.affixType === 'suffix') {
+      typeCounts.set(e.affixType, (typeCounts.get(e.affixType) ?? 0) + 1);
+    }
+  }
+  let affixType = null;
+  if (typeCounts.size) {
+    affixType = [...typeCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  } else {
+    affixType = collected[0].affixType ?? null;
+  }
+
+  // Filter to dominant affixType when present so prefix/suffix ladders don't collide
+  const filtered = affixType ? collected.filter(e => e.affixType === affixType) : collected;
+
+  // Deduplicate tiers by (min, max) keeping lowest ilvlReq for that range
+  const tierBySpan = new Map();
+  let isRangeMod = false;
+  for (const entry of filtered) {
+    const { min, max, isRangeMod: rm } = summarizeRanges(entry.ranges);
+    if (rm) isRangeMod = true;
+    const key = `${min ?? 'x'}|${max ?? 'x'}`;
+    const prev = tierBySpan.get(key);
+    if (!prev || entry.level < prev.ilvlReq) {
+      tierBySpan.set(key, {
+        min,
+        max,
+        ilvlReq: entry.level ?? 1,
+        pool: chosenPool,
+        rangeText: formatRangeText(entry.ranges),
+        modId: entry.modId ?? null,
+      });
+    }
+  }
+
+  const sortedTiers = [...tierBySpan.values()].sort((a, b) => {
+    const maxDiff = (b.max ?? -Infinity) - (a.max ?? -Infinity);
+    if (maxDiff !== 0) return maxDiff;
+    const minDiff = (b.min ?? -Infinity) - (a.min ?? -Infinity);
+    if (minDiff !== 0) return minDiff;
+    return (b.ilvlReq ?? 0) - (a.ilvlReq ?? 0);
+  });
+
+  const tiers = sortedTiers.map((t, i) => ({
+    tier: i + 1,
+    min: t.min,
+    max: t.max,
+    ilvlReq: t.ilvlReq,
+    pool: t.pool,
+    rangeText: t.rangeText,
+    modId: t.modId,
+  }));
+
+  const numericMins = tiers.map(t => t.min).filter(Number.isFinite);
+  const numericMaxs = tiers.map(t => t.max).filter(Number.isFinite);
+  const minRoll = numericMins.length ? Math.min(...numericMins) : null;
+  const maxRoll = numericMaxs.length ? Math.max(...numericMaxs) : null;
+
+  const isHybridOnly = collected.every(e => Boolean(e.isHybridOnly));
+  // Check if any multi-line hybrid mod in the same pool(s) also contributes this exact line (e.g. Spell Damage + Mana on Wands, ES% + Life on Helmets)
+  let hybridMax = 0;
+  if (!isHybridOnly) {
+    for (const s of slugs) {
+      const compiled = getCompiledClass(db, s);
+      const pool = compiled?.pools?.get(chosenPool);
+      const hList = pool?.byHybridLine?.get(skel);
+      if (!hList?.length) continue;
+      for (const h of hList) {
+        const { max } = summarizeRanges(h.ranges);
+        if (Number.isFinite(max) && max > hybridMax) hybridMax = max;
+      }
+    }
+  }
+  const combinedMaxRoll = Number.isFinite(maxRoll) && hybridMax > 0
+    ? Number((maxRoll + hybridMax).toFixed(1))
+    : maxRoll;
+
+  return {
+    poolChecked: true,
+    available: true,
+    slugs,
+    affixType,
+    pool: chosenPool,
+    isRangeMod,
+    minRoll,
+    maxRoll,
+    hybridMax: hybridMax > 0 ? hybridMax : null,
+    combinedMaxRoll,
+    tierCount: tiers.length,
+    tiers,
   };
 }

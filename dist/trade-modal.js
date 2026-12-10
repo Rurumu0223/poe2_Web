@@ -24,19 +24,22 @@ const TRADE_UI = {
     statusMode: '掛單類型',
     statusSecurable: '一口價 (Securable)',
     statusAvailable: '全部可交易',
-    affixHeading: '篩選詞條與數值範圍',
+    affixHeading: '篩選詞條與數值階梯',
     relax100: '按原值 100%',
     relax90: '放寬 90%',
     relax80: '放寬 80%',
     clearAll: '清空詞條',
-    searchPlaceholder: '搜尋並新增詞條（支援繁中 / 簡中 / English / 別名如 跑速、電抗、護盾、Movement Speed）…',
-    actualValue: '裝備實測值',
-    noActualValue: '無單一實測值（手動填寫）',
+    searchPlaceholder: '搜尋並新增詞條（支援繁中 / 簡中 / English / 別名如 跑速、法術傷害、電抗、護盾）…',
+    actualValue: '裝備實測',
+    noActualValue: '無單一實測值',
     minPlaceholder: '最小',
     maxPlaceholder: '最大',
     previewHeading: '即將送出的篩選預覽',
     unresolvedTitle: '以下已勾選詞條暫無法直接帶入官方市集，請先處理或確認移除：',
     removeUnresolved: '移除以上無法帶入詞條',
+    feasibilityTitle: '防搜空氣檢核：偵測到以下條件可能超出此部位上限或詞池範圍',
+    fixCapsBtn: '一鍵設為 T1 上限',
+    switchCountBtn: '改用 COUNT 模式',
     copyBtn: '複製篩選清單',
     copied: '已複製篩選清單',
     openOfficial: '在官方市集搜尋 ↗',
@@ -45,6 +48,47 @@ const TRADE_UI = {
     mappingMeta: (v, p, n) => `映射版本 v${v} · 遊戲資料 ${p} · 收錄 ${n} 條官方詞條`,
     noResults: '找不到符合的官方詞條，可嘗試改用英文或縮短關鍵字。',
     ambiguousPick: '請選擇確切官方詞條：',
+    groups: {
+      unique: '傳奇暗金專屬詞條',
+      implicit: '基底 / 附魔 / 塗油',
+      rune: '插槽符文 / 靈魂核心',
+      prefix: '前綴 Prefix',
+      suffix: '後綴 Suffix',
+      other: '其他 / 合計 / 跨部位詞條',
+    },
+    slotCounter: (n, max) => `已選 ${n} / ${max}`,
+    slotOverflow: '超槽位上限！',
+    poolScopeUnique: '傳奇專屬詞條（不檢常規詞池）',
+    poolScopeBase: s => `詞池鎖定：${s}（底材限定）`,
+    poolScopeSingle: s => `詞池範圍：${s}`,
+    poolScopeCat: (cat, n) => `詞池範圍：${cat}（${n} 類底材聯集）`,
+    poolScopeNone: '未指定部位（不限詞池）',
+    corruptedPill: '原裝已腐化',
+    rarityLabels: { UNIQUE: '傳奇', RARE: '稀有', MAGIC: '魔法', NORMAL: '普通' },
+    unavailableBadge: '此部位無常規詞池',
+    unavailableHint: '當前裝備部位的常規詞綴池不含此詞條，直接搜尋極可能無結果',
+    overCapBadge: cap => `超上限（最高 ${cap}）`,
+    overCapHint: (val, cap, single) => single && single !== cap
+      ? `所填下限 ${val} 超出此部位含複合最高值 ${cap}（單條 T1 最高 ${single}）`
+      : `所填下限 ${val} 超出此部位 T1 上限 ${cap}，此詞條組合在該部位不會出現`,
+    setT1Btn: max => `設為 T1 上限 (${max})`,
+    hybridBadge: single => `複合疊加 (單條 T1 ≤ ${single})`,
+    hybridHint: (single, cap) => `超過單條 T1 (${single})，需靠單條 + 複合雙詞條疊加（本部位理論上限 ${cap}）`,
+    tierHint: (t, maxRoll, hybridMax) => `T${t.tier} 區間 ${t.rangeText} · 需 iLvl ${t.ilvlReq} · 單條最高 ${maxRoll}${hybridMax ? `（含複合 ${Number((maxRoll + hybridMax).toFixed(1))}）` : ''}`,
+    blankGuide: (cnt, t1, maxRoll, hybridMax) => `共 ${cnt} 檔 · T1 ${t1.rangeText}（iLvl ${t1.ilvlReq}）· 最高 ${maxRoll}${hybridMax ? ` / 複合 ${Number((maxRoll + hybridMax).toFixed(1))}` : ''}`,
+    ladderToggle: cnt => `T1–T${cnt} 階梯`,
+    searchPrefix: max => `前綴 · 最高 ${max}`,
+    searchSuffix: max => `後綴 · 最高 ${max}`,
+    searchAvail: max => max != null ? `可用 · 最高 ${max}` : '此部位可用',
+    searchUnavailable: '此部位無常規詞池',
+    uniqueBadge: '傳奇專屬',
+    tagLabels: {
+      implicit: '基底', anoint: '塗油', enchant: '附魔', rune: '符文', bonded: '羈絆',
+      fractured: '破裂', desecrated: '褻瀆', essence: '精髓', perfect_essence: '完美精髓',
+      corrupted: '腐化', corruption_upgrade: '腐化強化', crafted: '工藝', above_t1: '超T1',
+      chronomancy: '時空', breach_minion: '起源·召喚', breach_caster: '起源·施法', breach_otherworldly: '異界',
+      liquid: '精煉', destruction: '毀滅', marksman: '神射', decay: '腐朽', soul: '靈魂', berserking: '狂戰', rotmother: '腐母',
+    },
   },
   cn: {
     eyebrow: '官方正规市集快速筛选（不经第三方代查）',
@@ -71,19 +115,22 @@ const TRADE_UI = {
     statusMode: '挂单类型',
     statusSecurable: '一口价 (Securable)',
     statusAvailable: '全部可交易',
-    affixHeading: '筛选词条与数值范围',
+    affixHeading: '筛选词条与数值阶梯',
     relax100: '按原值 100%',
     relax90: '放宽 90%',
     relax80: '放宽 80%',
     clearAll: '清空词条',
-    searchPlaceholder: '搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、电抗、护盾、Movement Speed）…',
-    actualValue: '装备实测值',
-    noActualValue: '无单一实测值（手动填写）',
+    searchPlaceholder: '搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、法术伤害、电抗、护盾）…',
+    actualValue: '装备实测',
+    noActualValue: '无单一实测值',
     minPlaceholder: '最小',
     maxPlaceholder: '最大',
     previewHeading: '即将送出的筛选预览',
     unresolvedTitle: '以下已勾选词条暂无法直接带入官方市集，请先处理或确认移除：',
     removeUnresolved: '移除以上无法带入词条',
+    feasibilityTitle: '防搜空气校验：检测到以下条件可能超出此部位上限或词池范围',
+    fixCapsBtn: '一键设为 T1 上限',
+    switchCountBtn: '改用 COUNT 模式',
     copyBtn: '复制筛选清单',
     copied: '已复制筛选清单',
     openOfficial: '在官方市集搜索 ↗',
@@ -92,6 +139,47 @@ const TRADE_UI = {
     mappingMeta: (v, p, n) => `映射版本 v${v} · 游戏数据 ${p} · 收录 ${n} 条官方词条`,
     noResults: '找不到匹配的官方词条，可尝试输入英文或缩短关键词。',
     ambiguousPick: '请选择确切官方词条：',
+    groups: {
+      unique: '传奇暗金专属词条',
+      implicit: '基底 / 附魔 / 涂油',
+      rune: '插槽符文 / 灵魂核心',
+      prefix: '前缀 Prefix',
+      suffix: '后缀 Suffix',
+      other: '其他 / 合计 / 跨部位词条',
+    },
+    slotCounter: (n, max) => `已选 ${n} / ${max}`,
+    slotOverflow: '超槽位上限！',
+    poolScopeUnique: '传奇专属词条（不检常规词池）',
+    poolScopeBase: s => `词池锁定：${s}（底材限定）`,
+    poolScopeSingle: s => `词池范围：${s}`,
+    poolScopeCat: (cat, n) => `词池范围：${cat}（${n} 类底材并集）`,
+    poolScopeNone: '未指定部位（不限词池）',
+    corruptedPill: '原装已腐化',
+    rarityLabels: { UNIQUE: '传奇', RARE: '稀有', MAGIC: '魔法', NORMAL: '普通' },
+    unavailableBadge: '此部位无常规词池',
+    unavailableHint: '当前装备部位的常规词缀池不含此词条，直接搜索极可能无结果',
+    overCapBadge: cap => `超上限（最高 ${cap}）`,
+    overCapHint: (val, cap, single) => single && single !== cap
+      ? `所填下限 ${val} 超出此部位含复合最高值 ${cap}（单条 T1 最高 ${single}）`
+      : `所填下限 ${val} 超出此部位 T1 上限 ${cap}，此词条组合在该部位不会出现`,
+    setT1Btn: max => `设为 T1 上限 (${max})`,
+    hybridBadge: single => `复合叠加 (单条 T1 ≤ ${single})`,
+    hybridHint: (single, cap) => `超过单条 T1 (${single})，需靠单条 + 复合双词条叠加（本部位理论上限 ${cap}）`,
+    tierHint: (t, maxRoll, hybridMax) => `T${t.tier} 区间 ${t.rangeText} · 需 iLvl ${t.ilvlReq} · 单条最高 ${maxRoll}${hybridMax ? `（含复合 ${Number((maxRoll + hybridMax).toFixed(1))}）` : ''}`,
+    blankGuide: (cnt, t1, maxRoll, hybridMax) => `共 ${cnt} 档 · T1 ${t1.rangeText}（iLvl ${t1.ilvlReq}）· 最高 ${maxRoll}${hybridMax ? ` / 复合 ${Number((maxRoll + hybridMax).toFixed(1))}` : ''}`,
+    ladderToggle: cnt => `T1–T${cnt} 阶梯`,
+    searchPrefix: max => `前缀 · 最高 ${max}`,
+    searchSuffix: max => `后缀 · 最高 ${max}`,
+    searchAvail: max => max != null ? `可用 · 最高 ${max}` : '此部位可用',
+    searchUnavailable: '此部位无常规词池',
+    uniqueBadge: '传奇专属',
+    tagLabels: {
+      implicit: '基底', anoint: '涂油', enchant: '附魔', rune: '符文', bonded: '羁绊',
+      fractured: '破裂', desecrated: '亵渎', essence: '精髓', perfect_essence: '完美精髓',
+      corrupted: '腐化', corruption_upgrade: '腐化强化', crafted: '工艺', above_t1: '超T1',
+      chronomancy: '时空', breach_minion: '起源·召唤', breach_caster: '起源·施法', breach_otherworldly: '异界',
+      liquid: '精炼', destruction: '毁灭', marksman: '神射', decay: '腐朽', soul: '灵魂', berserking: '狂战', rotmother: '腐母',
+    },
   },
   en: {
     eyebrow: 'Official Trade2 Filter Builder (Direct Official Link)',
@@ -118,12 +206,12 @@ const TRADE_UI = {
     statusMode: 'Listing Type',
     statusSecurable: 'Instant Buyout (Securable)',
     statusAvailable: 'All Available',
-    affixHeading: 'Affix Filters & Value Bounds',
+    affixHeading: 'Affix Filters & Live Tier Ladder',
     relax100: 'Actual 100%',
     relax90: 'Relax 90%',
     relax80: 'Relax 80%',
     clearAll: 'Clear All',
-    searchPlaceholder: 'Search & add stat (supports EN / 简中 / 繁中 / aliases like Movement Speed, 跑速, ES)…',
+    searchPlaceholder: 'Search & add stat (supports EN / 简中 / 繁中 / aliases like Movement Speed, Spell Damage, ES)…',
     actualValue: 'Item actual',
     noActualValue: 'No single numeric value',
     minPlaceholder: 'Min',
@@ -131,6 +219,9 @@ const TRADE_UI = {
     previewHeading: 'Effective Query Preview',
     unresolvedTitle: 'These checked mods cannot be mapped directly — fix or remove before searching:',
     removeUnresolved: 'Remove unresolved mods',
+    feasibilityTitle: 'Feasibility Check: Some filters exceed this slot cap or roll pool',
+    fixCapsBtn: 'Clamp All to T1 Max',
+    switchCountBtn: 'Switch to COUNT Mode',
     copyBtn: 'Copy Checklist',
     copied: 'Checklist Copied',
     openOfficial: 'Search on Official Trade2 ↗',
@@ -139,8 +230,89 @@ const TRADE_UI = {
     mappingMeta: (v, p, n) => `Mapping v${v} · Patch ${p} · ${n} official stats`,
     noResults: 'No matching official stats found.',
     ambiguousPick: 'Select exact official stat:',
+    groups: {
+      unique: 'Unique Exclusive Mods',
+      implicit: 'Implicits & Enchants',
+      rune: 'Socketed Runes & Augments',
+      prefix: 'Prefixes',
+      suffix: 'Suffixes',
+      other: 'Other / Pseudo / Cross-Slot',
+    },
+    slotCounter: (n, max) => `${n} / ${max} selected`,
+    slotOverflow: 'Slot limit exceeded!',
+    poolScopeUnique: 'Unique Exclusive Pool',
+    poolScopeBase: s => `Mod Pool: ${s} (Base Locked)`,
+    poolScopeSingle: s => `Mod Pool: ${s}`,
+    poolScopeCat: (cat, n) => `Mod Pool: ${cat} (${n} base classes)`,
+    poolScopeNone: 'Any Slot (Unchecked Pool)',
+    corruptedPill: 'Corrupted',
+    rarityLabels: { UNIQUE: 'Unique', RARE: 'Rare', MAGIC: 'Magic', NORMAL: 'Normal' },
+    unavailableBadge: 'Not in slot pool',
+    unavailableHint: 'This stat does not roll in the normal affix pool for the selected slot (likely 0 results).',
+    overCapBadge: cap => `Over cap (max ${cap})`,
+    overCapHint: (val, cap, single) => single && single !== cap
+      ? `Min ${val} exceeds combined slot cap ${cap} (single T1 max ${single})`
+      : `Min ${val} exceeds T1 cap ${cap} on this slot — impossible roll`,
+    setT1Btn: max => `Set T1 Max (${max})`,
+    hybridBadge: single => `Hybrid Stack (T1 ≤ ${single})`,
+    hybridHint: (single, cap) => `Above single T1 (${single}); requires Pure + Hybrid stack (max ${cap})`,
+    tierHint: (t, maxRoll, hybridMax) => `T${t.tier} (${t.rangeText}) · iLvl ${t.ilvlReq} · Single max ${maxRoll}${hybridMax ? ` (hybrid ${Number((maxRoll + hybridMax).toFixed(1))})` : ''}`,
+    blankGuide: (cnt, t1, maxRoll, hybridMax) => `${cnt} tiers · T1 ${t1.rangeText} (iLvl ${t1.ilvlReq}) · Max ${maxRoll}${hybridMax ? ` / hybrid ${Number((maxRoll + hybridMax).toFixed(1))}` : ''}`,
+    ladderToggle: cnt => `T1–T${cnt}`,
+    searchPrefix: max => `Prefix · max ${max}`,
+    searchSuffix: max => `Suffix · max ${max}`,
+    searchAvail: max => max != null ? `Valid · max ${max}` : 'Valid on slot',
+    searchUnavailable: 'Not in slot pool',
+    uniqueBadge: 'Unique',
+    tagLabels: {
+      implicit: 'Implicit', anoint: 'Anoint', enchant: 'Enchant', rune: 'Rune', bonded: 'Bonded',
+      fractured: 'Fractured', desecrated: 'Desecrated', essence: 'Essence', perfect_essence: 'Perfect Essence',
+      corrupted: 'Corrupted', corruption_upgrade: 'Corrupted', crafted: 'Crafted', above_t1: 'T1+',
+      chronomancy: 'Chronomancy', breach_minion: 'Genesis Minion', breach_caster: 'Genesis Caster', breach_otherworldly: 'Otherworldly',
+      liquid: 'Liquid', destruction: 'Destruction', marksman: 'Marksman', decay: 'Decay', soul: 'Soul', berserking: 'Berserking', rotmother: 'Rotmother',
+    },
   },
 };
+
+const GROUP_ORDER = ['unique', 'implicit', 'rune', 'prefix', 'suffix', 'other'];
+
+function resolveLiveTier(val, ladder) {
+  if (!ladder?.poolChecked) return { status: 'unchecked' };
+  if (!ladder.available) return { status: 'unavailable' };
+  const tiers = Array.isArray(ladder.tiers) ? ladder.tiers : [];
+  if (val === null || val === undefined || !Number.isFinite(val)) {
+    return { status: 'blank', tierCount: ladder.tierCount, t1: tiers[0] || null, maxRoll: ladder.maxRoll, hybridMax: ladder.hybridMax };
+  }
+  const combinedCap = ladder.combinedMaxRoll ?? ladder.maxRoll;
+  if (combinedCap !== null && combinedCap !== undefined && val > combinedCap) {
+    return { status: 'exceeds_max', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap };
+  }
+  if (ladder.maxRoll !== null && ladder.maxRoll !== undefined && val > ladder.maxRoll) {
+    return { status: 'hybrid_stack', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap };
+  }
+  if (!tiers.length) return { status: 'ok' };
+  let matched = tiers[0];
+  for (let i = tiers.length - 1; i >= 0; i--) {
+    if (tiers[i].max !== null && tiers[i].max !== undefined && tiers[i].max >= val) {
+      matched = tiers[i];
+      break;
+    }
+  }
+  return {
+    status: 'tier',
+    tier: matched.tier,
+    tierObj: matched,
+    tierCount: ladder.tierCount,
+    maxRoll: ladder.maxRoll,
+    hybridMax: ladder.hybridMax,
+  };
+}
+
+function tierTone(tier) {
+  if (tier === 1) return 'top';
+  if (tier <= 3) return 'high';
+  return 'mid';
+}
 
 export function setupTradeModal({ api, make, getLang, onNotice }) {
   const dialog = document.getElementById('trade-dialog');
@@ -152,6 +324,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   let compileTimer = null;
   let searchTimer = null;
   let customRowCounter = 1;
+  const groupHeaderCounters = new Map();
 
   const ui = () => TRADE_UI[getLang?.()] || TRADE_UI.cn;
   const lang = () => getLang?.() || 'tw';
@@ -193,6 +366,38 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       || row.officialTextByLang?.en
       || row.statId
       || '—';
+  }
+
+  function getRowGroup(row) {
+    if (draft?.isUnique) {
+      if (row.group === 'rune' || row.domain === 'rune' || row.domain === 'augment') return 'rune';
+      if (row.group === 'implicit' || row.domain === 'implicit' || row.domain === 'enchant') return 'implicit';
+      return 'unique';
+    }
+    if (GROUP_ORDER.includes(row.group)) return row.group;
+    if (row.domain === 'rune' || row.domain === 'augment') return 'rune';
+    if (row.domain === 'implicit' || row.domain === 'enchant') return 'implicit';
+    if (row.tierLadder?.available && (row.tierLadder.affixType === 'prefix' || row.tierLadder.affixType === 'suffix')) {
+      return row.tierLadder.affixType;
+    }
+    return 'other';
+  }
+
+  function updateGroupCounters() {
+    if (!draft) return;
+    const t = ui();
+    const maxPerSide = draft.maxAffixPerSide || (draft.category === 'jewel' ? 2 : 3);
+    const isAnd = (draft.statGroupType || 'and') === 'and';
+    for (const side of ['prefix', 'suffix']) {
+      const counterEl = groupHeaderCounters.get(side);
+      if (!counterEl) continue;
+      const count = draft.stats.filter(r => r.enabled && getRowGroup(r) === side).length;
+      const overflow = !draft.isUnique && isAnd && count > maxPerSide;
+      counterEl.textContent = overflow
+        ? `${t.slotCounter(count, maxPerSide)} · ${t.slotOverflow}`
+        : t.slotCounter(count, maxPerSide);
+      counterEl.classList.toggle('is-overflow', overflow);
+    }
   }
 
   function renderHeaderAndLabels() {
@@ -286,6 +491,43 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     $('trade-mapping-meta').textContent = t.mappingMeta(meta.mappingVersion, meta.gamePatch, meta.statCount);
   }
 
+  function renderItemPills() {
+    const pillsEl = $('trade-item-pills');
+    if (!pillsEl || !draft) return;
+    const t = ui();
+    const l = lang();
+    const src = draft.source ?? {};
+    const pills = [];
+
+    const rarity = src.rarity || (draft.isUnique ? 'UNIQUE' : null);
+    if (rarity && t.rarityLabels[rarity]) {
+      const p = make('span', 'trade-meta-pill', t.rarityLabels[rarity]);
+      p.dataset.rarity = rarity.toLowerCase();
+      pills.push(p);
+    }
+    if (src.itemLevel) {
+      pills.push(make('span', 'trade-meta-pill is-ilvl', `iLvl ${src.itemLevel}`));
+    }
+    if (src.corrupted) {
+      pills.push(make('span', 'trade-meta-pill is-corrupted', t.corruptedPill));
+    }
+
+    let scopeText = t.poolScopeNone;
+    let scopeCls = 'trade-meta-pill is-pool';
+    if (draft.isUnique) {
+      scopeText = t.poolScopeUnique;
+      scopeCls = 'trade-meta-pill is-unique-pool';
+    } else if (draft.poolSlugs?.length === 1) {
+      scopeText = draft.limitBaseType ? t.poolScopeBase(draft.poolSlugs[0]) : t.poolScopeSingle(draft.poolSlugs[0]);
+    } else if (draft.poolSlugs?.length > 1) {
+      const catObj = meta?.categories?.find(c => c.id === draft.category);
+      const catLabel = catObj?.labels?.[l] || draft.category || '';
+      scopeText = t.poolScopeCat(catLabel, draft.poolSlugs.length);
+    }
+    pills.push(make('span', scopeCls, scopeText));
+    pillsEl.replaceChildren(...pills);
+  }
+
   function renderItemBanner() {
     if (!draft) return;
     const l = lang();
@@ -301,9 +543,10 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       sideLabel,
       src.slotKey || '',
       itemName,
-      draft.isUnique ? `[${t.uniqueLocked}]` : baseDisplay,
-      src.itemLevel ? `iLvl ${src.itemLevel}` : '',
+      draft.isUnique ? '' : baseDisplay,
     ].filter(Boolean).join(' · ');
+
+    renderItemPills();
 
     const baseCheck = $('trade-limit-base');
     const baseWrap = $('trade-limit-base-wrap');
@@ -330,121 +573,304 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     $('trade-status-opt').value = draft.statusOption || 'securable';
   }
 
+  function updateRowLiveUi(row, refs) {
+    const t = ui();
+    const ladder = row.tierLadder;
+    const liveVal = row.min !== null && row.min !== undefined && row.min !== '' ? Number(row.min) : null;
+    const res = resolveLiveTier(liveVal, ladder);
+
+    refs.rowEl.classList.remove('is-over-cap', 'is-unavailable', 'is-hybrid-stack');
+    refs.badgeSlot.replaceChildren();
+    refs.ladderHintEl.textContent = '';
+    refs.ladderHintEl.className = 'trade-ladder-hint';
+    refs.ladderHintEl.hidden = true;
+
+    if (draft?.isUnique && getRowGroup(row) === 'unique') {
+      refs.badgeSlot.append(make('span', 'trade-unique-badge', t.uniqueBadge));
+      return;
+    }
+
+    if (res.status === 'unavailable') {
+      refs.rowEl.classList.add('is-unavailable');
+      refs.badgeSlot.append(make('span', 'trade-live-badge is-unavailable', t.unavailableBadge));
+      refs.ladderHintEl.textContent = t.unavailableHint;
+      refs.ladderHintEl.classList.add('is-warn');
+      refs.ladderHintEl.hidden = false;
+      return;
+    }
+
+    if (res.status === 'exceeds_max') {
+      refs.rowEl.classList.add('is-over-cap');
+      refs.badgeSlot.append(make('span', 'trade-live-badge is-over-cap', t.overCapBadge(res.combinedMaxRoll)));
+      const fixBtn = make('button', 'trade-fix-cap-btn', t.setT1Btn(res.maxRoll));
+      fixBtn.type = 'button';
+      fixBtn.addEventListener('click', () => {
+        row.min = res.maxRoll;
+        refs.minIn.value = String(res.maxRoll);
+        updateRowLiveUi(row, refs);
+        scheduleCompile();
+      });
+      refs.badgeSlot.append(fixBtn);
+      refs.ladderHintEl.textContent = t.overCapHint(res.val, res.combinedMaxRoll, res.maxRoll);
+      refs.ladderHintEl.classList.add('is-danger');
+      refs.ladderHintEl.hidden = false;
+      return;
+    }
+
+    if (res.status === 'hybrid_stack') {
+      refs.rowEl.classList.add('is-hybrid-stack');
+      refs.badgeSlot.append(make('span', 'trade-live-badge is-hybrid', t.hybridBadge(res.maxRoll)));
+      refs.ladderHintEl.textContent = t.hybridHint(res.maxRoll, res.combinedMaxRoll);
+      refs.ladderHintEl.classList.add('is-hybrid');
+      refs.ladderHintEl.hidden = false;
+      return;
+    }
+
+    if (res.status === 'tier') {
+      const tierBadge = make('span', 'affix-tier trade-live-tier-pill', `T${res.tier}`);
+      tierBadge.dataset.tierTone = tierTone(res.tier);
+      refs.badgeSlot.append(tierBadge);
+      refs.ladderHintEl.textContent = t.tierHint(res.tierObj, res.maxRoll, res.hybridMax);
+      refs.ladderHintEl.hidden = false;
+      if (refs.chipsWrap) {
+        for (const chip of refs.chipsWrap.querySelectorAll('.trade-tier-chip')) {
+          chip.classList.toggle('is-active', Number(chip.dataset.tier) === res.tier);
+        }
+      }
+      return;
+    }
+
+    if (res.status === 'blank' && res.t1) {
+      if (row.tierLabel) {
+        const staticTier = make('span', 'affix-tier is-muted-tier', row.tierLabel);
+        staticTier.dataset.tierTone = 'mid';
+        refs.badgeSlot.append(staticTier);
+      }
+      refs.ladderHintEl.textContent = t.blankGuide(res.tierCount, res.t1, res.maxRoll, res.hybridMax);
+      refs.ladderHintEl.hidden = false;
+      return;
+    }
+
+    if (row.tierLabel) {
+      const staticTier = make('span', 'affix-tier', row.tierLabel);
+      staticTier.dataset.tierTone = row.tier ? tierTone(row.tier) : 'mid';
+      refs.badgeSlot.append(staticTier);
+    }
+  }
+
+  function buildStatRowElement(row) {
+    const l = lang();
+    const t = ui();
+    const domLabels = meta?.domainLabels ?? {};
+    const groupKey = getRowGroup(row);
+
+    const el = make('div', 'trade-stat-row');
+    el.dataset.status = row.matchStatus || 'matched';
+    el.dataset.group = groupKey;
+    if (!row.enabled) el.classList.add('is-disabled');
+
+    const check = make('input', 'trade-stat-check');
+    check.type = 'checkbox';
+    check.checked = Boolean(row.enabled);
+    check.addEventListener('change', () => {
+      row.enabled = check.checked;
+      el.classList.toggle('is-disabled', !row.enabled);
+      updateGroupCounters();
+      scheduleCompile();
+    });
+
+    const body = make('div', 'trade-stat-body');
+    const lineTop = make('div', 'trade-stat-top');
+
+    // Special source tag pills (fractured, desecrated, essence, corrupted, anoint, rune...)
+    const shownTags = new Set();
+    for (const tk of (row.tagKeys ?? [])) {
+      if (tk === 'implicit' && groupKey === 'implicit') continue;
+      if (t.tagLabels[tk] && !shownTags.has(tk)) {
+        shownTags.add(tk);
+        const tagEl = make('span', 'affix-tag', t.tagLabels[tk]);
+        tagEl.dataset.tagKey = tk;
+        lineTop.append(tagEl);
+      }
+    }
+    if (!shownTags.size && row.domain && !['explicit'].includes(row.domain)) {
+      const domText = domLabels[row.domain]?.[l] || row.domain;
+      const domBadge = make('span', 'trade-domain-badge', domText);
+      domBadge.dataset.domain = row.domain;
+      lineTop.append(domBadge);
+    }
+
+    const badgeSlot = make('span', 'trade-live-badge-slot');
+    lineTop.append(badgeSlot);
+    lineTop.append(make('span', 'trade-stat-text', formatStatText(row)));
+    body.append(lineTop);
+
+    const ladderHintEl = make('div', 'trade-ladder-hint');
+    ladderHintEl.hidden = true;
+    body.append(ladderHintEl);
+
+    const subParts = [];
+    if (row.actualValues?.length) {
+      subParts.push(`${t.actualValue}: ${row.actualValues.join(' – ')}`);
+    } else if (row.group !== 'custom') {
+      subParts.push(t.noActualValue);
+    }
+    if (row.officialTextByLang?.en && row.officialTextByLang.en !== formatStatText(row)) {
+      subParts.push(`Trade2: ${row.officialTextByLang.en}`);
+    }
+    if (subParts.length) body.append(make('div', 'trade-stat-sub', subParts.join(' · ')));
+
+    // Collapsible tier ladder quick-picker when multiple tiers exist
+    let chipsWrap = null;
+    if (row.tierLadder?.poolChecked && row.tierLadder?.available && row.tierLadder.tiers?.length > 1) {
+      const details = make('details', 'trade-ladder-drawer');
+      const summary = make('summary', '', t.ladderToggle(row.tierLadder.tiers.length));
+      chipsWrap = make('div', 'trade-tier-chips');
+      for (const tr of row.tierLadder.tiers) {
+        const chip = make('button', 'trade-tier-chip', `T${tr.tier}: ${tr.rangeText} (iLvl ${tr.ilvlReq})`);
+        chip.type = 'button';
+        chip.dataset.tier = String(tr.tier);
+        chip.dataset.tierTone = tierTone(tr.tier);
+        chip.addEventListener('click', () => {
+          const val = tr.min ?? tr.max;
+          if (val != null) {
+            row.min = val;
+            minIn.value = String(val);
+            if (!row.enabled) {
+              row.enabled = true;
+              check.checked = true;
+              el.classList.remove('is-disabled');
+              updateGroupCounters();
+            }
+            updateRowLiveUi(row, refs);
+            scheduleCompile();
+          }
+        });
+        chipsWrap.append(chip);
+      }
+      details.append(summary, chipsWrap);
+      body.append(details);
+    }
+
+    if (row.matchStatus === 'ambiguous' && row.candidates?.length > 1) {
+      const ambWrap = make('div', 'trade-ambiguous-wrap');
+      ambWrap.append(make('span', '', t.ambiguousPick));
+      const sel = make('select', 'trade-ambiguous-select');
+      for (const c of row.candidates) {
+        const opt = make('option', '', `[${c.domain}] ${c.texts?.[l] || c.texts?.en} (${c.texts?.en})`);
+        opt.value = c.id;
+        sel.append(opt);
+      }
+      sel.value = row.statId || row.candidates[0].id;
+      sel.addEventListener('change', async () => {
+        const chosen = row.candidates.find(c => c.id === sel.value);
+        if (chosen) {
+          row.statId = chosen.id;
+          row.domain = chosen.domain;
+          row.officialTextByLang = chosen.texts;
+          row.ambiguityConfirmed = true;
+          row.matchStatus = 'matched';
+          row.reason = null;
+          await reevaluateDraftStats();
+        }
+      });
+      ambWrap.append(sel);
+      body.append(ambWrap);
+    } else if (row.reason && row.matchStatus === 'unmatched') {
+      body.append(make('div', 'trade-stat-warn', row.reason));
+    }
+
+    const bounds = make('div', 'trade-stat-bounds');
+    const minIn = make('input', 'trade-num-input');
+    minIn.type = 'number';
+    minIn.step = 'any';
+    minIn.placeholder = t.minPlaceholder;
+    minIn.value = row.min ?? '';
+
+    const maxIn = make('input', 'trade-num-input');
+    maxIn.type = 'number';
+    maxIn.step = 'any';
+    maxIn.placeholder = t.maxPlaceholder;
+    maxIn.value = row.max ?? '';
+
+    const delBtn = make('button', 'button icon-button trade-del-btn', '×');
+    delBtn.type = 'button';
+    delBtn.addEventListener('click', () => {
+      draft.stats = draft.stats.filter(item => item.rowId !== row.rowId);
+      renderStatsList();
+      scheduleCompile();
+    });
+
+    const refs = { rowEl: el, badgeSlot, ladderHintEl, minIn, maxIn, chipsWrap };
+    minIn.addEventListener('input', () => {
+      row.min = minIn.value === '' ? null : Number(minIn.value);
+      updateRowLiveUi(row, refs);
+      scheduleCompile();
+    });
+    maxIn.addEventListener('input', () => {
+      row.max = maxIn.value === '' ? null : Number(maxIn.value);
+      scheduleCompile();
+    });
+
+    updateRowLiveUi(row, refs);
+    bounds.append(minIn, make('span', 'trade-dash', '–'), maxIn, delBtn);
+    el.append(check, body, bounds);
+    return el;
+  }
+
   function renderStatsList() {
     const listEl = $('trade-stats-list');
     if (!draft) return;
-    const l = lang();
     const t = ui();
+    groupHeaderCounters.clear();
 
     if (!draft.stats.length) {
       listEl.replaceChildren(make('p', 'trade-empty-stats', t.emptyStatsHint));
       return;
     }
 
-    const domLabels = meta?.domainLabels ?? {};
-    listEl.replaceChildren(...draft.stats.map(row => {
-      const el = make('div', 'trade-stat-row');
-      el.dataset.status = row.matchStatus || 'matched';
-      if (!row.enabled) el.classList.add('is-disabled');
+    const buckets = new Map(GROUP_ORDER.map(g => [g, []]));
+    for (const row of draft.stats) {
+      const g = getRowGroup(row);
+      buckets.get(g).push(row);
+    }
 
-      const check = make('input', 'trade-stat-check');
-      check.type = 'checkbox';
-      check.checked = Boolean(row.enabled);
-      check.addEventListener('change', () => {
-        row.enabled = check.checked;
-        el.classList.toggle('is-disabled', !row.enabled);
-        scheduleCompile();
-      });
+    const sections = [];
+    for (const g of GROUP_ORDER) {
+      const rows = buckets.get(g);
+      if (!rows.length) continue;
 
-      const body = make('div', 'trade-stat-body');
-      const lineTop = make('div', 'trade-stat-top');
+      const sec = make('div', 'trade-group-card');
+      sec.dataset.group = g;
 
-      const domText = domLabels[row.domain]?.[l] || row.domain || row.group || '';
-      if (domText) lineTop.append(make('span', 'trade-domain-badge', domText));
-      if (row.tierLabel) lineTop.append(make('span', 'affix-tier', row.tierLabel));
-      lineTop.append(make('span', 'trade-stat-text', formatStatText(row)));
-      body.append(lineTop);
+      const head = make('div', 'trade-group-head');
+      const titleWrap = make('div', 'trade-group-title-wrap');
+      titleWrap.append(make('span', 'trade-group-dot'), make('strong', 'trade-group-title', t.groups[g] || g));
+      head.append(titleWrap);
 
-      const subParts = [];
-      if (row.actualValues?.length) {
-        subParts.push(`${t.actualValue}: ${row.actualValues.join(' – ')}`);
-      } else if (row.sourceActualChecked !== false && row.group !== 'custom') {
-        subParts.push(t.noActualValue);
-      }
-      if (row.officialTextByLang?.en) {
-        const officialEn = row.officialTextByLang.en;
-        if (officialEn !== formatStatText(row)) subParts.push(`Trade2: ${officialEn}`);
-      }
-      if (subParts.length) body.append(make('div', 'trade-stat-sub', subParts.join(' · ')));
-
-      if (row.matchStatus === 'ambiguous' && row.candidates?.length > 1) {
-        const ambWrap = make('div', 'trade-ambiguous-wrap');
-        ambWrap.append(make('span', '', t.ambiguousPick));
-        const sel = make('select', 'trade-ambiguous-select');
-        for (const c of row.candidates) {
-          const opt = make('option', '', `[${c.domain}] ${c.texts?.[l] || c.texts?.en} (${c.texts?.en})`);
-          opt.value = c.id;
-          sel.append(opt);
-        }
-        sel.value = row.statId || row.candidates[0].id;
-        sel.addEventListener('change', () => {
-          const chosen = row.candidates.find(c => c.id === sel.value);
-          if (chosen) {
-            row.statId = chosen.id;
-            row.domain = chosen.domain;
-            row.officialTextByLang = chosen.texts;
-            row.ambiguityConfirmed = true;
-            row.matchStatus = 'matched';
-            row.reason = null;
-            renderStatsList();
-            scheduleCompile();
-          }
-        });
-        ambWrap.append(sel);
-        body.append(ambWrap);
-      } else if (row.reason && row.matchStatus === 'unmatched') {
-        body.append(make('div', 'trade-stat-warn', row.reason));
+      if (g === 'prefix' || g === 'suffix') {
+        const counter = make('span', 'trade-slot-counter');
+        groupHeaderCounters.set(g, counter);
+        head.append(counter);
+      } else {
+        head.append(make('span', 'trade-group-count', `${rows.length}`));
       }
 
-      const bounds = make('div', 'trade-stat-bounds');
-      const minIn = make('input', 'trade-num-input');
-      minIn.type = 'number';
-      minIn.step = 'any';
-      minIn.placeholder = t.minPlaceholder;
-      minIn.value = row.min ?? '';
-      minIn.addEventListener('input', () => {
-        row.min = minIn.value === '' ? null : Number(minIn.value);
-        scheduleCompile();
-      });
+      const body = make('div', 'trade-group-rows');
+      body.replaceChildren(...rows.map(buildStatRowElement));
+      sec.append(head, body);
+      sections.push(sec);
+    }
 
-      const maxIn = make('input', 'trade-num-input');
-      maxIn.type = 'number';
-      maxIn.step = 'any';
-      maxIn.placeholder = t.maxPlaceholder;
-      maxIn.value = row.max ?? '';
-      maxIn.addEventListener('input', () => {
-        row.max = maxIn.value === '' ? null : Number(maxIn.value);
-        scheduleCompile();
-      });
-
-      const delBtn = make('button', 'button icon-button trade-del-btn', '×');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', () => {
-        draft.stats = draft.stats.filter(item => item.rowId !== row.rowId);
-        renderStatsList();
-        scheduleCompile();
-      });
-
-      bounds.append(minIn, make('span', 'trade-dash', '–'), maxIn, delBtn);
-      el.append(check, body, bounds);
-      return el;
-    }));
+    listEl.replaceChildren(...sections);
+    updateGroupCounters();
   }
 
   function renderCompiledPreview() {
     const t = ui();
-    const l = lang();
     const previewEl = $('trade-preview-text');
+    const feasBox = $('trade-feasibility-box');
+    const feasList = $('trade-feasibility-list');
     const warnBox = $('trade-unresolved-box');
     const warnList = $('trade-unresolved-list');
     const extraWarn = $('trade-warnings');
@@ -452,6 +878,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
 
     if (!compiled) {
       previewEl.textContent = '';
+      feasBox.hidden = true;
       warnBox.hidden = true;
       extraWarn.hidden = true;
       openBtn.disabled = true;
@@ -459,6 +886,25 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     }
 
     previewEl.textContent = compiled.copyChecklist || '';
+
+    const issues = compiled.feasibilityIssues ?? [];
+    feasBox.hidden = issues.length === 0;
+    if (issues.length) {
+      const hasError = issues.some(i => i.severity === 'error');
+      feasBox.dataset.severity = hasError ? 'error' : 'warn';
+      $('trade-feasibility-title').textContent = t.feasibilityTitle;
+      const fixBtn = $('trade-fix-caps');
+      const countBtn = $('trade-switch-count');
+      fixBtn.textContent = t.fixCapsBtn;
+      fixBtn.hidden = !issues.some(i => i.code === 'exceeds_slot_max');
+      countBtn.textContent = t.switchCountBtn;
+      countBtn.hidden = !issues.some(i => i.code === 'prefix_overflow' || i.code === 'suffix_overflow');
+      feasList.replaceChildren(...issues.map(item => {
+        const li = make('li', '', item.message);
+        li.dataset.severity = item.severity || 'warn';
+        return li;
+      }));
+    }
 
     const unresolved = compiled.unresolvedFilters ?? [];
     warnBox.hidden = unresolved.length === 0;
@@ -499,12 +945,43 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
     compileTimer = setTimeout(runCompile, 120);
   }
 
+  async function reevaluateDraftStats() {
+    if (!draft) return;
+    try {
+      const evaluated = await api('/api/trade/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          isUnique: draft.isUnique,
+          category: draft.category,
+          baseName: draft.baseName,
+          limitBaseType: draft.limitBaseType,
+          slug: draft.source?.slug || null,
+          stats: draft.stats,
+        }),
+      });
+      draft.poolSlugs = evaluated.poolSlugs ?? [];
+      draft.maxAffixPerSide = evaluated.maxAffixPerSide ?? (draft.category === 'jewel' ? 2 : 3);
+      if (Array.isArray(evaluated.stats)) draft.stats = evaluated.stats;
+    } catch { /* keep existing ladders on transient error */ }
+    renderItemPills();
+    renderStatsList();
+    scheduleCompile();
+  }
+
   async function runStatSearch(q) {
     const box = $('trade-search-results');
     const l = lang();
     const t = ui();
     try {
-      const res = await api('/api/trade/stats/search?q=' + encodeURIComponent(q) + '&limit=20');
+      const params = new URLSearchParams({ q, limit: '20' });
+      if (draft?.category) params.set('category', draft.category);
+      if (draft?.baseName) params.set('baseName', draft.baseName);
+      if (draft?.limitBaseType) params.set('limitBaseType', '1');
+      if (draft?.source?.slug) params.set('slug', draft.source.slug);
+      if (draft?.isUnique) params.set('isUnique', '1');
+
+      const res = await api('/api/trade/stats/search?' + params.toString());
       if (!res.items?.length) {
         box.replaceChildren(make('div', 'trade-search-empty', t.noResults));
         box.hidden = false;
@@ -514,19 +991,52 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       box.replaceChildren(...res.items.map(item => {
         const btn = make('button', 'trade-search-option');
         btn.type = 'button';
+        const info = item.slotInfo;
+        if (info?.poolChecked && !info.available) btn.classList.add('is-slot-unavailable');
+
         const dom = domLabels[item.domain]?.[l] || item.domain;
         const primary = item.texts?.[l] || item.texts?.en;
         const secondary = primary !== item.texts?.en ? item.texts?.en : '';
         const top = make('div', 'trade-search-opt-top');
-        top.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
+        const left = make('div', 'trade-search-opt-left');
+        left.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
+        top.append(left);
+
+        if (info?.poolChecked) {
+          let pillText = '';
+          let pillCls = 'trade-search-slot-pill';
+          if (!info.available) {
+            pillText = t.searchUnavailable;
+            pillCls += ' is-unavailable';
+          } else if (info.affixType === 'prefix') {
+            pillText = info.maxRoll != null ? t.searchPrefix(info.maxRoll) : t.groups.prefix;
+            pillCls += ' is-prefix';
+          } else if (info.affixType === 'suffix') {
+            pillText = info.maxRoll != null ? t.searchSuffix(info.maxRoll) : t.groups.suffix;
+            pillCls += ' is-suffix';
+          } else {
+            pillText = t.searchAvail(info.maxRoll);
+            pillCls += ' is-ok';
+          }
+          top.append(make('span', pillCls, pillText));
+        }
         btn.append(top);
         if (secondary) btn.append(make('small', '', secondary));
+
         btn.addEventListener('click', () => {
+          const ladder = item.tierLadder || null;
+          let targetGroup = 'other';
+          if (draft.isUnique) targetGroup = 'unique';
+          else if (item.domain === 'rune' || item.domain === 'augment') targetGroup = 'rune';
+          else if (item.domain === 'implicit' || item.domain === 'enchant') targetGroup = 'implicit';
+          else if (ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
+            targetGroup = ladder.affixType;
+          }
           draft.stats.push({
             rowId: `custom_${customRowCounter++}`,
             enabled: true,
-            group: 'custom',
-            affixType: item.domain,
+            group: targetGroup,
+            affixType: ladder?.affixType || item.domain,
             tagKeys: [],
             tier: null,
             tierLabel: null,
@@ -540,6 +1050,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
             max: null,
             textByLang: item.texts,
             officialTextByLang: item.texts,
+            tierLadder: ladder,
           });
           $('trade-stat-search').value = '';
           box.hidden = true;
@@ -588,12 +1099,17 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
   $('trade-category').addEventListener('change', () => {
     if (!draft) return;
     draft.category = $('trade-category').value || null;
-    scheduleCompile();
+    // Switching category automatically clears base lock when user explicitly moves to a different gear type
+    if (draft.limitBaseType && draft.baseName) {
+      draft.limitBaseType = false;
+      $('trade-limit-base').checked = false;
+    }
+    reevaluateDraftStats();
   });
   $('trade-limit-base').addEventListener('change', () => {
     if (!draft) return;
     draft.limitBaseType = $('trade-limit-base').checked;
-    scheduleCompile();
+    reevaluateDraftStats();
   });
   $('trade-ilvl').addEventListener('input', () => {
     if (!draft) return;
@@ -623,6 +1139,7 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       draft.countMin = Math.max(1, draft.stats.filter(s => s.enabled).length - 1);
       $('trade-count-min').value = draft.countMin;
     }
+    updateGroupCounters();
     scheduleCompile();
   });
   $('trade-count-min').addEventListener('input', () => {
@@ -652,6 +1169,29 @@ export function setupTradeModal({ api, make, getLang, onNotice }) {
       if (badIds.has(row.rowId)) row.enabled = false;
     }
     renderStatsList();
+    scheduleCompile();
+  });
+  $('trade-fix-caps').addEventListener('click', () => {
+    if (!draft || !compiled?.feasibilityIssues?.length) return;
+    const capMap = new Map(
+      compiled.feasibilityIssues
+        .filter(i => i.code === 'exceeds_slot_max' && i.rowId && i.maxRoll != null)
+        .map(i => [i.rowId, i.maxRoll]),
+    );
+    for (const row of draft.stats) {
+      if (capMap.has(row.rowId)) row.min = capMap.get(row.rowId);
+    }
+    renderStatsList();
+    scheduleCompile();
+  });
+  $('trade-switch-count').addEventListener('click', () => {
+    if (!draft) return;
+    draft.statGroupType = 'count';
+    draft.countMin = Math.max(1, Math.min(draft.maxAffixPerSide || 3, draft.stats.filter(s => s.enabled).length - 1));
+    $('trade-mode').value = 'count';
+    $('trade-count-wrap').hidden = false;
+    $('trade-count-min').value = draft.countMin;
+    updateGroupCounters();
     scheduleCompile();
   });
 

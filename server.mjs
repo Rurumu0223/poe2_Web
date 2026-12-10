@@ -17,7 +17,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, getTradeMeta, searchTradeStats } from './trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, searchTradeStats } from './trade-search.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -717,7 +717,22 @@ const server = createServer(async (request, response) => {
       const query = url.searchParams.get('q') ?? '';
       const domain = url.searchParams.get('domain') ?? '';
       const limit = Number(url.searchParams.get('limit') || 30);
-      return sendJson(response, 200, searchTradeStats({ baseRoot, dataDir: dataRoot, installRoot }, { query, domain, limit }));
+      const category = url.searchParams.get('category') || null;
+      const baseName = url.searchParams.get('baseName') || null;
+      const limitBaseType = url.searchParams.get('limitBaseType') === '1' || url.searchParams.get('limitBaseType') === 'true';
+      const slug = url.searchParams.get('slug') || null;
+      const isUnique = url.searchParams.get('isUnique') === '1' || url.searchParams.get('isUnique') === 'true';
+      return sendJson(response, 200, searchTradeStats(
+        { baseRoot, dataDir: dataRoot, installRoot },
+        { query, domain, limit, category, baseName, limitBaseType, slug, isUnique },
+      ));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/evaluate') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '词条部位评估请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      return sendJson(response, 200, evaluateTradeStats(input, { baseRoot, dataDir: dataRoot, installRoot }));
     }
     if (request.method === 'POST' && url.pathname === '/api/trade/draft') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {

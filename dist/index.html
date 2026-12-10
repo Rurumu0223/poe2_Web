@@ -381,7 +381,10 @@
         <div>
           <p class="eyebrow" id="trade-eyebrow">官方正规市集快速筛选（不经第三方代查）</p>
           <h2 id="trade-title">构造市集筛选条件</h2>
-          <p class="trade-item-summary" id="trade-item-summary"></p>
+          <div class="trade-item-summary-wrap">
+            <p class="trade-item-summary" id="trade-item-summary"></p>
+            <div class="trade-item-pills" id="trade-item-pills"></div>
+          </div>
         </div>
         <button id="close-trade" class="button icon-button" type="button" aria-label="关闭">×</button>
       </div>
@@ -464,6 +467,17 @@
         </div>
         <div id="trade-stats-list" class="trade-stats-list"></div>
       </section>
+
+      <div id="trade-feasibility-box" class="trade-feasibility-box" hidden>
+        <div class="trade-feasibility-head">
+          <strong id="trade-feasibility-title"></strong>
+          <div class="trade-feasibility-actions">
+            <button class="button" id="trade-fix-caps" type="button" hidden>一键设为 T1 上限</button>
+            <button class="button" id="trade-switch-count" type="button" hidden>改用 COUNT 模式</button>
+          </div>
+        </div>
+        <ul id="trade-feasibility-list"></ul>
+      </div>
 
       <div id="trade-unresolved-box" class="trade-unresolved-box" hidden>
         <div class="trade-unresolved-head">
