@@ -836,6 +836,31 @@ test('gem category search works without gemName and searchTradeGems filters by g
   const metaList = searchTradeGems(ctx, { category: 'gem.metagem', limit: 50 });
   assert.ok(metaList.items.length > 0, 'Expected Meta Gems in catalog');
   assert.ok(metaList.items.every(g => g.tradeCategory === 'gem.metagem'));
+
+  // Cross-subcategory gemName + category mismatch must be blocked
+  const mismatch = compileTradeLink({
+    schemaVersion: 'poe2-trade-filter/1.0',
+    realm: 'intl',
+    league: 'Standard',
+    category: 'gem.metagem',
+    isGem: true,
+    gemName: 'Frostbolt',
+    stats: [],
+  }, ctx);
+  assert.equal(mismatch.ready, false);
+  assert.ok(mismatch.unresolvedFilters.some(f => f.blocking && /分类|不?一致/.test(f.reason || f.text)));
+
+  // Parent category 'gem' with a valid gemName remains allowed
+  const parentCatOk = compileTradeLink({
+    schemaVersion: 'poe2-trade-filter/1.0',
+    realm: 'intl',
+    league: 'Standard',
+    category: 'gem',
+    isGem: true,
+    gemName: 'Frostbolt',
+    stats: [],
+  }, ctx);
+  assert.equal(parentCatOk.ready, true);
 });
 
 test('translateRuneName and enrichItemAffixes localize socketed runes from bundled PoE2DB pack', () => {

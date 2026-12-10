@@ -2292,6 +2292,15 @@ export function compileTradeLink(spec, ctx = {}) {
     if (gemSocketsMin !== null && (!validInt(gemSocketsMin) || gemSocketsMin > 5)) {
       groupError('宝石孔数', '宝石孔数下限必须为 0–5 的整数。');
     }
+    if (spec?.gemName && ['gem.activegem', 'gem.supportgem', 'gem.metagem'].includes(spec?.category)) {
+      const catalog = loadGemCatalog(ctx);
+      const gemHit = catalog.byName.get(String(spec.gemName).trim().toLowerCase())
+        || catalog.byName.get(foldAccentKey(spec.gemName))
+        || null;
+      if (gemHit?.tradeCategory && gemHit.tradeCategory !== spec.category) {
+        groupError('技能宝石分类', `宝石「${spec.gemName}」属于 ${gemHit.tradeCategory}，与当前所选分类 ${spec.category} 不一致，请清空宝石名称或切换回对应子类。`);
+      }
+    }
   }
 
   const hasBlockingErrors = unresolvedFilters.some(filter => filter.blocking);

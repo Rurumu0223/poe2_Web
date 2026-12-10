@@ -2153,6 +2153,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
   }
 
+  const dialogBodyEl = dialog.querySelector('.trade-dialog-body');
   const closeConfirmEl = $('trade-close-confirm');
   const closeConfirmTitleEl = $('trade-close-confirm-title');
   const closeConfirmDescEl = $('trade-close-confirm-desc');
@@ -2160,13 +2161,24 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   const closeConfirmDiscardBtn = $('trade-confirm-discard');
   const closeConfirmSaveBtn = $('trade-confirm-save-close');
   let backdropPointerDown = false;
+  let focusBeforeConfirm = null;
 
-  function hideCloseConfirm() {
+  function hideCloseConfirm({ restoreFocus = false } = {}) {
     if (closeConfirmEl) closeConfirmEl.hidden = true;
+    if (dialogBodyEl) {
+      dialogBodyEl.inert = false;
+      dialogBodyEl.removeAttribute('aria-hidden');
+    }
+    const prev = focusBeforeConfirm;
+    focusBeforeConfirm = null;
+    if (restoreFocus && prev && dialog.open && dialogBodyEl?.contains(prev) && typeof prev.focus === 'function') {
+      prev.focus();
+    }
   }
 
   function openCloseConfirm() {
     if (!closeConfirmEl || isSavingWishlist) return;
+    focusBeforeConfirm = document.activeElement;
     const t = ui();
     const hasUnsavedWishlist = Boolean(editingWishlistId && isDirty);
     if (closeConfirmTitleEl) closeConfirmTitleEl.textContent = t.closeConfirmTitle;
@@ -2177,13 +2189,34 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       closeConfirmSaveBtn.textContent = t.closeConfirmSaveClose;
       closeConfirmSaveBtn.hidden = !hasUnsavedWishlist;
     }
+    if (dialogBodyEl) {
+      dialogBodyEl.inert = true;
+      dialogBodyEl.setAttribute('aria-hidden', 'true');
+    }
     closeConfirmEl.hidden = false;
     closeConfirmStayBtn?.focus();
   }
 
-  closeConfirmStayBtn?.addEventListener('click', () => hideCloseConfirm());
+  closeConfirmEl?.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || closeConfirmEl.hidden) return;
+    const focusables = [...closeConfirmEl.querySelectorAll('button:not([hidden]):not(:disabled)')];
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !closeConfirmEl.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !closeConfirmEl.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
+  closeConfirmStayBtn?.addEventListener('click', () => hideCloseConfirm({ restoreFocus: true }));
   closeConfirmEl?.addEventListener('click', event => {
-    if (event.target === closeConfirmEl) hideCloseConfirm();
+    if (event.target === closeConfirmEl) hideCloseConfirm({ restoreFocus: true });
   });
   closeConfirmDiscardBtn?.addEventListener('click', () => {
     hideCloseConfirm();
@@ -2210,7 +2243,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   dialog.addEventListener('cancel', event => {
     if (closeConfirmEl && !closeConfirmEl.hidden) {
       event.preventDefault();
-      hideCloseConfirm();
+      hideCloseConfirm({ restoreFocus: true });
       return;
     }
     if (isSavingWishlist || (editingWishlistId && isDirty)) {
@@ -2251,17 +2284,29 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   });
   $('trade-category').addEventListener('change', () => {
     if (!draft) return;
+    const prevCategory = draft.category || null;
     draft.category = $('trade-category').value || null;
     const enteringGem = String(draft.category || '').startsWith('gem');
     draft.isGem = enteringGem;
+    const gemSearchEl = $('trade-gem-search');
+    const gemResultsEl = $('trade-gem-results');
     if (!enteringGem) {
       draft.gemName = null;
+      if (draft.source?.rarity === 'GEM') draft.source.names = {};
+      if (gemSearchEl) gemSearchEl.value = '';
+      if (gemResultsEl) gemResultsEl.hidden = true;
       draft.gemLevelMin = null;
       draft.gemLevelMax = null;
       draft.gemQualityMin = null;
       draft.gemQualityMax = null;
       draft.gemSocketsMin = null;
     } else {
+      if (draft.gemName && draft.category !== 'gem' && draft.category !== prevCategory) {
+        draft.gemName = null;
+        if (draft.source) draft.source.names = {};
+        if (gemSearchEl) gemSearchEl.value = '';
+      }
+      if (gemResultsEl) gemResultsEl.hidden = true;
       draft.isUnique = false;
       draft.uniqueName = null;
       draft.baseName = null;
