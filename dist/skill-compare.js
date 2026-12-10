@@ -246,7 +246,7 @@ function detailRows(current, reference) {
   return rows;
 }
 
-export function renderSkillComparison(container, current, reference, { make, art, describeOnHover, getLang }) {
+export function renderSkillComparison(container, current, reference, { make, art, describeOnHover, getLang, makeGemTradeButton }) {
   const lang = getLang?.() ?? 'tw';
   const gemLabel = gem => nameOf(gem, lang);
   let highlight;
@@ -294,6 +294,8 @@ export function renderSkillComparison(container, current, reference, { make, art
       subtitle: side + ' · ' + (tier ? '辅助 ' + tier : '辅助'),
       alignLeft: side === '参照',
       dbUrls: gem.dbUrls,
+      tradeGem: (!gem.fromItem && !gem.fromNode && !/SkillGemAscendancy/.test(gem.gemId ?? '')) ? gem : null,
+      tradeSide: side === '参照' ? 'reference' : 'current',
       properties: ['等级 ' + shown(gem.level), '品质 ' + shown(gem.quality, '%'), corrupted === '—' ? null : corrupted,
         gem.weaponSets && !gem.weaponSets.every(Boolean) ? weaponLabel(gem.weaponSets) : null,
         gem.enabled === false ? '停用' : gem.applied === false ? '未作用于该主动技能' : null].filter(Boolean),
@@ -321,11 +323,18 @@ export function renderSkillComparison(container, current, reference, { make, art
     title.title = title.textContent;
     origin.title = origin.textContent;
     picker.append(title, make('span', '', weaponLabel(active.sets) + (!active.enabled ? ' · 停用' : '')), origin);
+    const tradeBtn = makeGemTradeButton?.(active.gem, sideIndex === 0 ? 'current' : 'reference');
     const gems = make('div', 'gem-row');
     const activeIcon = gemIcon(active.gem, active, side);
     const supportIcons = supports.map(pair => gemIcon(pair[sideIndex], null, side));
     gems.append(activeIcon, ...supportIcons);
-    card.append(picker, gems);
+    if (tradeBtn) {
+      const headWrap = make('div', 'compare-skill-head-row');
+      headWrap.append(picker, tradeBtn);
+      card.append(headWrap, gems);
+    } else {
+      card.append(picker, gems);
+    }
     card.addEventListener('click', select);
     return { card, picker, activeIcon, supports: supportIcons };
   }

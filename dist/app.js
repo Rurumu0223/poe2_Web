@@ -234,6 +234,27 @@ function makeTradeIcon() {
   return svg;
 }
 
+function isTradeableGem(gem) {
+  return Boolean(gem && !gem.fromItem && !gem.fromNode && !/SkillGemAscendancy/.test(gem.gemId ?? '') && (gem.nameSpec || gem.name || gem.names?.en));
+}
+
+function makeGemTradeButton(gem, side, text = '') {
+  if (!isTradeableGem(gem)) return null;
+  const ui = currentUi();
+  const btn = make('button', text ? 'db-link db-link-labeled trade-link' : 'db-link trade-link');
+  btn.type = 'button';
+  btn.title = ui.tradeTip || '在官方市集搜索';
+  btn.setAttribute('aria-label', ui.tradeTip || '在官方市集搜索');
+  btn.append(makeTradeIcon());
+  if (text) btn.append(make('span', '', text));
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    hideTooltip();
+    tradeModal.openForGem(gem, { side: side || 'current' });
+  });
+  return btn;
+}
+
 function makeTradeButton(item, side, slotKey, text = '') {
   if (!item) return null;
   const ui = currentUi();
@@ -354,6 +375,9 @@ function showTooltip(details, x, y) {
   const headActions = make('div', 'tooltip-head-actions');
   if (details.tradeItem) {
     const tradeBtn = makeTradeButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
+    if (tradeBtn) headActions.append(tradeBtn);
+  } else if (details.tradeGem) {
+    const tradeBtn = makeGemTradeButton(details.tradeGem, details.tradeSide || 'current');
     if (tradeBtn) headActions.append(tradeBtn);
   }
   const titleUrl = pickDbUrl(details.dbUrls, details.dbUrl);
@@ -830,6 +854,8 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
         title: label,
         subtitle: gem.support ? '辅助技能' : '主动技能',
         dbUrls: gem.dbUrls,
+        tradeGem: isTradeableGem(gem) ? gem : null,
+        tradeSide: data === reference ? 'reference' : 'current',
         properties: ['等级 ' + display(gem.level), '品质 ' + display(gem.quality) + '%',
           gem.reqLevel ? '需求等级 ' + gem.reqLevel : '', gem.enabled === false ? '已关闭' : '',
           gem.fromItem ? '由装备授予' : '', copies ? 'PoB2 记录数 ' + copies : ''].filter(Boolean),
@@ -858,7 +884,7 @@ function renderSkillTiles() {
 }
 
 function renderSkillComparisonArea() {
-  renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover, getLang: () => itemLang });
+  renderSkillComparison($('skill-comparison-grid'), build, reference, { make, art, describeOnHover, getLang: () => itemLang, makeGemTradeButton });
   if (tiledSkills) renderSkillTiles();
 }
 

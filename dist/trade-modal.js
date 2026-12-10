@@ -43,6 +43,15 @@ const TRADE_UI = {
     corrTrue: '已腐化',
     priceMax: '價格上限',
     currency: '通貨',
+    anyCurrency: '不限通貨（等價物換算）',
+    gemPickerLabel: '檢索技能寶石',
+    gemSearchPlaceholder: '搜尋主動技能或輔助寶石（支援繁中 / 簡中 / English，如 寒霜爆、Frost Bomb、萊基亞塔）…',
+    gemClearBtn: '不限寶石名',
+    gemLevelLbl: '寶石等級',
+    gemQualityLbl: '寶石品質 %',
+    gemSocketsLbl: '輔助孔數 ≥',
+    noGemResults: '找不到相符的技能寶石。',
+    gemPill: '技能寶石',
     matchMode: '詞條匹配方式',
     modeAnd: '全部滿足 (AND)',
     modeCount: '至少滿足 N 條 (COUNT)',
@@ -201,6 +210,15 @@ const TRADE_UI = {
     corrTrue: '已腐化',
     priceMax: '价格上限',
     currency: '通货',
+    anyCurrency: '不限通货（等价物换算）',
+    gemPickerLabel: '检索技能宝石',
+    gemSearchPlaceholder: '搜索主动技能或辅助宝石（支持简中 / 繁中 / English，如 寒霜爆、Frost Bomb、拉其塔之流）…',
+    gemClearBtn: '不限宝石名',
+    gemLevelLbl: '宝石等级',
+    gemQualityLbl: '宝石品质 %',
+    gemSocketsLbl: '辅助孔数 ≥',
+    noGemResults: '找不到匹配的技能宝石。',
+    gemPill: '技能宝石',
     matchMode: '词条匹配方式',
     modeAnd: '全部满足 (AND)',
     modeCount: '至少满足 N 条 (COUNT)',
@@ -359,6 +377,15 @@ const TRADE_UI = {
     corrTrue: 'Yes',
     priceMax: 'Max Price',
     currency: 'Currency',
+    anyCurrency: 'Any Currency (Equivalent)',
+    gemPickerLabel: 'Search Skill Gem',
+    gemSearchPlaceholder: 'Search active or support gem (EN / 简中 / 繁中, e.g. Frost Bomb, Archmage)…',
+    gemClearBtn: 'Any Gem Name',
+    gemLevelLbl: 'Gem Level',
+    gemQualityLbl: 'Gem Quality %',
+    gemSocketsLbl: 'Gem Sockets ≥',
+    noGemResults: 'No matching skill gem found.',
+    gemPill: 'Skill Gem',
     matchMode: 'Stat Group',
     modeAnd: 'Match All (AND)',
     modeCount: 'Count Min N (COUNT)',
@@ -542,6 +569,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   let compileTimer = null;
   let searchTimer = null;
   let uniqueSearchTimer = null;
+  let gemSearchTimer = null;
+  const isGemDraft = () => Boolean(draft && (draft.isGem || String(draft.category || '').startsWith('gem')));
   let baseBrowserOpen = false;
   let activeBaseSubType = '';
   let baseCatalogData = null;
@@ -738,6 +767,18 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     if (wFill) wFill.textContent = t.weightFill90;
     const wClear = $('trade-weight-clear-mins');
     if (wClear) wClear.textContent = t.weightClearMins;
+    const gemLbl = $('trade-gem-picker-label');
+    if (gemLbl) gemLbl.textContent = t.gemPickerLabel;
+    const gemSearch = $('trade-gem-search');
+    if (gemSearch) gemSearch.placeholder = t.gemSearchPlaceholder;
+    const gemClear = $('trade-gem-clear');
+    if (gemClear) gemClear.textContent = t.gemClearBtn;
+    const gLvl = $('trade-lbl-gem-level');
+    if (gLvl) gLvl.textContent = t.gemLevelLbl;
+    const gQual = $('trade-lbl-gem-quality');
+    if (gQual) gQual.textContent = t.gemQualityLbl;
+    const gSock = $('trade-lbl-gem-sockets');
+    if (gSock) gSock.textContent = t.gemSocketsLbl;
     const stSel = $('trade-status-opt');
     if (stSel.options.length === 2) {
       stSel.options[0].textContent = t.statusSecurable;
@@ -787,12 +828,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     catSel.disabled = false;
 
     const curSel = $('trade-currency');
-    curSel.replaceChildren(...meta.currencies.map(c => {
+    const anyCurOpt = make('option', '', t.anyCurrency);
+    anyCurOpt.value = '';
+    curSel.replaceChildren(anyCurOpt, ...meta.currencies.map(c => {
       const opt = make('option', '', c.labels?.[l] || c.labels.en);
       opt.value = c.id;
       return opt;
     }));
-    curSel.value = draft.currency || 'divine';
+    curSel.value = (draft.currency && draft.currency !== 'any') ? draft.currency : '';
 
     $('trade-mapping-meta').textContent = t.mappingMeta(meta.mappingVersion, meta.gamePatch, meta.statCount, meta.rulesVersion);
   }
@@ -805,7 +848,16 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     const src = draft.source ?? {};
     const pills = [];
 
-    const rarity = draft.isUnique ? 'UNIQUE' : (src.rarity === 'UNIQUE' ? 'RARE' : src.rarity);
+    const rarity = draft.isGem || String(draft.category || '').startsWith('gem')
+      ? 'GEM'
+      : (draft.isUnique ? 'UNIQUE' : (src.rarity === 'UNIQUE' ? 'RARE' : src.rarity));
+    if (rarity === 'GEM') {
+      const p = make('span', 'trade-meta-pill', t.gemPill);
+      p.dataset.rarity = 'gem';
+      pills.push(p);
+      pillsEl.replaceChildren(...pills);
+      return;
+    }
     if (rarity && t.rarityLabels[rarity]) {
       const p = make('span', 'trade-meta-pill', t.rarityLabels[rarity]);
       p.dataset.rarity = rarity.toLowerCase();
@@ -845,28 +897,64 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     const sideLabel = src.side === 'reference'
       ? t.sourceReference
       : (src.side === 'manual' ? t.sourceManual : t.sourceCurrent);
+    const gemMode = isGemDraft();
     const catObj = meta?.categories?.find(c => c.id === draft.category);
     const catName = catObj ? (catObj.labels?.[l] || catObj.labels.en) : '';
-    const itemName = draft.isUnique
-      ? (src.names?.[l] || draft.uniqueName || '—')
-      : (src.names?.[l] || src.bases?.[l] || draft.baseName || catName || '—');
-    const baseDisplay = src.bases?.[l] && src.bases?.[l] !== draft.baseName
-      ? `${src.bases[l]} (${draft.baseName || ''})`
-      : (draft.baseName || '');
+    const itemName = gemMode
+      ? (src.names?.[l] || draft.gemName || catName || t.gemPill)
+      : (draft.isUnique
+        ? (src.names?.[l] || draft.uniqueName || '—')
+        : (src.names?.[l] || src.bases?.[l] || draft.baseName || catName || '—'));
+    const baseDisplay = gemMode
+      ? (draft.gemName && draft.gemName !== itemName ? draft.gemName : '')
+      : (src.bases?.[l] && src.bases?.[l] !== draft.baseName
+        ? `${src.bases[l]} (${draft.baseName || ''})`
+        : (draft.baseName || ''));
 
     $('trade-item-summary').textContent = [
       sideLabel,
-      src.slotKey || '',
+      gemMode ? catName : (src.slotKey || ''),
       itemName,
       baseDisplay && baseDisplay !== itemName ? baseDisplay : '',
     ].filter(Boolean).join(' · ');
 
     renderItemPills();
 
+    // Toggle gem-specific vs gear-specific UI panels cleanly
+    const gemPanel = $('trade-gem-panel');
+    if (gemPanel) gemPanel.hidden = !gemMode;
+    const ilvlField = $('trade-ilvl-field');
+    if (ilvlField) ilvlField.hidden = gemMode;
+    const subbar = $('trade-subbar');
+    if (subbar) subbar.hidden = gemMode;
+    const uniqueWrap = $('trade-unique-picker-wrap');
+    if (uniqueWrap) uniqueWrap.hidden = gemMode;
+    const affixSec = $('trade-affix-section');
+    if (affixSec) affixSec.hidden = gemMode;
+    if (gemMode) {
+      if (baseBrowserOpen) setBaseBrowserOpen(false);
+      const gemSearchIn = $('trade-gem-search');
+      if (gemSearchIn && document.activeElement !== gemSearchIn) {
+        gemSearchIn.value = draft.gemName
+          ? (src.names?.[l] && src.names[l] !== draft.gemName ? `${src.names[l]} (${draft.gemName})` : draft.gemName)
+          : '';
+      }
+      const gemClearBtn = $('trade-gem-clear');
+      if (gemClearBtn) gemClearBtn.hidden = !draft.gemName;
+      $('trade-gem-level-min').value = draft.gemLevelMin ?? '';
+      $('trade-gem-level-max').value = draft.gemLevelMax ?? '';
+      $('trade-gem-quality-min').value = draft.gemQualityMin ?? '';
+      $('trade-gem-quality-max').value = draft.gemQualityMax ?? '';
+      $('trade-gem-sockets-min').value = draft.gemSocketsMin ?? '';
+    }
+
     const baseCheck = $('trade-limit-base');
     const baseWrap = $('trade-limit-base-wrap');
     const clearUniqueBtn = $('trade-clear-unique');
-    if (draft.isUnique) {
+    if (gemMode) {
+      baseWrap.hidden = true;
+      clearUniqueBtn.hidden = true;
+    } else if (draft.isUnique) {
       baseWrap.hidden = false;
       baseCheck.checked = true;
       baseCheck.disabled = true;
@@ -888,13 +976,13 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     $('trade-price').value = draft.priceMax ?? '';
     const mode = draft.statGroupType || 'and';
     $('trade-mode').value = mode;
-    $('trade-count-wrap').hidden = mode !== 'count';
+    $('trade-count-wrap').hidden = gemMode || mode !== 'count';
     $('trade-count-min').value = draft.countMin ?? '';
     const countMaxIn = $('trade-count-max');
     if (countMaxIn) countMaxIn.value = draft.countMax ?? '';
     const sortSel = $('trade-sort');
     if (sortSel) sortSel.value = draft.sort || 'price_asc';
-    const isWeighted = mode === 'weight' || mode === 'weight2';
+    const isWeighted = !gemMode && (mode === 'weight' || mode === 'weight2');
     const weightBar = $('trade-weight-bar');
     if (weightBar) {
       weightBar.hidden = !isWeighted;
@@ -2058,6 +2146,28 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
   $('trade-category').addEventListener('change', () => {
     if (!draft) return;
     draft.category = $('trade-category').value || null;
+    const enteringGem = String(draft.category || '').startsWith('gem');
+    draft.isGem = enteringGem;
+    if (!enteringGem) {
+      draft.gemName = null;
+      draft.gemLevelMin = null;
+      draft.gemLevelMax = null;
+      draft.gemQualityMin = null;
+      draft.gemQualityMax = null;
+      draft.gemSocketsMin = null;
+    } else {
+      draft.isUnique = false;
+      draft.uniqueName = null;
+      draft.baseName = null;
+      draft.limitBaseType = false;
+      draft.lockPoolSlug = false;
+      draft.stats = [];
+      $('trade-limit-base').checked = false;
+      renderItemBanner();
+      renderStatsList();
+      scheduleCompile();
+      return;
+    }
     draft.lockPoolSlug = false;
     activeBaseSubType = '';
     if (draft.isUnique) {
@@ -2073,6 +2183,77 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     reevaluateDraftStats(true);
     if (baseBrowserOpen) loadBaseBrowser();
   });
+
+  async function runGemSearch(queryText) {
+    const resultsEl = $('trade-gem-results');
+    if (!resultsEl || !draft) return;
+    try {
+      const res = await api('/api/trade/gems/search?q=' + encodeURIComponent(queryText || '') + '&limit=25');
+      const items = res.items ?? [];
+      if (!items.length) {
+        resultsEl.replaceChildren(make('div', 'trade-search-empty', ui().noGemResults));
+        resultsEl.hidden = false;
+        return;
+      }
+      const l = lang();
+      resultsEl.replaceChildren(...items.map(gem => {
+        const opt = make('button', 'trade-search-option');
+        opt.type = 'button';
+        const primary = gem.names?.[l] || gem.name;
+        const top = make('div', 'trade-search-opt-top');
+        top.append(make('strong', '', primary));
+        if (primary !== gem.name) top.append(make('span', 'trade-unique-en', gem.name));
+        opt.append(top);
+        opt.addEventListener('click', () => {
+          draft.isGem = true;
+          draft.gemName = gem.name;
+          draft.source = { ...(draft.source ?? {}), rarity: 'GEM', names: gem.names };
+          if (!String(draft.category || '').startsWith('gem')) {
+            draft.category = 'gem';
+            $('trade-category').value = 'gem';
+          }
+          resultsEl.hidden = true;
+          renderItemBanner();
+          scheduleCompile();
+        });
+        return opt;
+      }));
+      resultsEl.hidden = false;
+    } catch {
+      resultsEl.hidden = true;
+    }
+  }
+
+  const gemSearchInput = $('trade-gem-search');
+  gemSearchInput?.addEventListener('focus', () => {
+    runGemSearch(gemSearchInput.value.replace(/\s*\([^)]*\)\s*$/, '').trim());
+  });
+  gemSearchInput?.addEventListener('input', () => {
+    clearTimeout(gemSearchTimer);
+    gemSearchTimer = setTimeout(() => runGemSearch(gemSearchInput.value), 140);
+  });
+  $('trade-gem-clear')?.addEventListener('click', () => {
+    if (!draft) return;
+    draft.gemName = null;
+    if (draft.source) draft.source.names = {};
+    $('trade-gem-search').value = '';
+    $('trade-gem-results').hidden = true;
+    renderItemBanner();
+    scheduleCompile();
+  });
+  for (const [id, key] of [
+    ['trade-gem-level-min', 'gemLevelMin'],
+    ['trade-gem-level-max', 'gemLevelMax'],
+    ['trade-gem-quality-min', 'gemQualityMin'],
+    ['trade-gem-quality-max', 'gemQualityMax'],
+    ['trade-gem-sockets-min', 'gemSocketsMin'],
+  ]) {
+    $(id)?.addEventListener('input', () => {
+      if (!draft) return;
+      draft[key] = readNumericInput($(id));
+      scheduleCompile();
+    });
+  }
   $('trade-open-base-browser').addEventListener('click', () => setBaseBrowserOpen(!baseBrowserOpen));
   $('trade-close-base-browser').addEventListener('click', () => setBaseBrowserOpen(false));
   $('trade-base-filter').addEventListener('input', () => {
@@ -2247,7 +2428,11 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       return;
     }
     if (!event.target.closest('.trade-unique-search-wrap')) $('trade-unique-results').hidden = true;
-    if (!event.target.closest('.trade-search-wrap:not(.trade-unique-search-wrap)')) $('trade-search-results').hidden = true;
+    if (!event.target.closest('.trade-gem-search-wrap')) {
+      const gr = $('trade-gem-results');
+      if (gr) gr.hidden = true;
+    }
+    if (!event.target.closest('.trade-search-wrap:not(.trade-unique-search-wrap):not(.trade-gem-search-wrap)')) $('trade-search-results').hidden = true;
   });
 
   $('trade-copy-btn').addEventListener('click', async () => {
@@ -2282,6 +2467,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     setBaseBrowserOpen(false);
     $('trade-unique-search').value = '';
     $('trade-unique-results').hidden = true;
+    const gr = $('trade-gem-results');
+    if (gr) gr.hidden = true;
     $('trade-stat-search').value = '';
     $('trade-search-results').hidden = true;
     const labelIn = $('trade-wishlist-label');
@@ -2309,6 +2496,29 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
       await runCompile();
     } catch (error) {
       onNotice?.(error.message || '无法打开市集筛选器。');
+    }
+  }
+
+  async function openForGem(gem, { side = 'current' } = {}) {
+    if (!gem) return;
+    try {
+      await ensureMeta(false);
+      const realm = loadSavedRealm();
+      const league = loadSavedLeague(realm);
+      draft = await api('/api/trade/draft-gem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gem, side, realm, league }),
+      });
+      resetDialogChrome(null, '');
+      renderHeaderAndLabels();
+      populateMetaSelects();
+      renderItemBanner();
+      renderStatsList();
+      if (!dialog.open) dialog.showModal();
+      await runCompile();
+    } catch (error) {
+      onNotice?.(error.message || '无法打开技能宝石市集筛选器。');
     }
   }
 
@@ -2345,7 +2555,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
         minIlvl: null,
         corrupted: 'any',
         priceMax: null,
-        currency: 'divine',
+        currency: '',
         statusOption: 'securable',
         statGroupType: 'and',
         countMin: null,
@@ -2400,5 +2610,5 @@ export function setupTradeModal({ api, make, getLang, onNotice, onWishlistChange
     runCompile();
   }
 
-  return { openForItem, openBlank, openFromSpec, rerenderLang, invalidateMeta: () => { meta = null; } };
+  return { openForItem, openForGem, openBlank, openFromSpec, rerenderLang, invalidateMeta: () => { meta = null; } };
 }

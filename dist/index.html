@@ -428,7 +428,7 @@
             <option value="available">全部可交易</option>
           </select>
         </label>
-        <label class="trade-field">
+        <label class="trade-field" id="trade-ilvl-field">
           <span id="trade-lbl-ilvl">物品等级 ≥</span>
           <input id="trade-ilvl" type="number" min="1" max="100" placeholder="不限">
         </label>
@@ -450,7 +450,7 @@
         </label>
       </div>
 
-      <div class="trade-subbar">
+      <div class="trade-subbar" id="trade-subbar">
         <div class="trade-base-controls">
           <label class="trade-checkbox" id="trade-limit-base-wrap">
             <input id="trade-limit-base" type="checkbox">
@@ -527,7 +527,40 @@
         <div class="trade-base-grid" id="trade-base-grid"></div>
       </section>
 
-      <div class="trade-unique-picker-wrap">
+      <section class="trade-gem-panel" id="trade-gem-panel" hidden>
+        <div class="trade-gem-picker-row">
+          <span class="trade-gem-picker-label" id="trade-gem-picker-label">检索技能宝石</span>
+          <div class="trade-search-wrap trade-gem-search-wrap">
+            <input id="trade-gem-search" class="trade-stat-search trade-gem-search" type="search" autocomplete="off" placeholder="搜索主动技能或辅助宝石（支持简中 / 繁中 / English，如 寒霜爆、Frost Bomb、拉其塔之流）…">
+            <div id="trade-gem-results" class="trade-search-results" hidden></div>
+          </div>
+          <button class="button trade-gem-clear-btn" id="trade-gem-clear" type="button" hidden>不限宝石名</button>
+        </div>
+        <div class="trade-gem-fields">
+          <div class="trade-gem-field-group">
+            <span id="trade-lbl-gem-level">宝石等级</span>
+            <div class="trade-inline-bounds">
+              <input id="trade-gem-level-min" class="trade-num-input" type="number" min="1" max="30" placeholder="最小">
+              <span class="trade-dash">–</span>
+              <input id="trade-gem-level-max" class="trade-num-input" type="number" min="1" max="30" placeholder="最大">
+            </div>
+          </div>
+          <div class="trade-gem-field-group">
+            <span id="trade-lbl-gem-quality">宝石品质 %</span>
+            <div class="trade-inline-bounds">
+              <input id="trade-gem-quality-min" class="trade-num-input" type="number" min="0" max="30" placeholder="最小">
+              <span class="trade-dash">–</span>
+              <input id="trade-gem-quality-max" class="trade-num-input" type="number" min="0" max="30" placeholder="最大">
+            </div>
+          </div>
+          <div class="trade-gem-field-group">
+            <span id="trade-lbl-gem-sockets">辅助孔数 ≥</span>
+            <input id="trade-gem-sockets-min" class="trade-num-input" type="number" min="0" max="5" placeholder="不限">
+          </div>
+        </div>
+      </section>
+
+      <div class="trade-unique-picker-wrap" id="trade-unique-picker-wrap">
         <span class="trade-unique-picker-label" id="trade-unique-picker-label">切换/检索暗金</span>
         <div class="trade-search-wrap trade-unique-search-wrap">
           <input id="trade-unique-search" class="trade-stat-search trade-unique-search" type="search" autocomplete="off" placeholder="搜索传奇暗金（支持简中 / 繁中 / English，如 猎首、奇思妙想、均衡之符、Headhunter）…">
@@ -535,7 +568,7 @@
         </div>
       </div>
 
-      <section class="trade-affix-section">
+      <section class="trade-affix-section" id="trade-affix-section">
         <div class="trade-affix-head">
           <h3 id="trade-affix-heading">筛选词条与数值范围</h3>
           <div class="trade-relax-actions">

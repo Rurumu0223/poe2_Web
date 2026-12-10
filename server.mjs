@@ -18,7 +18,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 
@@ -781,6 +781,11 @@ const server = createServer(async (request, response) => {
       const query = url.searchParams.get('q') ?? '';
       return sendJson(response, 200, queryTradeBases({ baseRoot, dataDir: dataRoot }, { category, subType, query }));
     }
+    if (request.method === 'GET' && url.pathname === '/api/trade/gems/search') {
+      const query = url.searchParams.get('q') ?? '';
+      const limit = Number(url.searchParams.get('limit') || 30);
+      return sendJson(response, 200, searchTradeGems({ baseRoot, dataDir: dataRoot }, { query, limit }));
+    }
     if (request.method === 'GET' && url.pathname === '/api/trade/uniques/search') {
       const query = url.searchParams.get('q') ?? '';
       const category = url.searchParams.get('category') || null;
@@ -799,6 +804,20 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       return sendJson(response, 200, evaluateTradeStats(input, { baseRoot, dataDir: dataRoot, installRoot }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/draft-gem') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '技能宝石市集草稿请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      if (!input?.gem || typeof input.gem !== 'object') throw new HttpError(400, '缺少技能宝石数据 gem。');
+      const draft = buildTradeDraftFromGem(input.gem, {
+        side: input.side || 'current',
+        realm: input.realm || 'intl',
+        league: input.league || null,
+        ctx: { baseRoot, dataDir: dataRoot, installRoot },
+      });
+      return sendJson(response, 200, draft);
     }
     if (request.method === 'POST' && url.pathname === '/api/trade/draft') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {

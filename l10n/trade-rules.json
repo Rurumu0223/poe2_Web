@@ -95,7 +95,11 @@
     { "id": "weapon.talisman", "labels": { "tw": "護符武器", "cn": "魔符", "en": "Talisman" }, "localGroup": "weapon", "maxAffixPerSide": 3, "slugs": ["Talismans"] },
     { "id": "jewel", "labels": { "tw": "珠寶", "cn": "珠宝", "en": "Jewel" }, "localGroup": "global", "maxAffixPerSide": 2, "slugs": ["Ruby", "Emerald", "Sapphire", "Diamond", "Time-Lost_Ruby", "Time-Lost_Emerald", "Time-Lost_Sapphire", "Time-Lost_Diamond"] },
     { "id": "flask", "labels": { "tw": "藥劑", "cn": "药剂", "en": "Flask" }, "localGroup": "global", "maxAffixPerSide": 1, "slugs": ["Life_Flasks", "Mana_Flasks"] },
-    { "id": "charm", "labels": { "tw": "護符", "cn": "护符", "en": "Charm" }, "localGroup": "global", "maxAffixPerSide": 1, "slugs": ["Charms"] }
+    { "id": "charm", "labels": { "tw": "護符", "cn": "护符", "en": "Charm" }, "localGroup": "global", "maxAffixPerSide": 1, "slugs": ["Charms"] },
+    { "id": "gem", "labels": { "tw": "技能寶石（全部）", "cn": "技能宝石（全部）", "en": "Skill / Support Gem" }, "localGroup": "gem", "maxAffixPerSide": 0, "slugs": [] },
+    { "id": "gem.activegem", "labels": { "tw": "主動技能寶石", "cn": "主动技能宝石", "en": "Active Skill Gem" }, "localGroup": "gem", "maxAffixPerSide": 0, "slugs": [] },
+    { "id": "gem.supportgem", "labels": { "tw": "輔助寶石", "cn": "辅助宝石", "en": "Support Gem" }, "localGroup": "gem", "maxAffixPerSide": 0, "slugs": [] },
+    { "id": "gem.metagem", "labels": { "tw": "元技能寶石", "cn": "元技能宝石", "en": "Meta Gem" }, "localGroup": "gem", "maxAffixPerSide": 0, "slugs": [] }
   ],
   "affixRules": {
     "defaultMaxAffixPerSide": 3,

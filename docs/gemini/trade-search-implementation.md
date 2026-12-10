@@ -195,3 +195,17 @@
 ## 14. 编年史与市集的 ID 关联
 
 现行词库增加编年史三语标识、PoB2 交易哈希和官方完整筛选 ID 的关联表。用户可在环境配置检查来源、离线重建或直连上游更新。词库、规则和关联文件在校验后一起切换。数据字段、发布顺序和本机更新接口见[三方关联与更新说明](../gpt/trade-affix-links.md)。
+
+---
+
+## 15. 技能宝石市集集成、不限通货搜索与右侧竖条居中（v1.7）
+
+1. **技能宝石完整接入官方 Trade2 市集**：
+   - `l10n/trade-rules.json` 新增 `gem` / `gem.activegem` / `gem.supportgem` / `gem.metagem` 四个宝石类别（并同步更新 `l10n/l10n-manifest.json` 校验哈希）。
+   - `trade-search.mjs` 与 `server.mjs` 新增三语离线宝石检索 `GET /api/trade/gems/search`（覆盖 790 颗主动技能石与辅助宝石）和草稿接口 `POST /api/trade/draft-gem`；`compileTradeLink` 编译宝石模式生成 `query.type = <英文宝石名>` 与 `misc_filters.filters.{gem_level, quality, gem_sockets, corrupted}`，严格校验整数与上下限区间。
+   - `dist/app.js` 与 `dist/skill-compare.js` 为技能石面板和技能对比面板中全部可交易的主动/辅助技能石补齐与装备同款的购物车市集入口（自动跳过装备授予与升华自带技能）。
+   - `dist/trade-modal.js` 切换至宝石类时自动展现精简宝石面板（宝石名三语检索 + 等级/品质/辅助孔数）并隐藏纯装备区块；`trade-wishlist.mjs` 与 `dist/trade-wishlist.js` 支持宝石青绿稀有度框、真实宝石图标与等级/品质/孔数摘要。
+2. **默认「不限通货（等价物换算）」**：
+   - `#trade-currency` 新增首项 `""`（不限通货），作为默认选项；仅填价格上限且通货为不限时，官方 `trade_filters.filters.price` 仅发 `{ max }` 省略 `option`（走官方等价物自动换算）；都不填则不发价格过滤块；显式选中特定通货时照常发 `{ option, max? }`。
+3. **右侧 64px 竖条快捷按钮垂直居中**：
+   - `.trade-wl-collapsed` 改为垂直居中排布（`justify-content: center`），将 `‹ 清单`、装备/宝石缩略图标槽与 `＋ 手动` 集中展示在右侧视觉中轴位置，数量较多时图标列表内部平滑滚动。

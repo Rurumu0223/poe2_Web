@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
-import { l10nFileCandidates, TRADE_MAPPING_FILE } from './l10n-store.mjs';
+import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { getVerifiedTradeAffixLinks, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
@@ -24,14 +24,71 @@ export const TRADE_BATCH_SCHEMA_VERSION = 'poe2-trade-batch/1.0';
 const mappingCache = new Map();
 const uniquesIndexCache = new Map();
 const basesIndexCache = new Map();
+const gemsCatalogCache = new Map();
 let liveLeagueCache = { fetchedAt: 0, realms: {} };
 
 export function reloadTradeMapping() {
   mappingCache.clear();
   uniquesIndexCache.clear();
   basesIndexCache.clear();
+  gemsCatalogCache.clear();
   liveLeagueCache = { fetchedAt: 0, realms: {} };
   reloadTradeRules();
+}
+
+function loadGemCatalog({ baseRoot, dataDir = baseRoot } = {}) {
+  const key = `${baseRoot ?? ''}|${dataDir ?? ''}`;
+  if (gemsCatalogCache.has(key)) return gemsCatalogCache.get(key);
+  let entries = [];
+  for (const [file] of l10nFileCandidates(baseRoot, dataDir, MODS_FILE)) {
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8'));
+      const gemsObj = parsed?.gems ?? {};
+      entries = Object.entries(gemsObj).map(([enName, meta]) => {
+        const tw = meta?.tw || enName;
+        const cn = meta?.cn || tw || enName;
+        const slug = meta?.s || enName.replace(/\s+/g, '_');
+        return {
+          name: enName,
+          slug,
+          names: { en: enName, tw, cn },
+          searchHaystack: `${enName} ${tw} ${cn} ${slug}`.toLowerCase(),
+        };
+      });
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      break;
+    } catch { /* try next candidate */ }
+  }
+  const byName = new Map(entries.map(e => [e.name.toLowerCase(), e]));
+  const result = { entries, byName };
+  gemsCatalogCache.set(key, result);
+  return result;
+}
+
+export function searchTradeGems(ctx = {}, { query = '', limit = 30 } = {}) {
+  const catalog = loadGemCatalog(ctx);
+  const raw = String(query ?? '').trim().toLowerCase();
+  const cap = Math.min(Math.max(Number(limit) || 30, 1), 80);
+  if (!raw) {
+    return { total: catalog.entries.length, items: catalog.entries.slice(0, cap) };
+  }
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  const scored = [];
+  for (const item of catalog.entries) {
+    if (!tokens.every(tok => item.searchHaystack.includes(tok))) continue;
+    let score = 0;
+    const enL = item.name.toLowerCase();
+    const twL = item.names.tw.toLowerCase();
+    const cnL = item.names.cn.toLowerCase();
+    if (enL === raw || twL === raw || cnL === raw) score += 200;
+    else if (enL.startsWith(raw) || twL.startsWith(raw) || cnL.startsWith(raw)) score += 100;
+    else score += 40;
+    score -= Math.min(30, item.name.length);
+    scored.push({ item, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
+  return { total: scored.length, items: scored.slice(0, cap).map(x => x.item) };
 }
 
 export function getTradeRulesSnapshot(ctx = {}) {
@@ -1321,7 +1378,7 @@ export function buildTradeDraftFromItem(item, {
     minIlvl: null,
     corrupted: 'any',
     priceMax: null,
-    currency: 'divine',
+    currency: '',
     statusOption: 'securable',
     statGroupType: 'and',
     countMin: null,
@@ -1330,6 +1387,79 @@ export function buildTradeDraftFromItem(item, {
     weightMax: null,
     sort: 'price_asc',
     stats,
+  };
+}
+
+export function buildTradeDraftFromGem(gem, {
+  side = 'current',
+  realm = 'intl',
+  league = null,
+  ctx = {},
+} = {}) {
+  const db = loadTradeMapping(ctx);
+  const rules = loadTradeRules(ctx);
+  const catalog = loadGemCatalog(ctx);
+  const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
+  const realmCfg = realmAdapter.config;
+  const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
+
+  const rawEn = String(gem?.nameSpec || gem?.name || gem?.names?.en || '').trim();
+  const hit = catalog.byName.get(rawEn.toLowerCase()) || null;
+  const gemName = hit?.name || rawEn || null;
+  const isSupport = Boolean(gem?.support);
+  const category = isSupport ? 'gem.supportgem' : 'gem.activegem';
+  const levelNum = Number(gem?.level);
+  const qualityNum = Number(gem?.quality);
+  const gemLevelMin = (!isSupport && Number.isFinite(levelNum) && levelNum > 1) ? Math.floor(levelNum) : null;
+  const gemQualityMin = (Number.isFinite(qualityNum) && qualityNum > 0) ? Math.floor(qualityNum) : null;
+  const names = {
+    en: gemName || '',
+    tw: gem?.names?.tw || hit?.names?.tw || gemName || '',
+    cn: gem?.names?.cn || hit?.names?.cn || gem?.nameZh || gemName || '',
+  };
+
+  return {
+    schemaVersion: TRADE_FILTER_SCHEMA_VERSION,
+    mappingVersion: db.mappingVersion,
+    source: {
+      side,
+      slotKey: isSupport ? 'support-gem' : 'active-gem',
+      itemId: gem?.gemId || gemName || null,
+      slug: hit?.slug || null,
+      rarity: 'GEM',
+      itemLevel: null,
+      corrupted: Boolean(gem?.corrupted),
+      names,
+      bases: {},
+    },
+    realm: realmCfg.id,
+    league: resolvedLeague,
+    category,
+    poolSlugs: [],
+    maxAffixPerSide: 0,
+    isUnique: false,
+    uniqueName: null,
+    isGem: true,
+    gemName,
+    gemLevelMin,
+    gemLevelMax: null,
+    gemQualityMin,
+    gemQualityMax: null,
+    gemSocketsMin: null,
+    baseName: null,
+    limitBaseType: false,
+    minIlvl: null,
+    corrupted: 'any',
+    priceMax: null,
+    currency: '',
+    statusOption: 'securable',
+    statGroupType: 'and',
+    countMin: null,
+    countMax: null,
+    weightMin: null,
+    weightMax: null,
+    sort: 'price_asc',
+    stats: [],
   };
 }
 
@@ -1455,8 +1585,8 @@ function optionalTradeNumber(value) {
 function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
   const L = {
     tw: {
-      realm: '目標服', league: '賽季', unique: '傳奇暗金', base: '底材', cat: '類別',
-      ilvl: '物品等級', corr: '腐化狀態', corrYes: '已腐化', corrNo: '未腐化', price: '價格上限',
+      realm: '目標服', league: '賽季', unique: '傳奇暗金', gem: '技能寶石', gemLvl: '寶石等級', gemQual: '寶石品質', gemSockets: '寶石孔數', base: '底材', cat: '類別',
+      ilvl: '物品等級', corr: '腐化狀態', corrYes: '已腐化', corrNo: '未腐化', price: '價格上限', anyCurrency: '不限通貨（等價物換算）', currencyOnly: '限定通貨',
       sort: '排序方式',
       sortLabels: { price_asc: '價格由低到高', price_desc: '價格由高到低', weight_desc: '按加權總分由高到低' },
       and: '詞條條件（全部滿足 AND）：',
@@ -1470,8 +1600,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       min: '最小', max: '最大', weightLbl: '權重',
     },
     cn: {
-      realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别',
-      ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限',
+      realm: '目标服', league: '赛季', unique: '传奇暗金', gem: '技能宝石', gemLvl: '宝石等级', gemQual: '宝石品质', gemSockets: '宝石孔数', base: '底材', cat: '类别',
+      ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限', anyCurrency: '不限通货（等价物换算）', currencyOnly: '限定通货',
       sort: '排序方式',
       sortLabels: { price_asc: '价格从低到高', price_desc: '价格从高到低', weight_desc: '按加权总分从高到低' },
       and: '词条条件（全部满足 AND）：',
@@ -1485,8 +1615,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       min: '最小', max: '最大', weightLbl: '权重',
     },
     en: {
-      realm: 'Realm', league: 'League', unique: 'Unique', base: 'Base', cat: 'Category',
-      ilvl: 'Item Level', corr: 'Corrupted', corrYes: 'Yes', corrNo: 'No', price: 'Max Price',
+      realm: 'Realm', league: 'League', unique: 'Unique', gem: 'Skill Gem', gemLvl: 'Gem Level', gemQual: 'Quality', gemSockets: 'Gem Sockets', base: 'Base', cat: 'Category',
+      ilvl: 'Item Level', corr: 'Corrupted', corrYes: 'Yes', corrNo: 'No', price: 'Max Price', anyCurrency: 'Any Currency (Equivalent)', currencyOnly: 'Currency',
       sort: 'Sort',
       sortLabels: { price_asc: 'Price: Low to High', price_desc: 'Price: High to Low', weight_desc: 'Weighted Sum: High to Low' },
       and: 'Stat Filters (Match All AND):',
@@ -1500,8 +1630,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       min: 'min', max: 'max', weightLbl: 'w',
     },
   }[lang] || {
-    realm: '目标服', league: '赛季', unique: '传奇暗金', base: '底材', cat: '类别',
-    ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限',
+    realm: '目标服', league: '赛季', unique: '传奇暗金', gem: '技能宝石', gemLvl: '宝石等级', gemQual: '宝石品质', gemSockets: '宝石孔数', base: '底材', cat: '类别',
+    ilvl: '物品等级', corr: '腐化状态', corrYes: '已腐化', corrNo: '未腐化', price: '价格上限', anyCurrency: '不限通货（等价物换算）', currencyOnly: '限定通货',
     sort: '排序方式',
     sortLabels: { price_asc: '价格从低到高', price_desc: '价格从高到低', weight_desc: '按加权总分从高到低' },
     and: '词条条件（全部满足 AND）：',
@@ -1518,7 +1648,20 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
   const lines = [
     `${L.realm}：${realmCfg.label?.[lang] || realmCfg.id} · ${L.league}：${spec.league}`,
   ];
-  if (spec.isUnique && spec.uniqueName) {
+  const isGem = Boolean(spec.isGem || String(spec.category || '').startsWith('gem'));
+  if (isGem) {
+    const catObj = rules.categoryById.get(spec.category);
+    if (spec.gemName) {
+      const loc = spec.source?.names?.[lang];
+      lines.push(`${L.gem}：${loc && loc !== spec.gemName ? `${loc} (${spec.gemName})` : spec.gemName}`);
+    }
+    if (catObj) lines.push(`${L.cat}：${catObj.labels[lang] || catObj.labels.en} (${catObj.id})`);
+    const lvlBounds = [spec.gemLevelMin != null ? `>= ${spec.gemLevelMin}` : null, spec.gemLevelMax != null ? `<= ${spec.gemLevelMax}` : null].filter(Boolean);
+    if (lvlBounds.length) lines.push(`${L.gemLvl}：${lvlBounds.join(', ')}`);
+    const qBounds = [spec.gemQualityMin != null ? `>= ${spec.gemQualityMin}%` : null, spec.gemQualityMax != null ? `<= ${spec.gemQualityMax}%` : null].filter(Boolean);
+    if (qBounds.length) lines.push(`${L.gemQual}：${qBounds.join(', ')}`);
+    if (spec.gemSocketsMin != null) lines.push(`${L.gemSockets}：>= ${spec.gemSocketsMin}`);
+  } else if (spec.isUnique && spec.uniqueName) {
     lines.push(`${L.unique}：${spec.uniqueName}${spec.baseName ? ` (${spec.baseName})` : ''}`);
   } else {
     const catObj = rules.categoryById.get(spec.category);
@@ -1537,12 +1680,15 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       }
     }
   }
-  if (spec.minIlvl != null && spec.minIlvl !== '') lines.push(`${L.ilvl}：>= ${spec.minIlvl}`);
+  if (!isGem && spec.minIlvl != null && spec.minIlvl !== '') lines.push(`${L.ilvl}：>= ${spec.minIlvl}`);
   if (spec.corrupted === 'true') lines.push(`${L.corr}：${L.corrYes}`);
   else if (spec.corrupted === 'false') lines.push(`${L.corr}：${L.corrNo}`);
   if (spec.priceMax != null && spec.priceMax !== '') {
+    const cur = spec.currency ? rules.currencies.find(c => c.id === spec.currency) : null;
+    lines.push(`${L.price}：<= ${spec.priceMax} ${cur ? (cur.labels?.[lang] || spec.currency) : L.anyCurrency}`);
+  } else if (spec.currency) {
     const cur = rules.currencies.find(c => c.id === spec.currency);
-    lines.push(`${L.price}：<= ${spec.priceMax} ${cur?.labels?.[lang] || spec.currency}`);
+    if (cur) lines.push(`${L.currencyOnly}：${cur.labels?.[lang] || spec.currency}`);
   }
   if (spec.sort && spec.sort !== 'price_asc') {
     lines.push(`${L.sort}：${L.sortLabels[spec.sort] || spec.sort}`);
@@ -1853,6 +1999,30 @@ export function compileTradeLink(spec, ctx = {}) {
     resolveTierForMinValue,
   });
 
+  const isGemMode = Boolean(spec?.isGem || String(spec?.category || '').startsWith('gem'));
+  const gemLevelMin = isGemMode ? optionalTradeNumber(spec?.gemLevelMin) : null;
+  const gemLevelMax = isGemMode ? optionalTradeNumber(spec?.gemLevelMax) : null;
+  const gemQualityMin = isGemMode ? optionalTradeNumber(spec?.gemQualityMin) : null;
+  const gemQualityMax = isGemMode ? optionalTradeNumber(spec?.gemQualityMax) : null;
+  const gemSocketsMin = isGemMode ? optionalTradeNumber(spec?.gemSocketsMin) : null;
+
+  if (isGemMode) {
+    const validInt = v => Number.isSafeInteger(v) && v >= 0;
+    if ((gemLevelMin !== null && !validInt(gemLevelMin)) || (gemLevelMax !== null && !validInt(gemLevelMax))) {
+      groupError('宝石等级', '宝石等级上下限必须为非负整数。');
+    } else if (gemLevelMin !== null && gemLevelMax !== null && gemLevelMin > gemLevelMax) {
+      groupError('宝石等级区间', `宝石等级下限 (${gemLevelMin}) 大于上限 (${gemLevelMax})。`);
+    }
+    if ((gemQualityMin !== null && !validInt(gemQualityMin)) || (gemQualityMax !== null && !validInt(gemQualityMax))) {
+      groupError('宝石品质', '宝石品质上下限必须为非负整数。');
+    } else if (gemQualityMin !== null && gemQualityMax !== null && gemQualityMin > gemQualityMax) {
+      groupError('宝石品质区间', `宝石品质下限 (${gemQualityMin}) 大于上限 (${gemQualityMax})。`);
+    }
+    if (gemSocketsMin !== null && (!validInt(gemSocketsMin) || gemSocketsMin > 5)) {
+      groupError('宝石孔数', '宝石孔数下限必须为 0–5 的整数。');
+    }
+  }
+
   const hasBlockingErrors = unresolvedFilters.some(filter => filter.blocking);
   const requiresConfirmation = hasBlockingErrors || (unresolvedFilters.length > 0 && !spec?.allowDropUnresolved);
 
@@ -1862,13 +2032,34 @@ export function compileTradeLink(spec, ctx = {}) {
     filtersBlock[group].filters[key] = val;
   };
 
-  if (spec?.isUnique && spec?.uniqueName) {
+  if (isGemMode) {
+    if (spec?.category && rules.categoryById.has(spec.category)) {
+      setFilter('type_filters', 'category', { option: spec.category });
+    } else {
+      setFilter('type_filters', 'category', { option: 'gem' });
+    }
+    if (gemLevelMin !== null || gemLevelMax !== null) {
+      const obj = {};
+      if (gemLevelMin !== null) obj.min = gemLevelMin;
+      if (gemLevelMax !== null) obj.max = gemLevelMax;
+      setFilter('misc_filters', 'gem_level', obj);
+    }
+    if (gemQualityMin !== null || gemQualityMax !== null) {
+      const obj = {};
+      if (gemQualityMin !== null) obj.min = gemQualityMin;
+      if (gemQualityMax !== null) obj.max = gemQualityMax;
+      setFilter('misc_filters', 'quality', obj);
+    }
+    if (gemSocketsMin !== null && gemSocketsMin > 0) {
+      setFilter('misc_filters', 'gem_sockets', { min: gemSocketsMin });
+    }
+  } else if (spec?.isUnique && spec?.uniqueName) {
     setFilter('type_filters', 'rarity', { option: 'unique' });
   } else if (spec?.category && rules.categoryById.has(spec.category)) {
     setFilter('type_filters', 'category', { option: spec.category });
   }
 
-  const minIlvl = spec?.minIlvl !== null && spec?.minIlvl !== undefined && spec?.minIlvl !== '' ? Number(spec.minIlvl) : null;
+  const minIlvl = !isGemMode && spec?.minIlvl !== null && spec?.minIlvl !== undefined && spec?.minIlvl !== '' ? Number(spec.minIlvl) : null;
   if (Number.isFinite(minIlvl) && minIlvl > 0) {
     setFilter('type_filters', 'ilvl', { min: Math.floor(minIlvl) });
   }
@@ -1880,9 +2071,16 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const priceMax = spec?.priceMax !== null && spec?.priceMax !== undefined && spec?.priceMax !== '' ? Number(spec.priceMax) : null;
+  const rawCurrency = String(spec?.currency ?? '').trim().toLowerCase();
+  const resolvedCurrency = (rawCurrency && rawCurrency !== 'any' && rules.currencies.some(c => c.id === rawCurrency))
+    ? rawCurrency
+    : null;
   if (Number.isFinite(priceMax) && priceMax > 0) {
-    const currency = rules.currencies.some(c => c.id === spec?.currency) ? spec.currency : (rules.currencies[0]?.id || 'divine');
-    setFilter('trade_filters', 'price', { option: currency, max: priceMax });
+    const priceObj = { max: priceMax };
+    if (resolvedCurrency) priceObj.option = resolvedCurrency;
+    setFilter('trade_filters', 'price', priceObj);
+  } else if (resolvedCurrency) {
+    setFilter('trade_filters', 'price', { option: resolvedCurrency });
   }
 
   const innerQuery = {
@@ -1890,7 +2088,11 @@ export function compileTradeLink(spec, ctx = {}) {
     stats: statsPayload,
   };
 
-  if (spec?.isUnique && spec?.uniqueName) {
+  if (isGemMode) {
+    if (spec?.gemName && String(spec.gemName).trim()) {
+      innerQuery.type = String(spec.gemName).trim();
+    }
+  } else if (spec?.isUnique && spec?.uniqueName) {
     innerQuery.name = String(spec.uniqueName).trim();
     if (spec?.baseName) innerQuery.type = String(spec.baseName).trim();
   } else if (spec?.limitBaseType && spec?.baseName) {
@@ -1914,7 +2116,24 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const copyChecklist = buildCopyChecklist(
-    { ...spec, league, slug: target.slug, statGroupType: effectiveGroupType, countMin: effectiveCountMin, countMax: effectiveCountMax, weightMin: effectiveWeightMin, weightMax: effectiveWeightMax, sort: effectiveSort },
+    {
+      ...spec,
+      isGem: isGemMode,
+      gemLevelMin,
+      gemLevelMax,
+      gemQualityMin,
+      gemQualityMax,
+      gemSocketsMin,
+      currency: resolvedCurrency || '',
+      league,
+      slug: target.slug,
+      statGroupType: effectiveGroupType,
+      countMin: effectiveCountMin,
+      countMax: effectiveCountMax,
+      weightMin: effectiveWeightMin,
+      weightMax: effectiveWeightMax,
+      sort: effectiveSort,
+    },
     groupedRender,
     realmCfg,
     rules,
@@ -1937,15 +2156,22 @@ export function compileTradeLink(spec, ctx = {}) {
     portalUrl,
     queryPayload: hasBlockingErrors ? null : queryPayload,
     appliedSummary: {
-      isUnique: Boolean(spec?.isUnique && spec?.uniqueName),
-      uniqueName: spec?.uniqueName || null,
+      isUnique: Boolean(!isGemMode && spec?.isUnique && spec?.uniqueName),
+      uniqueName: !isGemMode ? (spec?.uniqueName || null) : null,
+      isGem: isGemMode,
+      gemName: isGemMode ? (spec?.gemName || null) : null,
+      gemLevelMin,
+      gemLevelMax,
+      gemQualityMin,
+      gemQualityMax,
+      gemSocketsMin,
       baseType: innerQuery.type || null,
       category: spec?.category || null,
       localPoolSlug: target.lockPoolSlug ? target.slug : null,
       minIlvl: Number.isFinite(minIlvl) ? Math.floor(minIlvl) : null,
       corrupted: spec?.corrupted ?? 'any',
       priceMax: Number.isFinite(priceMax) ? priceMax : null,
-      currency: Number.isFinite(priceMax) ? (spec?.currency || 'divine') : null,
+      currency: resolvedCurrency,
       statGroupType: effectiveGroupType,
       countMin: effectiveCountMin,
       countMax: effectiveCountMax,
@@ -1973,7 +2199,7 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
   const db = loadTradeMapping(ctx);
   const realm = String(batchSpec?.realm || 'intl').toLowerCase();
   const league = batchSpec?.league || null;
-  const currency = batchSpec?.currency || 'divine';
+  const currency = batchSpec?.currency ?? '';
   const relaxPct = batchSpec?.relaxPct ?? 100;
   const allowDropUnresolved = Boolean(batchSpec?.allowDropUnresolved);
   const lang = batchSpec?.lang || 'cn';

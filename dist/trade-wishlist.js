@@ -23,6 +23,14 @@ const WISHLIST_UI = {
     delTip: '移出清單',
     purchasedTip: '標記為已購買',
     noStats: '僅按類別 / 底材 / 暗金名稱搜尋',
+    gemSummary: sum => {
+      const parts = [];
+      if (sum.gemLevelMin != null || sum.gemLevelMax != null) parts.push(`等級 ${sum.gemLevelMin ?? 1}${sum.gemLevelMax != null ? `–${sum.gemLevelMax}` : '+'}`);
+      if (sum.gemQualityMin != null || sum.gemQualityMax != null) parts.push(`品質 ${sum.gemQualityMin ?? 0}${sum.gemQualityMax != null ? `–${sum.gemQualityMax}` : '+'}%`);
+      if (sum.gemSocketsMin != null) parts.push(`孔數 ≥${sum.gemSocketsMin}`);
+      return parts.length ? parts.join(' · ') : '技能寶石搜尋（不限等級與品質）';
+    },
+    anyCurrencyShort: '不限通貨',
     moreStats: n => `+${n} 條詞條`,
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} 條待確認`,
@@ -58,6 +66,14 @@ const WISHLIST_UI = {
     delTip: '移出清单',
     purchasedTip: '标记为已购买',
     noStats: '仅按类别 / 底材 / 暗金名称搜索',
+    gemSummary: sum => {
+      const parts = [];
+      if (sum.gemLevelMin != null || sum.gemLevelMax != null) parts.push(`等级 ${sum.gemLevelMin ?? 1}${sum.gemLevelMax != null ? `–${sum.gemLevelMax}` : '+'}`);
+      if (sum.gemQualityMin != null || sum.gemQualityMax != null) parts.push(`品质 ${sum.gemQualityMin ?? 0}${sum.gemQualityMax != null ? `–${sum.gemQualityMax}` : '+'}%`);
+      if (sum.gemSocketsMin != null) parts.push(`孔数 ≥${sum.gemSocketsMin}`);
+      return parts.length ? parts.join(' · ') : '技能宝石搜索（不限等级与品质）';
+    },
+    anyCurrencyShort: '不限通货',
     moreStats: n => `+${n} 条词条`,
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} 条待确认`,
@@ -93,6 +109,14 @@ const WISHLIST_UI = {
     delTip: 'Remove from list',
     purchasedTip: 'Mark as purchased',
     noStats: 'Category / base / unique name only',
+    gemSummary: sum => {
+      const parts = [];
+      if (sum.gemLevelMin != null || sum.gemLevelMax != null) parts.push(`Lv ${sum.gemLevelMin ?? 1}${sum.gemLevelMax != null ? `–${sum.gemLevelMax}` : '+'}`);
+      if (sum.gemQualityMin != null || sum.gemQualityMax != null) parts.push(`Q ${sum.gemQualityMin ?? 0}${sum.gemQualityMax != null ? `–${sum.gemQualityMax}` : '+'}%`);
+      if (sum.gemSocketsMin != null) parts.push(`Sockets ≥${sum.gemSocketsMin}`);
+      return parts.length ? parts.join(' · ') : 'Skill Gem search (any level & quality)';
+    },
+    anyCurrencyShort: 'Any',
     moreStats: n => `+${n} more`,
     pricePrefix: '≤',
     unresolvedWarn: n => `${n} unresolved`,
@@ -171,9 +195,10 @@ function formatCompactPrice(priceMax, currency) {
 }
 
 function resolveItemRarity(item) {
+  if (item.spec?.isGem || item.rarity === 'gem' || String(item.spec?.category || '').startsWith('gem')) return 'gem';
   if (item.spec?.isUnique || item.rarity === 'unique') return 'unique';
   const r = String(item.rarity || item.spec?.source?.rarity || 'rare').toLowerCase();
-  if (r === 'magic' || r === 'normal' || r === 'unique') return r;
+  if (r === 'magic' || r === 'normal' || r === 'unique' || r === 'gem') return r;
   return 'rare';
 }
 
@@ -302,7 +327,9 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
       const metaRow = make('div', 'trade-wl-meta');
       metaRow.append(make('span', 'trade-wl-meta-chip', `${(comp.realm || item.spec?.realm || 'intl').toUpperCase()} · ${comp.league || item.spec?.league || 'Standard'}`));
       if (sum.priceMax != null) {
-        metaRow.append(make('span', 'trade-wl-meta-chip is-price', `${t.pricePrefix} ${sum.priceMax} ${sum.currency || ''}`));
+        metaRow.append(make('span', 'trade-wl-meta-chip is-price', `${t.pricePrefix} ${sum.priceMax} ${sum.currency || t.anyCurrencyShort}`));
+      } else if (sum.currency) {
+        metaRow.append(make('span', 'trade-wl-meta-chip is-price', sum.currency));
       }
       const formatBounds = (min, max) => `${min != null ? ` ≥${min}` : ''}${max != null ? ` ≤${max}` : ''}`;
       if (sum.statGroupType === 'weight' || sum.statGroupType === 'weight2') {
@@ -321,7 +348,9 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, onOpenBlank, 
 
       const statsEl = make('div', 'trade-wl-stats');
       const appliedStats = sum.stats ?? [];
-      if (!appliedStats.length) {
+      if (sum.isGem) {
+        statsEl.append(make('span', 'trade-wl-stat-line', t.gemSummary(sum)));
+      } else if (!appliedStats.length) {
         statsEl.append(make('span', 'trade-wl-stat-empty', t.noStats));
       } else {
         for (const s of appliedStats.slice(0, 3)) {

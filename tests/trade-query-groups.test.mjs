@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { compileTradeLink, searchTradeStats } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, compileTradeLink, searchTradeGems, searchTradeStats } from '../trade-search.mjs';
 import { listTradeWishlist, refreshTradeWishlistAll, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
@@ -114,4 +114,47 @@ test('wishlist revalidates legacy links, preserves editable bounds, and clears c
   assert.equal(wishlist.items[0].compiled.appliedSummary.sort, 'weight_desc');
   await assert.rejects(upsertTradeWishlistItem(wishlistCtx, { id: 'deleted', spec: edited }), /已不存在/);
   assert.equal((await listTradeWishlist(wishlistCtx)).count, 1);
+});
+
+test('skill gem search, draft, and Trade2 compilation support level, quality, sockets and validation', () => {
+  const cnHit = searchTradeGems(ctx, { query: '寒霜爆', limit: 5 });
+  assert.ok(cnHit.items.some(g => g.name === 'Frost Bomb'));
+  const supHit = searchTradeGems(ctx, { query: '拉其塔之流', limit: 5 });
+  assert.ok(supHit.items.some(g => g.name === "Rakiata's Flow"));
+
+  const draft = buildTradeDraftFromGem({ nameSpec: 'Frost Bomb', level: 20, quality: 20, support: false }, { ctx, league: 'Standard' });
+  assert.equal(draft.isGem, true);
+  assert.equal(draft.gemName, 'Frost Bomb');
+  assert.equal(draft.category, 'gem.activegem');
+  assert.equal(draft.gemLevelMin, 20);
+  assert.equal(draft.gemQualityMin, 20);
+  assert.equal(draft.currency, '');
+
+  const compiled = compileTradeLink({ ...draft, gemSocketsMin: 5, corrupted: 'true' }, ctx);
+  assert.equal(compiled.ready, true);
+  assert.equal(compiled.queryPayload.query.type, 'Frost Bomb');
+  assert.deepEqual(compiled.queryPayload.query.filters.type_filters.filters.category, { option: 'gem.activegem' });
+  assert.deepEqual(compiled.queryPayload.query.filters.misc_filters.filters.gem_level, { min: 20 });
+  assert.deepEqual(compiled.queryPayload.query.filters.misc_filters.filters.quality, { min: 20 });
+  assert.deepEqual(compiled.queryPayload.query.filters.misc_filters.filters.gem_sockets, { min: 5 });
+  assert.deepEqual(compiled.queryPayload.query.filters.misc_filters.filters.corrupted, { option: 'true' });
+
+  const invalid = compileTradeLink({ ...draft, gemLevelMin: 21, gemLevelMax: 19 }, ctx);
+  assert.equal(invalid.ready, false);
+  assert.equal(invalid.tradeUrl, null);
+});
+
+test('price filter supports Any Currency (no currency option) as well as explicit currency lock', () => {
+  const anyCurWithMax = compileTradeLink({ ...spec, priceMax: 50, currency: '', stats: [fire] }, ctx);
+  assert.equal(anyCurWithMax.ready, true);
+  assert.deepEqual(anyCurWithMax.queryPayload.query.filters.trade_filters.filters.price, { max: 50 });
+  assert.equal(anyCurWithMax.appliedSummary.currency, null);
+  assert.match(anyCurWithMax.copyChecklist, /不限通货/);
+
+  const noPriceAnyCur = compileTradeLink({ ...spec, priceMax: null, currency: '', stats: [fire] }, ctx);
+  assert.equal(noPriceAnyCur.queryPayload.query.filters.trade_filters, undefined);
+
+  const lockedDivine = compileTradeLink({ ...spec, priceMax: 10, currency: 'divine', stats: [fire] }, ctx);
+  assert.deepEqual(lockedDivine.queryPayload.query.filters.trade_filters.filters.price, { option: 'divine', max: 10 });
+  assert.equal(lockedDivine.appliedSummary.currency, 'divine');
 });

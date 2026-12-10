@@ -10,8 +10,8 @@
   "sha256": "8a6a9c955137785572ae16978d5b1c2f3626eee1f830c6359931546e534748e6",
   "companions": {
     "trade-rules.json": {
-      "size": 10896,
-      "sha256": "cc9a1893d974e74f1fa8101a83ca499ae9ed2fa4b017598eed159c477f2f81e9",
+      "size": 11601,
+      "sha256": "90f12ac637792dccc915896396defe9424af0b4e7de2d3f514f352fac3d08e68",
       "version": "1.0.0"
     },
     "trade2-mapping.json.gz": {

@@ -47,10 +47,20 @@ export const CATEGORY_DEFAULT_ICONS = Object.freeze({
   jewel: 'Sapphire',
   flask: 'Transcendent Life Flask',
   charm: 'Cleansing Charm',
+  gem: 'Frost Bomb',
+  'gem.activegem': 'Frost Bomb',
+  'gem.supportgem': 'Controlled Destruction',
+  'gem.metagem': 'Cast on Critical',
 });
 
 export function resolveWishlistIcons(spec) {
   const catFallback = CATEGORY_DEFAULT_ICONS[spec?.category] || 'Sapphire';
+  const isGem = Boolean(spec?.isGem || String(spec?.category || '').startsWith('gem'));
+  if (isGem) {
+    const primary = spec?.gemName || catFallback;
+    const secondary = catFallback !== primary ? catFallback : 'Frost Bomb';
+    return { iconName: primary, fallbackIconName: secondary, rarity: 'gem' };
+  }
   const primary = (spec?.isUnique && spec?.uniqueName)
     ? spec.uniqueName
     : (spec?.baseName || catFallback);
@@ -79,6 +89,12 @@ function makeItemId() {
 }
 
 function deriveLabel(spec, rules, lang = 'cn') {
+  if ((spec?.isGem || String(spec?.category || '').startsWith('gem')) && spec?.gemName) {
+    const srcName = spec?.source?.names?.[lang];
+    return srcName && srcName !== spec.gemName
+      ? `${srcName} (${spec.gemName})`
+      : spec.gemName;
+  }
   if (spec?.isUnique && spec?.uniqueName) {
     const srcName = spec?.source?.names?.[lang];
     return srcName && srcName !== spec.uniqueName
