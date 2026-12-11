@@ -775,7 +775,7 @@ export function setupUpgradePlanner({
     try {
       const lang = ['tw', 'cn', 'en'].includes(getLang?.()) ? getLang() : 'cn';
       const realm = (() => { try { return localStorage.getItem('poe2_trade_realm') || 'intl'; } catch { return 'intl'; } })();
-      const league = (() => { try { return localStorage.getItem(`poe2_trade_league_${realm}`) || null; } catch { return null; } })();
+      const league = (() => { try { return localStorage.getItem(`poe2_trade_league_explicit_${realm}`) === '1' ? (localStorage.getItem(`poe2_trade_league_${realm}`) || null) : null; } catch { return null; } })();
 
       const res = await api('/api/upgrade/solve', {
         method: 'POST',
@@ -831,7 +831,7 @@ export function setupUpgradePlanner({
     const planId = plan.planId;
     const ov = editedThresholdsByPlanPos[planId] ?? {};
     const realm = (() => { try { return localStorage.getItem('poe2_trade_realm') || 'intl'; } catch { return 'intl'; } })();
-    const league = (() => { try { return localStorage.getItem(`poe2_trade_league_${realm}`) || null; } catch { return null; } })();
+    const league = (() => { try { return localStorage.getItem(`poe2_trade_league_explicit_${realm}`) === '1' ? (localStorage.getItem(`poe2_trade_league_${realm}`) || null) : null; } catch { return null; } })();
     const lang = ['tw', 'cn', 'en'].includes(getLang?.()) ? getLang() : 'cn';
 
     try {
@@ -864,7 +864,7 @@ export function setupUpgradePlanner({
     const response = solveResponse;
     const session = sessionRevision;
     const realm = (() => { try { return localStorage.getItem('poe2_trade_realm') || 'intl'; } catch { return 'intl'; } })();
-    const league = (() => { try { return localStorage.getItem(`poe2_trade_league_${realm}`) || null; } catch { return null; } })();
+    const league = (() => { try { return localStorage.getItem(`poe2_trade_league_explicit_${realm}`) === '1' ? (localStorage.getItem(`poe2_trade_league_${realm}`) || null) : null; } catch { return null; } })();
     const lang = ['tw', 'cn', 'en'].includes(getLang?.()) ? getLang() : 'cn';
     const posOv = editedThresholdsByPlanPos?.[plan.planId]?.[posId] ?? null;
 
@@ -1823,13 +1823,80 @@ export function setupUpgradePlanner({
     }
 
     const planGrid = make('div', 'upg-plan-list');
+    const planSlotLabels = lang === 'en'
+      ? ['Main hand', 'Off hand', 'Helmet', 'Body armour', 'Amulet', 'Ring I', 'Ring II', 'Belt', 'Gloves', 'Boots', 'Ring III']
+      : lang === 'tw'
+        ? ['主手', '副手', '頭盔', '胸甲', '項鍊', '戒指 I', '戒指 II', '腰帶', '手套', '鞋履', '戒指 III']
+        : ['主手', '副手', '头盔', '胸甲', '项链', '戒指 I', '戒指 II', '腰带', '手套', '鞋履', '戒指 III'];
+    const planAreaMap = {
+      'Weapon 1': ['mainhand', planSlotLabels[0]],
+      'Weapon 2': ['offhand', planSlotLabels[1]],
+      Helmet: ['helmet', planSlotLabels[2]],
+      'Body Armour': ['body', planSlotLabels[3]],
+      Amulet: ['amulet', planSlotLabels[4]],
+      'Ring 1': ['ring1', planSlotLabels[5]],
+      'Ring 2': ['ring2', planSlotLabels[6]],
+      'Ring 3': ['ring3', planSlotLabels[10]],
+      Belt: ['belt', planSlotLabels[7]],
+      Gloves: ['gloves', planSlotLabels[8]],
+      Boots: ['boots', planSlotLabels[9]],
+    };
+    const isBuildPlans = draft.sourceMode === 'build' && Array.isArray(problem?.positions) && problem.positions.length > 0;
+    const planBuild = isBuildPlans ? getBuild?.() : null;
+    const planWeaponSet = Number(problem?.context?.weaponSet || draft.weaponSet || getWeaponSet?.() || 1) === 2 ? 2 : 1;
+    const planGearOrder = [
+      'Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour',
+      'Amulet', 'Ring 1', 'Ring 2', 'Ring 3',
+      'Belt', 'Gloves', 'Boots',
+    ];
+    const buildSlotsMap = new Map((planBuild?.equipment?.slots ?? []).map(s => [s.name, s]));
+    const buildItemsMap = new Map((planBuild?.equipment?.items ?? []).map(it => [it.id, it]));
+    const hasRing3InPlan = Boolean(
+      problem?.positions?.some(p => p.slotKey === 'Ring 3')
+      || buildSlotsMap.get('Ring 3')?.selItemId
+      || buildSlotsMap.get('Ring 3')?.shown === true
+      || buildSlotsMap.get('Ring 3')?.active === true
+      || /ritualist|仪式师|儀式師/i.test(String(planBuild?.summary?.build?.ascendClassName ?? planBuild?.tree?.ascendClassName ?? '')),
+    );
+    const planCopy = lang === 'en' ? {
+      gearHead: 'Highlighted Replacements',
+      jewelsHead: 'Passive Jewels',
+      diffHead: 'Modifier Changes (Before → After)',
+      deliveryHead: 'Replacement Specs & Trade',
+      swapBadge: 'Swap',
+      gainsCount: n => `+${n} Improved`,
+      dropsCount: n => `${n} Tradeoff`,
+      holdsCount: n => `${n} Held`,
+      replacedSub: n => `${n} changed · hover or click to locate`,
+    } : lang === 'tw' ? {
+      gearHead: '換裝部位預覽',
+      jewelsHead: '天賦珠寶',
+      diffHead: '角色詞條變化（換裝前 → 換裝後）',
+      deliveryHead: '替換裝備規格與市集採購',
+      swapBadge: '換',
+      gainsCount: n => `${n} 項提升`,
+      dropsCount: n => `${n} 項取捨`,
+      holdsCount: n => `${n} 項保底`,
+      replacedSub: n => `高亮 ${n} 件替換部位 · 懸停或點擊對應下方採購卡`,
+    } : {
+      gearHead: '换装部位预览',
+      jewelsHead: '天赋珠宝',
+      diffHead: '角色词条变化（换装前 → 换装后）',
+      deliveryHead: '替换装备规格与市集采购',
+      swapBadge: '换',
+      gainsCount: n => `${n} 项提升`,
+      dropsCount: n => `${n} 项取舍`,
+      holdsCount: n => `${n} 项保底`,
+      replacedSub: n => `高亮 ${n} 件替换部位 · 悬停或点击定位采购卡`,
+    };
+
     for (const plan of plans) {
       const reval = revalidatedByPlan[plan.planId] ?? null;
       const validated = reval?.validated ?? plan.validated;
       const difficulty = reval?.difficulty ?? plan.difficulty;
       const batch = reval?.tradeBatch ?? tradeBatchesByPlan?.[plan.planId] ?? { items: [] };
 
-      const card = make('article', 'upg-plan-card');
+      const card = make('article', `upg-plan-card${isBuildPlans ? ' is-visual-layout' : ''}`);
       card.dataset.planId = plan.planId;
 
       // Card header with roles + 3 independent status badges
@@ -1855,47 +1922,209 @@ export function setupUpgradePlanner({
       pHead.append(statusWrap);
       card.append(pHead);
 
-      // Metric comparison table
-      const tbl = make('table', 'upg-metric-table');
+      const involvedPosIds = new Set([
+        ...(validated?.positions ?? []).filter(p => p.changed).map(p => p.positionId),
+        ...(plan.replacements ?? []).filter(p => !String(p.candidateId ?? '').startsWith('keep:')
+          && validated?.positions?.find(pos => pos.positionId === p.positionId)?.changed !== false).map(p => p.positionId),
+      ]);
+      const batchByPosId = new Map((batch.items ?? []).map(it => [it.positionId, it]));
+      const highlightPlanPosition = (posId, active) => {
+        for (const el of card.querySelectorAll?.('[data-plan-pos-id]') ?? []) {
+          if (!posId || el.dataset.planPosId === posId) {
+            el.classList.toggle?.('is-plan-focus', Boolean(active));
+          }
+        }
+      };
+
+      // Build compact visual two-column body matching Equipment + Character Panel layout
+      const bodyWrap = make('div', isBuildPlans ? 'upg-plan-visual-body' : 'upg-plan-linear-body');
+
+      if (isBuildPlans) {
+        const gearPane = make('div', 'upg-plan-gear-pane');
+        const gearPaneHead = make('div', 'upg-plan-pane-head');
+        gearPaneHead.append(
+          make('h4', '', planCopy.gearHead),
+          make('span', 'upg-plan-pane-sub', planCopy.replacedSub(involvedPosIds.size)),
+        );
+        gearPane.append(gearPaneHead);
+
+        const miniGrid = make('div', 'gear-grid upg-plan-gear-grid');
+        const posByBaseSlot = new Map();
+        for (const p of problem.positions ?? []) {
+          if (p.positionKind === 'jewel') continue;
+          const baseSlot = String(p.slotKey || p.positionId).replace(/ Swap$/, '');
+          posByBaseSlot.set(baseSlot, p);
+        }
+        for (const baseSlot of planGearOrder) {
+          if (baseSlot === 'Ring 3' && !hasRing3InPlan) continue;
+          const [areaCls, areaLabel] = planAreaMap[baseSlot] ?? ['', baseSlot];
+          const pos = posByBaseSlot.get(baseSlot) ?? null;
+          const lookupSlot = baseSlot.startsWith('Weapon ') && planWeaponSet === 2 ? `${baseSlot} Swap` : baseSlot;
+          const fallbackItem = buildItemsMap.get(buildSlotsMap.get(lookupSlot)?.selItemId) ?? null;
+          const curItem = pos?.currentItem ?? fallbackItem ?? null;
+          const isReplaced = Boolean(pos && involvedPosIds.has(pos.positionId));
+          const batchEntry = pos ? batchByPosId.get(pos.positionId) : null;
+          const tile = make('button', `gear-tile upg-plan-tile ${areaCls}${isReplaced ? ' is-replaced' : ' is-kept'}${!curItem ? ' empty' : ''}`);
+          tile.type = 'button';
+          if (pos) {
+            tile.dataset.positionId = pos.positionId;
+            tile.dataset.planPosId = pos.positionId;
+          }
+          if (curItem?.rarity) tile.dataset.rarity = curItem.rarity;
+          const iconNames = isReplaced && batchEntry?.draft?.baseName
+            ? [batchEntry.draft.baseName, ...(curItem?.iconNames ?? []), curItem?.baseName].filter(Boolean)
+            : (curItem?.iconNames?.length ? curItem.iconNames : [curItem?.title, curItem?.baseName].filter(Boolean));
+          tile.append(art(iconNames, 'gear-art', '◇'));
+          tile.append(make('span', 'gear-label', areaLabel));
+          if (isReplaced) {
+            const badge = make('span', 'upg-plan-swap-badge', planCopy.swapBadge);
+            badge.setAttribute('aria-hidden', 'true');
+            tile.append(badge);
+            const newBase = batchEntry?.draft?.baseName || batchEntry?.label || areaLabel;
+            tile.title = `${areaLabel} → ${newBase}`;
+            tile.addEventListener('pointerenter', () => highlightPlanPosition(pos.positionId, true));
+            tile.addEventListener('pointerleave', () => highlightPlanPosition(pos.positionId, false));
+            tile.addEventListener('click', () => {
+              const targetCard = card.querySelector?.(`.upg-pos-delivery-card[data-plan-pos-id="${pos.positionId}"]`);
+              targetCard?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+              highlightPlanPosition(pos.positionId, true);
+              setTimeout(() => highlightPlanPosition(pos.positionId, false), 1400);
+            });
+          } else {
+            tile.disabled = !curItem;
+            const curName = curItem ? pickLangLabel(curItem.names, curItem.title || curItem.baseName || areaLabel) : areaLabel;
+            tile.title = curName;
+          }
+          miniGrid.append(tile);
+        }
+        gearPane.append(miniGrid);
+
+        const jewelPositions = (problem.positions ?? []).filter(p => p.positionKind === 'jewel' && p.currentItem?.instanceId);
+        if (jewelPositions.length) {
+          gearPane.append(make('div', 'upg-plan-jewel-head', planCopy.jewelsHead));
+          const miniJewels = make('div', 'upg-workspace-jewels upg-plan-jewels');
+          for (const pos of jewelPositions) {
+            const curItem = pos.currentItem ?? {};
+            const isReplaced = involvedPosIds.has(pos.positionId);
+            const batchEntry = batchByPosId.get(pos.positionId);
+            const tile = make('button', `gear-tile upg-plan-tile${isReplaced ? ' is-replaced' : ' is-kept'}`);
+            tile.type = 'button';
+            tile.dataset.positionId = pos.positionId;
+            tile.dataset.planPosId = pos.positionId;
+            if (curItem.rarity) tile.dataset.rarity = curItem.rarity;
+            const label = pickLangLabel(curItem.names, curItem.title || curItem.baseName || pos.positionId);
+            const iconNames = isReplaced && batchEntry?.draft?.baseName
+              ? [batchEntry.draft.baseName, ...(curItem.iconNames ?? []), curItem.baseName].filter(Boolean)
+              : (curItem.iconNames?.length ? curItem.iconNames : [curItem.baseName].filter(Boolean));
+            tile.append(art(iconNames, 'gear-art', '◇'));
+            tile.append(make('span', 'gear-label', label));
+            if (isReplaced) {
+              const badge = make('span', 'upg-plan-swap-badge', planCopy.swapBadge);
+              badge.setAttribute('aria-hidden', 'true');
+              tile.append(badge);
+              tile.title = `${label} → ${batchEntry?.draft?.baseName || batchEntry?.label || label}`;
+              tile.addEventListener('pointerenter', () => highlightPlanPosition(pos.positionId, true));
+              tile.addEventListener('pointerleave', () => highlightPlanPosition(pos.positionId, false));
+              tile.addEventListener('click', () => {
+                const targetCard = card.querySelector?.(`.upg-pos-delivery-card[data-plan-pos-id="${pos.positionId}"]`);
+                targetCard?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+                highlightPlanPosition(pos.positionId, true);
+                setTimeout(() => highlightPlanPosition(pos.positionId, false), 1400);
+              });
+            } else {
+              tile.title = label;
+            }
+            miniJewels.append(tile);
+          }
+          gearPane.append(miniJewels);
+        }
+        bodyWrap.append(gearPane);
+      }
+
+      const statsPane = make('div', 'upg-plan-stats-pane');
+
+      // Metric comparison table (compact Character Panel diff style)
+      const diffRows = [];
+      let gainCount = 0;
+      let dropCount = 0;
+      let holdCount = 0;
+      for (const m of validated?.metrics ?? []) {
+        const netDelta = Number(m.worstCaseAfter ?? m.after ?? 0) - Number(m.before ?? 0);
+        const hasGoalOrGuard = m.target != null || m.floor != null || netDelta !== 0;
+        if (!hasGoalOrGuard) continue;
+        const meta = problem?.metrics?.find(x => x.metricKey === m.metricKey);
+        const lowerIsBetter = (m.direction ?? meta?.direction) === 'lower_is_better';
+        const isImproved = lowerIsBetter ? netDelta < 0 : netDelta > 0;
+        const isDropped = lowerIsBetter ? netDelta > 0 : netDelta < 0;
+        if (isImproved) gainCount++;
+        else if (isDropped) dropCount++;
+        else holdCount++;
+        diffRows.push({ m, meta, netDelta, isImproved, isDropped });
+      }
+      diffRows.sort((a, b) =>
+        Number(b.m.shortfall > 0) - Number(a.m.shortfall > 0)
+        || Number(b.m.target != null) - Number(a.m.target != null)
+        || Number(b.isImproved) - Number(a.isImproved)
+        || Number(b.isDropped) - Number(a.isDropped),
+      );
+
+      const diffWrap = make('div', 'upg-plan-diff-wrap');
+      const diffHead = make('div', 'upg-plan-pane-head');
+      diffHead.append(make('h4', '', planCopy.diffHead));
+      const summaryPills = make('div', 'upg-plan-diff-pills');
+      if (gainCount) summaryPills.append(make('span', 'upg-diff-chip is-gain', planCopy.gainsCount(gainCount)));
+      if (dropCount) summaryPills.append(make('span', 'upg-diff-chip is-drop', planCopy.dropsCount(dropCount)));
+      if (holdCount) summaryPills.append(make('span', 'upg-diff-chip is-hold', planCopy.holdsCount(holdCount)));
+      diffHead.append(summaryPills);
+      diffWrap.append(diffHead);
+
+      const tbl = make('table', 'upg-metric-table upg-plan-diff-table');
       const thead = tbl.createTHead().insertRow();
       for (const h of [t.tblMetric, t.tblCur, t.tblTarget, t.tblAfter, t.tblDelta, t.tblShortfall]) {
         const th = make('th', '', h);
         thead.append(th);
       }
       const tbody = tbl.createTBody();
-      const involvedPosIds = new Set((validated?.positions ?? []).filter(p => p.changed).map(p => p.positionId));
-      for (const m of validated?.metrics ?? []) {
-        const netDelta = Number(m.worstCaseAfter ?? m.after ?? 0) - Number(m.before ?? 0);
-        const hasGoalOrGuard = m.target != null || m.floor != null || netDelta !== 0;
-        if (!hasGoalOrGuard) continue;
-        const meta = problem?.metrics?.find(x => x.metricKey === m.metricKey);
+      for (const { m, meta, netDelta, isImproved, isDropped } of diffRows) {
+        const unit = meta?.unit ?? '';
+        const fmtU = val => `${fmtNum.format(val ?? 0)}${unit}`;
         const tr = tbody.insertRow();
         if (m.shortfall > 0) tr.classList.add('is-shortfall');
-        const tdName = make('td', '', pickLangLabel(meta?.labelByLang, m.metricKey));
+        if (isImproved) tr.classList.add('is-row-gain');
+        else if (isDropped) tr.classList.add('is-row-drop');
+        const tdName = make('td', 'upg-m-name', pickLangLabel(meta?.labelByLang, m.metricKey));
+        const deltaText = netDelta === 0 ? '0' : `${fmtSigned.format(netDelta)}${unit}`;
+        const deltaTd = make('td', `upg-m-num upg-m-delta ${isImproved ? 'stat-higher is-gain' : (isDropped ? 'stat-lower is-drop' : 'is-hold')}`, deltaText);
         tr.append(
           tdName,
-          make('td', '', fmtNum.format(m.before ?? 0)),
-          make('td', '', fmtNum.format(m.target ?? m.floor ?? 0)),
-          make('td', '', fmtNum.format(m.worstCaseAfter ?? 0)),
-          make('td', netDelta > 0 ? 'stat-higher' : (netDelta < 0 ? 'stat-lower' : ''), netDelta === 0 ? '0' : fmtSigned.format(netDelta)),
-          make('td', m.shortfall > 0 ? 'stat-lower' : '', m.shortfall > 0 ? fmtNum.format(m.shortfall) : '—'),
+          make('td', 'upg-m-num is-muted', fmtU(m.before ?? 0)),
+          make('td', 'upg-m-num is-muted', m.target == null && m.floor == null ? '—' : fmtU(m.target ?? m.floor)),
+          make('td', `upg-m-num upg-m-after${isImproved ? ' is-gain' : (isDropped ? ' is-drop' : '')}`, fmtU(m.worstCaseAfter ?? m.after ?? 0)),
+          deltaTd,
+          make('td', `upg-m-num${m.shortfall > 0 ? ' stat-lower' : ''}`, m.shortfall > 0 ? fmtU(m.shortfall) : '—'),
         );
-        // Hover metric row to highlight participating slot cards cleanly without crash
-        if (involvedPosIds.size) {
+        const contributingIds = new Set((validated?.positions ?? []).filter(p => involvedPosIds.has(p.positionId)
+          && (Number(p.removed?.[m.metricKey]) || Number(p.added?.[m.metricKey])
+            || Number(problem.positions?.find(pos => pos.positionId === p.positionId)?.currentItem?.contributions?.[m.metricKey])))
+          .map(p => p.positionId));
+        if (contributingIds.size) {
           tr.addEventListener('pointerenter', () => {
-            for (const el of host.querySelectorAll('.upg-slot-card[data-position-id]')) {
-              if (involvedPosIds.has(el.dataset.positionId)) el.classList.add('source-highlight');
+            for (const el of host.querySelectorAll?.('.upg-slot-card[data-position-id]') ?? []) {
+              if (contributingIds.has(el.dataset.positionId)) el.classList.add('source-highlight');
             }
+            for (const posId of contributingIds) highlightPlanPosition(posId, true);
           });
           tr.addEventListener('pointerleave', () => {
-            for (const el of host.querySelectorAll('.upg-slot-card.source-highlight')) {
+            for (const el of host.querySelectorAll?.('.upg-slot-card.source-highlight') ?? []) {
               el.classList.remove('source-highlight');
             }
+            for (const posId of contributingIds) highlightPlanPosition(posId, false);
           });
         }
         tbody.append(tr);
       }
-      card.append(tbl);
+      diffWrap.append(tbl);
+      statsPane.append(diffWrap);
 
       // Losses & mechanism tradeoffs
       const mechs = validated?.mechanismChanges ?? [];
@@ -1908,20 +2137,38 @@ export function setupUpgradePlanner({
         if (mechs.some(mc => mc.needsReview)) {
           mechBox.append(make('p', 'upg-review-warn', t.reviewWarnNote));
         }
-        card.append(mechBox);
+        statsPane.append(mechBox);
       }
 
       // Per-position replacement cards + editable relaxed purchase thresholds
+      if ((batch.items ?? []).length) {
+        const delHead = make('div', 'upg-plan-pane-head upg-plan-delivery-head');
+        delHead.append(make('h4', '', planCopy.deliveryHead));
+        statsPane.append(delHead);
+      }
       const posBox = make('div', 'upg-plan-positions');
       for (const batchEntry of batch.items ?? []) {
         const posId = batchEntry.positionId;
+        const posMeta = (problem?.positions ?? []).find(p => p.positionId === posId);
         const posSummary = validated?.positions?.find(p => p.positionId === posId);
         const reqAffixIdxs = new Set(difficulty?.requiredAffixIndexesByPos?.[posId] ?? []);
         const thMap = editedThresholdsByPlanPos?.[plan.planId]?.[posId] ?? difficulty?.relaxedThresholdsByPos?.[posId] ?? {};
         const posCard = make('div', 'upg-pos-delivery-card');
+        posCard.dataset.planPosId = posId;
+        posCard.addEventListener('pointerenter', () => highlightPlanPosition(posId, true));
+        posCard.addEventListener('pointerleave', () => highlightPlanPosition(posId, false));
 
         const pTop = make('div', 'upg-pos-del-top');
-        pTop.append(make('strong', '', `${batchEntry.slotKey || posId}: ${batchEntry.draft?.baseName || batchEntry.label}`));
+        const pTitleWrap = make('div', 'upg-pos-del-title');
+        const thumbIcons = [batchEntry.draft?.baseName, ...(posMeta?.currentItem?.iconNames ?? []), posMeta?.currentItem?.baseName].filter(Boolean);
+        pTitleWrap.append(art(thumbIcons, 'upg-pos-del-art', '◇'));
+        const baseSlotKey = String(batchEntry.slotKey || posId).replace(/ Swap$/, '');
+        const niceSlot = planAreaMap[baseSlotKey]?.[1]
+          || (posMeta?.positionKind === 'jewel'
+            ? pickLangLabel(posMeta?.currentItem?.names, posMeta?.currentItem?.title || batchEntry.slotKey || posId)
+            : (batchEntry.slotKey || posId));
+        pTitleWrap.append(make('strong', '', `${niceSlot}: ${batchEntry.draft?.baseName || batchEntry.label}`));
+        pTop.append(pTitleWrap);
         const rdPill = make('span', `upg-badge is-trade-${batchEntry.readiness}`, t.tradeStatus[batchEntry.readiness] || batchEntry.readiness);
         pTop.append(rdPill);
         posCard.append(pTop);
@@ -1929,7 +2176,7 @@ export function setupUpgradePlanner({
         if (posSummary?.removed && Object.keys(posSummary.removed).length) {
           const rmTxt = Object.entries(posSummary.removed).map(([k, v]) => {
             const meta = problem?.metrics?.find(x => x.metricKey === k);
-            return `${pickLangLabel(meta?.labelByLang, k)} ${fmtSigned.format(-v)}`;
+            return `${pickLangLabel(meta?.labelByLang, k)} ${fmtSigned.format(-v)}${meta?.unit ?? ''}`;
           }).join(' · ');
           posCard.append(make('div', 'upg-pos-removed', `${t.oldRemoved}：${rmTxt}`));
         }
@@ -2015,7 +2262,9 @@ export function setupUpgradePlanner({
         posCard.append(pActions);
         posBox.append(posCard);
       }
-      card.append(posBox);
+      statsPane.append(posBox);
+      bodyWrap.append(statsPane);
+      card.append(bodyWrap);
 
       // Plan-level Add to Wishlist (this single plan ONLY, with dedupeKey)
       if ((batch.items ?? []).length) {
@@ -2096,7 +2345,7 @@ export function setupUpgradePlanner({
       unavailable: 'Source disabled or affects the passive tree', noId: 'This affix has no recognized identifier',
       empty: 'Select equipment or jewels to build the modifier pool.', solve: 'Calculate upgrades', advanced: 'Other goals and planning options',
       unmodeledTitle: 'Base / Rune / Unparsed Effects (Unlocked by Default)',
-      slots: ['Main hand', 'Off hand', 'Helmet', 'Body armour', 'Amulet', 'Ring I', 'Ring II', 'Belt', 'Gloves', 'Boots'],
+      slots: ['Main hand', 'Off hand', 'Helmet', 'Body armour', 'Amulet', 'Ring I', 'Ring II', 'Belt', 'Gloves', 'Boots', 'Ring III'],
     } : lang === 'tw' ? {
       gear: '選擇可更換裝備', jewels: '天賦珠寶', current: '角色詞條總覽', pool: '已選物品詞條池',
       columns: ['詞條', '目前', '計畫值', '', '目前加值', '提升值'], local: '局部', sheet: '面板',
@@ -2110,7 +2359,7 @@ export function setupUpgradePlanner({
       unavailable: '來源關閉或影響天賦樹，無法更換', noId: '該詞綴缺少可識別的詞綴標識',
       empty: '點選裝備或珠寶，將其詞條加入詞條池。', solve: '開始規劃計算', advanced: '其他目標與規劃選項',
       unmodeledTitle: '已選裝備基底 / 符文 / 未解析詞綴（預設不鎖）',
-      slots: ['主手', '副手', '頭盔', '胸甲', '項鍊', '戒指 I', '戒指 II', '腰帶', '手套', '鞋履'],
+      slots: ['主手', '副手', '頭盔', '胸甲', '項鍊', '戒指 I', '戒指 II', '腰帶', '手套', '鞋履', '戒指 III'],
     } : {
       gear: '选择可更换装备', jewels: '天赋珠宝', current: '角色词条总览', pool: '已选物品词条池',
       columns: ['词条', '当前', '计划值', '', '当前加值', '提升值'], local: '局部', sheet: '面板',
@@ -2124,7 +2373,7 @@ export function setupUpgradePlanner({
       unavailable: '来源关闭或影响天赋树，无法更换', noId: '该词缀缺少可识别的词缀标识',
       empty: '点击装备或珠宝，将其词条加入词条池。', solve: '开始规划计算', advanced: '其他目标与规划选项',
       unmodeledTitle: '已选装备基底 / 符文 / 未解析词缀（默认不锁）',
-      slots: ['主手', '副手', '头盔', '胸甲', '项链', '戒指 I', '戒指 II', '腰带', '手套', '鞋履'],
+      slots: ['主手', '副手', '头盔', '胸甲', '项链', '戒指 I', '戒指 II', '腰带', '手套', '鞋履', '戒指 III'],
     };
     const positions = problem.positions ?? [];
     const unavailable = pos => pos.lockReason === 'source_excluded' || pos.lockReason === 'requires_tree_recalc'
@@ -2165,7 +2414,7 @@ export function setupUpgradePlanner({
     const areas = {
       'Weapon 1': ['mainhand', copy.slots[0]], 'Weapon 2': ['offhand', copy.slots[1]],
       Helmet: ['helmet', copy.slots[2]], 'Body Armour': ['body', copy.slots[3]], Amulet: ['amulet', copy.slots[4]],
-      'Ring 1': ['ring1', copy.slots[5]], 'Ring 2': ['ring2', copy.slots[6]], Belt: ['belt', copy.slots[7]],
+      'Ring 1': ['ring1', copy.slots[5]], 'Ring 2': ['ring2', copy.slots[6]], 'Ring 3': ['ring3', copy.slots[10]], Belt: ['belt', copy.slots[7]],
       Gloves: ['gloves', copy.slots[8]], Boots: ['boots', copy.slots[9]],
     };
     for (const pos of positions) {

@@ -2009,6 +2009,8 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     positionSummaries.push({
       positionId: pos.positionId,
       changed: isChanged,
+      removed: isChanged ? { ...oldItem.contributions } : {},
+      added: isChanged ? { ...newItem.contributions } : {},
       displacedBy: displacedByMap.get(pos.positionId) ?? null,
       fromCandidateId: oldItem.candidateId ?? `keep:${pos.positionId}`,
       toCandidateId: newItem.candidateId,

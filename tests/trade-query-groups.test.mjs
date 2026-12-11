@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildTradeDraftFromGem, compileTradeLink, searchTradeGems, searchTradeStats } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, compileTradeLink, pickDefaultLeague, searchTradeGems, searchTradeStats } from '../trade-search.mjs';
+import { getTree } from '../tree.mjs';
+import { nodeDetails, passiveText } from '../dist/passive-data.js';
 import { listTradeWishlist, refreshTradeWishlistAll, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
@@ -157,4 +159,94 @@ test('price filter supports Any Currency (no currency option) as well as explici
   const lockedDivine = compileTradeLink({ ...spec, priceMax: 10, currency: 'divine', stats: [fire] }, ctx);
   assert.deepEqual(lockedDivine.queryPayload.query.filters.trade_filters.filters.price, { option: 'divine', max: 10 });
   assert.equal(lockedDivine.appliedSummary.currency, 'divine');
+});
+
+test('pickDefaultLeague prefers current softcore temp league over Standard/HC', () => {
+  assert.equal(pickDefaultLeague([
+    { id: 'Standard', text: 'Standard' },
+    { id: 'HC Conquerors of Wraeclast', text: 'HC Conquerors of Wraeclast' },
+    { id: 'Conquerors of Wraeclast', text: 'Conquerors of Wraeclast' },
+  ]), 'Conquerors of Wraeclast');
+  assert.equal(pickDefaultLeague([
+    { id: '專家模式 瓦爾克拉斯征服者', text: '專家模式 瓦爾克拉斯征服者' },
+    { id: '瓦爾克拉斯征服者', text: '瓦爾克拉斯征服者' },
+    { id: '標準模式', text: '標準模式' },
+  ]), '瓦爾克拉斯征服者');
+  assert.equal(pickDefaultLeague([
+    { id: 'Standard', text: 'Standard' },
+    { id: 'Hardcore', text: 'Hardcore' },
+  ]), 'Standard');
+  assert.equal(pickDefaultLeague([{ id: 'Hardcore' }, { id: 'Standard' }]), 'Standard');
+  assert.equal(pickDefaultLeague([{ id: '專家模式' }, { id: '標準模式' }]), '標準模式');
+  assert.equal(pickDefaultLeague([]), 'Standard');
+});
+
+test('IF stat group compiles as primary mode and as secondary conditional group alongside AND/NOT', () => {
+  const ifOnly = compileTradeLink({
+    ...spec,
+    statGroupType: 'if',
+    stats: [{ ...fire, min: 30 }, { ...cold, min: 25 }],
+  }, ctx);
+  assert.equal(ifOnly.ready, true);
+  assert.deepEqual(ifOnly.queryPayload.query.stats, [
+    { type: 'if', filters: [{ id: fire.statId, value: { min: 30 } }, { id: cold.statId, value: { min: 25 } }] },
+  ]);
+  assert.match(ifOnly.copyChecklist, /条件词条组（IF/);
+
+  const mixed = compileTradeLink({
+    ...spec,
+    statGroupType: 'and',
+    stats: [
+      { ...fire, min: 30, groupRole: 'main' },
+      { ...cold, min: 25, groupRole: 'if' },
+      { ...speed, groupRole: 'not' },
+    ],
+  }, ctx);
+  assert.equal(mixed.ready, true);
+  assert.deepEqual(mixed.queryPayload.query.stats.map(g => g.type), ['and', 'if', 'not']);
+  assert.deepEqual(mixed.queryPayload.query.stats[1].filters, [{ id: cold.statId, value: { min: 25 } }]);
+  const optional = compileTradeLink({ ...spec, statGroupType: 'if', stats: [
+    { ...fire, min: 999 }, { ...cold, min: 999 }, { ...speed, min: 999 },
+  ] }, ctx);
+  assert.equal(optional.ready, true);
+  assert.equal(optional.feasibilityIssues.length, 0, 'Conditional rows do not require affix slots or rolls to exist');
+});
+
+test('official 0_5 tree applies class/ascendancy overridePairs (Witch & Abyssal Lich) and filters Oracle unlockConstraints', async () => {
+  const ab = await getTree('', '0_5', { classId: 1, className: 'Witch', ascendClassName: 'Abyssal Lich', allocatedNodes: [2516, 1755] }, ctx);
+  assert.ok(ab.ascendancyStart, 'Abyssal Lich resolves ascendancy start on Witch3 base layout');
+  assert.equal(ab.nodes.find(n => n.id === 2516)?.name, 'Steward of Kulemak');
+  assert.equal(ab.nodes.find(n => n.id === 1755)?.name, 'Spell and Minion Damage');
+
+  const oracleLocked = await getTree('', '0_5', { classId: 11, className: 'Druid', ascendClassName: 'Oracle', allocatedNodes: [] }, ctx);
+  const oracleUnlocked = await getTree('', '0_5', { classId: 11, className: 'Druid', ascendClassName: 'Oracle', allocatedNodes: [5571] }, ctx);
+  assert.ok(oracleUnlocked.nodes.length - oracleLocked.nodes.length > 100, 'The Unseen Path reveals hidden Oracle nodes only when allocated');
+});
+
+test('class overrides keep translations, trade links and comparison details bound to the effective node', async () => {
+  const base = { classId: 7, className: 'Sorceress', allocatedNodes: [1755, 3823] };
+  const sorceress = await getTree('', '0_5', base, ctx);
+  const witch = await getTree('', '0_5', { ...base, classId: '1', className: 'Witch' }, ctx);
+  const baseNode = sorceress.nodes.find(n => n.id === 1755);
+  const witchNode = witch.nodes.find(n => n.id === 1755);
+  assert.notEqual(baseNode.name, witchNode.name);
+  assert.equal(witchNode.names.en, witchNode.name);
+  assert.deepEqual(witchNode.statsByLang.en, witchNode.stats.map(passiveText));
+  assert.equal(witchNode.tradeOptionIds, undefined, 'A renamed small node has no verified anointment option');
+  const oldNotable = sorceress.nodes.find(n => n.id === 3823);
+  const newNotable = witch.nodes.find(n => n.id === 3823);
+  assert.equal(newNotable.names.en, 'Power of the Dead');
+  assert.notEqual(newNotable.poe2dbSlug, oldNotable.poe2dbSlug, 'A class-specific notable must not reuse the base notable link');
+  assert.deepEqual(nodeDetails(witch, baseNode, 1755, 'en').stats, witchNode.stats.map(passiveText));
+  assert.equal(nodeDetails(witch, baseNode, 1755, 'en').rawName, witchNode.name);
+  const stringIdTree = await getTree('', '0_5', { ...base, classId: '1', allocatedNodes: ['1755'] }, ctx);
+  assert.equal(stringIdTree.classStart, witch.classStart);
+  const again = await getTree('', '0_5', base, ctx);
+  assert.equal(again.nodes.find(n => n.id === 1755).names.en, baseNode.name);
+  const lich = await getTree('', '0_5', {
+    classId: 1, className: 'Witch', ascendClassName: 'Abyssal Lich', allocatedNodes: [2516],
+    ascendancyNotables: [{ nodeId: 2516, name: 'Steward of Kulemak', stats: [], poe2dbSlug: 'Price_of_Power', tradeOptionIds: [999] }],
+  }, ctx);
+  assert.notEqual(lich.ascendancyNotables[0].poe2dbSlug, 'Price_of_Power');
+  assert.equal(lich.ascendancyNotables[0].tradeOptionIds, null);
 });

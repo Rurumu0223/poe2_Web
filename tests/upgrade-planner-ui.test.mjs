@@ -1296,3 +1296,93 @@ test('planning split drawer hoists matched gear/jewels to top, syncs right expan
     Object.assign(globalThis, oldGlobals);
   }
 });
+
+test('build mode plan cards render compact Equipment + Character Panel visual layout with replaced highlights and Ring 3', async () => {
+  const { setupUpgradePlanner } = await import('../dist/upgrade-planner-ui.js');
+  const oldGlobals = { document: globalThis.document, Option: globalThis.Option, localStorage: globalThis.localStorage };
+  const host = new Element();
+  const make = (tag, className = '', text = '') => new Element(tag, className, text);
+  globalThis.document = { createElementNS: (_, tag) => new Element(tag) };
+  globalThis.Option = class extends Element { constructor(label, value) { super('option', '', label); this.value = value; } };
+  globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+
+  const metric = { metricKey: 'critDmg', labelByLang: { cn: '暴击伤害加成' }, unit: '%', direction: 'higher_is_better' };
+  const problem = {
+    context: { weaponSet: 1 },
+    positions: [
+      { positionId: 'Ring 3', positionKind: 'equipment', slotKey: 'Ring 3', currentItem: { instanceId: 'item:r3', title: '第三戒', baseName: 'Ruby Ring', rarity: 'RARE', contributions: { critDmg: 10 } } },
+      { positionId: 'Jewel 32763', positionKind: 'jewel', slotKey: 'Jewel 32763', currentItem: { instanceId: 'item:j1', title: 'Sapphire', baseName: 'Sapphire', rarity: 'RARE', contributions: { critDmg: 18 } } },
+    ],
+    goals: [], metrics: [metric], baselineValues: { critDmg: 106 },
+  };
+  const api = async (path) => {
+    if (path === '/api/upgrade/inspect') return { problem, metrics: [metric] };
+    if (path === '/api/upgrade/solve') {
+      return {
+        cacheKey: 'k1',
+        problem,
+        solution: {
+          proofs: {},
+          stats: { elapsedMs: 12, completedLayers: [1], feasibleCount: 1 },
+          plans: [{
+            planId: 'p1',
+            roles: ['default_easy'],
+            changedPositionCount: 1,
+            replacements: [{ positionId: 'Jewel 32763', candidateId: 'c1' }, { positionId: 'Ring 3', candidateId: 'keep:Ring 3' }],
+            difficulty: { requiredAffixIndexesByPos: { 'Jewel 32763': [0] }, relaxedThresholdsByPos: { 'Jewel 32763': { 0: [{ min: 20 }] } }, bottlenecks: [] },
+            validated: {
+              changedPositionCount: 1,
+              feasibility: 'feasible',
+              mechanismStatus: 'clean',
+              positions: [
+                { positionId: 'Ring 3', changed: false },
+                { positionId: 'Jewel 32763', removed: { critDmg: 18 } },
+              ],
+              metrics: [{ metricKey: 'critDmg', before: 106, target: 109, after: 109, shortfall: 0 }],
+            },
+          }],
+        },
+        tradeBatchesByPlan: {
+          p1: {
+            items: [{
+              positionId: 'Jewel 32763',
+              slotKey: 'Jewel 32763',
+              readiness: 'exact',
+              label: 'Sapphire',
+              draft: { baseName: 'Sapphire', stats: [{ origAffixIdx: 0, textByLang: { cn: '暴击伤害加成' }, tier: 1 }] },
+              manualReviewItems: [],
+            }],
+          },
+        },
+      };
+    }
+    throw new Error(`unexpected ${path}`);
+  };
+  try {
+    let workspace;
+    const planner = setupUpgradePlanner({
+      $: () => host, api, make, art: () => new Element(), getLang: () => 'cn',
+      getBuild: () => ({ slot: 'guide', summary: { build: { ascendClassName: 'Ritualist' } }, equipment: { slots: [], items: [] }, modifierLedger: { rows: [], categories: [] } }),
+      getReference: () => null, getWeaponSet: () => 1, hideTooltip() {},
+      onWorkspaceRender: node => { workspace = node; },
+    });
+    await planner.open({ mode: 'build' });
+    const row = workspace.querySelector('.upg-workspace-row');
+    row.children[2].value = '109';
+    row.children[2].dispatch('input');
+    await workspace.querySelector('#upg-solve-btn').dispatch('click');
+
+    const visualBody = host.querySelector('.upg-plan-visual-body');
+    assert.ok(visualBody, 'Build plan card renders two-column Equipment + Character Panel body');
+    const gearGrid = visualBody.querySelector('.upg-plan-gear-grid');
+    assert.ok(gearGrid.querySelector('.ring3'), 'Ritualist / Ring 3 renders in the reserved ring3 slot');
+    assert.match(gearGrid.querySelector('.ring3').className, /is-kept/, 'Explicit keep choices retain the unchanged highlight');
+    const replacedJewel = visualBody.querySelector('.upg-plan-jewels').children[0];
+    assert.match(replacedJewel.className, /is-replaced/);
+    const diffRow = visualBody.querySelector('.upg-metric-table').children[1].children[0];
+    assert.equal(diffRow.children[3].textContent, '109%');
+    assert.equal(diffRow.children[4].textContent, '+3%');
+  } finally {
+    Object.assign(globalThis, oldGlobals);
+  }
+});

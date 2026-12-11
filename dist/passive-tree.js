@@ -714,8 +714,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
     const tradePassive = main.tradeOptionIds?.length ? {
       id: node.id,
-      name: node.name,
-      names: node.names,
+      name: main.rawName,
+      names: main.names,
       poe2dbSlug: main.poe2dbSlug,
       tradeOptionIds: main.tradeOptionIds,
       isKeystone: main.isKeystone,

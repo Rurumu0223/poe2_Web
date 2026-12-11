@@ -10,6 +10,7 @@ import {
 } from '../modifier-ledger.mjs';
 import { computeModifierDelta, filterLedgerRow, shouldIncludeFilteredRow } from '../dist/modifier-panel.js';
 import { hydrateSnapshotTradeIds, normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
+import { buildUpgradeProblem } from '../upgrade-planner.mjs';
 
 function makeSampleBuild({ withPobSources = false, weapon2SwapSpellDmg = 140 } = {}) {
   return {
@@ -1050,6 +1051,29 @@ test('Codex 0f442fa edge case: partial missing passive nodes mark tree incomplet
   const resolvedAltLedger = buildModifierLedger(resolvedAltBuild, { side: 'reference', weaponSet: 1 });
   assert.equal(resolvedAltLedger.context.treeAvailable, true);
   assert.equal(resolvedAltLedger.context.missingTreeNodeCount, 0);
+});
+
+test('third ring contributes to the same ledger metrics and becomes an independent planning position', () => {
+  const sample = makeSampleBuild();
+  const before = buildModifierLedger(sample, { weaponSet: 1 });
+  const ring = structuredClone(sample.equipment.items.find(item => item.id === 4));
+  ring.id = 66;
+  sample.equipment.slots.push({ name: 'Ring 3', selItemId: ring.id, shown: true });
+  sample.equipment.items.push(ring);
+  const ledger = buildModifierLedger(sample, { weaponSet: 1 });
+  const linkedRows = ledger.rows.filter(row => row.groups?.equipment?.sources?.some(source => source.slotKey === 'Ring 3'));
+  assert.ok(linkedRows.length > 0);
+  for (const row of linkedRows.filter(row => row.kind === 'numeric')) {
+    const oldRow = before.rows.find(old => old.rowKey === row.rowKey);
+    const added = row.groups.equipment.sources.filter(source => source.slotKey === 'Ring 3')
+      .reduce((sum, source) => sum + source.effectiveValue, 0);
+    assert.equal(row.groups.equipment.value - (oldRow?.groups.equipment.value ?? 0), added);
+  }
+  sample.modifierLedger = ledger;
+  const problem = buildUpgradeProblem({ sourceMode: 'build', build: sample, sourceMask: { equipment: true, jewel: true, tree: false }, goals: [] });
+  const position = problem.positions.find(pos => pos.slotKey === 'Ring 3');
+  assert.equal(position.currentItem.instanceId, 'item:66');
+  assert.ok(Object.keys(position.currentItem.contributions).length > 0);
 });
 
 test('modifier ledger marks Allowed Prefixes / Suffixes item meta lines with scope.itemMeta', () => {

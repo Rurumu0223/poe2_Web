@@ -974,7 +974,8 @@ const gearSlots = [
   ['Weapon 1', '主手', 'mainhand'], ['Weapon 2', '副手', 'offhand'],
   ['Helmet', '头盔', 'helmet'], ['Body Armour', '胸甲', 'body'],
   ['Amulet', '项链', 'amulet'], ['Ring 1', '戒指 I', 'ring1'],
-  ['Ring 2', '戒指 II', 'ring2'], ['Belt', '腰带', 'belt'],
+  ['Ring 2', '戒指 II', 'ring2'], ['Ring 3', '戒指 III', 'ring3'],
+  ['Belt', '腰带', 'belt'],
   ['Gloves', '手套', 'gloves'], ['Boots', '鞋履', 'boots'],
 ];
 function localProperty(line, runeNames = null) {
@@ -1040,10 +1041,18 @@ function renderEquipment(data = build, isReference = false) {
   const set = isReference ? referenceWeaponSet : weaponSet;
   const slots = new Map(data.equipment.slots.map(slot => [slot.name, slot]));
   const items = new Map(data.equipment.items.map(item => [item.id, item]));
-  const gear = gearSlots.map(([name, label, area]) => {
-    const lookup = name.startsWith('Weapon ') && set === 2 ? name + ' Swap' : name;
-    return makeGear(items.get(slots.get(lookup)?.selItemId), label, area, lookup, isReference);
-  });
+  const hasRing3 = Boolean(
+    slots.get('Ring 3')?.selItemId
+    || slots.get('Ring 3')?.shown === true
+    || slots.get('Ring 3')?.active === true
+    || /ritualist|仪式师|儀式師/i.test(String(data?.summary?.build?.ascendClassName ?? data?.tree?.ascendClassName ?? ''))
+  );
+  const gear = gearSlots
+    .filter(([name]) => name !== 'Ring 3' || hasRing3)
+    .map(([name, label, area]) => {
+      const lookup = name.startsWith('Weapon ') && set === 2 ? name + ' Swap' : name;
+      return makeGear(items.get(slots.get(lookup)?.selItemId), label, area, lookup, isReference);
+    });
   $(isReference ? 'reference-grid' : 'gear-grid').replaceChildren(...gear);
   const extras = [...slots.values()].filter(slot => slot.isFlask || /^Charm \d+$/i.test(slot.name));
   const supplementary = extras.map(slot => makeGear(items.get(slot.selItemId),

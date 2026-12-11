@@ -162,6 +162,10 @@ test('poe2-analysis-result/1.0 accepts v1.1 four-domain ID anchors and tradeSpec
 
   const check = validateAnalysisResult(validResult, 'task_test_001');
   assert.equal(check.valid, true, JSON.stringify(check.errors));
+  const conditionalResult = structuredClone(validResult);
+  conditionalResult.items[0].tradeSpecs[0].statGroupType = 'if';
+  conditionalResult.items[0].tradeSpecs[0].stats[0].groupRole = 'if';
+  assert.equal(validateAnalysisResult(conditionalResult, 'task_test_001').valid, true);
 
   // Verify every tradeSpec inside result.tradeSpecs compiles directly through compileTradeLink!
   for (const spec of validResult.items[0].tradeSpecs) {

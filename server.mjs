@@ -20,7 +20,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan, UpgradeProblemInputError } from './upgrade-planner.mjs';
 import { buildRealPositionCatalog, summarizePositionPotentials } from './upgrade-catalog-builder.mjs';
@@ -805,6 +805,7 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/meta') {
       const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';
+      if (!refreshLeagues) await refreshLiveLeaguesIfStale(false).catch(() => {});
       return sendJson(response, 200, await getTradeMeta({ baseRoot, dataDir: dataRoot, installRoot }, { refreshLeagues }));
     }
     if (request.method === 'GET' && url.pathname === '/api/pob/versions') {
@@ -885,6 +886,7 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       if (!input?.node || typeof input.node !== 'object') throw new HttpError(400, '缺少天赋节点数据 node。');
+      if (!input.league) await refreshLiveLeaguesIfStale(false);
       const draft = buildTradeDraftFromPassive(input.node, {
         mode: input.mode || 'auto',
         side: input.side || 'current',
@@ -900,6 +902,7 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       if (!input?.gem || typeof input.gem !== 'object') throw new HttpError(400, '缺少技能宝石数据 gem。');
+      if (!input.league) await refreshLiveLeaguesIfStale(false);
       const draft = buildTradeDraftFromGem(input.gem, {
         side: input.side || 'current',
         realm: input.realm || 'intl',
@@ -914,6 +917,7 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       if (!input?.item || typeof input.item !== 'object') throw new HttpError(400, '缺少装备数据 item。');
+      if (!input.league) await refreshLiveLeaguesIfStale(false);
       const draft = buildTradeDraftFromItem(input.item, {
         side: input.side || 'current',
         slotKey: input.slotKey || null,
@@ -929,6 +933,7 @@ const server = createServer(async (request, response) => {
         throw new HttpError(403, '市集链接请求必须为本机 JSON 请求。');
       }
       const input = await readRequest(request);
+      if (!input?.league) await refreshLiveLeaguesIfStale(false);
       return sendJson(response, 200, compileTradeLink(input, { baseRoot, dataDir: dataRoot, installRoot }));
     }
     if (request.method === 'POST' && url.pathname === '/api/trade/batch') {
@@ -937,6 +942,7 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       if (!Array.isArray(input?.items)) throw new HttpError(400, '批量请求必须提供 items 数组。');
+      if (!input.league) await refreshLiveLeaguesIfStale(false);
       return sendJson(response, 200, compileTradeBatch(input, { baseRoot, dataDir: dataRoot, installRoot }));
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/wishlist') {
@@ -1120,6 +1126,7 @@ const server = createServer(async (request, response) => {
         const solution = workerRes.result;
         const realm = input?.realm || 'intl';
         const league = input?.league || null;
+        if (!league) await refreshLiveLeaguesIfStale(false).catch(() => {});
         const lang = input?.lang || 'cn';
         const tradeBatchesByPlan = {};
         if (catalog) {
@@ -1208,6 +1215,7 @@ const server = createServer(async (request, response) => {
       const plan = input?.plan ?? cached?.solution?.plans?.find(p => p.planId === input?.planId);
       if (!problem || !catalog || !plan) throw new HttpError(404, '找不到对应的方案缓存，请重新规划。');
       const tradeCtx = await tradeDataContext();
+      if (!input?.league) await refreshLiveLeaguesIfStale(false).catch(() => {});
       return sendJson(response, 200, buildTradeDraftForPlanPosition(problem, catalog, plan, input?.positionId, {
         ctx: tradeCtx,
         realm: input?.realm || 'intl',
@@ -1308,6 +1316,7 @@ if (!delegatedToOverlay) {
       await mkdir(dataRoot, { recursive: true });
       await writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8');
     } catch { /* ignore state write error */ }
+    refreshLiveLeaguesIfStale(false).catch(() => {});
     console.log('Local: ' + origin);
     console.log('READY ' + JSON.stringify({ origin, port, pid: process.pid, serverStamp }));
     if (shouldOpen) openPage();

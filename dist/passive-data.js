@@ -11,6 +11,7 @@ export function treeVersion(tree) {
 }
 
 export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
+  graphNode = tree?.nodes?.find(node => node.id === id) ?? graphNode;
   const override = tree?.overrides?.[id];
   const named = [...(tree?.ascendancyNotables ?? []), ...(tree?.keystones ?? [])]
     .find(node => node.nodeId === id);

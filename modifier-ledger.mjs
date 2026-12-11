@@ -29,6 +29,7 @@ const SLOT_I18N = {
   Amulet: { tw: '護身符', cn: '项链', en: 'Amulet' },
   'Ring 1': { tw: '戒指 I', cn: '戒指 I', en: 'Ring 1' },
   'Ring 2': { tw: '戒指 II', cn: '戒指 II', en: 'Ring 2' },
+  'Ring 3': { tw: '戒指 III', cn: '戒指 III', en: 'Ring 3' },
   Belt: { tw: '腰帶', cn: '腰带', en: 'Belt' },
   Gloves: { tw: '手套', cn: '手套', en: 'Gloves' },
   Boots: { tw: '鞋子', cn: '鞋履', en: 'Boots' },

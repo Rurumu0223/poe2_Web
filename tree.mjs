@@ -47,14 +47,33 @@ function iconFrame(node, atlases) {
 
 function buildOfficialTree(source, tree) {
   const { data } = source;
-  const allocated = new Set(tree.allocatedNodes ?? []);
-  const ascendancy = data.classes.flatMap(entry => entry.ascendancies)
-    .find(entry => entry.name === tree.ascendClassName);
+  const allocated = new Set((tree.allocatedNodes ?? []).map(Number));
+  const classId = tree.classId == null ? null : Number(tree.classId);
+  const classEntry = (Number.isInteger(classId) ? data.classes?.[classId] : null)
+    ?? data.classes.find(entry => entry?.name && entry.name === tree.className)
+    ?? null;
+  const ascendancy = data.classes.flatMap(entry => entry?.ascendancies ?? [])
+    .find(entry => entry?.name && entry.name === tree.ascendClassName);
   const rawNodes = Object.values(data.nodes);
-  const starts = ascendancy ? rawNodes.filter(node => node.ascendancyId === ascendancy.id && node.isAscendancyStart) : [];
+  const ascOverrideEntries = ascendancy?.overridePairs && typeof ascendancy.overridePairs === 'object' && !Array.isArray(ascendancy.overridePairs)
+    ? Object.entries(ascendancy.overridePairs)
+    : [];
+  let layoutAscendancyId = ascendancy?.id ?? null;
+  if (layoutAscendancyId && !rawNodes.some(node => node.ascendancyId === layoutAscendancyId && node.isAscendancyStart)) {
+    const inferredBaseAscId = ascOverrideEntries
+      .map(([baseId]) => data.nodes?.[String(baseId)]?.ascendancyId)
+      .find(Boolean)
+      ?? layoutAscendancyId.replace(/[a-z]+$/i, '');
+    if (inferredBaseAscId && rawNodes.some(node => node.ascendancyId === inferredBaseAscId && node.isAscendancyStart)) {
+      layoutAscendancyId = inferredBaseAscId;
+    }
+  }
+  const starts = layoutAscendancyId
+    ? rawNodes.filter(node => node.ascendancyId === layoutAscendancyId && node.isAscendancyStart)
+    : [];
   const ascendancyStart = starts.find(node => allocated.has(node.skill)) ?? starts[0];
   const classStart = data.nodes[ascendancyStart?.in?.[0]]
-    ?? rawNodes.find(node => node.classStartIndex?.includes(tree.classId));
+    ?? rawNodes.find(node => node.classStartIndex?.includes(classId));
   const showAscendancy = Boolean(ascendancyStart && classStart);
   let dx = 0;
   let dy = 0;
@@ -62,28 +81,54 @@ function buildOfficialTree(source, tree) {
     dx = -ascendancyStart.x - (ascendancy.offsetX ?? -classStart.x * .9);
     dy = -ascendancyStart.y - (ascendancy.offsetY ?? -classStart.y * .9);
   }
-  const nodes = rawNodes.filter(node => Number.isFinite(node.x) &&
-    (!node.ascendancyId || (showAscendancy && node.ascendancyId === ascendancy.id)))
+  const skillOverrides = data.skillOverrides ?? {};
+  const overrideMap = {
+    ...(classEntry?.overridePairs && !Array.isArray(classEntry.overridePairs) ? classEntry.overridePairs : {}),
+    ...(ascendancy?.overridePairs && !Array.isArray(ascendancy.overridePairs) ? ascendancy.overridePairs : {}),
+  };
+  const isNodeUnlocked = node => {
+    const uc = node.unlockConstraint;
+    if (!uc) return true;
+    if (allocated.has(node.skill)) return true;
+    if (uc.ascendancy && uc.ascendancy !== ascendancy?.id && uc.ascendancy !== layoutAscendancyId) return false;
+    if (Array.isArray(uc.nodes) && uc.nodes.length) {
+      return uc.nodes.every(reqId => allocated.has(Number(reqId)));
+    }
+    return true;
+  };
+  const nodes = rawNodes.filter(node => Number.isFinite(node.x)
+    && (!node.ascendancyId || (showAscendancy && node.ascendancyId === layoutAscendancyId))
+    && isNodeUnlocked(node))
     .map(node => {
       const isAscendancy = Boolean(node.ascendancyId);
+      const ovId = overrideMap[String(node.skill)];
+      const ov = ovId != null ? skillOverrides[String(ovId)] : null;
+      const effectiveNode = ov ? {
+        ...node,
+        name: ov.name ?? node.name,
+        stats: ov.stats ?? node.stats,
+        icon: ov.icon ?? node.icon,
+        isNotable: ov.isNotable ?? node.isNotable,
+        isKeystone: ov.isKeystone ?? node.isKeystone,
+      } : node;
       return {
         id: node.skill,
         x: node.x + (isAscendancy ? dx : 0),
         y: node.y + (isAscendancy ? dy : 0),
-        name: node.name,
-        stats: node.stats,
-        ascendancy: node.ascendancyId,
-        icon: iconFrame(node, source),
-        notable: Boolean(node.isKeystone || node.isNotable || node.isJewelSocket),
-        major: Boolean(node.isKeystone || node.isMastery || node.isAscendancyStart || node.classStartIndex),
-        ...(node.isKeystone ? { isKeystone: true } : {}),
-        ...(node.isNotable ? { isNotable: true } : {}),
-        ...(node.isJewelSocket ? { isJewelSocket: true } : {}),
-        ...(Array.isArray(node.recipe) && node.recipe.length ? { recipe: node.recipe } : {}),
+        name: effectiveNode.name,
+        stats: effectiveNode.stats,
+        ascendancy: isAscendancy ? (ascendancy?.id ?? node.ascendancyId) : undefined,
+        icon: iconFrame(effectiveNode, source),
+        notable: Boolean(effectiveNode.isKeystone || effectiveNode.isNotable || effectiveNode.isJewelSocket),
+        major: Boolean(effectiveNode.isKeystone || effectiveNode.isMastery || effectiveNode.isAscendancyStart || effectiveNode.classStartIndex),
+        ...(effectiveNode.isKeystone ? { isKeystone: true } : {}),
+        ...(effectiveNode.isNotable ? { isNotable: true } : {}),
+        ...(effectiveNode.isJewelSocket ? { isJewelSocket: true } : {}),
+        ...(Array.isArray(effectiveNode.recipe) && effectiveNode.recipe.length ? { recipe: effectiveNode.recipe } : {}),
       };
     });
   const visible = new Set(nodes.map(node => node.id));
-  if ((tree.allocatedNodes ?? []).some(id => !visible.has(id))) return;
+  if ((tree.allocatedNodes ?? []).some(id => !visible.has(Number(id)))) return;
 
   const edges = [];
   for (const edge of data.edges) {
@@ -178,8 +223,10 @@ function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir } = 
   if (!engineDir && !baseRoot && !dataDir) return nodes;
   const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir })?.passives ?? null;
   return nodes.map(node => {
-    const verified = verifiedPassives?.[String(node.id)] ?? null;
-    const cacheKey = `${engineDir ?? ''}|${baseRoot ?? ''}|${dataDir ?? ''}|${node.id}|${verified?.poe2dbSlug ?? ''}`;
+    const rawVerified = verifiedPassives?.[String(node.id)] ?? null;
+    const verified = rawVerified?.name && node.name
+      && rawVerified.name.trim().toLowerCase() !== node.name.trim().toLowerCase() ? null : rawVerified;
+    const cacheKey = JSON.stringify([engineDir, baseRoot, dataDir, node.id, node.name, node.stats, verified?.poe2dbSlug]);
     let l10n = translatedNodeCache.get(cacheKey);
     if (!l10n) {
       l10n = translatePassiveNode(engineDir, installRoot, node.name, node.stats, {
@@ -210,7 +257,7 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir } 
     const nodeId = idOverride ?? entry.id ?? entry.nodeId ?? null;
     const rawVerified = nodeId != null ? verifiedPassives?.[String(nodeId)] : null;
     const isRenamedOverride = Boolean(
-      idOverride != null && rawVerified?.name && entry.name
+      rawVerified?.name && entry.name
       && String(entry.name).trim().toLowerCase() !== String(rawVerified.name).trim().toLowerCase(),
     );
     const verified = isRenamedOverride ? null : rawVerified;
@@ -226,6 +273,7 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir } 
     const slug = verified?.poe2dbSlug || l10n.poe2dbSlug || undefined;
     return {
       ...entry,
+      ...(isRenamedOverride ? { poe2dbId: null, poe2dbSlug: null, dbUrls: null, tradeOptionIds: null } : {}),
       names: l10n.names,
       statsByLang: l10n.statsByLang,
       ...(slug ? { poe2dbId: slug, poe2dbSlug: slug, dbUrls: l10n.dbUrls } : {}),
@@ -292,5 +340,5 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
       edges.set(from + '/' + to, [from, to]);
     }
   }
-  return { nodes: enrichTreeNodes(nodes, engineDir, installRoot), edges: [...edges.values()], ...metaExtra };
+  return { nodes: enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir }), edges: [...edges.values()], ...metaExtra };
 }

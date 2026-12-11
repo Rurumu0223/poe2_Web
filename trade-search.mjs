@@ -25,14 +25,14 @@ const mappingCache = new Map();
 const uniquesIndexCache = new Map();
 const basesIndexCache = new Map();
 const gemsCatalogCache = new Map();
-let liveLeagueCache = { fetchedAt: 0, realms: {} };
+let liveLeagueCache = { checkedAt: 0, realms: {}, pending: null, complete: false };
 
 export function reloadTradeMapping() {
   mappingCache.clear();
   uniquesIndexCache.clear();
   basesIndexCache.clear();
   gemsCatalogCache.clear();
-  liveLeagueCache = { fetchedAt: 0, realms: {} };
+  liveLeagueCache = { checkedAt: 0, realms: {}, pending: null, complete: false };
   reloadTradeRules();
 }
 
@@ -619,30 +619,50 @@ export function getTradeMappingRevision(ctx) {
   return loadTradeMapping(ctx).fingerprint;
 }
 
+export function pickDefaultLeague(leagues, fallback = 'Standard') {
+  const list = Array.isArray(leagues) ? leagues.filter(l => l?.id) : [];
+  if (!list.length) return fallback;
+  const isPermanentOrHardcore = id => {
+    const s = String(id ?? '').trim();
+    if (!s) return true;
+    return /^(?:standard|hardcore|hc\b|ssf\b|solo\s+self[- ]?found|標準模式|專家模式|标准模式|专家模式|永久(?:（专家）|\(专家\))?)/i.test(s)
+      || /\b(?:hardcore|ruthless|ssf)\b/i.test(s)
+      || /(?:專家|专家)/.test(s);
+  };
+  const tempSoftcore = list.find(l => !isPermanentOrHardcore(l.id));
+  const standard = list.find(l => /^(?:Standard|標準模式|标准模式|永久服?)$/i.test(l.id));
+  return (tempSoftcore ?? standard ?? list[0])?.id ?? fallback;
+}
+
 export async function refreshLiveLeaguesIfStale(force = false) {
+  const cache = liveLeagueCache;
   const now = Date.now();
-  if (!force && now - liveLeagueCache.fetchedAt < 10 * 60_000 && Object.keys(liveLeagueCache.realms).length) {
-    return liveLeagueCache.realms;
+  if (cache.pending) return cache.pending;
+  const refreshInterval = cache.complete ? 10 * 60_000 : 60_000;
+  if (!force && now - cache.checkedAt < refreshInterval) {
+    return cache.realms;
   }
-  const results = {};
-  await Promise.all([
+  cache.checkedAt = now;
+  cache.pending = Promise.all([
     ['intl', 'https://www.pathofexile.com/api/trade2/data/leagues'],
     ['tw', 'https://pathofexile.tw/api/trade2/data/leagues'],
   ].map(async ([realm, url]) => {
     try {
-      const res = await smartFetch(url, { timeoutMs: 5000, retries: 0 });
-      if (!res?.ok) return;
+      const res = await smartFetch(url, { timeoutMs: 3500, retries: 0 });
+      if (!res?.ok) return null;
       const parsed = JSON.parse(res.body.toString('utf8'));
       const leagues = (parsed?.result ?? [])
         .filter(l => l?.id && (!l.realm || l.realm === 'poe2'))
         .map(l => ({ id: l.id, text: l.text || l.id }));
-      if (leagues.length) results[realm] = leagues;
-    } catch { /* keep bundled leagues */ }
-  }));
-  if (Object.keys(results).length) {
-    liveLeagueCache = { fetchedAt: now, realms: { ...liveLeagueCache.realms, ...results } };
-  }
-  return liveLeagueCache.realms;
+      return leagues.length ? [realm, leagues] : null;
+    } catch { return null; }
+  })).then(results => {
+    const received = results.filter(Boolean);
+    cache.realms = { ...cache.realms, ...Object.fromEntries(received) };
+    cache.complete = received.length === 2;
+    return cache.realms;
+  }).finally(() => { cache.pending = null; });
+  return cache.pending;
 }
 
 export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
@@ -663,7 +683,7 @@ export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
       prefillVerified: adapter.prefillVerified,
       queryMode: adapter.queryMode,
       leagues,
-      defaultLeague: (leagues?.[0])?.id ?? 'Standard',
+      defaultLeague: pickDefaultLeague(leagues, 'Standard'),
     };
   }
   return {
@@ -1243,7 +1263,8 @@ export function buildTradeDraftFromItem(item, {
   const rules = loadTradeRules(ctx);
   const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
   const realmCfg = realmAdapter.config;
-  const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
+  const knownLeagues = liveLeagueCache.realms[realmCfg.id]?.length ? liveLeagueCache.realms[realmCfg.id] : realmCfg.leagues;
+  const resolvedLeague = league || pickDefaultLeague(knownLeagues, 'Standard');
   const category = inferTradeCategory(item);
   const isUnique = item?.rarity === 'UNIQUE' || Boolean(item?.affixData?.isUnique);
   const uniqueName = isUnique ? (item?.title || item?.name || null) : null;
@@ -1465,7 +1486,8 @@ export function buildTradeDraftFromGem(gem, {
   const catalog = loadGemCatalog(ctx);
   const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
   const realmCfg = realmAdapter.config;
-  const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
+  const knownLeagues = liveLeagueCache.realms[realmCfg.id]?.length ? liveLeagueCache.realms[realmCfg.id] : realmCfg.leagues;
+  const resolvedLeague = league || pickDefaultLeague(knownLeagues, 'Standard');
 
   const rawCandidates = [gem?.names?.en, gem?.nameSpec, gem?.name]
     .map(s => String(s ?? '').trim())
@@ -1548,7 +1570,8 @@ export function buildTradeDraftFromPassive(node, {
   const rules = loadTradeRules(ctx);
   const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
   const realmCfg = realmAdapter.config;
-  const resolvedLeague = league || (liveLeagueCache.realms[realmCfg.id]?.[0] ?? realmCfg.leagues?.[0])?.id || 'Standard';
+  const knownLeagues = liveLeagueCache.realms[realmCfg.id]?.length ? liveLeagueCache.realms[realmCfg.id] : realmCfg.leagues;
+  const resolvedLeague = league || pickDefaultLeague(knownLeagues, 'Standard');
 
   const nodeId = Number(node?.id);
   const hasValidNodeId = Number.isSafeInteger(nodeId) && nodeId > 0;
@@ -1829,7 +1852,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       sortLabels: { price_asc: '價格由低到高', price_desc: '價格由高到低', weight_desc: '按加權總分由高到低' },
       and: '詞條條件（全部滿足 AND）：',
       mandatoryAnd: '必選詞條組（AND）：',
-      count: (min, max) => max != null ? `詞條條件（滿足 ${min}–${max} 條 COUNT）：` : `詞條條件（至少滿足 ${min} 條 COUNT）：`,
+      if: '條件詞條組（IF · 存在該詞條時須達標）：',
+      count: (min, max) => max != null ? `詞條條件（滿足 ${min}–${max} 條 COUNT）：` : (min === 1 ? '詞條條件（任選至少 1 條 OR / COUNT）：' : `詞條條件（至少滿足 ${min} 條 COUNT）：`),
       weight: (v2, min, max) => {
         const b = [min != null ? `≥ ${min}` : null, max != null ? `≤ ${max}` : null].filter(Boolean).join(', ');
         return `詞條條件（${v2 ? '加權求和 V2' : '加權求和'}${b ? ` · 總分 ${b}` : ''}）：`;
@@ -1844,7 +1868,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       sortLabels: { price_asc: '价格从低到高', price_desc: '价格从高到低', weight_desc: '按加权总分从高到低' },
       and: '词条条件（全部满足 AND）：',
       mandatoryAnd: '必选词条组（AND）：',
-      count: (min, max) => max != null ? `词条条件（满足 ${min}–${max} 条 COUNT）：` : `词条条件（至少满足 ${min} 条 COUNT）：`,
+      if: '条件词条组（IF · 存在该词条时须达标）：',
+      count: (min, max) => max != null ? `词条条件（满足 ${min}–${max} 条 COUNT）：` : (min === 1 ? '词条条件（任选至少 1 条 OR / COUNT）：' : `词条条件（至少满足 ${min} 条 COUNT）：`),
       weight: (v2, min, max) => {
         const b = [min != null ? `≥ ${min}` : null, max != null ? `≤ ${max}` : null].filter(Boolean).join(', ');
         return `词条条件（${v2 ? '加权求和 V2' : '加权求和'}${b ? ` · 总分 ${b}` : ''}）：`;
@@ -1859,7 +1884,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       sortLabels: { price_asc: 'Price: Low to High', price_desc: 'Price: High to Low', weight_desc: 'Weighted Sum: High to Low' },
       and: 'Stat Filters (Match All AND):',
       mandatoryAnd: 'Mandatory Stats (AND):',
-      count: (min, max) => max != null ? `Stat Filters (Count ${min}–${max}):` : `Stat Filters (Count >= ${min}):`,
+      if: 'Conditional Stats (IF · if present, must match bounds):',
+      count: (min, max) => max != null ? `Stat Filters (Count ${min}–${max}):` : (min === 1 ? 'Stat Filters (Any 1+ OR / COUNT):' : `Stat Filters (Count >= ${min}):`),
       weight: (v2, min, max) => {
         const b = [min != null ? `>= ${min}` : null, max != null ? `<= ${max}` : null].filter(Boolean).join(', ');
         return `Stat Filters (${v2 ? 'Weighted Sum V2' : 'Weighted Sum'}${b ? ` · Sum ${b}` : ''}):`;
@@ -1937,6 +1963,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       lines.push(L.weight(grp.type === 'weight2', grp.min, grp.max));
     } else if (grp.type === 'count') {
       lines.push(L.count(grp.min ?? 1, grp.max));
+    } else if (grp.type === 'if') {
+      lines.push(L.if);
     } else if (grp.type === 'not') {
       lines.push(L.not);
     } else {
@@ -1965,7 +1993,7 @@ export function compileTradeLink(spec, ctx = {}) {
   const realmCfg = realmAdapter.config;
 
   const knownLeagues = liveLeagueCache.realms[realmId]?.length ? liveLeagueCache.realms[realmId] : realmCfg.leagues;
-  const league = String(spec?.league || knownLeagues?.[0]?.id || 'Standard').trim();
+  const league = String(spec?.league || pickDefaultLeague(knownLeagues, 'Standard')).trim();
   const warnings = [];
   if (knownLeagues?.length && !knownLeagues.some(l => l.id === league)) {
     warnings.push(`所选赛季「${league}」不在当前映射核验列表中，官方市集可能无法识别，请确认赛季名。`);
@@ -1988,7 +2016,7 @@ export function compileTradeLink(spec, ctx = {}) {
   const enabledPrefixKeys = new Set();
   const enabledSuffixKeys = new Set();
 
-  const VALID_GROUP_TYPES = new Set(['and', 'count', 'weight', 'weight2', 'not']);
+  const VALID_GROUP_TYPES = new Set(['and', 'if', 'count', 'weight', 'weight2', 'not']);
   const VALID_SORTS = new Set(['price_asc', 'price_desc', 'weight_desc']);
   const requestedGroupType = VALID_GROUP_TYPES.has(spec?.statGroupType) ? spec.statGroupType : 'and';
   const groupError = (text, reason) => unresolvedFilters.push({ rowId: null, text, reason, blocking: true });
@@ -2026,11 +2054,11 @@ export function compileTradeLink(spec, ctx = {}) {
   for (const row of enabledStats) {
     const minVal = optionalTradeNumber(row.min);
     const maxVal = optionalTradeNumber(row.max);
-    if (row.groupRole != null && !['main', 'and', 'not'].includes(row.groupRole)) {
-      unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '不支持的词条角色，请设为跟随主组、必选或排除。' });
+    if (row.groupRole != null && !['main', 'and', 'if', 'not'].includes(row.groupRole)) {
+      unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '不支持的词条角色，请设为跟随主组、必选、条件(IF)或排除。' });
       continue;
     }
-    const rowRole = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
+    const rowRole = row.groupRole === 'and' || row.groupRole === 'if' || row.groupRole === 'not' ? row.groupRole : 'main';
     const effectiveRowGroup = rowRole === 'main' ? requestedGroupType : rowRole;
     const isWeightedRow = effectiveRowGroup === 'weight' || effectiveRowGroup === 'weight2';
     const weightVal = isWeightedRow ? (optionalTradeNumber(row.weight) ?? 1) : null;
@@ -2090,7 +2118,7 @@ export function compileTradeLink(spec, ctx = {}) {
       else if (resolvedGroup === 'suffix') enabledSuffixKeys.add(slotUnitKey);
     }
     const rowLabel = row.textByLang?.[lang] || entry.texts?.[lang] || entry.texts.en;
-    if (effectiveRowGroup !== 'not') evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
+    if (effectiveRowGroup !== 'not' && effectiveRowGroup !== 'if') evaluatedRows.push({ row, entry, ladder, minVal, maxVal, rowLabel });
 
     const isFixedOption = Boolean(entry.id.includes('|') && !entry.texts.en.includes('#'));
     const valueObj = {};
@@ -2122,8 +2150,9 @@ export function compileTradeLink(spec, ctx = {}) {
   const enabledPrefixCount = enabledPrefixKeys.size;
   const enabledSuffixCount = enabledSuffixKeys.size;
 
-  const mainStats = appliedStats.filter(s => s.groupRole === 'main' || (requestedGroupType === 'and' && s.groupRole === 'and') || (requestedGroupType === 'not' && s.groupRole === 'not'));
+  const mainStats = appliedStats.filter(s => s.groupRole === 'main' || (requestedGroupType === 'and' && s.groupRole === 'and') || (requestedGroupType === 'if' && s.groupRole === 'if') || (requestedGroupType === 'not' && s.groupRole === 'not'));
   const secondaryAndStats = requestedGroupType === 'and' ? [] : appliedStats.filter(s => s.groupRole === 'and');
+  const secondaryIfStats = requestedGroupType === 'if' ? [] : appliedStats.filter(s => s.groupRole === 'if');
   const secondaryNotStats = requestedGroupType === 'not' ? [] : appliedStats.filter(s => s.groupRole === 'not');
 
   let effectiveCountMin = null;
@@ -2190,6 +2219,19 @@ export function compileTradeLink(spec, ctx = {}) {
       statsPayload.push(wGrp);
       groupedRender.push({ type: requestedGroupType, min: effectiveWeightMin, max: effectiveWeightMax, stats: mainStats });
     }
+  } else if (requestedGroupType === 'if') {
+    if (mainStats.length === 0) {
+      warnings.push(
+        lang === 'en'
+          ? 'IF mode has 0 active stat filters; no empty IF group emitted.'
+          : lang === 'tw'
+            ? '條件 (IF) 模式下目前沒有已勾選的有效詞條，已自動省略空 IF 條件。'
+            : '条件 (IF) 模式下当前没有已勾选的有效词条，已自动省略空 IF 条件。',
+      );
+    } else {
+      statsPayload.push({ type: 'if', filters: mainStats.map(s => s.filterObj) });
+      groupedRender.push({ type: 'if', isSecondary: false, stats: mainStats });
+    }
   } else if (requestedGroupType === 'not') {
     if (mainStats.length === 0) {
       warnings.push(
@@ -2213,6 +2255,10 @@ export function compileTradeLink(spec, ctx = {}) {
   if (secondaryAndStats.length > 0) {
     statsPayload.push({ type: 'and', filters: secondaryAndStats.map(s => s.filterObj) });
     groupedRender.push({ type: 'and', isSecondary: true, stats: secondaryAndStats });
+  }
+  if (secondaryIfStats.length > 0) {
+    statsPayload.push({ type: 'if', filters: secondaryIfStats.map(s => s.filterObj) });
+    groupedRender.push({ type: 'if', isSecondary: true, stats: secondaryIfStats });
   }
   if (secondaryNotStats.length > 0) {
     statsPayload.push({ type: 'not', filters: secondaryNotStats.map(s => s.filterObj) });

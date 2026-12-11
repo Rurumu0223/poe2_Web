@@ -61,7 +61,8 @@ const TRADE_UI = {
     gemPill: '技能寶石',
     matchMode: '詞條匹配方式',
     modeAnd: '全部滿足 (AND)',
-    modeCount: '至少滿足 N 條 (COUNT)',
+    modeCount: '至少滿足 N 條 (OR / COUNT)',
+    modeIf: '有則滿足 (IF)',
     modeWeight: '加權求和 (Weighted Sum)',
     modeWeight2: '加權求和 V2 (Weighted Sum V2)',
     modeNot: '排除 (NOT)',
@@ -78,10 +79,11 @@ const TRADE_UI = {
     weightHintV1: '總分按數值乘權重計算。必須出現且達標的詞條請設為「必選」。',
     weightHintV2: '總分由官方 V2 計算。單條上下限會一併送出，必須出現且達標的詞條請設為「必選」。',
     weightPlaceholder: '權重',
-    roleMain: m => (m === 'weight' || m === 'weight2') ? '加權' : (m === 'count' ? '計數' : (m === 'not' ? '排除' : '必選')),
+    roleMain: m => (m === 'weight' || m === 'weight2') ? '加權' : (m === 'count' ? 'OR/計數' : (m === 'if' ? 'IF 條件' : (m === 'not' ? '排除' : '必選'))),
     roleAnd: '必選',
+    roleIf: 'IF 條件',
     roleNot: '排除',
-    roleCycleTip: '點擊切換此詞條分組角色（跟隨主組 / 獨立必選 AND / 獨立排除 NOT）',
+    roleCycleTip: '點擊切換此詞條分組角色（跟隨主組 / 獨立必選 AND / 獨立條件 IF / 獨立排除 NOT）',
     statusMode: '掛單類型',
     statusSecurable: '一口價 (Securable)',
     statusAvailable: '全部可交易',
@@ -235,7 +237,8 @@ const TRADE_UI = {
     gemPill: '技能宝石',
     matchMode: '词条匹配方式',
     modeAnd: '全部满足 (AND)',
-    modeCount: '至少满足 N 条 (COUNT)',
+    modeCount: '至少满足 N 条 (OR / COUNT)',
+    modeIf: '有则满足 (IF)',
     modeWeight: '加权求和 (Weighted Sum)',
     modeWeight2: '加权求和 V2 (Weighted Sum V2)',
     modeNot: '排除 (NOT)',
@@ -252,10 +255,11 @@ const TRADE_UI = {
     weightHintV1: '总分按数值乘权重计算。必须出现且达标的词条请设为「必选」。',
     weightHintV2: '总分由官方 V2 计算。单条上下限会一并送出，必须出现且达标的词条请设为「必选」。',
     weightPlaceholder: '权重',
-    roleMain: m => (m === 'weight' || m === 'weight2') ? '加权' : (m === 'count' ? '计数' : (m === 'not' ? '排除' : '必选')),
+    roleMain: m => (m === 'weight' || m === 'weight2') ? '加权' : (m === 'count' ? 'OR/计数' : (m === 'if' ? 'IF 条件' : (m === 'not' ? '排除' : '必选'))),
     roleAnd: '必选',
+    roleIf: 'IF 条件',
     roleNot: '排除',
-    roleCycleTip: '点击切换此词条分组角色（跟随主组 / 独立必选 AND / 独立排除 NOT）',
+    roleCycleTip: '点击切换此词条分组角色（跟随主组 / 独立必选 AND / 独立条件 IF / 独立排除 NOT）',
     statusMode: '挂单类型',
     statusSecurable: '一口价 (Securable)',
     statusAvailable: '全部可交易',
@@ -409,7 +413,8 @@ const TRADE_UI = {
     gemPill: 'Skill Gem',
     matchMode: 'Stat Group',
     modeAnd: 'Match All (AND)',
-    modeCount: 'Count Min N (COUNT)',
+    modeCount: 'Match Min N (OR / COUNT)',
+    modeIf: 'If Present (IF)',
     modeWeight: 'Weighted Sum',
     modeWeight2: 'Weighted Sum V2',
     modeNot: 'Not (Exclude)',
@@ -426,10 +431,11 @@ const TRADE_UI = {
     weightHintV1: 'The sum uses each value times its weight. Use AND for stats that must be present and meet their bounds.',
     weightHintV2: 'Trade2 evaluates the V2 sum with the supplied row bounds. Use AND for stats that must be present and meet their bounds.',
     weightPlaceholder: 'Wt',
-    roleMain: m => (m === 'weight' || m === 'weight2') ? 'Weight' : (m === 'count' ? 'Count' : (m === 'not' ? 'NOT' : 'AND')),
+    roleMain: m => (m === 'weight' || m === 'weight2') ? 'Weight' : (m === 'count' ? 'OR/Count' : (m === 'if' ? 'IF' : (m === 'not' ? 'NOT' : 'AND'))),
     roleAnd: 'AND',
+    roleIf: 'IF',
     roleNot: 'NOT',
-    roleCycleTip: 'Click to toggle row group role (Follow Main / Mandatory AND / Exclude NOT)',
+    roleCycleTip: 'Click to toggle row group role (Follow Main / Mandatory AND / Conditional IF / Exclude NOT)',
     statusMode: 'Listing Type',
     statusSecurable: 'Instant Buyout (Securable)',
     statusAvailable: 'All Available',
@@ -652,21 +658,26 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   function loadSavedLeague(realm) {
     try {
-      return localStorage.getItem(`poe2_trade_league_${realm}`) || null;
+      if (localStorage.getItem(`poe2_trade_league_explicit_${realm}`) !== '1') return null;
+      const saved = localStorage.getItem(`poe2_trade_league_${realm}`);
+      const leagues = meta?.realms?.[realm]?.leagues;
+      return saved && (!leagues?.length || leagues.some(league => league.id === saved)) ? saved : null;
     } catch {
       return null;
     }
   }
 
-  function saveRealmLeague(realm, league) {
+  function saveRealmLeague(realm, league, explicit = false) {
     try {
       localStorage.setItem('poe2_trade_realm', realm);
-      if (league) localStorage.setItem(`poe2_trade_league_${realm}`, league);
+      if (explicit && league) {
+        localStorage.setItem(`poe2_trade_league_${realm}`, league);
+        localStorage.setItem(`poe2_trade_league_explicit_${realm}`, '1');
+      }
     } catch { /* ignore */ }
   }
 
   async function ensureMeta(refreshLeagues = false) {
-    if (meta && !refreshLeagues) return meta;
     meta = await api('/api/trade/meta' + (refreshLeagues ? '?refreshLeagues=1' : ''));
     return meta;
   }
@@ -765,12 +776,13 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       corrSel.options[2].textContent = t.corrTrue;
     }
     const modeSel = $('trade-mode');
-    if (modeSel.options.length === 5) {
+    if (modeSel.options.length === 6) {
       modeSel.options[0].textContent = t.modeAnd;
       modeSel.options[1].textContent = t.modeCount;
-      modeSel.options[2].textContent = t.modeWeight;
-      modeSel.options[3].textContent = t.modeWeight2;
-      modeSel.options[4].textContent = t.modeNot;
+      modeSel.options[2].textContent = t.modeIf;
+      modeSel.options[3].textContent = t.modeWeight;
+      modeSel.options[4].textContent = t.modeWeight2;
+      modeSel.options[5].textContent = t.modeNot;
     }
     const sortLbl = $('trade-lbl-sort');
     if (sortLbl) sortLbl.textContent = t.sortLabel;
@@ -827,6 +839,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     const leagueSel = $('trade-league');
     const leagues = realmCfg.leagues ?? [{ id: 'Standard', text: 'Standard' }];
+    draft.league ||= realmCfg.defaultLeague || 'Standard';
     const hasCurrent = leagues.some(item => item.id === draft.league);
     const leagueItems = hasCurrent ? leagues : [{ id: draft.league, text: `${draft.league} (未在列表)` }, ...leagues];
     leagueSel.replaceChildren(...leagueItems.map(item => {
@@ -1046,7 +1059,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     for (const row of draft.stats) {
       if (!row || row.enabled === false || !row.statId || row.matchStatus === 'unmatched'
         || (row.matchStatus === 'ambiguous' && !row.ambiguityConfirmed)) continue;
-      if (row.groupRole === 'and' || row.groupRole === 'not') continue;
+      if (row.groupRole === 'and' || row.groupRole === 'if' || row.groupRole === 'not') continue;
       const w = (row.weight !== null && row.weight !== undefined && row.weight !== '') ? Number(row.weight) : 1;
       if (!Number.isFinite(w)) continue;
       const baseVal = (row.min !== null && row.min !== undefined && row.min !== '' && Number.isFinite(Number(row.min)))
@@ -1318,9 +1331,9 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     const bounds = make('div', 'trade-stat-bounds');
 
-    // Per-row role toggle pill: Follow Main / Mandatory AND / Exclude NOT
+    // Per-row role toggle pill: Follow Main / Mandatory AND / Conditional IF / Exclude NOT
     const mainMode = draft?.statGroupType || 'and';
-    const rowRole = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
+    const rowRole = row.groupRole === 'and' || row.groupRole === 'if' || row.groupRole === 'not' ? row.groupRole : 'main';
     const effectiveRowGroup = rowRole === 'main' ? mainMode : rowRole;
     const isWeightedRow = effectiveRowGroup === 'weight' || effectiveRowGroup === 'weight2';
 
@@ -1331,13 +1344,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     roleBtn.title = t.roleCycleTip;
     roleBtn.textContent = rowRole === 'and'
       ? t.roleAnd
-      : (rowRole === 'not' ? t.roleNot : t.roleMain(mainMode));
+      : (rowRole === 'if' ? t.roleIf : (rowRole === 'not' ? t.roleNot : t.roleMain(mainMode)));
     roleBtn.addEventListener('click', () => {
       const m = draft?.statGroupType || 'and';
-      const cur = row.groupRole === 'and' || row.groupRole === 'not' ? row.groupRole : 'main';
+      const cur = row.groupRole === 'and' || row.groupRole === 'if' || row.groupRole === 'not' ? row.groupRole : 'main';
       // Cycle through meaningful roles without duplicating the current main mode
       const order = ['main'];
       if (m !== 'and') order.push('and');
+      if (m !== 'if') order.push('if');
       if (m !== 'not') order.push('not');
       const next = order[(order.indexOf(cur) + 1) % order.length];
       row.groupRole = next;
@@ -2272,14 +2286,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.realm = $('trade-realm').value;
     const realmCfg = meta.realms[draft.realm] || meta.realms.intl;
     draft.league = loadSavedLeague(draft.realm) || realmCfg.defaultLeague || 'Standard';
-    saveRealmLeague(draft.realm, draft.league);
+    saveRealmLeague(draft.realm, draft.league, false);
     populateMetaSelects();
     scheduleCompile();
   });
   $('trade-league').addEventListener('change', () => {
     if (!draft) return;
     draft.league = $('trade-league').value;
-    saveRealmLeague(draft.realm, draft.league);
+    saveRealmLeague(draft.realm, draft.league, true);
     scheduleCompile();
   });
   $('trade-category').addEventListener('change', () => {
@@ -2496,7 +2510,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   $('trade-weight-clear-mins')?.addEventListener('click', () => {
     if (!draft) return;
     for (const row of draft.stats) {
-      if (row.groupRole !== 'and' && row.groupRole !== 'not') {
+      if (!['and', 'if', 'not'].includes(row.groupRole)) {
         row.min = null;
       }
     }

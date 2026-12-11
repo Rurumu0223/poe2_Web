@@ -102,7 +102,7 @@ export const ANALYSIS_RESULT_JSON_SCHEMA = {
                 uniqueName: { type: ['string', 'null'] },
                 isGem: { type: 'boolean' },
                 gemName: { type: ['string', 'null'] },
-                statGroupType: { type: 'string', enum: ['and', 'count', 'weight', 'weight2', 'not'] },
+                statGroupType: { type: 'string', enum: ['and', 'if', 'count', 'weight', 'weight2', 'not'] },
                 sort: { type: 'string', enum: ['price_asc', 'price_desc', 'weight_desc'] },
                 stats: {
                   type: 'array',
@@ -115,7 +115,7 @@ export const ANALYSIS_RESULT_JSON_SCHEMA = {
                       min: { type: ['number', 'null'] },
                       max: { type: ['number', 'null'] },
                       weight: { type: ['number', 'null'] },
-                      groupRole: { type: 'string', enum: ['main', 'and', 'not'] },
+                      groupRole: { type: 'string', enum: ['main', 'and', 'if', 'not'] },
                     },
                   },
                 },
@@ -135,9 +135,9 @@ const VALID_ANCHOR_KINDS = new Set(['slot', 'item', 'affix', 'stat', 'skill_grou
 const VALID_ITEM_KEYS = new Set(['id', 'category', 'priority', 'title', 'explanation', 'anchors', 'metrics', 'evidence', 'nextActions', 'tradeSpecs']);
 const VALID_ANCHOR_KEYS = new Set(['kind', 'side', 'slotKey', 'itemId', 'poe2dbId', 'modId', 'affixLinkKey', 'tradeStatId', 'tradeOptionId', 'statKey', 'skillGroupIndex', 'gemId', 'nodeId', 'snapshotId']);
 const VALID_TRADE_REALMS = new Set(['intl', 'tw', 'cn']);
-const VALID_TRADE_GROUP_TYPES = new Set(['and', 'count', 'weight', 'weight2', 'not']);
+const VALID_TRADE_GROUP_TYPES = new Set(['and', 'if', 'count', 'weight', 'weight2', 'not']);
 const VALID_TRADE_SORTS = new Set(['price_asc', 'price_desc', 'weight_desc']);
-const VALID_TRADE_ROW_ROLES = new Set(['main', 'and', 'not']);
+const VALID_TRADE_ROW_ROLES = new Set(['main', 'and', 'if', 'not']);
 
 function validateTradeSpec(spec, prefix, errors) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {

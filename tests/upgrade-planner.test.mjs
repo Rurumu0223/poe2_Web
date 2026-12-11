@@ -104,6 +104,11 @@ test('Section 4 replayable workspace proposal & all 5 Section 9 scenarios pass e
   });
   assert.equal(replayResult.schemaVersion, UPGRADE_RESULT_SCHEMA_VERSION);
   assert.equal(replayResult.valid, true);
+  for (const position of replayResult.results.flatMap(result => result.positions ?? []).filter(pos => pos.changed)) {
+    const before = replayProblem.positions.find(pos => pos.positionId === position.positionId).currentItem.contributions;
+    assert.deepEqual(position.removed, before);
+    assert.ok(Object.keys(position.added).length > 0);
+  }
   const keepRing = replayResult.results[0];
   assert.equal(keepRing.planId, 'keep-ring');
   assert.equal(keepRing.feasibility, 'feasible');
