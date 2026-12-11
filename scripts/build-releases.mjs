@@ -99,8 +99,9 @@ function buildApp() {
   const desktop = builds.map(name => join(desktopOut, name)).find(path => existsSync(join(path, 'poe2-web-desktop-' + version + '-x64-portable.zip')));
   if (desktop) {
     for (const name of readdirSync(desktop).filter(name => name.endsWith('.zip') || name.endsWith('.exe'))) {
-      copyFileSync(join(desktop, name), join(output, name));
-      downloads[name] = fileMetadata(join(output, name));
+      const publishedName = name.endsWith('.exe') ? 'poe2-web-desktop-' + version + '-x64-setup.exe' : name;
+      copyFileSync(join(desktop, name), join(output, publishedName));
+      downloads[publishedName] = fileMetadata(join(output, publishedName));
     }
   }
   writeJson(join(output, 'app-manifest.json'), signReleaseManifest({ ...installedManifest,
