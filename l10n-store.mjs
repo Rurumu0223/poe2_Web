@@ -6,7 +6,8 @@ import { basename, join } from 'node:path';
 export const MODS_FILE = 'poe2db-mods.json.gz';
 export const TRADE_MAPPING_FILE = 'trade2-mapping.json.gz';
 export const TRADE_LINKS_FILE = 'trade-affix-links.json.gz';
-export const L10N_FILES = [MODS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE, 'trade-rules.json', 'uniques-index.json.gz', 'bases-index.json.gz', 'l10n-manifest.json'];
+export const REVIEWED_MAPPINGS_FILE = 'reviewed-mappings.json';
+export const L10N_FILES = [MODS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE, REVIEWED_MAPPINGS_FILE, 'trade-rules.json', 'uniques-index.json.gz', 'bases-index.json.gz', 'l10n-manifest.json'];
 
 export function activeL10nDir(dataDir) {
   if (!dataDir) return null;
@@ -56,6 +57,10 @@ export function shouldPreferBuiltinL10n(baseRoot, dataDir) {
 
   const patchCmp = compareL10nPatches(builtinMan.patch, cacheMan.patch);
   if (patchCmp) return patchCmp > 0;
+
+  const builtinRevision = builtinMan.dataRevision || 0;
+  const cacheRevision = cacheMan.dataRevision || 0;
+  if (builtinRevision !== cacheRevision) return builtinRevision > cacheRevision;
 
   const builtinTime = Date.parse(builtinMan.updatedAt || '');
   const cacheTime = Date.parse(cacheMan.updatedAt || '');

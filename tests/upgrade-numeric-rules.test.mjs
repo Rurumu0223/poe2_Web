@@ -181,8 +181,8 @@ test('three-jewel planning explains independent limits and allocates mana recove
   assert.equal(blocked.plans.length, 0);
   const critBound = blocked.requirementBounds.find(bound => bound.metricKey === crit);
   assert.equal(critBound.before, 106);
-  assert.equal(critBound.optimisticAfter, 109);
-  assert.equal(critBound.shortfallAtOptimistic, 57);
+  assert.equal(critBound.optimisticAfter, 106, 'Equipped legacy rolls exceed the current 18-point jewel cap');
+  assert.equal(critBound.shortfallAtOptimistic, 60);
   assert.equal(critBound.minimumChangedPositions, null);
   const manaBound = blocked.requirementBounds.find(bound => bound.metricKey === mana);
   assert.equal(manaBound.maximumSingleContribution, 2);
@@ -190,11 +190,11 @@ test('three-jewel planning explains independent limits and allocates mana recove
   assert.equal(manaBound.minimumContributingPositions, 2);
   assert.equal(manaBound.minimumChangedPositions, 1, 'The existing +2 jewel can remain equipped');
 
-  const reachableInput = { ...input, goals: [{ metricKey: crit, mode: 'absolute', target: 109 }, input.goals[1]] };
+  const reachableInput = { ...input, goals: [{ metricKey: crit, mode: 'absolute', target: 104 }, input.goals[1]] };
   const reachable = proposeUpgrades(buildUpgradeProblem(reachableInput, catalog), catalog, { tradeContext: { baseRoot: ROOT }, stopAfterMinK: true });
   assert.ok(reachable.plans.length, 'Legal four-affix jewels can satisfy all five requirements together');
   for (const plan of reachable.plans) {
-    for (const [key, target] of [[crit, 109], [mana, 4], [es, 80], [ailment, 13], [presence, 24]]) {
+    for (const [key, target] of [[crit, 104], [mana, 4], [es, 80], [ailment, 13], [presence, 24]]) {
       assert.ok(plan.validated.metrics.find(metric => metric.metricKey === key).worstCaseAfter >= target);
     }
     const finalItems = input.positions.map(position => {

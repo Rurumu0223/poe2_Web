@@ -5,7 +5,7 @@ import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
-import { getVerifiedTradeAffixLinks, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
+import { getVerifiedTradeAffixLinks, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
   getRealmAdapter,
@@ -782,7 +782,7 @@ function resolveLinkedAffix(db, affix, rawLines, rules) {
     if (offset > rawLines.length) return null;
     const lines = rawLines.slice(part.start, offset);
     const text = lines.join(' ');
-    const rolls = tradeRolls(entry.texts.en, text);
+    const rolls = tradePartRolls(part, entry.texts.en, text);
     if (!rolls || rolls.some(([min, max]) => min !== max)) return null;
     const localized = affix.linesByLang;
     const linesByLang = localized && Object.fromEntries(['en', 'tw', 'cn'].map(lang => [lang,

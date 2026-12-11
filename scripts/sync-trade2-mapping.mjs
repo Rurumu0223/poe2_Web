@@ -100,8 +100,21 @@ function flattenGroups(payload) {
   return map;
 }
 
+export async function fetchOfficialTrade2Stats() {
+  const payload = await fetchJson(intlStatsUrl, { timeoutMs: 7000, retries: 0 });
+  const stats = flattenGroups(payload);
+  for (const group of payload?.result ?? []) for (const entry of group.entries ?? []) {
+    const stat = stats.get(entry.id);
+    if (stat && entry.text) {
+      stat.variants ??= [];
+      stat.variants.push({ text: entry.text, domain: entry.type || group.id });
+    }
+  }
+  return stats;
+}
+
 export async function probeTrade2Stats(localStats = []) {
-  const remote = flattenGroups(await fetchJson(intlStatsUrl, { timeoutMs: 7000, retries: 0 }));
+  const remote = await fetchOfficialTrade2Stats();
   if (!remote.size) return null;
   const local = new Map(localStats.map(stat => [stat.id, stat]));
   let added = 0;
@@ -142,11 +155,14 @@ export async function buildTrade2Mapping({ outDir = l10nDir, log = true, install
 
   const stats = [];
   const previousStats = new Map((previous?.stats ?? []).map(stat => [stat.id, stat]));
+  const offlineEnglish = flattenGroups(getOffline('intl_stats.json'));
+  const normalizeDefinition = text => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   for (const [id, entry] of intlMap) {
     const previousRecord = previousStats.get(id);
     const previousText = previousRecord?.en === entry.text && previousRecord.d === entry.domain ? previousRecord : null;
     const twText = twMap.get(id)?.text ?? previousText?.tw ?? null;
-    const cnDirect = cnMap.get(id)?.text ?? previousText?.cn ?? null;
+    const offlineMatches = normalizeDefinition(offlineEnglish.get(id)?.text) === normalizeDefinition(entry.text);
+    const cnDirect = (offlineMatches ? cnMap.get(id)?.text : null) ?? previousText?.cn ?? null;
     const cnText = cnDirect || (twText ? foldTwToCn(twText, t2s) : null);
     const record = {
       id,

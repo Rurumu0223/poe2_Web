@@ -1,6 +1,6 @@
 import { gunzipSync } from 'node:zlib';
-import { affixLinkKey, buildGemLinks, buildPassiveLinks, hashData, tradeRolls, tradeSkeleton, validateTradeAffixLinks } from './trade-affix-links.mjs';
-import { MODS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
+import { affixLinkKey, buildGemLinks, buildPassiveLinks, decodeReviewedMappings, hashData, reviewedSourceChanged, tradePartRolls, tradeRolls, tradeSkeleton, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
 import { validateMappingPayload } from './trade-search.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
 
@@ -25,11 +25,12 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
     checked: { records: 0, links: 0, parts: 0, gems: 0, passives: 0, bases: 0, uniqueMods: 0 } };
   const error = (code, location, message) => report.errors.push({ code, location, message });
   const warning = (code, location, message) => report.warnings.push({ code, location, message });
-  let mods, market, rules, links;
+  let mods, market, rules, links, reviewed;
   try {
     mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
     market = decodeDataFile(TRADE_MAPPING_FILE, files.get(TRADE_MAPPING_FILE));
     rules = decodeDataFile('trade-rules.json', files.get('trade-rules.json'));
+    reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
     if (!Object.keys(mods.classes ?? {}).length) throw new Error('编年史词池为空');
     if (!validateMappingPayload(market)) throw new Error('官方市集数据结构无效');
     if (!validateRulesPayload(rules)) throw new Error('市集规则结构无效');
@@ -66,6 +67,8 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
     } catch { error('trade-url', realm, '服务区地址必须指向 PoE2 Trade2'); }
   }
   if (links) {
+    if ((reviewed && (links.sources.reviewed?.sha256 !== hashData(files.get(REVIEWED_MAPPINGS_FILE)) || links.sources.reviewed?.revision !== reviewed.revision))
+      || (!reviewed && links.sources.reviewed)) error('reviewed-source', REVIEWED_MAPPINGS_FILE, '关联表与已核验基准的指纹不一致');
     for (const [source, file] of [['mods', MODS_FILE], ['market', TRADE_MAPPING_FILE]]) {
       if (links.sources[source].sha256 !== hashData(files.get(file))) error('source-hash', file, '关联表来源指纹不一致');
     }
@@ -93,6 +96,15 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
       if (!key) continue;
       coverage.total++;
       const link = links?.links[key];
+      const decision = reviewed?.affixes[key];
+      if (reviewedSourceChanged(reviewed, pool, record)) {
+        warning('reviewed-source-change', location, '已核验词缀的定义、家族或范围发生变化，需要复核');
+        if (link) error('reviewed-source-change', location, '变化后的词缀未经复核进入了市集映射');
+      }
+      if (decision && JSON.stringify(link ?? null) !== JSON.stringify(decision.link)) error('reviewed-link', location, '关联结果覆盖了已核验的对应关系');
+      for (const [name, value] of Object.entries(decision?.translations ?? {})) {
+        if (record[name] !== value) error('reviewed-translation', location, '译文覆盖了已核验的汉化');
+      }
       if (!link) {
         coverage.missing++;
         report.unmatched.push({ slug, pool, key, text: record.en });
@@ -116,13 +128,17 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
         nextLine = part.start + part.count;
         const text = lines.slice(part.start, nextLine).join(' ');
         if (stat.d !== link.domain || stat.opt?.length) error('part-domain', location, '数值词缀关联到了其它域或选项词条');
-        if (tradeSkeleton(stat.en) !== tradeSkeleton(text)) error('part-text', location, '官方词条与编年史英文定义不一致');
-        if (JSON.stringify(tradeRolls(stat.en, text)) !== JSON.stringify(part.ranges)) error('part-ranges', location, '词缀数值范围与来源不一致');
+        if (part.sourceText && !decision) error('part-adapter', location, '语义或数值转换缺少已复核决定');
+        if (part.officialText && stat.en !== part.officialText) error('reviewed-official-change', location, '已复核目标的官方定义发生变化');
+        if (!tradePartRolls(part, stat.en, text)) error('part-text', location, '官方词条与编年史英文定义不一致');
+        if (JSON.stringify(tradePartRolls(part, stat.en, text)) !== JSON.stringify(part.ranges)) error('part-ranges', location, '词缀数值范围与来源不一致');
       }
       if (nextLine !== lines.length) error('part-coverage', location, '复合词条未完整覆盖');
     }
   }
   for (const key of Object.keys(links?.links ?? {})) if (!seenLinks.has(key)) error('orphan-link', key, '关联表记录在编年史来源中不存在');
+  const sourceKeys = new Set(Object.values(mods.classes).flatMap(pools => Object.entries(pools).flatMap(([pool, rows]) => rows.map(record => affixLinkKey(pool, record)))));
+  for (const key of Object.keys(reviewed?.affixes ?? {})) if (!sourceKeys.has(key)) warning('reviewed-source-missing', key, '已核验来源在本次词池中消失，需要复核版本或分类迁移');
   for (const id of Object.keys(links?.aliases ?? {})) if (!coveredIds.has(id)) error('orphan-alias', id, '汉化别名没有对应的已核验词条');
   let treeNodes = {};
   if (treeBytes) {
@@ -141,8 +157,8 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
     }
   }
   if (links?.gems) {
-    const engineGems = Object.entries(links.gems).map(([gemId, gem]) => ({ ...gem, gemId }));
-    const expected = buildGemLinks({ engineGems, mods, market }).gems;
+    const engineGems = Object.entries(links.gems).map(([gemId, gem]) => ({ ...gem, name: gem.engineName ?? gem.name, gemId }));
+    const expected = buildGemLinks({ engineGems, mods, market, reviewed }).gems;
     for (const [id, entry] of Object.entries(links.gems)) {
       if (entry.poe2dbSlug !== expected[id]?.poe2dbSlug || JSON.stringify(entry.tradeOptionIds ?? []) !== JSON.stringify(expected[id]?.tradeOptionIds ?? [])) {
         error('gem-association', id, '宝石名称、编年史条目与官方选项不对应');
@@ -150,7 +166,7 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
     }
   }
   if (links?.passives && treeBytes && links.sources.tree?.sha256 === hashData(treeBytes)) {
-    const expected = buildPassiveLinks({ treeBytes, mods, market }).passives;
+    const expected = buildPassiveLinks({ treeBytes, mods, market, reviewed }).passives;
     for (const [id, entry] of Object.entries(links.passives)) {
       if (JSON.stringify(entry) !== JSON.stringify(expected[id])) error('passive-association', id, '天赋名称、节点 ID 与官方选项不对应');
     }
@@ -168,6 +184,13 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
         if (/^Metadata\//i.test(item.n)) error('index-display-name', item.n, '物品显示名误用了引擎内部路径');
         names.add(item.n);
         if (item.cat && !categories.has(item.cat)) error('index-category', item.n, `物品类别不存在 ${item.cat}`);
+        const uniqueDecision = key === 'uniques' ? reviewed?.uniques?.[item.n] : null;
+        if (uniqueDecision) {
+          if (item.reviewedSourceHash !== uniqueDecision.sourceHash) warning('reviewed-unique-source', item.n, 'PoB2 暗金来源发生变化，需要复核已有模板');
+          else for (const kind of ['imp', 'exp']) {
+            if (JSON.stringify(item[kind].map(mod => [mod.en, mod.statId])) !== JSON.stringify(uniqueDecision[kind].map(mod => [mod.en, mod.statId ?? null]))) error('reviewed-unique', item.n, '暗金模板覆盖了已核验的对应关系');
+          }
+        }
         if (key === 'bases') {
           report.checked.bases++;
           if (item.slug && !mods.classes[item.slug]) warning('base-pool', item.n, `缺少 ${item.slug} 的词池`);
@@ -179,6 +202,7 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
           // The unique index supports the official increased/reduced and more/less inverse pairs.
           const canonical = text => tradeSkeleton(text).replace(/\breduced\b/g, 'increased').replace(/\bless\b/g, 'more');
           if (stat && canonical(stat.en) !== canonical(mod.en)) error('unique-text', item.n, `暗金词条定义不一致 ${mod.statId}`);
+          if (stat && tradeRolls(stat.en, mod.en) === null) error('unique-fixed-values', item.n, `暗金词条固定条件与官方定义不一致 ${mod.statId}`);
           if ((mod.min != null && !Number.isFinite(mod.min)) || (mod.max != null && !Number.isFinite(mod.max))
             || (mod.min != null && mod.max != null && mod.min > mod.max)) error('unique-range', item.n, '暗金数值范围无效');
         }
@@ -203,5 +227,35 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
 
 export function assertDataAudit(report) {
   if (!report.ok) throw new Error('数据匹配验收失败，已保留原数据。' + report.errors.slice(0, 4).map(row => `${row.location} ${row.message}`).join('；'));
+  return report;
+}
+
+export function auditOfficialTradeStats(files, official) {
+  const report = { checkedAt: new Date().toISOString(), ok: false, checked: 0, errors: [] };
+  if (!official?.size) {
+    report.errors.push({ code: 'official-unavailable', location: 'Trade2', message: '未取得官方当前词条，发布前需重试实时核验' });
+    return report;
+  }
+  const market = decodeDataFile(TRADE_MAPPING_FILE, files.get(TRADE_MAPPING_FILE));
+  const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+  const uniques = decodeDataFile('uniques-index.json.gz', files.get('uniques-index.json.gz'));
+  const local = new Map(market.stats.map(stat => [stat.id, stat]));
+  const ids = new Set([
+    ...Object.values(links.links).flatMap(link => link.parts.map(part => part.id)),
+    ...Object.values(links.gems ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
+    ...Object.values(links.passives ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
+    ...uniques.uniques.flatMap(item => [...item.imp, ...item.exp].map(mod => mod.statId).filter(Boolean)),
+  ]);
+  const normalize = text => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const id of ids) {
+    report.checked++;
+    const current = official.get(id);
+    const previous = local.get(id);
+    if (!current) report.errors.push({ code: 'official-removed', location: id, message: '已引用词条在官方当前目录中不存在，需要核对新 ID' });
+    else if (!previous || !(current.variants ?? [current]).some(variant => variant.domain === previous.d && normalize(variant.text) === normalize(previous.en))) {
+      report.errors.push({ code: 'official-definition', location: id, message: '已引用词条的官方定义或域发生变化，需要复核语义', previous: previous?.en, current: current.text });
+    }
+  }
+  report.ok = report.errors.length === 0;
   return report;
 }

@@ -814,7 +814,8 @@ test('Brute-force oracle matches solver on Section 9, greedy trap, cross-slot re
 });
 
 test('Real bundled poe2db-mods & bases-index benchmark + worker execution & cancellation', async () => {
-  const { spellDamage, fireResist, coldResist } = fixture.metricKeys;
+  const { fireResist, coldResist } = fixture.metricKeys;
+  const castSpeed = 'mod:cast_speed_inc:increased:%:global|perm';
 
   // Verify Section 2 real pool checks across Wands, Foci, Staves & Ruby Ring implicit
   const wandsPool = enumerateClassAffixes({ rootDir: ROOT_DIR, dataDir: ROOT_DIR }, { slug: 'Wands', pools: ['normal'], itemLevel: 82 });
@@ -822,14 +823,14 @@ test('Real bundled poe2db-mods & bases-index benchmark + worker execution & canc
   const stavesPool = enumerateClassAffixes({ rootDir: ROOT_DIR, dataDir: ROOT_DIR }, { slug: 'Staves', pools: ['normal'], itemLevel: 82 });
 
   const topSingleSpell = pool => pool.affixes
-    .filter(a => a.families.includes('WeaponCasterDamagePrefix') && a.lines.length === 1 && /increased Spell Damage/i.test(a.lines[0]))
+    .filter(a => a.families.includes('WeaponCasterDamagePrefix') && a.lines.length === 1 && /more Spell Damage/i.test(a.lines[0]))
     .sort((a, b) => b.rollRanges[0][1] - a.rollRanges[0][1])[0];
 
-  assert.deepEqual(topSingleSpell(wandsPool)?.rollRanges, [[105, 119]]);
+  assert.deepEqual(topSingleSpell(wandsPool)?.rollRanges, [[52, 57]]);
   assert.equal(topSingleSpell(wandsPool)?.ilvlReq, 80);
-  assert.deepEqual(topSingleSpell(fociPool)?.rollRanges, [[75, 89]]);
-  assert.equal(topSingleSpell(fociPool)?.ilvlReq, 60);
-  assert.deepEqual(topSingleSpell(stavesPool)?.rollRanges, [[209, 238]]);
+  assert.deepEqual(topSingleSpell(fociPool)?.rollRanges, [[20, 21]]);
+  assert.equal(topSingleSpell(fociPool)?.ilvlReq, 55);
+  assert.deepEqual(topSingleSpell(stavesPool)?.rollRanges, [[88, 99]]);
   assert.equal(topSingleSpell(stavesPool)?.ilvlReq, 80);
 
   const ringBases = listBasesForSlug({ rootDir: ROOT_DIR, dataDir: ROOT_DIR }, { slug: 'Rings' });
@@ -839,14 +840,14 @@ test('Real bundled poe2db-mods & bases-index benchmark + worker execution & canc
   const realProblem = buildUpgradeProblem({
     sourceMode: 'manual',
     baselineMode: 'fixed_plus_positions',
-    fixedContributions: { [spellDamage]: 40, [fireResist]: 40, [coldResist]: 60 },
+    fixedContributions: { [castSpeed]: 40, [fireResist]: 40, [coldResist]: 60 },
     positions: [
-      { positionId: 'W', positionKind: 'equipment', slotKey: 'Weapon 1', currentItem: { candidateId: 'keep:W', baseName: 'Siphoning Wand', slug: 'Wands', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [spellDamage]: 60 } } },
+      { positionId: 'W', positionKind: 'equipment', slotKey: 'Weapon 1', currentItem: { candidateId: 'keep:W', baseName: 'Siphoning Wand', slug: 'Wands', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [castSpeed]: 10 } } },
       { positionId: 'R', positionKind: 'equipment', slotKey: 'Ring 1', currentItem: { candidateId: 'keep:R', baseName: 'Iron Ring', slug: 'Rings', itemLevel: 82, contributions: { [fireResist]: 10, [coldResist]: 15 } } },
-      { positionId: 'J', positionKind: 'jewel', slotKey: 'Jewel 9001', currentItem: { candidateId: 'keep:J', baseName: 'Sapphire', slug: 'Sapphire', itemLevel: 75, contributions: { [spellDamage]: 10 } } },
+      { positionId: 'J', positionKind: 'jewel', slotKey: 'Jewel 9001', currentItem: { candidateId: 'keep:J', baseName: 'Sapphire', slug: 'Sapphire', itemLevel: 75, contributions: { [castSpeed]: 10 } } },
     ],
     goals: [
-      { metricKey: spellDamage, mode: 'absolute', target: 150 },
+      { metricKey: castSpeed, mode: 'absolute', target: 65 },
       { metricKey: fireResist, mode: 'absolute', target: 95 },
     ],
   });
@@ -859,10 +860,10 @@ test('Real bundled poe2db-mods & bases-index benchmark + worker execution & canc
   const realProblemFrozen = buildUpgradeProblem({
     sourceMode: 'manual',
     baselineMode: 'fixed_plus_positions',
-    fixedContributions: { [spellDamage]: 40, [fireResist]: 40, [coldResist]: 60 },
+    fixedContributions: { [castSpeed]: 40, [fireResist]: 40, [coldResist]: 60 },
     positions: realProblem.positions,
     goals: [
-      { metricKey: spellDamage, mode: 'absolute', target: 150 },
+      { metricKey: castSpeed, mode: 'absolute', target: 65 },
       { metricKey: fireResist, mode: 'absolute', target: 95 },
     ],
   }, builtCat.catalog);

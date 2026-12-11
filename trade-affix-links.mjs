@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
+import { l10nFileCandidates, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { activeAssetsDir } from './assets-store.mjs';
 
 const MODULE_ROOT = dirname(fileURLToPath(import.meta.url));
@@ -42,6 +42,13 @@ export function tradeRolls(officialText, actualText) {
     rolls.push([Math.min(a, b), Math.max(a, b)]);
   }
   return rolls;
+}
+
+// Reviewed adapters keep historical input wording separate from the current official filter.
+export function tradePartRolls(part, officialText, actualText) {
+  const template = part.sourceText && tradeSkeleton(part.sourceText) === tradeSkeleton(actualText) ? part.sourceText : officialText;
+  if (tradeSkeleton(template) !== tradeSkeleton(actualText)) return null;
+  return tradeRolls(template, actualText);
 }
 
 const normalizeDefinition = text => plainTradeText(text).replace(/\s+/g, ' ').trim().toLowerCase();
@@ -171,7 +178,7 @@ function parseEngineGems(engineDir) {
   return out;
 }
 
-export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDir), mods, market }) {
+export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDir), mods, market, reviewed }) {
   if (!engineGems.length) return { gems: {}, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
 
   const dbByKey = new Map();
@@ -197,8 +204,11 @@ export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDi
   let linkedPoE2DB = 0;
   let linkedTradeOption = 0;
   for (const g of engineGems) {
+    const decision = reviewed?.gems?.[g.gemId] ?? reviewed?.gems?.[g.gameId];
+    const rename = decision?.sourceName === g.name ? decision : null;
     const stripTier = s => String(s ?? '').replace(/\s+(?:I|II|III|IV|V)$/, '').trim();
     const candidates = [
+      rename?.name,
       g.name,
       g.baseTypeName,
       `${g.name} I`,
@@ -212,7 +222,7 @@ export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDi
       if (dbHit) break;
     }
     let optIds = null;
-    for (const c of [g.name, g.baseTypeName, stripTier(g.name)]) {
+    for (const c of [rename?.name, g.name, g.baseTypeName, stripTier(g.name)]) {
       if (!c) continue;
       const hit = skillOptionByKey.get(foldAccentKey(c));
       if (hit?.length) {
@@ -224,14 +234,15 @@ export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDi
     if (optIds?.length) linkedTradeOption++;
 
     // Prefer PoE2DB/Official Trade2 canonical spelling (e.g. "Oisín's Oath", "Mórrigan's Insight") when accent-equivalent to Gems.lua.
-    const canonicalName = (dbHit?.enName && foldAccentKey(dbHit.enName) === foldAccentKey(g.name))
+    const canonicalName = rename?.name ?? ((dbHit?.enName && foldAccentKey(dbHit.enName) === foldAccentKey(g.name))
       ? dbHit.enName
-      : g.name;
+      : g.name);
     const entry = {
       name: canonicalName,
       tradeCategory: g.tradeCategory,
     };
     if (g.gameId) entry.gameId = g.gameId;
+    if (rename) entry.engineName = g.name;
     if (g.variantId) entry.variantId = g.variantId;
     if (dbHit?.slug) entry.poe2dbSlug = dbHit.slug;
     if (optIds?.length) entry.tradeOptionIds = optIds;
@@ -276,7 +287,7 @@ function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, tre
   return { nodes: [], sha256: null };
 }
 
-export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes, mods, market }) {
+export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes, mods, market, reviewed }) {
   const { nodes: treeNodes, sha256: treeSha256 } = loadTreeNodesForLinks({ baseRoot, dataDir, treeBytes });
   if (!treeNodes.length) return { passives: {}, treeSha256: null, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
 
@@ -347,6 +358,13 @@ export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, 
     if (node.isKeystone && nodeNameKey) {
       for (const sid of keystoneStatByName.get(nodeNameKey) ?? []) optSet.add(sid);
     }
+    const decision = reviewed?.passives?.[idStr];
+    if (decision && decision.name === node.name && JSON.stringify(decision.stats) === JSON.stringify(node.stats ?? [])) {
+      for (const sid of decision.tradeOptionIds) {
+        const stat = market.stats.find(row => row.id === sid);
+        if (stat && foldAccentKey(stat.en.replace(/^Allocates\s+/i, '')) === nodeNameKey) optSet.add(sid);
+      }
+    }
     const tradeOptionIds = [...optSet].sort();
 
     if (!kind && !dbHit?.slug && !tradeOptionIds.length) continue;
@@ -372,9 +390,64 @@ export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, 
   };
 }
 
-export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, baseRoot = MODULE_ROOT, dataDir = baseRoot }) {
+export function decodeReviewedMappings(bytes) {
+  if (!bytes) return null;
+  const data = JSON.parse(bytes);
+  if (data?.schema !== 1 || !Number.isSafeInteger(data.revision) || data.revision < 1
+    || !Number.isFinite(Date.parse(data.reviewedAt)) || !data.affixes || typeof data.affixes !== 'object' || Array.isArray(data.affixes)) {
+    throw new Error('已核验对应关系的格式或修订号无效。');
+  }
+  for (const [key, entry] of Object.entries(data.affixes)) {
+    if (!/^[0-9a-f]{32}$/.test(key) || !entry?.source?.en || !sourceDomain[entry.pool]
+      || affixLinkKey(entry.pool, entry.source) !== key || !entry.reason?.trim()
+      || !Array.isArray(entry.evidence) || !entry.evidence.length || entry.evidence.some(value => typeof value !== 'string' || !value.trim())
+      || (entry.link !== null && (!Array.isArray(entry.link?.modIds) || !entry.link.modIds.length || !entry.link.parts?.length))
+      || entry.link?.parts?.some(part => part.sourceText != null && (typeof part.sourceText !== 'string' || !part.sourceText.trim() || typeof part.officialText !== 'string' || !part.officialText.trim()))
+      || Object.entries(entry.translations ?? {}).some(([name, value]) => !['cn', 'tw', 'cnName', 'twName'].includes(name) || typeof value !== 'string' || !value.trim())) {
+      throw new Error(`已核验对应关系 ${key} 缺少来源、证据或有效映射。`);
+    }
+  }
+  for (const kind of ['gems', 'passives', 'uniques']) {
+    if (data[kind] != null && (typeof data[kind] !== 'object' || Array.isArray(data[kind]))) throw new Error(`已核验 ${kind} 格式无效。`);
+    for (const [id, entry] of Object.entries(data[kind] ?? {})) {
+      if (!entry?.reason?.trim() || !entry.evidence?.length || entry.evidence.some(value => typeof value !== 'string' || !value.trim())) throw new Error(`已核验 ${kind}/${id} 缺少证据。`);
+      if (kind === 'gems' && (!id.startsWith('Metadata/Items/Gems/') || !entry.sourceName || !entry.name)) throw new Error(`宝石身份 ${id} 无效。`);
+      if (kind === 'passives' && (!/^\d+$/.test(id) || !entry.name || !Array.isArray(entry.stats) || !Array.isArray(entry.tradeOptionIds))) throw new Error(`天赋身份 ${id} 无效。`);
+      if (kind === 'uniques' && (!/^[0-9a-f]{64}$/.test(entry.sourceHash) || !Array.isArray(entry.imp) || !Array.isArray(entry.exp)
+        || [...entry.imp, ...entry.exp].some(mod => !mod.en || (mod.statId != null && typeof mod.statId !== 'string')))) throw new Error(`暗金身份 ${id} 无效。`);
+    }
+  }
+  return data;
+}
+
+export function applyReviewedTranslations(mods, reviewed) {
+  if (!reviewed) return mods;
+  return { ...mods, classes: Object.fromEntries(Object.entries(mods.classes).map(([slug, pools]) => [slug,
+    Object.fromEntries(Object.entries(pools).map(([pool, records]) => [pool, records.map(record => {
+      const translations = reviewed.affixes[affixLinkKey(pool, record)]?.translations;
+      return translations ? { ...record, ...translations } : record;
+    })])),
+  ])) };
+}
+
+const reviewedIdentityCache = new WeakMap();
+export function reviewedSourceChanged(reviewed, pool, record) {
+  if (!reviewed || !record.h) return false;
+  const key = affixLinkKey(pool, record);
+  let identities = reviewedIdentityCache.get(reviewed);
+  if (!identities) {
+    identities = new Map();
+    for (const [reviewedKey, entry] of Object.entries(reviewed.affixes)) identities.set(JSON.stringify([entry.pool, entry.source.h]), reviewedKey);
+    reviewedIdentityCache.set(reviewed, identities);
+  }
+  const previous = identities.get(JSON.stringify([pool, record.h]));
+  return previous != null && !reviewed.affixes[key];
+}
+
+export async function buildTradeAffixLinks({ modsBytes, marketBytes, reviewedBytes, engineDir, baseRoot = MODULE_ROOT, dataDir = baseRoot }) {
   const mods = JSON.parse(gunzipSync(modsBytes));
   const market = JSON.parse(gunzipSync(marketBytes));
+  const reviewed = decodeReviewedMappings(reviewedBytes);
   const engine = await readEngineFiles(engineDir);
   const engineAffixes = parseEngineAffixes(engine.files);
   if (!engineAffixes.size) throw new Error('PoB2 数据没有可识别的交易哈希，请检查引擎版本。');
@@ -401,13 +474,15 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, 
       if (!record.en || !record.f?.[0]) continue;
       coverage.total++;
       const key = affixLinkKey(pool, record);
+      if (reviewedSourceChanged(reviewed, pool, record)) { coverage.missing++; continue; }
       const signature = affixSignature(record.g, record.l, record.f[0], record.en);
       const candidates = engineAffixes.get(signature) ?? [];
       const matched = candidates.map(candidate => ({ candidate, parts: mapAffixParts(record, candidate, domain, marketByHash) })).filter(row => row.parts);
-      if (!matched.length) { coverage.missing++; continue; }
-      if (new Set(matched.map(row => JSON.stringify(row.parts))).size !== 1) { coverage.ambiguous++; continue; }
-      const parts = matched[0].parts;
-      links[key] = { domain, modIds: [...new Set(matched.map(row => row.candidate.id))].sort(), parts };
+      const decision = reviewed?.affixes[key];
+      if (decision?.link === null || (!decision && !matched.length)) { coverage.missing++; continue; }
+      if (!decision && new Set(matched.map(row => JSON.stringify(row.parts))).size !== 1) { coverage.ambiguous++; continue; }
+      const parts = decision ? decision.link.parts : matched[0].parts;
+      links[key] = decision ? decision.link : { domain, modIds: [...new Set(matched.map(row => row.candidate.id))].sort(), parts };
       coverage.linked++;
       if (record.localeMatch?.tw === 'id' || record.localeMatch?.cn === 'id') coverage.localizedById++;
 
@@ -428,8 +503,8 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, 
   }
   if (!coverage.linked) throw new Error('当前三份数据没有可核验的关联，保留上一版映射。');
 
-  const gemResult = buildGemLinks({ engineDir, mods, market });
-  const passiveResult = buildPassiveLinks({ baseRoot, dataDir, mods, market });
+  const gemResult = buildGemLinks({ engineDir, mods, market, reviewed });
+  const passiveResult = buildPassiveLinks({ baseRoot, dataDir, mods, market, reviewed });
   coverage.gems = gemResult.coverage;
   coverage.passives = passiveResult.coverage;
 
@@ -441,6 +516,7 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, engineDir, 
       engine: { sha256: engine.sha256 },
       mods: { sha256: hashData(modsBytes), patch: mods.patch ?? null, updatedAt: mods.updatedAt ?? null },
       market: { sha256: hashData(marketBytes), version: market.mappingVersion ?? null, updatedAt: market.updatedAt ?? null, source: market.source ?? null },
+      ...(reviewed ? { reviewed: { sha256: hashData(reviewedBytes), revision: reviewed.revision } } : {}),
       ...(passiveResult.treeSha256 ? { tree: { sha256: passiveResult.treeSha256 } } : {}),
     },
     aliases: Object.fromEntries([...aliases].map(([id, values]) => [id, [...values].sort()])),
@@ -453,7 +529,7 @@ function readData(baseRoot, dataDir, name) {
     if (!existsSync(path)) continue;
     try {
       const bytes = readFileSync(path);
-      const payload = JSON.parse(gunzipSync(bytes));
+      const payload = name === REVIEWED_MAPPINGS_FILE ? decodeReviewedMappings(bytes) : JSON.parse(gunzipSync(bytes));
       if (name === MODS_FILE && !Object.keys(payload.classes ?? {}).length) continue;
       if (name === TRADE_MAPPING_FILE && !Array.isArray(payload.stats)) continue;
       if (name === TRADE_LINKS_FILE && !validateTradeAffixLinks(payload)) continue;
@@ -473,6 +549,8 @@ export function validateTradeAffixLinks(payload) {
         && part.ranges.every(range => Array.isArray(range) && range.length === 2 && range.every(Number.isFinite))))
     && payload.aliases && Object.values(payload.aliases).every(value => Array.isArray(value) && value.every(alias => typeof alias === 'string'));
   if (!baseValid) return false;
+  if (payload.sources?.reviewed != null && (!/^[0-9a-f]{64}$/.test(payload.sources.reviewed.sha256)
+    || !Number.isSafeInteger(payload.sources.reviewed.revision) || payload.sources.reviewed.revision < 1)) return false;
   if (payload.sources?.tree != null) {
     if (!/^[0-9a-f]{64}$/.test(payload.sources.tree?.sha256)) return false;
   }
@@ -514,6 +592,7 @@ function applyTreeCompatibility(payload, { baseRoot = MODULE_ROOT, dataDir = bas
 export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
   const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified?.payload) return null;
+  if (verified.payload.sources.reviewed && readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE)?.sha256 !== verified.payload.sources.reviewed.sha256) return null;
   const mods = readData(baseRoot, dataDir, MODS_FILE);
   if (!mods || mods.sha256 !== verified.payload.sources?.mods?.sha256) return null;
   const market = readData(baseRoot, dataDir, TRADE_MAPPING_FILE);
@@ -526,6 +605,7 @@ export function readTradeAffixInputs({ baseRoot, dataDir = baseRoot } = {}) {
     mods: readData(baseRoot, dataDir, MODS_FILE),
     market: readData(baseRoot, dataDir, TRADE_MAPPING_FILE),
     links: readData(baseRoot, dataDir, TRADE_LINKS_FILE),
+    reviewed: readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE),
     tree: inspectTreeData({ baseRoot, dataDir }),
   };
 }
@@ -535,6 +615,7 @@ export function getVerifiedTradeAffixLinks(ctx, marketSha256) {
   const dataDir = ctx.dataDir ?? ctx.baseRoot;
   const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified || verified.payload.sources.market.sha256 !== marketSha256) return null;
+  if (verified.payload.sources.reviewed && readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE)?.sha256 !== verified.payload.sources.reviewed.sha256) return null;
   const mods = readData(baseRoot, dataDir, MODS_FILE);
   if (!mods || mods.sha256 !== verified.payload.sources.mods.sha256) return null;
   return applyTreeCompatibility(verified.payload, { baseRoot, dataDir });

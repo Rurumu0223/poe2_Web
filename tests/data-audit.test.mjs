@@ -8,13 +8,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import test from 'node:test';
-import { auditL10nFiles, decodeDataFile } from '../data-audit.mjs';
-import { affixLinkKey, hashData } from '../trade-affix-links.mjs';
-import { activeL10nDir, activateL10nFiles, L10N_FILES, MODS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from '../l10n-store.mjs';
+import { auditL10nFiles, auditOfficialTradeStats, decodeDataFile } from '../data-audit.mjs';
+import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, hashData } from '../trade-affix-links.mjs';
+import { activeL10nDir, activateL10nFiles, L10N_FILES, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from '../l10n-store.mjs';
 import { auditTradeRoundTrips, readAuditFiles } from '../scripts/audit-data.mjs';
 import { syncL10nToDir } from '../scripts/sync-poe2db.mjs';
-import { startUpdateJob } from '../updater.mjs';
+import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
+import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
+import { buildTradeDraftFromItem, compileTradeLink } from '../trade-search.mjs';
+import { parseModifierLine } from '../modifier-ledger.mjs';
 import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -28,6 +31,156 @@ const mutateLinks = mutate => {
   return changed;
 };
 const audit = candidate => auditL10nFiles(candidate, { treeBytes });
+
+test('reviewed current IDs preserve historical PoB2 wording and use the latest jewel bounds', () => {
+  const ctx = { baseRoot: root, dataDir: root };
+  for (const [baseName, line, id, ceiling] of [
+    ['Sapphire', 'Gain additional Stun Threshold equal to 10% of maximum Energy Shield', 'explicit.stat_3102607795', 12],
+    ['Sapphire', 'Gain additional Ailment Threshold equal to 10% of maximum Energy Shield', 'explicit.stat_3248607513', 12],
+    ['Emerald', '15% chance to Pierce an Enemy', 'explicit.stat_2321178454', 18],
+  ]) {
+    const item = { baseName, type: 'Jewel', rarity: 'RARE', raw: `Item Level: 85\nImplicits: 0\n${line}` };
+    const enriched = enrichItemAffixes({ rootDir: root, dataDir: root }, item);
+    const draft = buildTradeDraftFromItem({ ...item, ...enriched }, { ctx });
+    assert.equal(draft.stats[0].statId, id);
+    assert.equal(draft.stats[0].matchMethod, 'affix-id');
+    assert.equal(draft.stats[0].tierLadder.maxRoll, ceiling);
+    assert.equal(compileTradeLink(draft, ctx).queryPayload.query.stats[0].filters[0].id, id);
+  }
+});
+
+test('stable gem identities follow renamed official options and reused passive IDs stay distinct', () => {
+  const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+  for (const [id, name, option] of [
+    ['SkillGemGalvanicShards', 'Shockburst Shards', '117'],
+    ['SkillGemShockburstRounds', 'Galvanic Rounds', '41'],
+    ['SkillGemMirageArcher', 'Projected Mirage', '213'],
+  ]) {
+    const gem = links.gems['Metadata/Items/Gems/' + id];
+    assert.equal(gem.name, name);
+    assert.ok(gem.engineName);
+    assert.deepEqual(gem.tradeOptionIds, ['explicit.stat_448592698|' + option]);
+  }
+  assert.equal(links.passives['44765'].name, 'Distracting Presence');
+  assert.equal(links.passives['44765'].tradeOptionIds, undefined);
+  assert.ok(links.passives['63579'].tradeOptionIds.includes('enchant.stat_2954116742|44765'));
+});
+
+test('unique review uses current mechanisms, signed rolls and variable slots without fixed constants', () => {
+  const index = decodeDataFile('uniques-index.json.gz', files.get('uniques-index.json.gz'));
+  const mods = name => index.uniques.find(item => item.n === name).exp;
+  const recovery = mods('Igniferis').find(mod => mod.statId === 'explicit.stat_175767143');
+  assert.equal(recovery.min, 0.2);
+  assert.equal(recovery.max, 0.2);
+  assert.match(recovery.en, /Recover 4 Life/);
+  const ignite = mods('Blackflame').find(mod => /reduced Ignite Duration/.test(mod.en));
+  assert.equal(ignite.min, -75);
+  assert.equal(ignite.max, -60);
+  assert.ok(mods('Splinter of Lorrata').some(mod => /Necrotic/.test(mod.en)));
+  assert.ok(mods('Dreadfist').some(mod => mod.statId === 'explicit.stat_3571024603'));
+});
+
+test('current more spell damage stays separate from increased damage while the official filter is unavailable', () => {
+  const pool = enumerateClassAffixes({ rootDir: root }, { slug: 'Wands', pools: ['normal'], itemLevel: 82 });
+  const more = pool.affixes.find(row => row.families.includes('WeaponCasterDamagePrefix') && row.ilvlReq === 80);
+  assert.match(more.lines[0], /more Spell Damage/);
+  assert.notEqual(parseModifierLine('57% more Spell Damage').rowKey, parseModifierLine('57% increased Spell Damage').rowKey);
+  assert.equal(more.tradeStatIds, null);
+});
+
+test('publication verifies consumed IDs against current official definitions without remapping changed semantics', () => {
+  const market = decodeDataFile(TRADE_MAPPING_FILE, files.get(TRADE_MAPPING_FILE));
+  const official = new Map(market.stats.map(stat => [stat.id, { id: stat.id, domain: stat.d, text: stat.en }]));
+  assert.equal(auditOfficialTradeStats(files, official).ok, true);
+  const id = Object.values(decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)).links)[0].parts[0].id;
+  const original = official.get(id);
+  official.set(id, { ...original, text: original.text.toUpperCase().replace(/ /g, '  ') });
+  assert.equal(auditOfficialTradeStats(files, official).ok, true);
+  official.set(id, { ...original, text: 'Another official variant', variants: [original] });
+  assert.equal(auditOfficialTradeStats(files, official).ok, true);
+  official.set(id, { ...original, text: 'A changed gameplay condition' });
+  assert.ok(auditOfficialTradeStats(files, official).errors.some(row => row.code === 'official-definition' && row.location === id));
+  official.delete(id);
+  assert.ok(auditOfficialTradeStats(files, official).errors.some(row => row.code === 'official-removed' && row.location === id));
+  assert.ok(auditOfficialTradeStats(files, new Map()).errors.some(row => row.code === 'official-unavailable'));
+});
+
+test('reviewed identities override engine matching and source changes require review', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-reviewed-engine-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const engineData = join(directory, 'PoE2', 'Data');
+  await mkdir(engineData, { recursive: true });
+  await writeFile(join(engineData, 'ModItem.lua'), [
+    'return {',
+    '["FireResist1"] = { type = "Suffix", affix = "of Fire", "+(6-10)% to Fire Resistance", statOrder = {}, level = 1, group = "FireResistance", tradeHashes = { [3372524247] = { "+(6-10)% to Fire Resistance" }, } },',
+    '["LocalAddedPhysicalDamage1"] = { type = "Prefix", affix = "Glinting", "Adds (1-2) to (4-5) Physical Damage", statOrder = {}, level = 1, group = "LocalPhysicalDamage", tradeHashes = { [1940865751] = { "Adds (1-2) to (4-5) Physical Damage" }, } },',
+    '}',
+  ].join('\n'));
+  const rebuilt = await buildTradeAffixLinks({ modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir: directory, baseRoot: root });
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  for (const [key, decision] of Object.entries(reviewed.affixes)) assert.deepEqual(rebuilt.payload.links[key], decision.link);
+  const key = Object.keys(reviewed.affixes)[0];
+  const tampered = mutateLinks(data => { delete data.links[key]; });
+  assert.ok(audit(tampered).errors.some(row => row.code === 'reviewed-link'));
+  reviewed.affixes[key].translations = { cn: '经核验的中文点伤' };
+  const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  const translated = applyReviewedTranslations(mods, reviewed);
+  assert.equal(translated.classes.Claws.normal.find(row => affixLinkKey('normal', row) === key).cn, '经核验的中文点伤');
+  assert.notEqual(mods.classes.Claws.normal.find(row => affixLinkKey('normal', row) === key).cn, '经核验的中文点伤');
+  const changed = translated.classes.Claws.normal.find(row => affixLinkKey('normal', row) === key);
+  changed.f = ['LocalPhysicalDamage'];
+  const pending = await buildTradeAffixLinks({ modsBytes: gzipSync(JSON.stringify(translated)), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir: directory, baseRoot: root });
+  assert.equal(pending.payload.links[affixLinkKey('normal', changed)], undefined);
+});
+
+test('a reviewed release replaces a newer local snapshot and survives a different local engine', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-reviewed-release-'));
+  const candidate = new Map(files);
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  reviewed.revision++;
+  candidate.set(REVIEWED_MAPPINGS_FILE, Buffer.from(JSON.stringify(reviewed)));
+  const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+  links.sources.reviewed = { revision: reviewed.revision, sha256: hashData(candidate.get(REVIEWED_MAPPINGS_FILE)) };
+  links.sources.engine.sha256 = 'f'.repeat(64);
+  candidate.set(TRADE_LINKS_FILE, gzipSync(JSON.stringify(links)));
+  const manifest = decodeDataFile('l10n-manifest.json', files.get('l10n-manifest.json'));
+  manifest.dataRevision = reviewed.revision;
+  for (const [name, bytes] of candidate) if (manifest.companions[name]) manifest.companions[name] = { size: bytes.length, sha256: hashData(bytes) };
+  const local = new Map(files);
+  const localMods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  localMods.updatedAt = '2099-01-01T00:00:00Z';
+  local.set(MODS_FILE, gzipSync(JSON.stringify(localMods)));
+  local.set('l10n-manifest.json', Buffer.from(JSON.stringify({ ...manifest, dataRevision: reviewed.revision - 1, updatedAt: localMods.updatedAt, sha256: hashData(local.get(MODS_FILE)) })));
+  await activateL10nFiles(directory, local);
+  await writeFile(join(directory, '.l10n-cache', 'overrides.json'), JSON.stringify({ updatedAt: localMods.updatedAt, classes: { Claws: {} } }));
+  const engineDir = join(directory, 'engine');
+  await mkdir(join(engineDir, 'PoE2', 'Data'), { recursive: true });
+  await writeFile(join(engineDir, 'PoE2', 'Data', 'ModItem.lua'), 'return {}');
+  const mirror = createServer((request, response) => {
+    const name = request.url.slice(1);
+    if (name === 'l10n-manifest.json') return response.end(JSON.stringify(signTestRelease(manifest)));
+    if (candidate.has(name)) return response.end(candidate.get(name));
+    response.writeHead(404).end();
+  });
+  await new Promise(resolve => mirror.listen(0, '127.0.0.1', resolve));
+  const original = process.env.POE2_L10N_URL;
+  process.env.POE2_L10N_URL = `http://127.0.0.1:${mirror.address().port}`;
+  t.after(async () => {
+    mirror.closeAllConnections();
+    await new Promise(resolve => mirror.close(resolve));
+    if (original == null) delete process.env.POE2_L10N_URL;
+    else process.env.POE2_L10N_URL = original;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const ctx = { rootDir: root, baseRoot: root, dataDir: directory, engineDir, releasePublicKey: testReleasePublicKey };
+  const job = startUpdateJob('l10n', ctx);
+  const deadline = Date.now() + 15000;
+  while (job.status === 'running' && Date.now() < deadline) await delay(30);
+  assert.equal(job.status, 'done', job.error);
+  assert.deepEqual(await readFile(join(activeL10nDir(directory), TRADE_LINKS_FILE)), candidate.get(TRADE_LINKS_FILE));
+  assert.equal(getLocalPackageVersions(ctx).l10n.dataRevision, reviewed.revision);
+  await assert.rejects(readFile(join(directory, '.l10n-cache', 'overrides.json')), { code: 'ENOENT' });
+});
 
 test('real data uses all linked identities for import and official query round trips', async () => {
   const report = audit(files);
@@ -60,7 +213,9 @@ test('invalid stat IDs, wrong domains, out-of-range parts and stale fingerprints
 
 test('removed and ambiguous mappings are reported without inventing a coverage threshold', () => {
   const candidate = mutateLinks(links => {
-    const key = Object.keys(links.links)[0];
+    const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+    const key = Object.keys(links.links).find(key => !reviewed.affixes[key]);
+    assert.ok(key);
     delete links.links[key];
     const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
     let count = 0, localized = 0;

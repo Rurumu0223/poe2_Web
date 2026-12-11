@@ -21,6 +21,7 @@ import { importTradeWishlistBatch, listTradeWishlist } from '../trade-wishlist.m
 
 const ROOT_DIR = resolve(process.cwd());
 const SPELL_KEY = 'mod:spell_damage_inc:increased:%:global|perm';
+const CAST_KEY = 'mod:cast_speed_inc:increased:%:global|perm';
 const FIRE_KEY = 'stat:FireResist:points:global';
 const COLD_KEY = 'stat:ColdResist:points:global';
 const LIGHT_KEY = 'stat:LightningResist:points:global';
@@ -396,7 +397,7 @@ test('Unrelated fixed-slot Mana/Armour guards never drown out goal metrics and c
     'stat:Str:flat:global': 100,
     'stat:Dex:flat:global': 100,
     'stat:Int:flat:global': 200,
-    [SPELL_KEY]: 40,
+    [CAST_KEY]: 40,
     [FIRE_KEY]: 60,
   };
   const prob = buildUpgradeProblem({
@@ -404,11 +405,11 @@ test('Unrelated fixed-slot Mana/Armour guards never drown out goal metrics and c
     baselineMode: 'fixed_plus_positions',
     fixedContributions: manyFixed,
     positions: [
-      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [SPELL_KEY]: 20 } } },
+      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [CAST_KEY]: 20 } } },
       { positionId: 'R', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R', slug: 'Rings', baseName: 'Gold Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 10 } } },
     ],
     goals: [
-      { metricKey: SPELL_KEY, mode: 'absolute', target: 150 },
+      { metricKey: CAST_KEY, mode: 'absolute', target: 65 },
       { metricKey: FIRE_KEY, mode: 'absolute', target: 105 },
     ],
     defaultGuardExisting: true,
@@ -421,7 +422,7 @@ test('Unrelated fixed-slot Mana/Armour guards never drown out goal metrics and c
     fixedContributions: manyFixed,
     positions: prob.positions,
     goals: [
-      { metricKey: SPELL_KEY, mode: 'absolute', target: 150 },
+      { metricKey: CAST_KEY, mode: 'absolute', target: 65 },
       { metricKey: FIRE_KEY, mode: 'absolute', target: 105 },
     ],
     defaultGuardExisting: true,
@@ -442,18 +443,18 @@ test('listPlannerMetrics and summarizePositionPotentials resolve trilingual quer
   const prob = buildUpgradeProblem({
     sourceMode: 'manual',
     baselineMode: 'fixed_plus_positions',
-    fixedContributions: { [SPELL_KEY]: 20, [FIRE_KEY]: 40 },
+    fixedContributions: { [CAST_KEY]: 20, [FIRE_KEY]: 40 },
     positions: [
-      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [SPELL_KEY]: 40 } } },
+      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Staves', baseName: 'Attuned Staff', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [CAST_KEY]: 10 } } },
       { positionId: 'R', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R', slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 10 } } },
     ],
-    goals: [{ metricKey: SPELL_KEY, mode: 'absolute', target: 120 }],
+    goals: [{ metricKey: CAST_KEY, mode: 'absolute', target: 45 }],
   });
 
   const pots = summarizePositionPotentials(prob, { rootDir: ROOT_DIR, dataDir: ROOT_DIR });
   const wPot = pots.find(p => p.positionId === 'W');
   const rPot = pots.find(p => p.positionId === 'R');
-  assert.ok(wPot.maxNetGainByMetric[SPELL_KEY] > rPot.maxNetGainByMetric[SPELL_KEY], 'Wand should offer more spell damage potential than Ring');
+  assert.ok(wPot.maxNetGainByMetric[CAST_KEY] > rPot.maxNetGainByMetric[CAST_KEY], 'Staff should offer more cast speed potential than Ring');
 });
 
 test('upgrade-trade-bridge emits per-item relaxed thresholds, blocks exact on unmapped/review items, and supports wishlist batch dedup', async () => {
@@ -698,20 +699,20 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   const problemInput = {
     sourceMode: 'manual',
     baselineMode: 'fixed_plus_positions',
-    fixedContributions: { [SPELL_KEY]: 40, [FIRE_KEY]: 60, [COLD_KEY]: 60, [LIGHT_KEY]: 60 },
+    fixedContributions: { [CAST_KEY]: 40, [FIRE_KEY]: 60, [COLD_KEY]: 60, [LIGHT_KEY]: 60 },
     positions: [
-      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [SPELL_KEY]: 40 } } },
+      { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, implicitEffects: [{ text: 'Grants Skill: Level (1-20) Power Siphon' }], contributions: { [CAST_KEY]: 10 } } },
       { positionId: 'R', slotKey: 'Ring 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R', slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82, contributions: { [FIRE_KEY]: 15, [COLD_KEY]: 15, [LIGHT_KEY]: 15 } } },
     ],
     goals: [
-      { metricKey: SPELL_KEY, mode: 'absolute', target: 150 },
+      { metricKey: CAST_KEY, mode: 'absolute', target: 65 },
       { type: 'tripleResist', mode: 'absolute', target: 85 },
     ],
   };
 
   const inspectOut = await postJson('/api/upgrade/inspect', { problemInput });
   assert.equal(inspectOut.status, 200);
-  assert.equal(inspectOut.json.problem.baselineValues[SPELL_KEY], 80);
+  assert.equal(inspectOut.json.problem.baselineValues[CAST_KEY], 50);
   assert.equal(inspectOut.json.positionPotentials.length, 2);
 
   const invalidGoalOut = await postJson('/api/upgrade/solve', {
@@ -744,18 +745,18 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
     problemInput: {
       sourceMode: 'manual',
       baselineMode: 'fixed_plus_positions',
-      fixedContributions: { [SPELL_KEY]: 40 },
+      fixedContributions: { [CAST_KEY]: 40 },
       positions: [
         { positionId: 'W', slotKey: 'Weapon 1', positionKind: 'equipment', currentItem: { candidateId: 'keep:W', slug: 'Wands', baseName: 'Siphoning Wand', itemLevel: 82, contributions: {} } },
       ],
-      goals: [{ metricKey: SPELL_KEY, mode: 'absolute', target: 110 }],
+      goals: [{ metricKey: CAST_KEY, mode: 'absolute', target: 65 }],
     },
     customCatalog: {
       byPosition: {
         W: {
           positionKind: 'equipment',
           candidates: [{
-            candidateId: 'w-range-50-90',
+            candidateId: 'w-cast-20-30',
             rarity: 'RARE',
             baseName: 'Siphoning Wand',
             slug: 'Wands',
@@ -763,12 +764,12 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
             affixes: [{
               affixType: 'prefix',
               pool: 'normal',
-              modId: 'Spell_T3',
+              modId: 'Cast_T3',
               tier: 3,
-              template: '(50-90)% increased Spell Damage',
-              lines: ['(50-90)% increased Spell Damage'],
-              rollRanges: [[50, 90]],
-              rollValues: [90],
+              template: '(20-30)% increased Cast Speed',
+              lines: ['(20-30)% increased Cast Speed'],
+              rollRanges: [[20, 30]],
+              rollValues: [30],
             }],
           }],
         },
@@ -780,13 +781,13 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   assert.equal(revalSolveOut.status, 200);
   const revalPlan = revalSolveOut.json.solution.plans[0];
   assert.equal(revalPlan.validated.feasibility, 'feasible');
-  assert.equal(revalPlan.difficulty.relaxedThresholdsByPos.W[0][0].min, 70);
+  assert.equal(revalPlan.difficulty.relaxedThresholdsByPos.W[0][0].min, 25);
 
   const revalOut = await postJson('/api/upgrade/revalidate', {
     cacheKey: revalSolveOut.json.cacheKey,
     planId: revalPlan.planId,
     replacements: revalPlan.replacements,
-    thresholdOverridesByPos: { W: { 0: [{ min: 55, max: 90 }] } },
+    thresholdOverridesByPos: { W: { 0: [{ min: 21, max: 30 }] } },
     lang: 'cn',
   });
   assert.equal(revalOut.status, 200);
@@ -802,7 +803,7 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
     lang: 'cn',
   });
   assert.equal(draftOut.status, 200);
-  assert.equal(draftOut.json.draft.stats[0].min, 70);
+  assert.equal(draftOut.json.draft.stats[0].min, 25);
 
   // 6. Cancel API responds cleanly
   const cancelOut = await postJson('/api/upgrade/cancel', { requestId: 'nonexistent_job' });

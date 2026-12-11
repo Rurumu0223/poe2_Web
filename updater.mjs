@@ -14,8 +14,8 @@ import { probePoe2dbPatch, probePoe2dbSamples, syncL10nToDir } from './scripts/s
 import { buildTrade2Mapping, probeTrade2Stats } from './scripts/sync-trade2-mapping.mjs';
 import { buildUniquesIndex } from './scripts/build-uniques-index.mjs';
 import { buildBasesIndex } from './scripts/build-bases-index.mjs';
-import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
-import { buildTradeAffixLinks, inspectTradeEngine, inspectTreeData, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
+import { applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, inspectTradeEngine, inspectTreeData, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
 import { reloadTradeMapping, validateMappingPayload } from './trade-search.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
 import { reloadTreeData } from './tree.mjs';
@@ -119,6 +119,7 @@ export function getLocalPackageVersions({ rootDir, baseRoot = rootDir, dataDir =
     },
     l10n: {
       version: l10nStatus.patch || l10nManifest.patch || '1.0.0',
+      dataRevision: l10nManifest.dataRevision || 0,
       sha256: l10nManifest.sha256 || null,
       rulesVersion: l10nCompanions['trade-rules.json']?.version || null,
       companions: l10nCompanions,
@@ -234,7 +235,6 @@ async function probeRemoteL10n(localL10n, publicKey) {
     const remoteCompanions = res.data.companions && typeof res.data.companions === 'object' ? res.data.companions : null;
     if (remoteCompanions) {
       for (const [compName, compMeta] of Object.entries(remoteCompanions)) {
-        if (compName === TRADE_LINKS_FILE && localL10n.companions?.[compName]?.source === 'cache') continue;
         const localComp = localL10n.companions?.[compName];
         const remoteCompSha = compMeta?.sha256 || null;
         const remoteCompVer = compMeta?.version || null;
@@ -248,9 +248,13 @@ async function probeRemoteL10n(localL10n, publicKey) {
 
     const remoteRulesVersion = remoteCompanions?.['trade-rules.json']?.version || null;
 
-    const isClear = samePatch && sameHash && changedCompanions.length === 0;
+    const remoteRevision = res.data.dataRevision || 0;
+    const localRevision = localL10n.dataRevision || 0;
+    const isClear = samePatch && sameHash && changedCompanions.length === 0 && remoteRevision === localRevision;
     const patchComparison = compareL10nPatches(localL10n.version, res.data.patch);
-    const localNewer = patchComparison > 0 || (samePatch && !sameHash && Date.parse(localL10n.updatedAt) > Date.parse(res.data.updatedAt));
+    const localNewer = patchComparison > 0 || (samePatch && (remoteRevision || localRevision
+      ? localRevision > remoteRevision
+      : !sameHash && Date.parse(localL10n.updatedAt) > Date.parse(res.data.updatedAt)));
     const message = localNewer
       ? '本机编年史词库较新，已保留本机版本。'
       : isClear
@@ -267,6 +271,8 @@ async function probeRemoteL10n(localL10n, publicKey) {
       localSha: localL10n.sha256 ? localL10n.sha256.slice(0, 8) : null,
       localSource: localL10n.source,
       remoteVersion: remoteVer,
+      remoteDataRevision: remoteRevision,
+      localDataRevision: localRevision,
       remoteRulesVersion,
       remoteSha: res.data.sha256 ? res.data.sha256.slice(0, 8) : null,
       remoteSource,
@@ -393,7 +399,8 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
   const treeMatches = sources?.tree?.sha256
     ? Boolean(inputs.tree && sources.tree.sha256 === inputs.tree.sha256)
     : !hasPassives;
-  const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256 && treeMatches);
+  const reviewedMatches = !sources?.reviewed || sources.reviewed.sha256 === inputs.reviewed?.sha256;
+  const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256 && treeMatches && reviewedMatches);
   return {
     engine: engine && { ...engine, usedByLinks: engine.sha256 === sources?.engine?.sha256 },
     tree: inputs.tree && { sha256: inputs.tree.sha256, usedByLinks: treeMatches },
@@ -402,6 +409,7 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
     market: inputs.market && { source: inputs.market.payload.source, version: inputs.market.payload.mappingVersion, updatedAt: inputs.market.payload.updatedAt, count: inputs.market.payload.stats.length, remote: marketRemote },
     release: release && { state: release.state, version: release.remoteVersion, changedCompanions: release.changedCompanions ?? [], message: release.message },
     links: inputs.links && { compatible, source: inputs.links.source, createdAt: inputs.links.payload.createdAt, coverage: inputs.links.payload.coverage },
+    reviewed: inputs.reviewed && { revision: inputs.reviewed.payload.revision, reviewedAt: inputs.reviewed.payload.reviewedAt, count: Object.keys(inputs.reviewed.payload.affixes).length },
   };
 }
 
@@ -410,6 +418,7 @@ function decodeL10nFile(file, bytes) {
   const valid = file === MODS_FILE ? Object.keys(json.classes ?? {}).length > 0
     : file === TRADE_MAPPING_FILE ? validateMappingPayload(json)
     : file === TRADE_LINKS_FILE ? validateTradeAffixLinks(json)
+    : file === REVIEWED_MAPPINGS_FILE ? Boolean(decodeReviewedMappings(bytes))
     : file === 'uniques-index.json.gz' ? Array.isArray(json.uniques)
     : file === 'bases-index.json.gz' ? Array.isArray(json.bases)
     : file === 'trade-rules.json' ? validateRulesPayload(json)
@@ -456,6 +465,7 @@ async function downloadL10nRelease(probe, files, job) {
     }
   }));
   for (const downloaded of downloads) if (downloaded) files.set(...downloaded);
+  if (!Object.hasOwn(expected, REVIEWED_MAPPINGS_FILE)) files.delete(REVIEWED_MAPPINGS_FILE);
   return downloads.some(entry => entry?.[0] === TRADE_LINKS_FILE);
 }
 
@@ -501,6 +511,7 @@ async function updateL10nFiles(ctx, mode, job) {
     let updateMethod = mode;
     let marketNote = null;
     let downloadedLinks = false;
+    let releaseManifest = null;
     job.phase = 'check';
     job.percent = 3;
     if (mode === 'release') {
@@ -514,6 +525,7 @@ async function updateL10nFiles(ctx, mode, job) {
       }
       if (probe.downloadUrl) {
         downloadedLinks = await downloadL10nRelease(probe, files, job);
+        releaseManifest = probe.manifest;
         updateMethod = probe.remoteSource;
       } else {
         throw new Error(probe.message || '远端签名词库包暂不可用。');
@@ -527,30 +539,31 @@ async function updateL10nFiles(ctx, mode, job) {
       const overrides = readL10nOverrides(ctx.dataDir, mods.updatedAt);
       if (overrides) files.set(MODS_FILE, gzipSync(JSON.stringify({ ...mods, updatedAt: overrides.updatedAt, classes: { ...mods.classes, ...overrides.classes } })));
     }
+    const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+    if (mode !== 'release' && reviewed) {
+      const source = decodeL10nFile(MODS_FILE, files.get(MODS_FILE));
+      const translated = applyReviewedTranslations(source, reviewed);
+      if (JSON.stringify(source) !== JSON.stringify(translated)) files.set(MODS_FILE, gzipSync(JSON.stringify(translated)));
+    }
     const modsBytes = files.get(MODS_FILE);
     const marketBytes = files.get(TRADE_MAPPING_FILE);
     const currentTree = inspectTreeData({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
     let linkData = files.has(TRADE_LINKS_FILE) ? decodeL10nFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)) : null;
-    const hasPassives = Boolean(linkData?.passives && Object.keys(linkData.passives).length);
-    const treeCompatible = linkData?.sources?.tree?.sha256
-      ? Boolean(currentTree && linkData.sources.tree.sha256 === currentTree.sha256)
-      : !hasPassives;
     const modsAndMarketCompatible = Boolean(
       linkData
       && linkData.sources.mods?.sha256 === sha256Buffer(modsBytes)
       && linkData.sources.market?.sha256 === sha256Buffer(marketBytes),
     );
-    const compatible = modsAndMarketCompatible && treeCompatible;
     if (downloadedLinks && !modsAndMarketCompatible) throw new Error('发布的关联包与词库版本不一致，已保留原词库。');
     const engine = await inspectTradeEngine(ctx.engineDir);
     if (mode === 'local' && !engine) throw new Error('请先配置已初始化的 PoB2 引擎，再重建关联。');
-    if (engine && (mode !== 'release' || !compatible || linkData?.sources.engine.sha256 !== engine.sha256)) {
+    if (engine && mode !== 'release') {
       job.phase = 'build';
       job.percent = 91;
       job.message = '正在用 PoB2 交易哈希重建词缀、中文别名与官方市集的关联…';
-      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, engineDir: ctx.engineDir, baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
+      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir: ctx.engineDir, baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
       if (rebuilt.payload.sources.engine.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
-      files.set('uniques-index.json.gz', buildUniquesIndex({ engineDir: ctx.engineDir, modsBytes, marketBytes }).bytes);
+      files.set('uniques-index.json.gz', buildUniquesIndex({ engineDir: ctx.engineDir, modsBytes, marketBytes, reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE) }).bytes);
       files.set('bases-index.json.gz', buildBasesIndex({ engineDir: ctx.engineDir }).bytes);
       const verified = await inspectTradeEngine(ctx.engineDir);
       if (verified?.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
@@ -565,7 +578,7 @@ async function updateL10nFiles(ctx, mode, job) {
     job.percent = 95;
     job.message = '正在核验词条 ID、词条域、数值范围、汉化关联与匹配覆盖变化…';
     const audit = assertDataAudit(auditL10nFiles(files, { treeBytes: currentTree?.bytes, previousFiles,
-      requireLinks: Boolean(linkData), requireTreeMatch: Boolean(engine) }));
+      requireLinks: Boolean(linkData), requireTreeMatch: mode !== 'release' && Boolean(engine) }));
     const auditSummary = { schema: audit.schema, checkedAt: audit.checkedAt, checked: audit.checked, coverage: audit.coverage, warnings: audit.warnings.length,
       changes: audit.changes && { added: audit.changes.added.length, removed: audit.changes.removed.length, changed: audit.changes.changed.length } };
     files.set('data-audit.json', Buffer.from(JSON.stringify(audit, null, 2) + '\n'));
@@ -578,6 +591,7 @@ async function updateL10nFiles(ctx, mode, job) {
     if (files.has('trade-rules.json')) companions['trade-rules.json'].version = decodeL10nFile('trade-rules.json', files.get('trade-rules.json')).rulesVersion;
     files.set('l10n-manifest.json', Buffer.from(JSON.stringify({
       schema: 1, kind: 'l10n', patch: mods.patch, updatedAt: mods.updatedAt,
+      dataRevision: releaseManifest?.dataRevision ?? reviewed?.revision ?? 0,
       slugCount: Object.keys(mods.classes).length,
       gemCount: Object.keys(mods.gems ?? {}).length,
       passiveCount: Object.keys(mods.passives ?? {}).length,
@@ -588,6 +602,7 @@ async function updateL10nFiles(ctx, mode, job) {
     job.percent = 97;
     job.message = '正在切换已校验的数据版本…';
     await activateL10nFiles(ctx.dataDir, files);
+    if (mode === 'release') await unlink(join(ctx.dataDir, '.l10n-cache', 'overrides.json')).catch(() => {});
     clearAffixCache();
     clearGemPackCache();
     reloadTreeData();

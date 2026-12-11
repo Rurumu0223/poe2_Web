@@ -4,15 +4,20 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReleasePrivateKey, signReleaseManifest } from './release-signing.mjs';
+import { L10N_FILES } from '../l10n-store.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const outRoot = resolve(root, '..', 'releases');
 const appManifestBase = JSON.parse(readFileSync(join(root, 'app-manifest.json'), 'utf8'));
-const version = (process.argv[2]?.trim() || appManifestBase.version).replace(/^v/, '');
+const versionArg = process.argv[2]?.startsWith('--') ? null : process.argv[2]?.trim();
+const version = (versionArg || appManifestBase.version).replace(/^v/, '');
 if (version !== appManifestBase.version) throw new Error('构建版本必须与 app-manifest.json 一致。');
 const privateKey = readReleasePrivateKey();
 const commit = execFileSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
 const stageBase = join(outRoot, '_stage');
+const onlyIndex = process.argv.indexOf('--only');
+const only = onlyIndex < 0 ? null : process.argv[onlyIndex + 1];
+if (onlyIndex >= 0 && !['l10n', 'assets', 'app'].includes(only)) throw new Error('--only 必须指定 l10n、assets 或 app。');
 
 function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf8');
@@ -39,7 +44,7 @@ function buildL10n() {
   mkdirSync(output, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(source, 'l10n-manifest.json'), 'utf8'));
   const companions = {};
-  for (const file of ['poe2db-mods.json.gz', 'trade-rules.json', 'trade2-mapping.json.gz', 'trade-affix-links.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz']) {
+  for (const file of L10N_FILES.filter(name => name !== 'l10n-manifest.json')) {
     copyFileSync(join(source, file), join(output, file));
     if (file === manifest.file) continue;
     companions[file] = fileMetadata(join(source, file));
@@ -89,7 +94,7 @@ function buildApp() {
   const desktop = builds.map(name => join(desktopOut, name)).find(path => existsSync(join(path, 'poe2-web-desktop-' + version + '-x64-portable.zip')));
   if (desktop) {
     const bundled = join(desktop, 'poe2-web-desktop-portable', 'payload', 'web', 'l10n');
-    for (const name of ['poe2db-mods.json.gz', 'trade2-mapping.json.gz', 'trade-affix-links.json.gz', 'trade-rules.json', 'uniques-index.json.gz', 'bases-index.json.gz']) {
+    for (const name of L10N_FILES.filter(file => file !== 'l10n-manifest.json')) {
       if (!existsSync(join(bundled, name)) || fileMetadata(join(bundled, name)).sha256 !== fileMetadata(join(root, 'l10n', name)).sha256) {
         throw new Error('桌面包内置词库与本次数据不同，请重新构建桌面版本。');
       }
@@ -110,10 +115,10 @@ try {
   const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
   execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
   rmSync(stageBase, { recursive: true, force: true });
-  buildL10n();
-  buildAssets();
-  buildApp();
-  for (const directory of ['l10n', 'assets', 'app']) {
+  if (!only || only === 'l10n') buildL10n();
+  if (!only || only === 'assets') buildAssets();
+  if (!only || only === 'app') buildApp();
+  for (const directory of only ? [only] : ['l10n', 'assets', 'app']) {
     console.log(directory + '/');
     for (const name of readdirSync(join(outRoot, directory))) {
       console.log('  ' + name + '  ' + (statSync(join(outRoot, directory, name)).size / 1024).toFixed(1) + ' KB');

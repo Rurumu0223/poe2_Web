@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { decodeReviewedMappings, hashData, tradeRolls } from '../trade-affix-links.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
@@ -61,10 +62,14 @@ function formatNum(n) {
   return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
 }
 
-function extractModRanges(line) {
+function extractModRanges(line, officialText) {
   const ranges = [];
   const tokenPattern = /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|(?<![A-Za-z0-9_])([+-]?\d+(?:\.\d+)?)(?![A-Za-z0-9_])/g;
-  for (const m of line.matchAll(tokenPattern)) {
+  const officialRolls = officialText ? tradeRolls(officialText, line) : null;
+  const inverse = /\breduced\b/i.test(line) && /\bincreased\b/i.test(officialText ?? '')
+    || /\bless\b/i.test(line) && /\bmore\b/i.test(officialText ?? '');
+  if (officialRolls) ranges.push(...officialRolls.map(([lo, hi]) => inverse ? [-hi, -lo] : [lo, hi]));
+  for (const m of officialRolls ? [] : line.matchAll(tokenPattern)) {
     if (m[1] !== undefined && m[2] !== undefined) {
       const a = Number(m[1]);
       const b = Number(m[2]);
@@ -165,6 +170,8 @@ function matchTradeStat(bySkel, text, isImplicit) {
     hits = bySkel.get(skel.replace(/\bless\b/i, 'more'));
   }
   if (!hits?.length) return null;
+  hits = hits.filter(hit => tradeRolls(hit.en, text) !== null);
+  if (!hits.length) return null;
   const preferredDomains = isImplicit ? ['implicit', 'enchant', 'explicit'] : ['explicit', 'implicit'];
   let pool = [];
   for (const d of preferredDomains) {
@@ -252,8 +259,8 @@ function parseUniqueBlock(blockText, fileName, { twUniques, cnUniques, twItems, 
     if (isImp) remImp--;
 
     const skel = normalizeSkeleton(text);
-    const rangeInfo = extractModRanges(text);
     const matched = matchTradeStat(bySkel, text, isImp);
+    const rangeInfo = extractModRanges(text, matched?.en);
     const isExclusive = !isImp && Boolean(skel) && !normalSkels.has(skel);
 
     const modRec = {
@@ -288,7 +295,7 @@ function parseUniqueBlock(blockText, fileName, { twUniques, cnUniques, twItems, 
   };
 }
 
-export function buildUniquesIndex({ engineDir, modsBytes, marketBytes }) {
+export function buildUniquesIndex({ engineDir, modsBytes, marketBytes, reviewedBytes }) {
   const uniquesDir = join(engineDir, 'PoE2', 'Data', 'Uniques');
   const localePath = (locale, file) => join(engineDir, 'Data', 'poe2', locale, file);
   if (!existsSync(uniquesDir)) {
@@ -316,6 +323,25 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes }) {
   }
 
   const uniques = [...uniquesByName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const reviewed = decodeReviewedMappings(reviewedBytes);
+  const stats = new Map(JSON.parse(gunzipSync(marketBytes)).stats.map(stat => [stat.id, stat]));
+  for (const u of uniques) {
+    const decision = reviewed?.uniques?.[u.name];
+    if (!decision || decision.sourceHash !== hashData(JSON.stringify([u.base, u.imp.map(mod => mod.en), u.exp.map(mod => mod.en)]))) continue;
+    u.reviewedSourceHash = decision.sourceHash;
+    for (const kind of ['imp', 'exp']) u[kind] = decision[kind].map(source => {
+      const stat = stats.get(source.statId);
+      const skel = normalizeSkeleton(source.en);
+      const ranges = stat ? tradeRolls(stat.en, source.en) : null;
+      const canonical = text => normalizeSkeleton(text).replace(/\breduced\b/g, 'increased').replace(/\bless\b/g, 'more');
+      if (source.statId && (!stat || !ranges || canonical(stat.en) !== canonical(source.en)
+        || source.officialText && source.officialText !== stat.en)) throw new Error(`已核验暗金 ${u.name} 的官方定义已变化。`);
+      return { en: source.en, tw: source.tw ?? stat?.tw ?? null, cn: source.cn ?? stat?.cn ?? stat?.tw ?? null,
+        statId: source.statId ?? null, d: stat?.d ?? (kind === 'imp' ? 'implicit' : 'explicit'),
+        ...extractModRanges(source.en, stat?.en), skel, excl: kind === 'exp' && !normalSkels.has(skel) || undefined,
+        ...(source.reason ? { reason: source.reason } : {}) };
+    }).map(({ rangeText, isRangeMod, ...mod }) => ({ ...mod, range: rangeText, isRange: isRangeMod || undefined }));
+  }
   if (!uniques.length) throw new Error('PoB2 暗金数据为空。');
   const exclByStatId = new Map();
   const exclBySkel = new Map();
@@ -356,6 +382,7 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes }) {
       btw: u.baseTw,
       bcn: u.baseCn,
       cat: u.cat,
+      ...(u.reviewedSourceHash ? { reviewedSourceHash: u.reviewedSourceHash } : {}),
       imp: u.imp.map(({ skel, ...rest }) => rest),
       exp: u.exp.map(({ skel, ...rest }) => rest),
     })),
@@ -379,7 +406,8 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes }) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const engineDir = process.env.POB2_ENGINE_DIR || join(pobRoot, 'runtime', 'engine');
   const { bytes, summary } = buildUniquesIndex({ engineDir, marketBytes: readFileSync(tradeMappingPath),
-    modsBytes: existsSync(poe2dbModsPath) ? readFileSync(poe2dbModsPath) : null });
+    modsBytes: existsSync(poe2dbModsPath) ? readFileSync(poe2dbModsPath) : null,
+    reviewedBytes: existsSync(join(rootDir, 'l10n', 'reviewed-mappings.json')) ? readFileSync(join(rootDir, 'l10n', 'reviewed-mappings.json')) : null });
   writeFileSync(outPath, bytes);
   console.log('Generated:', outPath, summary);
 }

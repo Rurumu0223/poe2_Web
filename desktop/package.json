@@ -1,6 +1,6 @@
 {
   "name": "poe2-web-desktop",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0"

@@ -3,10 +3,10 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { auditL10nFiles, assertDataAudit, decodeDataFile } from '../data-audit.mjs';
-import { affixLinkKey, buildTradeAffixLinks, hashData, inspectTradeEngine } from '../trade-affix-links.mjs';
-import { L10N_FILES, MODS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from '../l10n-store.mjs';
+import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, hashData, inspectTradeEngine } from '../trade-affix-links.mjs';
+import { L10N_FILES, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from '../l10n-store.mjs';
 import { buildUniquesIndex } from './build-uniques-index.mjs';
 import { buildBasesIndex } from './build-bases-index.mjs';
 import { buildTradeDraftFromItem, compileTradeLink, reloadTradeMapping } from '../trade-search.mjs';
@@ -89,6 +89,12 @@ export async function auditDataDirectory(directory, { prepare = false, engineDir
   await validateAssetsPackage(treeDirectory, assetsManifest);
   const files = await readAuditFiles(directory);
   const previousFiles = new Map(files);
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  if (prepare && reviewed) {
+    const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+    const translated = applyReviewedTranslations(mods, reviewed);
+    if (JSON.stringify(mods) !== JSON.stringify(translated)) files.set(MODS_FILE, gzipSync(JSON.stringify(translated)));
+  }
   const treePath = join(treeDirectory, 'tree', '0_5', 'data.json.gz');
   const treeBytes = existsSync(treePath) ? await readFile(treePath) : null;
   let expected;
@@ -99,11 +105,11 @@ export async function auditDataDirectory(directory, { prepare = false, engineDir
     const treeRoot = await mkdtemp(join(tmpdir(), 'poe2-audit-source-'));
     try {
       await cp(treeDirectory, join(treeRoot, 'assets'), { recursive: true });
-      expected = await buildTradeAffixLinks({ modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), engineDir, baseRoot: treeRoot, dataDir: treeRoot });
+      expected = await buildTradeAffixLinks({ modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir, baseRoot: treeRoot, dataDir: treeRoot });
       if (prepare) {
         const derived = new Map([
           [TRADE_LINKS_FILE, expected.bytes],
-          ['uniques-index.json.gz', buildUniquesIndex({ engineDir, modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE) }).bytes],
+          ['uniques-index.json.gz', buildUniquesIndex({ engineDir, modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE) }).bytes],
           ['bases-index.json.gz', buildBasesIndex({ engineDir }).bytes],
         ]);
         for (const [name, bytes] of derived) if (!sameDerivedData(files.get(name), bytes)) files.set(name, bytes);
@@ -133,6 +139,9 @@ export async function auditDataDirectory(directory, { prepare = false, engineDir
       return metadata?.sha256 === hashData(bytes);
     });
     delete manifest.signature;
+    if (reviewed) manifest.dataRevision = reviewed.revision;
+    manifest.size = files.get(MODS_FILE).length;
+    manifest.sha256 = hashData(files.get(MODS_FILE));
     manifest.companions = {};
     for (const [name, bytes] of files) {
       if ([MODS_FILE, 'l10n-manifest.json'].includes(name)) continue;
@@ -143,7 +152,7 @@ export async function auditDataDirectory(directory, { prepare = false, engineDir
       warnings: report.warnings.length, roundTrips: { queries: report.roundTrips?.queries, imports: report.roundTrips?.imports } };
     files.set('l10n-manifest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));
     // Only replace derived files after the entire candidate has passed validation.
-    for (const name of [TRADE_LINKS_FILE, 'uniques-index.json.gz', 'bases-index.json.gz', 'l10n-manifest.json']) {
+    for (const name of [MODS_FILE, TRADE_LINKS_FILE, 'uniques-index.json.gz', 'bases-index.json.gz', 'l10n-manifest.json']) {
       if (!previousFiles.get(name)?.equals(files.get(name))) await writeFile(join(directory, name), files.get(name));
     }
   }

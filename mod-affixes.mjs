@@ -5,8 +5,8 @@ import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
 import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
-import { l10nFileCandidates, MODS_FILE, readL10nOverrides, withL10nWrite } from './l10n-store.mjs';
-import { affixLinkKey, getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
+import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, withL10nWrite } from './l10n-store.mjs';
+import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
 
 const poe2dbOrigins = {
@@ -248,7 +248,7 @@ function normalizePoolRecord(raw, poolName) {
   };
 }
 
-function compileClassPools(poolsObj) {
+function compileClassPools(poolsObj, reviewed) {
   const pools = new Map();
   for (const [poolName, rawMods] of Object.entries(poolsObj ?? {})) {
     if (!Array.isArray(rawMods) || !rawMods.length) continue;
@@ -300,6 +300,20 @@ function compileClassPools(poolsObj) {
         if (entry.affixLinkKey) byAffixKey.set(entry.affixLinkKey, entry);
         if (!bySkeleton.has(entry.skeletonKey)) bySkeleton.set(entry.skeletonKey, []);
         bySkeleton.get(entry.skeletonKey).push(entry);
+        const parts = reviewed?.affixes?.[entry.affixLinkKey]?.link?.parts;
+        if (parts?.length === 1 && parts[0].sourceText) {
+          let index = 0;
+          const legacyText = parts[0].sourceText.replace(/#/g, () => {
+            const range = parts[0].ranges[index++];
+            return range ? (range[0] === range[1] ? String(range[0]) : `(${range[0]}-${range[1]})`) : '#';
+          });
+          const legacy = compileTemplate(legacyText);
+          if (legacy && legacy.skeletonKey !== entry.skeletonKey && index === parts[0].ranges.length) {
+            const aliases = bySkeleton.get(legacy.skeletonKey) ?? [];
+            aliases.push({ ...entry, ...legacy, enTemplate: legacyText });
+            bySkeleton.set(legacy.skeletonKey, aliases);
+          }
+        }
         if (entry.lineCount > 1 && Array.isArray(entry.lineParts)) {
           for (const part of entry.lineParts) {
             if (!part.skeleton) continue;
@@ -369,7 +383,9 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
 
   const overrides = readL10nOverrides(dataDir, payload?.updatedAt)?.classes ?? {};
 
-  const rawClasses = { ...(payload?.classes ?? {}), ...overrides };
+  const reviewedPath = l10nFileCandidates(rootDir, dataDir, REVIEWED_MAPPINGS_FILE).find(([path]) => existsSync(path))?.[0];
+  const reviewed = reviewedPath ? decodeReviewedMappings(readFileSync(reviewedPath)) : null;
+  const rawClasses = applyReviewedTranslations({ classes: { ...(payload?.classes ?? {}), ...overrides } }, reviewed).classes;
   const db = {
     patch: payload?.patch ?? null,
     updatedAt: payload?.updatedAt ?? null,
@@ -377,6 +393,7 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
     overrideSlugs: Object.keys(overrides),
     baseToSlug: loadBaseToSlug(installRoot),
     rawClasses,
+    reviewed,
     compiledClasses: new Map(),
   };
   dbCache.set(key, db);
@@ -422,7 +439,7 @@ export async function updateL10nSlug(rootDir, installRoot, slug, dataDir = rootD
 function getCompiledClass(db, slug) {
   if (!db || !slug || !db.rawClasses[slug]) return null;
   if (!db.compiledClasses.has(slug)) {
-    db.compiledClasses.set(slug, compileClassPools(db.rawClasses[slug]));
+    db.compiledClasses.set(slug, compileClassPools(db.rawClasses[slug], db.reviewed));
   }
   return db.compiledClasses.get(slug);
 }
