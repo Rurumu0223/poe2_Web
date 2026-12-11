@@ -338,8 +338,10 @@ function loadSavedDraft() {
 export function setupUpgradePlanner({
   $, api, make, art, getLang, getBuild, getReference,
   getWeaponSet, getReferenceWeaponSet, getModifierSources,
+  projectLedgerRow, shouldIncludeFilteredRow, canCompareLedgerRow,
   describeOnHover, hideTooltip, highlightSource,
   onOpenTradeSpec, onWishlistUpdated, onNotice, onClose,
+  onWorkspaceRender,
 }) {
   const host = $('upgrade-planner-page');
   if (!host) return null;
@@ -355,6 +357,10 @@ export function setupUpgradePlanner({
   let solving = false;
   let activeRequestId = null;
   let openAffixLockPos = null;
+  let changedPoolKeys = new Set();
+  let workspaceSearch = '';
+  let inspecting = false;
+  let workspaceSolveButton = null;
   let searchDropdownItems = [];
   let editedThresholdsByPlanPos = {}; // planId -> { posId -> thresholdMap }
   let revalidatedByPlan = {}; // planId -> { validated, difficulty, tradeBatch }
@@ -393,6 +399,63 @@ export function setupUpgradePlanner({
     };
   }
 
+  function unavailableGoalReason(goal) {
+    if (draft.sourceMode !== 'build' || !getBuild?.()) return '';
+    const keys = goal.type === 'tripleResist' || goal.metricKey === 'tripleResist'
+      ? ['stat:FireResist:points:global', 'stat:ColdResist:points:global', 'stat:LightningResist:points:global']
+      : [goal.metricKey];
+    const lang = getLang?.() ?? 'tw';
+    if (goal.mode === 'delta' && keys.some(key => !Number.isFinite(inspectData?.problem?.baselineValues?.[key]))) {
+      return lang === 'en' ? 'No calculable baseline for the current sources'
+        : lang === 'tw' ? '目前來源沒有可計算的基準值' : '当前来源没有可计算的基线值';
+    }
+    if (['match_reference', 'reference_plus'].includes(goal.mode)) {
+      const ref = getReference?.();
+      if (!ref) return lang === 'en' ? 'Load a reference build to use this goal'
+        : lang === 'tw' ? '需要載入參照配裝' : '需要加载参照配装';
+      const cur = getBuild?.();
+      const ledger = cur?.modifierLedgers?.[draft.weaponSet] ?? cur?.modifierLedger;
+      const refLedger = ref.modifierLedgers?.[getReferenceWeaponSet?.() || draft.weaponSet] ?? ref.modifierLedger;
+      const mask = effectiveSourceMask();
+      if (keys.some(key => {
+        const refRow = refLedger?.rows?.find(row => row.rowKey === key);
+        const curRow = ledger?.rows?.find(row => row.rowKey === key) ?? refRow;
+        return !refRow || !Number.isFinite(projectLedgerRow?.(refRow, mask)?.filteredValue)
+          || (canCompareLedgerRow && !canCompareLedgerRow(curRow, ledger, refLedger, mask).comparable);
+      })) return lang === 'en' ? 'No comparable reference value for the current sources'
+        : lang === 'tw' ? '目前來源下無可比較的參照值' : '当前来源下无可比较的参照值';
+    }
+    return '';
+  }
+
+  function renderPausedGoals() {
+    const paused = draft.goals.filter(goal => unavailableGoalReason(goal));
+    if (!paused.length) return null;
+    const lang = getLang?.() ?? 'tw';
+    const box = make('div', 'notice upg-paused-goals');
+    box.setAttribute('role', 'status');
+    box.append(make('strong', '', lang === 'en' ? 'Paused goals (excluded from this calculation)'
+      : lang === 'tw' ? '暫停的目標（此次不參與計算）' : '暂停的目标（本次不参与计算）'));
+    for (const goal of paused) {
+      const metric = (inspectData?.problem?.metrics ?? []).find(entry => entry.metricKey === goal.metricKey)
+        ?? metricCatalog.find(entry => entry.metricKey === goal.metricKey);
+      const row = make('div', 'upg-paused-goal');
+      const label = pickLangLabel(metric?.labelByLang, goal.metricKey);
+      row.append(make('span', '', `${label} · ${unavailableGoalReason(goal)}`));
+      const remove = make('button', 'button upg-mini-btn', lang === 'en' ? 'Remove' : '移除');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `${remove.textContent} ${label}`);
+      remove.addEventListener('click', () => {
+        draft.goals.splice(draft.goals.indexOf(goal), 1);
+        markConfigChanged();
+        renderAll();
+      });
+      row.append(remove);
+      box.append(row);
+    }
+    return box;
+  }
+
   function buildProblemPayload() {
     const mask = effectiveSourceMask();
     const curBuild = getBuild?.();
@@ -401,8 +464,14 @@ export function setupUpgradePlanner({
 
     const affixLocks = [];
     for (const [posId, list] of Object.entries(draft.affixLocksByPos ?? {})) {
+      if (useBuild && !draft.swappablePositionIds?.includes(posId)) continue;
       for (const l of list ?? []) {
-        if (l?.enabled) affixLocks.push({ positionId: posId, ...l });
+        if (!l?.enabled) continue;
+        if (useBuild && onWorkspaceRender) {
+          const item = inspectData?.problem?.positions?.find(pos => pos.positionId === posId)?.currentItem;
+          if (!l.preserveCurrent || item?.instanceId !== l.instanceId) continue;
+        }
+        affixLocks.push({ positionId: posId, ...l });
       }
     }
 
@@ -457,7 +526,7 @@ export function setupUpgradePlanner({
       referenceHistoryId: refBuild?.historyId || null,
       sourceMask: mask,
       swappablePositionIds: draft.swappablePositionIds,
-      goals: (draft.goals ?? []).map(g => ({ ...g })),
+      goals: (draft.goals ?? []).filter(goal => !unavailableGoalReason(goal)).map(g => ({ ...g })),
       guards,
       allowLossKeys: draft.allowLossKeys ?? [],
       guardOnlyKeys: draft.guardOnlyKeys ?? null,
@@ -468,26 +537,38 @@ export function setupUpgradePlanner({
 
   async function refreshInspect() {
     const revision = ++inspectRevision;
+    inspecting = true;
+    if (workspaceSolveButton) workspaceSolveButton.disabled = true;
     try {
       const payload = buildProblemPayload();
       // Pass inspect request without throwing on initial incomplete reference goals
-      const inspectPayload = { ...payload, goals: (payload.goals ?? []).filter(g => g.mode === 'absolute' ? Number.isFinite(Number(g.target)) : true) };
+      const inspectPayload = { ...payload, affixLocks: [], goals: draft.sourceMode === 'build' ? []
+        : (payload.goals ?? []).filter(g => g.mode === 'absolute' ? Number.isFinite(Number(g.target)) : true) };
       let data;
       try {
         data = await api('/api/upgrade/inspect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ problemInput: inspectPayload }),
+          body: JSON.stringify({ problemInput: inspectPayload, includePositionPotentials: draft.sourceMode !== 'build' }),
         });
       } catch {
         data = await api('/api/upgrade/inspect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ problemInput: { ...inspectPayload, goals: [] } }),
+          body: JSON.stringify({ problemInput: { ...inspectPayload, goals: [] }, includePositionPotentials: draft.sourceMode !== 'build' }),
         });
       }
       if (revision !== inspectRevision) return;
       inspectData = data;
+      if (draft.sourceMode === 'build' && onWorkspaceRender) {
+        const eligible = (data.problem?.positions ?? []).filter(pos =>
+          pos.lockReason !== 'source_excluded' && pos.lockReason !== 'requires_tree_recalc' && pos.currentItem?.instanceId
+        );
+        const eligibleIds = new Set(eligible.map(pos => pos.positionId));
+        draft.swappablePositionIds = (draft.swappablePositionIds ?? []).filter(id => eligibleIds.has(id));
+        if (!draft.swappablePositionIds.length && eligible.length) draft.swappablePositionIds = [eligible[0].positionId];
+        persistDraft();
+      }
       if (Array.isArray(data.metrics) && data.metrics.length) {
         metricCatalog = data.metrics;
       }
@@ -498,13 +579,16 @@ export function setupUpgradePlanner({
       }
     } catch (err) {
       if (revision !== inspectRevision) return;
+      inspectData = null;
       onNotice?.(err.message || '检视规划状态失败');
     }
+    if (revision !== inspectRevision) return;
+    inspecting = false;
     renderAll();
   }
 
   async function startSolve() {
-    if (solving) return;
+    if (solving || inspecting) return;
     const problemInput = buildProblemPayload();
     if (!(problemInput.goals?.length)) {
       onNotice?.(ui().noPlansYet);
@@ -533,13 +617,17 @@ export function setupUpgradePlanner({
         return;
       }
     }
-    const unlockedCount = (inspectData?.problem?.positions ?? []).filter(p => !p.locked).length;
+    const unlockedCount = (inspectData?.problem?.positions ?? []).filter(p =>
+      p.lockReason !== 'source_excluded' && p.lockReason !== 'requires_tree_recalc'
+      && (Array.isArray(draft.swappablePositionIds) ? draft.swappablePositionIds.includes(p.positionId) : !p.locked)
+    ).length;
     if (draft.sourceMode === 'build' && inspectData && unlockedCount === 0) {
       onNotice?.('请先至少勾选 1 个允许替换的部位。');
       return;
     }
 
     solving = true;
+    onNotice?.('');
     const solveRevision = configRevision;
     activeRequestId = `upg_ui_${Date.now().toString(36)}`;
     editedThresholdsByPlanPos = {};
@@ -671,7 +759,8 @@ export function setupUpgradePlanner({
     }
     draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(k => k !== metricKey);
     markConfigChanged();
-    refreshInspect();
+    if (draft.sourceMode === 'build') renderAll();
+    else refreshInspect();
   }
 
   function renderHeader() {
@@ -1031,7 +1120,10 @@ export function setupUpgradePlanner({
     }
 
     // Guards & Allow Loss policies
-    const goalKeySet = new Set((problem?.goals ?? []).map(g => g.metricKey));
+    const goalKeySet = new Set(draft.goals.filter(goal => !unavailableGoalReason(goal)).flatMap(goal =>
+      goal.type === 'tripleResist' || goal.metricKey === 'tripleResist'
+        ? ['stat:FireResist:points:global', 'stat:ColdResist:points:global', 'stat:LightningResist:points:global']
+        : [goal.metricKey]));
     const guardKeys = (problem?.metrics ?? []).filter(m =>
       !goalKeySet.has(m.metricKey)
       && Number.isInteger(problem?.baselineScaled?.[m.metricKey])
@@ -1459,9 +1551,15 @@ export function setupUpgradePlanner({
 
     // Proof & scope banner (NEVER over-claim when truncated/cancelled/timeout!)
     const proofBar = make('div', 'upg-proof-bar');
+    const plans = solution?.plans ?? [];
+    const lang = getLang?.() ?? 'tw';
+    const incompleteSearch = lang === 'en' ? 'Search incomplete' : lang === 'tw' ? '搜尋尚未完成' : '搜索尚未完成';
+    const noPlanTruncated = lang === 'en' ? 'No full match in the sampled candidates' : lang === 'tw'
+      ? '目前候選樣本未找到全達標方案' : '当前候选样本未找到全达标方案';
     const proofText = proofs.catalogTruncated
-      ? t.proofTruncated
-      : (proofs.minChanges === 'proven_minimal' ? t.proofMinimal : (proofs.exhaustedAllAllowedLayers ? t.proofOptimal : t.proofBudget));
+      ? (plans.length ? t.proofTruncated : noPlanTruncated)
+      : (proofs.minChanges === 'proven_minimal' ? t.proofMinimal : (proofs.exhaustedAllAllowedLayers ? t.proofOptimal : plans.length ? t.proofBudget
+        : incompleteSearch));
     proofBar.append(make('span', 'upg-proof-chip', proofText));
     proofBar.append(make('span', 'upg-proof-meta', `耗时 ${stats.elapsedMs ?? 0} ms · 已搜索层 [${(stats.completedLayers ?? []).join(', ')}] · 候选 ${stats.feasibleCount ?? 0} 个可行组合`));
     if (proofs.searchScopeNote) {
@@ -1469,10 +1567,12 @@ export function setupUpgradePlanner({
     }
     sec.append(proofBar);
 
-    const plans = solution?.plans ?? [];
     if (!plans.length) {
       const nearBox = make('div', 'upg-nearmiss-box');
-      nearBox.append(make('h4', '', t.nearMissTitle));
+      const nearMisses = solution?.nearMisses ?? [];
+      nearBox.append(make('h4', '', nearMisses.length ? t.nearMissTitle
+        : (getLang?.() === 'en' ? 'No plan found within the current search scope.' : getLang?.() === 'tw'
+          ? '目前搜尋範圍內暫未找到全達標方案。' : '当前搜索范围内暂未找到全达标方案。')));
       for (const nm of solution?.nearMisses ?? []) {
         const card = make('div', 'upg-nearmiss-card');
         card.append(make('strong', '', `${nm.planId} (更换 ${nm.changedPositionCount} 件)`));
@@ -1725,18 +1825,365 @@ export function setupUpgradePlanner({
     return sec;
   }
 
+  function renderBuildWorkspace() {
+    const problem = inspectData?.problem;
+    const workspace = make('section', 'upg-workspace');
+    if (!problem) {
+      workspace.append(make('p', 'notice', '正在读取配装词条…'));
+      return workspace;
+    }
+    const lang = getLang?.() ?? 'tw';
+    const copy = lang === 'en' ? {
+      gear: 'Select items to replace', jewels: 'Passive jewels', current: 'Character modifiers', pool: 'Selected items',
+      columns: ['Modifier', 'Current', 'Target', '', 'Item total', 'Gain'], local: 'Local', sheet: 'Sheet',
+      hint: 'Disabled fields show modifiers that cannot currently be used in planning.',
+      tree: 'Passive tree data is incomplete, so global totals and protection may be incomplete.',
+      lock: (value, lower, goal) => `Locked: total must be ${lower ? 'at most' : 'at least'} ${value} · Click to unlock${goal ? ' and clear target' : ''}`,
+      unlocked: 'Unlocked: click to lock the current total',
+      lockUnsupported: 'This modifier cannot currently be locked', affixes: 'Item affix locks',
+      unavailable: 'Source disabled or affects the passive tree', noId: 'This affix has no recognized identifier',
+      empty: 'Select equipment or jewels to build the modifier pool.', solve: 'Calculate upgrades', advanced: 'Other goals and planning options',
+      slots: ['Main hand', 'Off hand', 'Helmet', 'Body armour', 'Amulet', 'Ring I', 'Ring II', 'Belt', 'Gloves', 'Boots'],
+    } : lang === 'tw' ? {
+      gear: '選擇可更換裝備', jewels: '天賦珠寶', current: '角色詞條總覽', pool: '已選物品詞條池',
+      columns: ['詞條', '目前', '計畫值', '', '目前加值', '提升值'], local: '局部', sheet: '面板',
+      hint: '灰色輸入框表示該詞條目前只供查看，尚不能用於規劃計算。',
+      tree: '天賦資料不完整，全域總值與保底可能不完整。',
+      lock: (value, lower, goal) => `已鎖定：換裝後總值不得${lower ? '高於' : '低於'} ${value} · 點擊解鎖${goal ? '並清空目標' : ''}`,
+      unlocked: '未鎖定：點擊鎖定目前總值',
+      lockUnsupported: '此詞條目前無法鎖定', affixes: '物品詞綴鎖',
+      unavailable: '來源關閉或影響天賦樹，無法更換', noId: '該詞綴缺少可識別的詞綴標識',
+      empty: '點選裝備或珠寶，將其詞條加入詞條池。', solve: '開始規劃計算', advanced: '其他目標與規劃選項',
+      slots: ['主手', '副手', '頭盔', '胸甲', '項鍊', '戒指 I', '戒指 II', '腰帶', '手套', '鞋履'],
+    } : {
+      gear: '选择可更换装备', jewels: '天赋珠宝', current: '角色词条总览', pool: '已选物品词条池',
+      columns: ['词条', '当前', '计划值', '', '当前加值', '提升值'], local: '局部', sheet: '面板',
+      hint: '灰色输入框表示该词条目前只供查看，尚不能用于规划计算。',
+      tree: '天赋数据不完整，全局总值与保底可能不完整。',
+      lock: (value, lower, goal) => `已锁定：换装后总值不得${lower ? '高于' : '低于'} ${value} · 点击解锁${goal ? '并清空目标' : ''}`,
+      unlocked: '未锁定：点击锁定当前总值',
+      lockUnsupported: '此词条目前无法锁定', affixes: '物品词缀锁',
+      unavailable: '来源关闭或影响天赋树，无法更换', noId: '该词缀缺少可识别的词缀标识',
+      empty: '点击装备或珠宝，将其词条加入词条池。', solve: '开始规划计算', advanced: '其他目标与规划选项',
+      slots: ['主手', '副手', '头盔', '胸甲', '项链', '戒指 I', '戒指 II', '腰带', '手套', '鞋履'],
+    };
+    const selected = new Set(draft.swappablePositionIds ?? []);
+    const positions = problem.positions ?? [];
+    const unavailable = pos => pos.lockReason === 'source_excluded' || pos.lockReason === 'requires_tree_recalc'
+      || (onWorkspaceRender && !pos.currentItem?.instanceId);
+    const ledger = getBuild?.()?.modifierLedgers?.[draft.weaponSet] ?? getBuild?.()?.modifierLedger;
+    const mask = effectiveSourceMask();
+    const allSourcesOn = mask.equipment && mask.tree && mask.jewel;
+    const projectedRows = (ledger?.rows ?? []).map(row => projectLedgerRow?.(row, mask)).filter(row =>
+      row && (shouldIncludeFilteredRow?.(row, allSourcesOn) ?? row.hasActiveSources)
+    );
+    const pool = new Map();
+    for (const pos of positions) {
+      if (!selected.has(pos.positionId) || unavailable(pos)) continue;
+      for (const [key, value] of Object.entries(pos.currentItem?.contributions ?? {})) {
+        if (Number.isFinite(value)) pool.set(key, (pool.get(key) ?? 0) + value);
+      }
+    }
+    const selectedSlots = new Set(positions.filter(pos => selected.has(pos.positionId) && !unavailable(pos)).map(pos => pos.slotKey));
+    for (const row of projectedRows) {
+      if (row.kind !== 'numeric' || Number.isFinite(problem.baselineValues?.[row.rowKey])) continue;
+      const sources = [...(row.filteredGroups?.equipment?.sources ?? []), ...(row.filteredGroups?.jewel?.sources ?? [])]
+        .filter(source => selectedSlots.has(source.slotKey));
+      const values = sources.map(source => Number.isFinite(source.effectiveValue) ? source.effectiveValue : source.rawValue)
+        .filter(Number.isFinite);
+      if (values.length) pool.set(row.rowKey, values.reduce((sum, value) => sum + value, 0));
+    }
+
+    const gear = make('div', 'panel upg-workspace-gear');
+    gear.append(make('h3', '', copy.gear));
+    const grid = make('div', 'gear-grid upg-workspace-gear-grid');
+    const jewels = make('div', 'upg-workspace-jewels');
+    const areas = {
+      'Weapon 1': ['mainhand', copy.slots[0]], 'Weapon 2': ['offhand', copy.slots[1]],
+      Helmet: ['helmet', copy.slots[2]], 'Body Armour': ['body', copy.slots[3]], Amulet: ['amulet', copy.slots[4]],
+      'Ring 1': ['ring1', copy.slots[5]], 'Ring 2': ['ring2', copy.slots[6]], Belt: ['belt', copy.slots[7]],
+      Gloves: ['gloves', copy.slots[8]], Boots: ['boots', copy.slots[9]],
+    };
+    for (const pos of positions) {
+      const item = pos.currentItem ?? {};
+      const area = areas[String(pos.slotKey || pos.positionId).replace(/ Swap$/, '')];
+      if (pos.positionKind !== 'jewel' && (!area || onWorkspaceRender)) continue;
+      if (pos.positionKind === 'jewel' && onWorkspaceRender && !item.instanceId) continue;
+      const isSelected = selected.has(pos.positionId) && !unavailable(pos);
+      const tile = make('button', `gear-tile upg-workspace-tile ${area?.[0] || ''}${isSelected ? ' is-selected' : ''}`);
+      tile.type = 'button';
+      tile.disabled = unavailable(pos);
+      tile.dataset.rarity = item.rarity || '';
+      tile.dataset.positionId = pos.positionId;
+      tile.setAttribute('aria-pressed', String(isSelected));
+      const name = pickLangLabel(item.names, item.title || item.baseName || pos.positionId);
+      tile.title = `${name}${unavailable(pos) ? ` · ${copy.unavailable}` : ''}`;
+      tile.append(art(item.iconNames?.length ? item.iconNames : [item.baseName].filter(Boolean), 'gear-art', '◇'));
+      tile.append(make('span', 'gear-label', area?.[1] || name));
+      if (isSelected) {
+        const check = make('span', 'planner-check', '✓');
+        check.setAttribute('aria-hidden', 'true');
+        tile.append(check);
+      }
+      tile.addEventListener('click', () => togglePosition(pos.positionId));
+      (pos.positionKind === 'jewel' ? jewels : grid).append(tile);
+    }
+    gear.append(grid);
+    if (jewels.children.length) gear.append(make('h4', 'upg-workspace-subhead', copy.jewels), jewels);
+    const locks = make('div', 'upg-workspace-locks');
+    for (const pos of positions) {
+      if (!selected.has(pos.positionId) || unavailable(pos) || !pos.currentItem?.affixes?.length) continue;
+      const details = make('details', 'upg-item-lock');
+      details.open = openAffixLockPos === pos.positionId;
+      details.addEventListener('toggle', () => { if (details.open) openAffixLockPos = pos.positionId; });
+      details.append(make('summary', '', `${copy.affixes} · ${pickLangLabel(pos.currentItem.names, pos.currentItem.title || pos.slotKey)}`));
+      for (const [index, aff] of pos.currentItem.affixes.entries()) {
+        const key = `${aff.modId || aff.affixLinkKey || 'affix'}:${index}`;
+        const existing = (draft.affixLocksByPos[pos.positionId] ?? []).find(lock =>
+          lock.affixKey === key && lock.instanceId === pos.currentItem.instanceId);
+        const row = make('label', 'upg-affix-lock-row');
+        const checkbox = make('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = Boolean(existing?.enabled);
+        checkbox.disabled = !aff.lockComponents?.length || (!aff.modId && !aff.affixLinkKey && !aff.families?.length);
+        const floorText = lang === 'en' ? 'Preserve the current roll or better'
+          : lang === 'tw' ? '換裝後必須保留目前數值或更好' : '换装后必须保留当前数值或更好';
+        const unsupported = lang === 'en' ? 'This affix cannot be checked numerically'
+          : lang === 'tw' ? '此詞綴暫無法按數值鎖定' : '此词缀暂无法按数值锁定';
+        row.title = checkbox.disabled ? unsupported : floorText;
+        checkbox.addEventListener('change', () => {
+          const list = (draft.affixLocksByPos[pos.positionId] ?? []).filter(lock => lock.affixKey !== key);
+          if (checkbox.checked) list.push({ affixKey: key, enabled: true, preserveCurrent: true,
+            affixIndex: index, instanceId: pos.currentItem.instanceId });
+          draft.affixLocksByPos[pos.positionId] = list;
+          markConfigChanged();
+        });
+        row.append(checkbox, make('span', '', pickLangLabel(aff.linesByLang, aff.lines?.join(' / ') || key)));
+        details.append(row);
+      }
+      locks.append(details);
+    }
+    gear.append(locks);
+
+    const panel = make('div', 'panel upg-workspace-stats');
+    const headings = make('div', 'upg-workspace-headings');
+    headings.append(make('h3', '', copy.current), make('h3', '', copy.pool));
+    panel.append(headings);
+    if (problem.context?.treeCompleteness?.available === false && effectiveSourceMask().tree) {
+      panel.append(make('p', 'notice upg-inline-notice', copy.tree));
+    }
+    panel.append(make('p', 'upg-hint-small', copy.hint));
+    const columns = make('div', 'upg-workspace-columns');
+    for (const text of copy.columns.slice(0, 4)) columns.append(make('span', '', text));
+    panel.append(columns);
+    const ledgerRows = new Map((ledger?.rows ?? []).map(row => [row.rowKey, row]));
+    const displayRows = new Map(projectedRows.map(row => [row.rowKey, row]));
+    const order = new Map((ledger?.categories ?? []).map((category, index) => [category.id, index]));
+    const metrics = new Map((problem.metrics ?? []).map(metric => [metric.metricKey, metric]));
+    const keys = [...new Set([...displayRows.keys(), ...Object.keys(problem.baselineValues ?? {}), ...pool.keys()])]
+      .filter(key => {
+        const row = displayRows.get(key) ?? metrics.get(key);
+        return !workspaceSearch || `${key} ${Object.values(row?.labelByLang ?? {}).join(' ')}`.toLowerCase().includes(workspaceSearch);
+      });
+    keys.sort((a, b) => {
+      const ra = ledgerRows.get(a) ?? {};
+      const rb = ledgerRows.get(b) ?? {};
+      return Number(pool.has(b)) - Number(pool.has(a))
+        || (order.get(ra.category) ?? 99) - (order.get(rb.category) ?? 99)
+        || (ra.priority ?? 50) - (rb.priority ?? 50)
+        || (ra.labelByLang?.en || a).localeCompare(rb.labelByLang?.en || b);
+    });
+    const list = make('div', 'upg-workspace-list');
+    const poolList = make('div', 'upg-pool-list');
+    for (const key of keys) {
+      const meta = metrics.get(key) ?? ledgerRows.get(key) ?? {};
+      const baseline = problem.baselineValues?.[key];
+      const hasBaseline = Number.isFinite(baseline);
+      const displayRow = displayRows.get(key);
+      const displayValue = displayRow?.kind === 'range'
+        ? (Number.isFinite(displayRow.filteredValueMin) && Number.isFinite(displayRow.filteredValueMax)
+          ? `${fmtNum.format(displayRow.filteredValueMin)}–${fmtNum.format(displayRow.filteredValueMax)}` : '—')
+        : (displayRow?.filteredValue ?? null);
+      const unit = meta.unit || displayRow?.unit || '';
+      const existing = draft.goals.find(goal => goal.metricKey === key && goal.type !== 'tripleResist');
+      const row = make('div', `upg-workspace-row${pool.has(key) ? ' is-matched' : ''}${changedPoolKeys.has(key) ? ' is-changed' : ''}`);
+      row.dataset.rowKey = key;
+      const label = pickLangLabel(meta.labelByLang, key);
+      const name = make('span', 'upg-workspace-name', label);
+      name.title = label;
+      if (displayRow?.scope?.locality === 'local_armour' || displayRow?.scope?.locality === 'local_weapon') {
+        const slot = pickLangLabel(displayRow.scope.slotByLang, displayRow.scope.slotKey || '');
+        name.append(make('small', 'upg-workspace-scope', `${copy.local}${slot ? ` · ${slot}` : ''}`));
+      }
+      row.append(name);
+      row.append(make('span', 'upg-workspace-value', hasBaseline ? `${fmtNum.format(baseline)}${unit}`
+        : displayValue == null && Number.isFinite(displayRow?.panelRefValue) ? `${copy.sheet} ${fmtNum.format(displayRow.panelRefValue)}`
+          : displayValue == null ? '—' : `${typeof displayValue === 'number' ? `${fmtNum.format(displayValue)}${unit}` : displayValue}`));
+      const target = make('input', 'trade-num-input upg-workspace-input');
+      target.type = 'number'; target.step = 'any'; target.disabled = !hasBaseline;
+      let goalTarget = existing?.mode === 'absolute' ? existing.target
+        : existing?.mode === 'delta' && hasBaseline ? baseline + Number(existing.delta || 0) : null;
+      target.value = Number.isFinite(goalTarget) ? goalTarget : '';
+      target.setAttribute('aria-label', `${label} ${copy.columns[2]}`);
+      row.append(target);
+      const lock = make('button', 'db-link upg-workspace-guard');
+      const ns = 'http://www.w3.org/2000/svg';
+      const icon = document.createElementNS(ns, 'svg');
+      icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('fill', 'none');
+      icon.setAttribute('stroke', 'currentColor'); icon.setAttribute('stroke-width', '1.8');
+      icon.setAttribute('stroke-linecap', 'round'); icon.setAttribute('stroke-linejoin', 'round');
+      const shackle = document.createElementNS(ns, 'path');
+      const body = document.createElementNS(ns, 'rect');
+      body.setAttribute('x', '5'); body.setAttribute('y', '10'); body.setAttribute('width', '14'); body.setAttribute('height', '11'); body.setAttribute('rx', '2');
+      icon.append(shackle, body); lock.append(icon);
+      lock.type = 'button';
+      row.append(lock);
+      const gain = make('input', 'trade-num-input upg-workspace-input');
+      gain.type = 'number'; gain.step = 'any'; gain.disabled = !hasBaseline;
+      gain.value = hasBaseline && Number.isFinite(goalTarget) ? Number((goalTarget - baseline).toFixed(4)) : '';
+      gain.setAttribute('aria-label', `${label} ${copy.columns[5]}`);
+      const poolRow = make('div', `upg-pool-row${changedPoolKeys.has(key) ? ' is-changed' : ''}`);
+      poolRow.dataset.rowKey = key;
+      const poolName = make('span', 'upg-pool-name', label);
+      poolName.title = label;
+      poolRow.append(poolName, make('strong', 'upg-workspace-value', pool.has(key) ? `${fmtSigned.format(pool.get(key))}${unit}` : '—'), gain);
+      const canGuard = hasBaseline && ['higher_is_better', 'lower_is_better'].includes(meta.direction);
+      const getLockState = () => {
+        const hasGoal = Number.isFinite(goalTarget);
+        const explicitGuard = draft.explicitGuards?.[key];
+        const hasDefaultGuard = canGuard && !(draft.allowLossKeys ?? []).includes(key)
+          && (draft.guardOnlyKeys == null ? ['guard', 'goal_and_guard'].includes(problem.metricPolicies?.[key]) : draft.guardOnlyKeys.includes(key));
+        const guardValue = canGuard && Number.isFinite(explicitGuard) ? explicitGuard : hasDefaultGuard ? baseline : null;
+        const hasGuard = Number.isFinite(guardValue);
+        const lower = meta.direction === 'lower_is_better';
+        const threshold = hasGoal && hasGuard ? (lower ? Math.min(goalTarget, guardValue) : Math.max(goalTarget, guardValue))
+          : hasGoal ? goalTarget : guardValue;
+        return { hasGoal, locked: hasGoal || hasGuard, threshold, lower };
+      };
+      const syncLock = () => {
+        const { hasGoal, locked, threshold, lower } = getLockState();
+        lock.disabled = !canGuard && !hasGoal;
+        lock.className = 'db-link upg-workspace-guard' + (locked ? ' is-locked' : '');
+        shackle.setAttribute('d', locked ? 'M7 10V7a5 5 0 0 1 10 0v3' : 'M7 10V7a5 5 0 0 1 9-3');
+        lock.title = lock.disabled ? copy.lockUnsupported : locked
+          ? copy.lock(`${fmtNum.format(threshold)}${unit}`, lower, hasGoal) : copy.unlocked;
+        lock.setAttribute('aria-label', `${label} · ${lock.title}`);
+        lock.setAttribute('aria-pressed', String(locked));
+      };
+      const findGoal = () => draft.goals.find(g => g.metricKey === key && g.type !== 'tripleResist');
+      const clearGoal = () => {
+        const goal = findGoal();
+        if (goal) draft.goals.splice(draft.goals.indexOf(goal), 1);
+        goalTarget = null;
+        target.value = ''; gain.value = '';
+      };
+      const clearGuard = () => {
+        delete draft.explicitGuards[key];
+        draft.allowLossKeys = [...new Set([...(draft.allowLossKeys ?? []), key])];
+      };
+      lock.addEventListener('click', () => {
+        const { hasGoal, locked } = getLockState();
+        if (locked) {
+          if (hasGoal) clearGoal();
+          clearGuard();
+        } else {
+          draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(metricKey => metricKey !== key);
+          draft.explicitGuards[key] = baseline;
+        }
+        syncLock();
+        markConfigChanged();
+      });
+      const updateGoal = (input, isGain) => {
+        const value = input.value.trim() === '' ? null : Number(input.value);
+        if (value !== null && !Number.isFinite(value)) return;
+        const goal = findGoal();
+        if (value === null) {
+          if (goal) clearGuard();
+          clearGoal();
+        } else {
+          const absolute = Number((isGain ? baseline + value : value).toFixed(4));
+          goalTarget = absolute;
+          if (goal) { goal.mode = 'absolute'; goal.target = absolute; }
+          else draft.goals.push({ type: 'metric', metricKey: key, mode: 'absolute', target: absolute });
+          if (isGain) target.value = absolute;
+          else gain.value = Number((absolute - baseline).toFixed(4));
+        }
+        syncLock();
+        markConfigChanged();
+      };
+      syncLock();
+      target.addEventListener('input', () => updateGoal(target, false));
+      gain.addEventListener('input', () => updateGoal(gain, true));
+      list.append(row);
+      if (pool.has(key)) poolList.append(poolRow);
+    }
+    if (!keys.length) list.append(make('p', 'upg-empty-hint', copy.empty));
+    panel.append(list);
+    const solve = make('button', 'button primary upg-workspace-solve', solving ? ui().solvingBtn : copy.solve);
+    solve.type = 'button'; solve.id = 'upg-solve-btn'; solve.disabled = solving || inspecting || (onWorkspaceRender && !selected.size);
+    workspaceSolveButton = solve;
+    solve.addEventListener('click', () => startSolve());
+    panel.append(solve);
+    const pausedGoals = renderPausedGoals();
+    if (pausedGoals) panel.append(pausedGoals);
+    if (solving) {
+      const cancel = make('button', 'button upg-cancel-btn', ui().cancelBtn);
+      cancel.type = 'button'; cancel.addEventListener('click', () => cancelSolve()); panel.append(cancel);
+    }
+    if (!poolList.children.length) poolList.append(make('p', 'upg-empty-hint', copy.empty));
+    const poolPanel = make('div', 'upg-pool-content');
+    const poolColumns = make('div', 'upg-pool-columns');
+    for (const text of [copy.columns[0], ...copy.columns.slice(4)]) poolColumns.append(make('span', '', text));
+    poolPanel.append(poolColumns, poolList);
+    workspace.append(gear, panel, poolPanel);
+    changedPoolKeys = new Set();
+    return workspace;
+  }
+
+  function togglePosition(positionId) {
+    const pos = inspectData?.problem?.positions?.find(entry => entry.positionId === positionId || entry.slotKey === positionId);
+    if (!pos || (onWorkspaceRender && !pos.currentItem?.instanceId)
+      || pos.lockReason === 'source_excluded' || pos.lockReason === 'requires_tree_recalc') return;
+    positionId = pos.positionId;
+    const selected = new Set(draft.swappablePositionIds ?? []);
+    if (selected.has(positionId) && selected.size <= 1 && onWorkspaceRender) {
+      onNotice?.('请至少保留一个已选装备或珠宝。');
+      return;
+    }
+    changedPoolKeys = new Set([...Object.keys(pos.currentItem?.contributions ?? {}),
+      ...(pos.currentItem?.unmodeledEffects ?? []).map(effect => effect.rowKey).filter(Boolean)]);
+    if (selected.has(positionId)) selected.delete(positionId);
+    else selected.add(positionId);
+    draft.swappablePositionIds = [...selected];
+    markConfigChanged();
+    renderAll();
+  }
+
   function renderAll() {
     if (!isOpenFlag) return;
     hideTooltip?.();
-    host.replaceChildren(
-      renderHeader(),
-      renderGoalsAndGuardsSection(),
-      renderPositionsSection(),
-      buildPlansSectionNode(),
-    );
+    if (draft.sourceMode === 'build' && getBuild?.()) {
+      const advanced = make('details', 'panel upg-advanced');
+      advanced.open = Boolean(host.querySelector('.upg-advanced')?.open);
+      const advancedLabel = getLang?.() === 'en' ? 'Other goals and planning options' : getLang?.() === 'tw' ? '其他目標與規劃選項' : '其他目标与规划选项';
+      advanced.append(make('summary', '', advancedLabel), renderGoalsAndGuardsSection());
+      const options = renderPositionsSection();
+      options.querySelector('.upg-slot-grid')?.remove();
+      options.querySelector('.upg-solve-bar')?.remove();
+      advanced.append(options);
+      const workspace = renderBuildWorkspace();
+      if (onWorkspaceRender) {
+        onWorkspaceRender(workspace, { selectedIds: draft.swappablePositionIds ?? [], positions: inspectData?.problem?.positions ?? [], sourceMask: effectiveSourceMask() });
+        host.replaceChildren(advanced, buildPlansSectionNode());
+      } else {
+        host.replaceChildren(renderHeader(), workspace, advanced, buildPlansSectionNode());
+      }
+    } else {
+      host.replaceChildren(renderHeader(), renderGoalsAndGuardsSection(), renderPositionsSection(), buildPlansSectionNode());
+    }
   }
 
-  async function open({ mode = null, prefillGoal = null } = {}) {
+  async function open({ mode = null, prefillGoal = null, search = '' } = {}) {
     const previousInputs = JSON.stringify({
       sourceMode: draft.sourceMode,
       sourceMask: draft.sourceMask,
@@ -1750,6 +2197,9 @@ export function setupUpgradePlanner({
     }
     if (draft.sourceMode === 'build') {
       draft.weaponSet = getWeaponSet?.() ?? draft.weaponSet ?? 1;
+      if (!Array.isArray(draft.swappablePositionIds)) draft.swappablePositionIds = [];
+      if (draft.guardOnlyKeys == null) draft.guardOnlyKeys = [];
+      if (onWorkspaceRender) draft.sourceMask = { ...effectiveSourceMask(), tree: false };
     }
     if (previousInputs !== JSON.stringify({
       sourceMode: draft.sourceMode,
@@ -1757,6 +2207,7 @@ export function setupUpgradePlanner({
       weaponSet: draft.weaponSet,
     })) markConfigChanged();
     isOpenFlag = true;
+    workspaceSearch = search.trim().toLowerCase();
     host.hidden = false;
     await refreshInspect();
     if (prefillGoal?.metricKey) {
@@ -1781,5 +2232,13 @@ export function setupUpgradePlanner({
       markConfigChanged();
       if (isOpenFlag) refreshInspect();
     },
+    togglePosition,
+    setSearch: value => { workspaceSearch = String(value || '').trim().toLowerCase(); if (isOpenFlag) renderAll(); },
+    setSource: (key, enabled) => {
+      draft.sourceMask = { ...effectiveSourceMask(), [key]: enabled, tree: false };
+      markConfigChanged();
+      return refreshInspect();
+    },
+    setWeaponSet: value => { draft.weaponSet = value; markConfigChanged(); return refreshInspect(); },
   };
 }

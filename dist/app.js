@@ -4,7 +4,8 @@ import { setupJewelComparison, socketedJewels } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
 import { setupTradeModal } from './trade-modal.js';
 import { setupTradeWishlist } from './trade-wishlist.js';
-import { setupModifierPanel } from './modifier-panel.js';
+import { setupModifierPanel, shouldIncludeFilteredRow } from './modifier-panel.js';
+import { projectLedgerRow, canCompareLedgerRow } from './modifier-projection.js';
 import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 
 const $ = id => document.getElementById(id);
@@ -465,11 +466,10 @@ document.addEventListener('click', async event => {
   if (event.target.closest('a, button:not(.copy-en-link):not(.inline-copy-btn)')) return;
   const sel = window.getSelection?.()?.toString?.();
   if (sel) return;
-  const enText = target.dataset.enOriginal?.trim();
-  if (!enText) return;
+  const displayedText = (target.innerText || target.textContent || '').trim();
+  if (!displayedText) return;
   event.stopPropagation();
-  const ok = await copyTextToClipboard(enText);
-  if (ok) showEnPopoverCopied(target, enText);
+  await copyTextToClipboard(displayedText);
 });
 
 function makeDbIcon() {
@@ -841,16 +841,18 @@ function showTooltip(details, x, y) {
       if (rightCell.childNodes.length) row.append(rightCell);
 
       if (entry.note) {
-        const noteEl = make('small', 'tooltip-source-note', entry.note);
+        const noteEl = make('small', 'tooltip-source-note');
+        const noteText = make('span', '', entry.note);
         if (entry.noteEn && entry.noteEn !== entry.note) {
-          noteEl.dataset.enOriginal = entry.noteEn;
-          noteEl.dataset.enCopyable = '1';
+          noteText.dataset.enOriginal = entry.noteEn;
+          noteText.dataset.enCopyable = '1';
         }
+        noteEl.append(noteText);
         row.append(noteEl);
       }
       if (entry.onFocus) {
         row.addEventListener('click', event => {
-          if (event.target.closest('a, button')) return;
+          if (event.target.closest('a, button, [data-en-copyable="1"]')) return;
           event.stopPropagation();
           entry.onFocus();
         });
@@ -1525,6 +1527,7 @@ const upgradePlanner = setupUpgradePlanner({
   getWeaponSet: () => weaponSet,
   getReferenceWeaponSet: () => referenceWeaponSet,
   getModifierSources: () => modifierPanel.getActiveSources(),
+  projectLedgerRow, shouldIncludeFilteredRow, canCompareLedgerRow,
   describeOnHover,
   hideTooltip,
   highlightSource,
@@ -1532,23 +1535,102 @@ const upgradePlanner = setupUpgradePlanner({
   onWishlistUpdated: (wishlist, opts) => tradeWishlist?.applyState(wishlist, opts),
   onNotice: notice,
   onClose: () => showUpgradePlannerView(false),
+  onWorkspaceRender: (workspace, state) => {
+    if (!upgradePlannerOpen || !build) return;
+    if (!workspace.children[1]) {
+      $('planner-pool-content').replaceChildren(...workspace.childNodes);
+      return;
+    }
+    const [gear, panel, pool] = workspace.children;
+    gear.querySelector('.upg-workspace-gear-grid')?.remove();
+    gear.querySelector('h3')?.remove();
+    $('planner-gear-extra').replaceChildren(...gear.childNodes);
+    const list = panel.querySelector('.upg-workspace-list');
+    const columns = panel.querySelector('.upg-workspace-columns');
+    const previousScroll = $('modifier-list').querySelector('.upg-workspace-list')?.scrollTop ?? 0;
+    $('modifier-list').replaceChildren(columns, list);
+    const poolContent = $('planner-pool-content');
+    const hint = make('p', 'planner-pool-hint', '在「提升值」填写希望增加的数值');
+    const solve = panel.querySelector('.upg-workspace-solve');
+    const cancel = panel.querySelector('.upg-cancel-btn');
+    const pausedGoals = panel.querySelector('.upg-paused-goals');
+    const actions = make('div', 'planner-pool-actions');
+    actions.append(...[solve, cancel].filter(Boolean));
+    poolContent.replaceChildren(hint, pool, ...[pausedGoals].filter(Boolean), actions);
+    const poolList = pool.querySelector('.upg-pool-list');
+    const poolChanged = list.querySelector('.is-changed') || poolList.querySelector('.is-changed');
+    list.scrollTop = poolList.scrollTop = poolChanged ? 0 : previousScroll;
+    list.addEventListener('scroll', () => { poolList.scrollTop = list.scrollTop; });
+    poolList.addEventListener('scroll', () => {
+      if (list.scrollTop <= poolList.scrollHeight - poolList.clientHeight || poolList.scrollTop > 0) {
+        list.scrollTop = poolList.scrollTop;
+      }
+    });
+    $('modifier-summary-bar').textContent = '计划值自动锁定 · 空白可手动锁定当前值';
+    $('gear-hint').textContent = `✓ 已加入提升计算器 · ${state.selectedIds.length} 件`;
+    const selected = new Set(state.selectedIds);
+    for (const tile of $('gear-grid').querySelectorAll('.gear-tile')) {
+      const pos = state.positions.find(entry => entry.slotKey === tile.dataset.slotKey);
+      const active = Boolean(pos && selected.has(pos.positionId));
+      tile.classList.toggle('planner-selected', active);
+      tile.setAttribute('aria-pressed', String(active));
+      tile.querySelector('.planner-check')?.remove();
+      if (active) {
+        const check = make('span', 'planner-check', '✓');
+        check.setAttribute('aria-hidden', 'true');
+        tile.append(check);
+      }
+    }
+    for (const button of $('modifier-source-toggles').querySelectorAll('button[data-source]')) {
+      const active = Boolean(state.sourceMask[button.dataset.source]);
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  },
 });
 
 function showUpgradePlannerView(open, opts = {}) {
   upgradePlannerOpen = Boolean(open);
+  const inPlace = upgradePlannerOpen && Boolean(build) && opts.mode !== 'manual';
   if (upgradePlannerOpen) {
     setupOpen = false;
     $('setup-page').hidden = true;
     $('open-setup').classList.remove('primary');
   }
   hideTooltip();
-  document.querySelector('.overview').hidden = upgradePlannerOpen || setupOpen;
+  document.querySelector('.overview').hidden = (upgradePlannerOpen && !inPlace) || setupOpen;
+  document.body.classList.toggle('is-upgrade-planning', inPlace);
+  $('dashboard').classList.toggle('is-upgrade-planning', inPlace);
+  $('planner-gear-extra').hidden = !inPlace;
+  $('planner-pool-panel').hidden = !inPlace;
+  $('modifier-source-toggles').querySelector('[data-source="tree"]').hidden = inPlace;
   if (upgradePlannerOpen) {
     $('empty').hidden = true;
-    $('viewer').hidden = true;
-    upgradePlanner?.open(opts);
+    $('viewer').hidden = !inPlace;
+    if (inPlace) {
+      if (comparing) showView(false);
+      showStatsMode('modifiers');
+      $('dashboard').after($('upgrade-planner-page'));
+      $('open-upgrade-planner').textContent = '退出规划';
+      $('gear-hint').textContent = '点击装备或珠宝加入提升计算器';
+      $('planner-pool-content').replaceChildren(make('p', 'planner-pool-hint', '正在读取配装词条…'));
+    }
+    upgradePlanner?.open({ ...opts, search: $('modifier-search').value });
   } else {
     $('upgrade-planner-page').hidden = true;
+    $('viewer').before($('upgrade-planner-page'));
+    $('open-upgrade-planner').textContent = '规划提升';
+    $('gear-hint').textContent = '悬停或点击图标查看详细参数';
+    $('planner-gear-extra').replaceChildren();
+    for (const tile of $('gear-grid').querySelectorAll('.gear-tile')) {
+      tile.classList.remove('planner-selected');
+      tile.removeAttribute('aria-pressed');
+      tile.querySelector('.planner-check')?.remove();
+    }
+    if (build) {
+      $('modifier-search').dispatchEvent(new Event('input', { bubbles: true }));
+      renderModifierPanel();
+    }
     if (!setupOpen) {
       $('empty').hidden = Boolean(build);
       $('viewer').hidden = !build;
@@ -1556,12 +1638,38 @@ function showUpgradePlannerView(open, opts = {}) {
   }
 }
 
+$('gear-grid').addEventListener('click', event => {
+  if (!document.body.classList.contains('is-upgrade-planning')) return;
+  const tile = event.target.closest('.gear-tile[data-slot-key]');
+  if (!tile) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  upgradePlanner.togglePosition(tile.dataset.slotKey);
+}, true);
+$('modifier-source-toggles').addEventListener('click', event => {
+  if (!document.body.classList.contains('is-upgrade-planning')) return;
+  const button = event.target.closest('button[data-source]');
+  if (!button || button.dataset.source === 'tree') return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  const enabled = button.getAttribute('aria-pressed') !== 'true';
+  const other = $('modifier-source-toggles').querySelector(`button[data-source="${button.dataset.source === 'equipment' ? 'jewel' : 'equipment'}"]`);
+  if (!enabled && other?.getAttribute('aria-pressed') !== 'true') {
+    notice('请至少保留装备或珠宝来源。');
+    return;
+  }
+  upgradePlanner.setSource(button.dataset.source, enabled);
+}, true);
+$('modifier-panel').addEventListener('input', event => {
+  if (!document.body.classList.contains('is-upgrade-planning') || event.target !== $('modifier-search')) return;
+  event.stopImmediatePropagation();
+  upgradePlanner.setSearch(event.target.value);
+}, true);
+
 function openUpgradePlanner(opts = {}) {
   showUpgradePlannerView(true, opts);
 }
 
 function renderModifierPanel() {
-  if (!build || !modifierPanel) return;
+  if (!build || !modifierPanel || document.body.classList.contains('is-upgrade-planning')) return;
   modifierPanel.render(build, reference, comparing, weaponSet, referenceWeaponSet);
 }
 
@@ -1641,7 +1749,7 @@ function render(data) {
     headerCtx.hidden = false;
   }
   $('empty').hidden = true;
-  $('viewer').hidden = setupOpen || upgradePlannerOpen;
+  $('viewer').hidden = setupOpen || (upgradePlannerOpen && !document.body.classList.contains('is-upgrade-planning'));
   $('view-switch').hidden = false;
   renderEquipment();
   renderStats();
@@ -2103,8 +2211,8 @@ $('skill-view-list').addEventListener('click', () => showSkillView(false));
 $('skill-view-tiles').addEventListener('click', () => showSkillView(true));
 $('stats-mode-attributes').addEventListener('click', () => showStatsMode('attributes'));
 $('stats-mode-modifiers').addEventListener('click', () => showStatsMode('modifiers'));
-$('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); renderModifierPanel(); });
-$('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); renderModifierPanel(); });
+$('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); if (upgradePlannerOpen) upgradePlanner.setWeaponSet(1); else renderModifierPanel(); });
+$('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); if (upgradePlannerOpen) upgradePlanner.setWeaponSet(2); else renderModifierPanel(); });
 $('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); renderModifierPanel(); });
 $('ref-set-two').addEventListener('click', () => { referenceWeaponSet = 2; renderEquipment(reference, true); renderModifierPanel(); });
 $('slot-select').addEventListener('change', event => {
@@ -2548,10 +2656,7 @@ async function checkRemoteUpdatesUI({ silent = false } = {}) {
 
 function showSetupPage(open, { refreshData = true } = {}) {
   setupOpen = Boolean(open);
-  if (setupOpen && upgradePlannerOpen) {
-    upgradePlannerOpen = false;
-    $('upgrade-planner-page').hidden = true;
-  }
+  if (setupOpen && upgradePlannerOpen) upgradePlanner.close();
   hideTooltip();
   $('setup-page').hidden = !setupOpen;
   document.querySelector('.overview').hidden = setupOpen || upgradePlannerOpen;
@@ -2714,7 +2819,10 @@ $('open-setup').addEventListener('click', () => showSetupPage(!setupOpen));
 $('connection').addEventListener('click', () => showSetupPage(true));
 $('empty-setup').addEventListener('click', () => showSetupPage(true));
 $('empty-planner')?.addEventListener('click', () => openUpgradePlanner({ mode: 'manual' }));
-$('open-upgrade-planner')?.addEventListener('click', () => openUpgradePlanner({ mode: build ? 'build' : 'manual' }));
+$('open-upgrade-planner')?.addEventListener('click', () => {
+  if (upgradePlannerOpen) upgradePlanner.close();
+  else openUpgradePlanner({ mode: build ? 'build' : 'manual' });
+});
 $('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('正在重新检测本机环境与 Git 远端版本…');

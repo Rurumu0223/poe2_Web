@@ -697,6 +697,19 @@ test('Structural & constraint edge cases: 2H offhand displacement, duplicate ins
   assert.equal(resFamLock.results[0].feasibility, 'feasible');
   assert.equal(resFamLock.results[0].tradeReadiness.overall, 'unmapped');
 
+  const probIdLock = buildUpgradeProblem({
+    sourceMode: 'manual', baselineMode: 'fixed_plus_positions', fixedContributions: {},
+    positions: [fixture.positions[0]],
+    goals: [{ metricKey: spellDamage, mode: 'absolute', target: 120 }],
+    affixLocks: [{ positionId: 'W', modId: 'SpellDamage10' }],
+  }, lockCat);
+  const resIdLock = validateUpgradePlan(probIdLock, lockCat, {
+    schemaVersion: UPGRADE_PROPOSAL_SCHEMA_VERSION,
+    problemId: probIdLock.problemId, revision: probIdLock.revision, catalogRevision: lockCat.catalogRevision,
+    plans: [{ planId: 'id-match', replacements: [{ positionId: 'W', candidateId: 'wand-t1-diff-id' }] }],
+  });
+  assert.equal(resIdLock.results[0].affixLocks[0].passed, true);
+
   const probExactLock = buildUpgradeProblem({
     sourceMode: 'manual',
     baselineMode: 'fixed_plus_positions',
@@ -809,4 +822,38 @@ test('Structural & constraint edge cases: 2H offhand displacement, duplicate ins
   assert.equal(resTreeOff.results[0].feasibility, 'feasible');
   assert.deepEqual(TRIPLE_RESIST_KEYS.length, 3);
   assert.deepEqual(normalizeSourceMask(null), { equipment: true, tree: true, jewel: true });
+});
+test('equipped affix locks preserve every component at the worst permitted roll', () => {
+  const positionId = 'Belt';
+  const candidate = (candidateId, coldMin) => ({
+    candidateId, slotKey: positionId, type: 'Belt', rarity: 'RARE', itemLevel: 80,
+    affixes: [{
+      pool: 'normal', affixType: 'suffix', families: ['dual-resist'], modId: 'HigherTier',
+      templates: ['+(30-60)% to Fire Resistance', '+(20-50)% to Cold Resistance'],
+      rollValues: [60, 50], rollRanges: [[30, 60], [20, 50]],
+      rollThresholds: [{ min: 40 }, { min: coldMin }],
+    }],
+  });
+  const catalog = buildUpgradeCatalog({ byPosition: {
+    [positionId]: { positionKind: 'equipment', candidates: [candidate('lower-cold', 24), candidate('preserved', 25)] },
+  } });
+  const input = {
+    sourceMode: 'manual', defaultGuardExisting: false,
+    positions: [{ positionId, currentItem: {
+      instanceId: 'item:1', slotKey: positionId, type: 'Belt',
+      affixes: [{ modId: 'OldTier', families: ['dual-resist'], lines: ['+35% to Fire Resistance', '+25% to Cold Resistance'], rollValues: [35, 25] }],
+    } }],
+    affixLocks: [{ positionId, instanceId: 'item:1', affixIndex: 0, preserveCurrent: true, minValue: 1 }],
+  };
+  const problem = buildUpgradeProblem(input, catalog);
+  assert.deepEqual(problem.affixLocks[0].components.map(component => component.minValue), [35, 25]);
+  const validated = validateUpgradePlan(problem, catalog, {
+    schemaVersion: UPGRADE_PROPOSAL_SCHEMA_VERSION,
+    problemId: problem.problemId, revision: problem.revision, catalogRevision: catalog.catalogRevision,
+    plans: ['lower-cold', 'preserved'].map(candidateId => ({
+      planId: candidateId, replacements: [{ positionId, candidateId }],
+    })),
+  });
+  assert.deepEqual(validated.results.map(result => result.affixLocks[0].passed), [false, true]);
+  assert.throws(() => buildUpgradeProblem({ ...input, affixLocks: [{ ...input.affixLocks[0], instanceId: 'old-item' }] }, catalog), /重新选择词缀锁/);
 });

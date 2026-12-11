@@ -21,7 +21,7 @@ import { getStatSources } from './stat-sources.mjs';
 import { getTree, treeAtlases } from './tree.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
-import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan } from './upgrade-planner.mjs';
+import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan, UpgradeProblemInputError } from './upgrade-planner.mjs';
 import { buildRealPositionCatalog, summarizePositionPotentials } from './upgrade-catalog-builder.mjs';
 import { revalidatePlanThresholds } from './upgrade-solver.mjs';
 import { solveUpgradesInWorker, solveWithRealCatalogInWorker } from './upgrade-solver-worker.mjs';
@@ -171,6 +171,15 @@ class HttpError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
+  }
+}
+
+function buildRequestedUpgradeProblem(input, catalog) {
+  try {
+    return buildUpgradeProblem(input, catalog);
+  } catch (error) {
+    if (error instanceof UpgradeProblemInputError) throw new HttpError(400, error.message);
+    throw error;
   }
 }
 
@@ -1041,9 +1050,12 @@ const server = createServer(async (request, response) => {
       }
       const raw = await readRequest(request);
       const resolvedInput = await resolveProblemInputWithServerBuilds(raw?.problemInput ?? raw);
-      const problem = buildUpgradeProblem(resolvedInput);
-      const tradeCtx = await tradeDataContext();
-      const positionPotentials = summarizePositionPotentials(problem, { rootDir: tradeCtx.baseRoot, dataDir: tradeCtx.dataDir, installRoot: tradeCtx.installRoot });
+      const problem = buildRequestedUpgradeProblem(resolvedInput);
+      let positionPotentials = [];
+      if (raw?.includePositionPotentials !== false) {
+        const tradeCtx = await tradeDataContext();
+        positionPotentials = summarizePositionPotentials(problem, { rootDir: tradeCtx.baseRoot, dataDir: tradeCtx.dataDir, installRoot: tradeCtx.installRoot });
+      }
       const metrics = listPlannerMetrics({
         curLedger: resolvedInput.build?.modifierLedgers?.[problem.context.weaponSet] ?? resolvedInput.build?.modifierLedger ?? resolvedInput.buildLedger ?? null,
         refLedger: resolvedInput.referenceBuild?.modifierLedgers?.[resolvedInput.referenceWeaponSet ?? problem.context.weaponSet] ?? resolvedInput.referenceBuild?.modifierLedger ?? resolvedInput.referenceLedger ?? null,
@@ -1073,13 +1085,14 @@ const server = createServer(async (request, response) => {
         if (input?.customCatalog && typeof input.customCatalog === 'object') {
           catalog = buildUpgradeCatalog(input.customCatalog);
           truncation = { anyTruncated: Boolean(input?.catalogTruncated || input.customCatalog.truncated), byPosition: {} };
-          problem = buildUpgradeProblem(resolvedInput, catalog);
+          problem = buildRequestedUpgradeProblem(resolvedInput, catalog);
           workerRes = await solveUpgradesInWorker(problem, catalog, {
             ...(input?.searchLimits ?? {}),
             catalogTruncated: Boolean(input?.catalogTruncated || input?.searchLimits?.catalogTruncated || truncation?.anyTruncated),
             signal: ac.signal,
           });
         } else {
+          buildRequestedUpgradeProblem(resolvedInput);
           const out = await solveWithRealCatalogInWorker(
             resolvedInput,
             {
@@ -1123,7 +1136,7 @@ const server = createServer(async (request, response) => {
           cancelled: Boolean(workerRes.cancelled),
           timedOut: Boolean(workerRes.timedOut),
           problem,
-          catalogMeta: { catalogRevision: catalog.catalogRevision, truncation, poolCoverage },
+          catalogMeta: { catalogRevision: catalog?.catalogRevision ?? null, truncation, poolCoverage },
           solution,
           tradeBatchesByPlan,
         });

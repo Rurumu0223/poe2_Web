@@ -22,6 +22,8 @@ export const UPGRADE_PROPOSAL_SCHEMA_VERSION = 'poe2-upgrade-proposal/1.0';
 export const UPGRADE_RESULT_SCHEMA_VERSION = 'poe2-upgrade-result/1.0';
 export const PLANNER_RULES_VERSION = '1.0.0';
 
+export class UpgradeProblemInputError extends Error {}
+
 export const TRIPLE_RESIST_KEYS = [
   'stat:FireResist:points:global',
   'stat:ColdResist:points:global',
@@ -180,7 +182,10 @@ function computeAffixMetricContributions(affix, rollValuesOverride = null, conte
   const lines = extractAffixLinesWithValues(affix, vals);
   for (const enLine of lines) {
     const parsed = parseModifierLine(enLine, {}, context);
-    if (!parsed) continue;
+    if (!parsed) {
+      unmodeled.push({ text: enLine, kind: 'unparsed' });
+      continue;
+    }
     const list = Array.isArray(parsed) ? parsed : [parsed];
     for (const p of list) {
       if (isGlobalAdditiveRow(p) && Number.isFinite(p.value)) {
@@ -780,6 +785,23 @@ function buildItemSnapshotFromBuildData(buildData, slotKey, ledger, sourceMask, 
   return { itemContributions, itemAffixes, itemUnmodeled };
 }
 
+function getCurrentAffixLockComponents(affix, item, positionKind) {
+  // Imported lines already contain the equipped item's actual roll.
+  const rolledAffix = affix.lines?.length ? { ...affix, rollValues: null } : affix;
+  const { contribScaled, unmodeled } = computeAffixMetricContributions(rolledAffix, null, {
+    slot: { name: item.slotKey },
+    item: { type: item.type ?? (positionKind === 'jewel' ? 'Jewel' : null) },
+    weaponSet: item.weaponSet ?? 1,
+  });
+  const components = Object.entries(contribScaled).map(([metricKey, minScaled]) => ({
+    metricKey,
+    minScaled,
+    minValue: fromScaledInt(minScaled),
+    direction: inferMetricDirection({ metricKey }),
+  }));
+  return unmodeled.length || components.some(component => component.direction === 'unknown') ? [] : components;
+}
+
 function normalizePositionItem(rawItem, positionId, positionKind) {
   const contribsScaled = rawItem?.contributionsScaled
     ? { ...rawItem.contributionsScaled }
@@ -812,7 +834,10 @@ function normalizePositionItem(rawItem, positionId, positionKind) {
     slug: rawItem?.slug ?? null,
     itemLevel: rawItem?.itemLevel ?? null,
     hasTreeImpact: Boolean(rawItem?.hasTreeImpact),
-    affixes: Array.isArray(rawItem?.affixes) ? rawItem.affixes : [],
+    affixes: (Array.isArray(rawItem?.affixes) ? rawItem.affixes : []).map(affix => ({
+      ...affix,
+      lockComponents: getCurrentAffixLockComponents(affix, { ...rawItem, slotKey: rawItem.slotKey ?? positionId }, positionKind),
+    })),
     implicitEffects: Array.isArray(rawItem?.implicitEffects) ? rawItem.implicitEffects : [],
     grantedSkills: Array.isArray(rawItem?.grantedSkills) ? rawItem.grantedSkills : [],
     mechanisms: Array.isArray(rawItem?.mechanisms) ? rawItem.mechanisms : [],
@@ -1039,10 +1064,10 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
   if (sourceMode === 'build') {
     curLedger = resolveBuildLedgerForProblem(input.buildLedger ?? input.build, weaponSet);
     if (!curLedger) {
-      throw new Error('角色模式必须提供有效的当前配装词条台账（build / buildLedger）。');
+      throw new UpgradeProblemInputError('角色模式必须提供有效的当前配装词条台账（build / buildLedger）。');
     }
     if (Number(curLedger.context?.weaponSet) && Number(curLedger.context.weaponSet) !== weaponSet) {
-      throw new Error(`武器组不匹配：请求为武器组 ${weaponSet}，但传入台账为武器组 ${curLedger.context.weaponSet}。`);
+      throw new UpgradeProblemInputError(`武器组不匹配：请求为武器组 ${weaponSet}，但传入台账为武器组 ${curLedger.context.weaponSet}。`);
     }
     ledgerRevision = curLedger.revision ?? null;
     treeCompleteness = getLedgerTreeCompleteness(curLedger);
@@ -1108,6 +1133,7 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
           candidateId: `keep:${slotName}`,
           instanceId: item?.id != null ? `item:${item.id}` : null,
           slotKey: slotName,
+          weaponSet,
           rarity: item?.rarity ?? null,
           title: item?.title ?? item?.name ?? null,
           name: item?.title ?? item?.name ?? null,
@@ -1242,34 +1268,34 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
       targetValue = Number.isFinite(Number(g.target)) ? Number(g.target) : null;
     } else if (mode === 'delta') {
       if (curS === null || !Number.isFinite(Number(g.delta))) {
-        throw new Error(`目标 "${metricKey}" 使用当前加值偏移，但当前基线值为未知。`);
+        throw new UpgradeProblemInputError(`目标 "${metricKey}" 使用当前加值偏移，但当前基线值为未知。`);
       }
       targetValue = fromScaledInt(curS + toScaledInt(Number(g.delta)));
     } else if (mode === 'match_reference' || mode === 'reference_plus') {
       if (sourceMode === 'build') {
-        if (!refLedger) throw new Error(`目标 "${metricKey}" 要求对照参照配装，但尚未加载参照配装。`);
+        if (!refLedger) throw new UpgradeProblemInputError(`目标 "${metricKey}" 要求对照参照配装，但尚未加载参照配装。`);
         const refRow = refProjectedByKey.get(metricKey);
         const curRow = curLedger?.rows?.find(r => r.rowKey === metricKey) ?? refRow;
         const cmp = canCompareLedgerRow(curRow || refRow, curLedger, refLedger, sourceMask);
         if (!cmp.comparable) {
-          throw new Error(`目标 "${metricKey}" 当前口径不可与参照对比（原因：${cmp.reason}）。`);
+          throw new UpgradeProblemInputError(`目标 "${metricKey}" 当前口径不可与参照对比（原因：${cmp.reason}）。`);
         }
         if (!Number.isFinite(refRow?.filteredValue)) {
-          throw new Error(`参照配装在 "${metricKey}" 没有可用的当前口径数值。`);
+          throw new UpgradeProblemInputError(`参照配装在 "${metricKey}" 没有可用的当前口径数值。`);
         }
         const delta = mode === 'reference_plus' ? Number(g.delta || 0) : 0;
         targetValue = fromScaledInt(toScaledInt(refRow.filteredValue) + toScaledInt(delta));
       } else {
         const refRow = refProjectedByKey.get(metricKey);
         if (!Number.isFinite(refRow?.filteredValue)) {
-          throw new Error(`手工模式下参照对比目标 "${metricKey}" 缺少参照数值。`);
+          throw new UpgradeProblemInputError(`手工模式下参照对比目标 "${metricKey}" 缺少参照数值。`);
         }
         const delta = mode === 'reference_plus' ? Number(g.delta || 0) : 0;
         targetValue = fromScaledInt(toScaledInt(refRow.filteredValue) + toScaledInt(delta));
       }
     }
     if (!Number.isFinite(targetValue)) {
-      throw new Error(`目标 "${metricKey}" 缺少有效的 targetValue。`);
+      throw new UpgradeProblemInputError(`目标 "${metricKey}" 缺少有效的 targetValue。`);
     }
 
     goals.push({
@@ -1365,6 +1391,8 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
     }
   }
 
+  const numberOrNull = value => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
+  const scaleOrNull = value => numberOrNull(value) === null ? null : toScaledInt(Number(value));
   const affixLocks = (input.affixLocks ?? []).map((lock, idx) => ({
     lockId: String(lock.lockId ?? `lock_${idx + 1}`),
     positionId: String(lock.positionId),
@@ -1373,15 +1401,31 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
     affixLinkKey: lock.affixLinkKey ?? null,
     modId: lock.modId ?? null,
     metricKey: lock.metricKey ?? null,
-    minValue: Number.isFinite(Number(lock.minValue)) ? Number(lock.minValue) : null,
-    minScaled: Number.isFinite(Number(lock.minValue)) ? toScaledInt(Number(lock.minValue)) : null,
+    minValue: numberOrNull(lock.minValue),
+    minScaled: scaleOrNull(lock.minValue),
     direction: lock.direction ?? 'higher_is_better',
     components: Array.isArray(lock.components) ? lock.components.map(c => ({
       metricKey: c.metricKey ?? null,
-      minValue: Number.isFinite(Number(c.minValue)) ? Number(c.minValue) : null,
-      minScaled: Number.isFinite(Number(c.minValue)) ? toScaledInt(Number(c.minValue)) : null,
+      minValue: numberOrNull(c.minValue),
+      minScaled: scaleOrNull(c.minValue),
+      direction: c.direction ?? 'higher_is_better',
     })) : [],
-  }));
+  })).map((normalized, idx) => {
+    const lock = input.affixLocks[idx];
+    if (!lock.preserveCurrent) return normalized;
+    const pos = normalizedPositions.find(position => position.positionId === normalized.positionId);
+    const original = pos?.currentItem?.affixes?.[lock.affixIndex];
+    if (!original || lock.instanceId !== pos.currentItem.instanceId || !original.lockComponents?.length) {
+      throw new UpgradeProblemInputError(`无法保留 ${normalized.positionId} 的物品词缀，请重新选择词缀锁。`);
+    }
+    return {
+      ...normalized,
+      families: original.families ?? [],
+      modId: original.modId ?? null,
+      affixLinkKey: original.affixLinkKey ?? null,
+      components: original.lockComponents,
+    };
+  });
 
   const fixedContributions = {};
   for (const [k, s] of Object.entries(fixedScaled)) fixedContributions[k] = fromScaledInt(s);
@@ -1501,9 +1545,32 @@ function reconstructTemplateCandidate(catalog, positionId, positionKind, templat
   return { ok: true, candidate: cand };
 }
 
-function satisfiesAffixLock(candidate, lock) {
+function satisfiesAffixLock(candidate, lock, position, weaponSet) {
   if (!candidate) return { passed: false, reason: 'missing_candidate' };
   const affixes = Array.isArray(candidate.affixes) ? candidate.affixes : [];
+  if (lock.components?.length) {
+    const families = new Set(lock.families);
+    for (const affix of affixes) {
+      const idMatches = (lock.modId && affix.modId === lock.modId)
+        || (lock.affixLinkKey && affix.affixLinkKey === lock.affixLinkKey);
+      const familyMatches = (affix.families ?? []).some(family => families.has(family)) || families.has(affix.family);
+      if (lock.matchMode === 'exact_id' ? !idMatches : !(idMatches || familyMatches)) continue;
+      const roll = evaluateCandidateLegality({
+        type: candidate.type ?? position?.currentItem?.type,
+        slotKey: position?.slotKey ?? candidate.slotKey,
+        weaponSet,
+        affixes: [affix],
+      }, { positionKind: position?.positionKind });
+      const meetsThresholds = lock.components.every(component => {
+        if (!component.metricKey || component.minScaled === null) return true;
+        const lower = component.direction === 'lower_is_better';
+        const bound = (lower ? roll.worstCaseMaxScaled : roll.worstCaseMinScaled)[component.metricKey];
+        return Number.isFinite(bound) && (lower ? bound <= component.minScaled : bound >= component.minScaled);
+      });
+      if (meetsThresholds) return { passed: true, matchedModId: affix.modId ?? affix.affixLinkKey ?? null };
+    }
+    return { passed: false, reason: 'locked_affix_components_not_preserved' };
+  }
   if (lock.matchMode === 'exact_id') {
     const matched = affixes.find(a =>
       (lock.modId && a.modId === lock.modId)
@@ -1513,16 +1580,7 @@ function satisfiesAffixLock(candidate, lock) {
       return { passed: false, reason: `exact_id_missing:${lock.modId || lock.affixLinkKey}` };
     }
     const ev = evaluateAffixContributionScaled(matched);
-    if (lock.components?.length) {
-      for (const comp of lock.components) {
-        if (comp.metricKey && comp.minScaled !== null) {
-          const valS = ev[comp.metricKey] ?? 0;
-          if (valS < comp.minScaled) {
-            return { passed: false, reason: `component_below_min:${comp.metricKey}` };
-          }
-        }
-      }
-    } else if (lock.metricKey && lock.minScaled !== null) {
+    if (lock.metricKey && lock.minScaled !== null) {
       const valS = ev[lock.metricKey] ?? 0;
       if (valS < lock.minScaled) {
         return { passed: false, reason: `value_below_min:${lock.metricKey}` };
@@ -1546,6 +1604,13 @@ function satisfiesAffixLock(candidate, lock) {
         return { passed: true, matchedModId: byFamily.modId ?? null };
       }
     }
+  }
+  if (!lock.families?.length && !lock.metricKey) {
+    const matched = affixes.find(a =>
+      (lock.modId && a.modId === lock.modId)
+      || (lock.affixLinkKey && a.affixLinkKey === lock.affixLinkKey),
+    );
+    if (matched) return { passed: true, matchedModId: matched.modId ?? matched.affixLinkKey ?? null };
   }
   if (lock.metricKey && lock.minScaled !== null) {
     const totalValS = candidate.worstCaseScaled?.[lock.metricKey] ?? candidate.contributionsScaled?.[lock.metricKey] ?? 0;
@@ -1937,11 +2002,11 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
   for (const lock of problem.affixLocks ?? []) {
     const newItem = finalByPos.get(lock.positionId);
     const pos = posById.get(lock.positionId);
-    if (!newItem || newItem.isKeep) {
+    if (newItem?.isKeep) {
       affixLockResults.push({ lockId: lock.lockId, positionId: lock.positionId, passed: true, keptOriginal: true });
       continue;
     }
-    const res = satisfiesAffixLock(newItem, lock, pos?.positionKind);
+    const res = satisfiesAffixLock(newItem, lock, pos, problem.context?.weaponSet);
     if (!res.passed) allAffixLocksPassed = false;
     affixLockResults.push({ lockId: lock.lockId, positionId: lock.positionId, ...res });
   }

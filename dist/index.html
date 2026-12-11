@@ -234,7 +234,7 @@
       <div class="dashboard" id="dashboard">
         <section class="panel gear-panel current-gear" aria-labelledby="gear-heading">
           <div class="panel-title">
-            <div><h2 id="gear-heading">装备</h2><p>悬停或点击图标查看详细参数</p></div>
+            <div><h2 id="gear-heading">装备</h2><p id="gear-hint">悬停或点击图标查看详细参数</p></div>
             <div class="segmented" role="group" aria-label="武器组">
               <button class="active" id="set-one" type="button" aria-pressed="true">武器组 I</button>
               <button id="set-two" type="button" aria-pressed="false">武器组 II</button>
@@ -242,6 +242,7 @@
           </div>
           <div id="gear-grid" class="gear-grid"></div>
           <div id="accessories" class="accessories" aria-label="药剂、护符和其他装备"></div>
+          <div id="planner-gear-extra" hidden></div>
         </section>
 
         <section class="panel stats-panel" aria-labelledby="stats-heading">
@@ -287,6 +288,11 @@
             <div class="modifier-list" id="modifier-list"></div>
           </div>
           <div id="model-limit" class="model-limit" hidden></div>
+        </section>
+
+        <section class="panel planner-pool-panel" id="planner-pool-panel" hidden>
+          <div class="panel-title"><div><h2>已选物品词条池</h2><p>所选装备与珠宝的词条合计</p></div></div>
+          <div id="planner-pool-content"></div>
         </section>
 
         <section class="panel gear-panel reference-gear" id="reference-panel" aria-labelledby="reference-heading" hidden>

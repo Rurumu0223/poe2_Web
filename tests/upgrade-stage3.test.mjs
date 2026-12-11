@@ -595,6 +595,12 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   assert.equal(inspectOut.json.problem.baselineValues[SPELL_KEY], 80);
   assert.equal(inspectOut.json.positionPotentials.length, 2);
 
+  const invalidGoalOut = await postJson('/api/upgrade/solve', {
+    problemInput: { ...problemInput, goals: [{ metricKey: 'stat:Str:flat:global', mode: 'delta', delta: 20 }] },
+  });
+  assert.equal(invalidGoalOut.status, 400);
+  assert.match(invalidGoalOut.json.error, /stat:Str:flat:global.*基线值为未知/);
+
   // 3. Solve in worker via /api/upgrade/solve
   const solveOut = await postJson('/api/upgrade/solve', {
     requestId: 'api_test_solve_1',
@@ -681,4 +687,17 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   const cancelOut = await postJson('/api/upgrade/cancel', { requestId: 'nonexistent_job' });
   assert.equal(cancelOut.status, 200);
   assert.equal(cancelOut.json.ok, true);
+
+  const pending = postJson('/api/upgrade/solve', { requestId: 'cancel_real_catalog', problemInput });
+  let cancelled = false;
+  for (let attempt = 0; attempt < 20 && !cancelled; attempt++) {
+    const response = await postJson('/api/upgrade/cancel', { requestId: 'cancel_real_catalog' });
+    cancelled = response.json.cancelled;
+    if (!cancelled) await delay(10);
+  }
+  assert.equal(cancelled, true);
+  const cancelledSolve = await pending;
+  assert.equal(cancelledSolve.status, 200);
+  assert.equal(cancelledSolve.json.cancelled, true);
+  assert.equal(cancelledSolve.json.catalogMeta.catalogRevision, null);
 });
