@@ -2499,6 +2499,53 @@ let tradeDataCheckSeq = 0;
 let tradeDataCheckingRemote = false;
 
 let pobVersionsChecking = false;
+let pobUpdatePolling = false;
+
+function setPobUpdateBusy(busy) {
+  for (const id of ['setup-update-pob', 'setup-check-pob', 'setup-save-dir', 'setup-reset-dir']) $(id).disabled = busy;
+  $('setup-update-pob').textContent = busy ? '正在更新…' : '一键更新工具与引擎';
+}
+
+async function pollPobUpdate() {
+  if (pobUpdatePolling) return;
+  pobUpdatePolling = true;
+  setPobUpdateBusy(true);
+  try {
+    let job;
+    do {
+      ({ job } = await api('/api/pob/update'));
+      if (!job) break;
+      renderUpdateProgress('pob', job);
+      if (job.status === 'running') await new Promise(resolve => setTimeout(resolve, 1000));
+    } while (job.status === 'running');
+    if (job?.status === 'done') {
+      await reloadActiveBuildsAfterUpdate();
+      await loadSetupOverview();
+      setSetupFeedback(job.message);
+    } else if (job?.status === 'error') {
+      setSetupFeedback(job.message);
+    }
+  } catch (error) {
+    renderUpdateProgress('pob', { status: 'error', message: `${error.message}，可重新检测并继续查看更新进度。` });
+  } finally {
+    pobUpdatePolling = false;
+    setPobUpdateBusy(false);
+    await loadPobVersions();
+  }
+}
+
+async function updatePob() {
+  if (pobUpdatePolling) return;
+  setPobUpdateBusy(true);
+  try {
+    const { job } = await api('/api/pob/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    renderUpdateProgress('pob', job);
+    await pollPobUpdate();
+  } catch (error) {
+    setPobUpdateBusy(false);
+    setSetupFeedback(error.message);
+  }
+}
 
 function renderPobVersions(versions) {
   const labels = { clear: '已最新', outdated: '可更新', newer: '本机版本较新', unknown: '未获取远端版本' };
@@ -2509,18 +2556,24 @@ function renderPobVersions(versions) {
 }
 
 async function loadPobVersions() {
-  if (pobVersionsChecking) return;
+  if (pobVersionsChecking || pobUpdatePolling) return;
   pobVersionsChecking = true;
   const button = $('setup-check-pob');
   button.disabled = true;
   button.textContent = '正在检测…';
   try {
+    const { job } = await api('/api/pob/update');
+    if (job) renderUpdateProgress('pob', job);
+    if (job?.status === 'running') {
+      pollPobUpdate();
+      return;
+    }
     renderPobVersions(await api('/api/pob/versions?remote=1'));
   } catch (error) {
     $('setup-pob-versions').replaceChildren(kvRow('版本检测', error.message));
   } finally {
     pobVersionsChecking = false;
-    button.disabled = false;
+    button.disabled = pobUpdatePolling;
     button.textContent = '检测工具与引擎新版';
   }
 }
@@ -2742,6 +2795,7 @@ function showSetupPage(open, { refreshData = true } = {}) {
 function renderSetupOverview(data) {
   setupData = data;
   const pob = data.pob ?? {};
+  $('setup-update-pob').disabled = !pob.installed || pobUpdatePolling;
   const pkgs = data.packages ?? {};
   const ready = Boolean(pob.installed && pob.engine);
 
@@ -2896,6 +2950,7 @@ $('setup-refresh').addEventListener('click', async () => {
 });
 $('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
 $('setup-check-pob').addEventListener('click', () => loadPobVersions());
+$('setup-update-pob').addEventListener('click', () => updatePob());
 $('trade-data-check').addEventListener('click', () => loadTradeDataStatus(true));
 $('trade-data-rebuild').addEventListener('click', () => startPackageUpdate('l10n', 'local'));
 $('trade-data-sync').addEventListener('click', () => startPackageUpdate('l10n', 'upstream'));

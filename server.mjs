@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -19,7 +20,7 @@ import { buildWeaponSetModifierLedgers, resolveCoreStatsWeaponSet } from './modi
 import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
-import { getTree, treeAtlases } from './tree.mjs';
+import { getTree, reloadTreeData, treeAtlases } from './tree.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan, UpgradeProblemInputError } from './upgrade-planner.mjs';
@@ -29,6 +30,7 @@ import { solveUpgradesInWorker, solveWithRealCatalogInWorker } from './upgrade-s
 import { buildTradeBatchForPlan, buildTradeDraftForPlanPosition } from './upgrade-trade-bridge.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 import { checkPobVersions, readPobVersions } from './pob-versions.mjs';
+import { createPobUpdater } from './pob-updater.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -137,7 +139,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -185,13 +187,46 @@ function buildRequestedUpgradeProblem(input, catalog) {
   }
 }
 
-async function cli(args, { online = false, text = false, timeout = 45000 } = {}) {
+const pobUpdateScope = new AsyncLocalStorage();
+const pendingCli = new Set();
+
+function cli(args, options) {
+  const update = pobUpdater.getJob();
+  if (update?.status === 'running' && update.phase !== 'queued' && !pobUpdateScope.getStore()) {
+    return Promise.reject(new HttpError(409, 'PoB2 正在更新，请等待完成后重试。'));
+  }
+  const task = executeCli(args, options);
+  pendingCli.add(task);
+  task.then(() => pendingCli.delete(task), () => pendingCli.delete(task));
+  return task;
+}
+
+const pobUpdater = createPobUpdater({
+  exclusive: operation => serial(async () => {
+    pobUpdater.getJob().phase = 'waiting';
+    await Promise.allSettled([...pendingCli]);
+    return pobUpdateScope.run(true, operation);
+  }),
+  context: async () => ({ ...await tradeDataContext(), exeDir }),
+  cli,
+  invalidate: () => {
+    refreshPobPaths();
+    clearAffixCache();
+    reloadTreeData();
+    reloadTradeMapping();
+    builtSlotCache.clear();
+  },
+});
+
+async function executeCli(args, { online = false, text = false, timeout = 45000 } = {}) {
   const env = { ...process.env };
   if (runtimeHint) env.POB2_RUNTIME_DIR = runtimeHint;
   if (online) delete env.POB2_OFFLINE;
   else env.POB2_OFFLINE = '1';
   const options = { env, cwd: root, windowsHide: true, timeout, maxBuffer: 4_000_000 };
-  const command = text ? args : [...args, '--json'];
+  const command = text ? [...args] : [...args, '--json'];
+  const proxy = online && ['update', 'bootstrap'].includes(args[0]) && detectSystemProxy();
+  if (proxy && !args.includes('--proxy')) command.push('--proxy', proxy);
   let output;
   try {
     output = (await run(exe, command, options)).stdout;
@@ -671,25 +706,30 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await pickWindowsFolder(input?.initialDir || configuredRoot || ''));
     }
     if (request.method === 'POST' && url.pathname === '/api/setup/pob-dir') {
+      if (pobUpdater.getJob()?.status === 'running') throw new HttpError(409, '请等待 PoB2 更新完成后再切换目录。');
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
         throw new HttpError(403, '配置保存请求必须来自本机页面。');
       }
       const input = await readRequest(request);
       const rawDir = typeof input?.dir === 'string' ? input.dir.trim() : '';
-      if (rawDir) {
-        const resolvedDir = resolve(rawDir);
-        const hasExe = existsSync(join(resolvedDir, 'bin', 'pob2.exe')) || existsSync(join(resolvedDir, 'pob2.exe'));
-        if (!hasExe) {
-          throw new HttpError(422, `目录中找不到 bin\\pob2.exe 或 pob2.exe：${resolvedDir}`);
+      return sendJson(response, 200, await serial(async () => {
+        if (pobUpdater.getJob()?.status === 'running') throw new HttpError(409, '请等待 PoB2 更新完成后再切换目录。');
+        if (rawDir) {
+          const resolvedDir = resolve(rawDir);
+          const hasExe = existsSync(join(resolvedDir, 'bin', 'pob2.exe')) || existsSync(join(resolvedDir, 'pob2.exe'));
+          if (!hasExe) {
+            throw new HttpError(422, `目录中找不到 bin\\pob2.exe 或 pob2.exe：${resolvedDir}`);
+          }
+          await saveLauncherPobDir(resolvedDir);
+          refreshPobPaths(resolvedDir);
+        } else {
+          await saveLauncherPobDir(null);
+          refreshPobPaths('');
         }
-        await saveLauncherPobDir(resolvedDir);
-        refreshPobPaths(resolvedDir);
-      } else {
-        await saveLauncherPobDir(null);
-        refreshPobPaths('');
-      }
-      clearAffixCache();
-      return sendJson(response, 200, await setupOverview());
+        clearAffixCache();
+        builtSlotCache.clear();
+        return setupOverview();
+      }));
     }
     if (request.method === 'GET' && url.pathname === '/api/icon') {
       const bytes = await getIcon(join(dataRoot, '.art-cache'), url.searchParams.get('name') ?? '', baseRoot, dataRoot);
@@ -703,6 +743,7 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, getL10nStatus(baseRoot, installRoot, dataRoot));
     }
     if (request.method === 'POST' && url.pathname === '/api/l10n/update') {
+      if (pobUpdater.getJob()?.status === 'running') throw new HttpError(409, '请等待 PoB2 更新完成后再更新词库。');
       if (request.headers.origin && request.headers.origin !== origin) {
         throw new HttpError(403, '更新请求必须来自本机页面。');
       }
@@ -736,6 +777,7 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, { jobs: listUpdateJobs() });
     }
     if (request.method === 'POST' && url.pathname === '/api/updates/start') {
+      if (pobUpdater.getJob()?.status === 'running') throw new HttpError(409, '请等待 PoB2 更新完成后再更新其他组件。');
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
         throw new HttpError(403, '更新任务请求必须来自本机页面。');
       }
@@ -811,6 +853,19 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && url.pathname === '/api/pob/versions') {
       const ctx = await tradeDataContext();
       return sendJson(response, 200, await checkPobVersions(ctx.engineDir, cli, { remote: url.searchParams.get('remote') === '1' }));
+    }
+    if (request.method === 'GET' && url.pathname === '/api/pob/update') {
+      return sendJson(response, 200, { job: pobUpdater.getJob() });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/pob/update') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, 'PoB2 更新请求必须来自本机页面。');
+      }
+      if (Object.values(listUpdateJobs()).some(job => ['running', 'applying', 'reloading'].includes(job.status))) {
+        throw new HttpError(409, '请等待其他组件更新完成后再更新 PoB2。');
+      }
+      await access(exe);
+      return sendJson(response, 202, { job: pobUpdater.start() });
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/data/status') {
       const remote = url.searchParams.get('remote') === '1';

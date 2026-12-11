@@ -30,16 +30,19 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
   let toolUpdate = null;
   let engineUpdate = null;
   let engineRelease = null;
+  let toolChannel = null;
   if (remote) {
-    [toolUpdate, engineUpdate, engineRelease] = await Promise.all([
+    [toolUpdate, engineUpdate, engineRelease, toolChannel] = await Promise.all([
       cli(['update', '--check', '--cli'], { online: true, timeout: 15000 }).catch(() => null),
       cli(['update', '--check'], { online: true, timeout: 15000 }).catch(() => null),
       fetchRemote('https://api.github.com/repos/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest',
         { timeoutMs: 8000, retries: 0, headers: { Accept: 'application/vnd.github+json' } })
         .then(result => result.ok ? JSON.parse(result.body) : null).catch(() => null),
+      fetchRemote('https://raw.githubusercontent.com/Path-of-Agents/pob4agents/main/bucket/pob2.json',
+        { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? JSON.parse(result.body) : null).catch(() => null),
     ]);
   }
-  const toolRemoteVersion = toolUpdate?.cli?.latest || null;
+  const toolRemoteVersion = toolChannel?.version || toolUpdate?.cli?.latest || null;
   const engineRemoteVersion = engineRelease?.tag_name?.replace(/^v/, '') || engineUpdate?.remotePobVersion || null;
   const toolLocalVersion = local.tool || toolUpdate?.cli?.current || null;
   const engineLocalVersion = local.engine || engineUpdate?.localPobVersion || null;

@@ -83,8 +83,13 @@
           <div class="setup-kv" id="setup-pob-versions"></div>
           <div class="setup-code-actions">
             <button class="button" id="setup-check-pob" type="button">检测工具与引擎新版</button>
+            <button class="button primary" id="setup-update-pob" type="button">一键更新工具与引擎</button>
             <a class="button" href="https://github.com/Path-of-Agents/pob4agents/releases" target="_blank" rel="noopener noreferrer">pob4agents2 发布页</a>
             <a class="button" href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases" target="_blank" rel="noopener noreferrer">PoB2 发布页</a>
+          </div>
+          <div class="update-progress" id="upd-prog-pob" hidden role="status" aria-live="polite">
+            <div class="progress-track"><div class="progress-fill" id="upd-bar-pob"></div></div>
+            <div class="progress-meta"><span id="upd-msg-pob">准备中…</span><strong id="upd-pct-pob">0%</strong></div>
           </div>
           <div class="setup-dir-form">
             <label class="setup-field">

@@ -177,6 +177,7 @@ async function probeRemoteApp(localApp, publicKey) {
     release = latest.data;
     const manifestAsset = release?.assets?.find(asset => asset.name === 'app-manifest.json');
     if (manifestAsset) base = manifestAsset.browser_download_url.replace(/[^/]+$/, '');
+    if (!base) base = `https://github.com/${repo}/releases/latest/download/`;
     releaseUrl = release?.html_url || releaseUrl;
   }
   const result = base && await fetchJsonRemote(base + 'app-manifest.json', { headers: githubHeaders() });

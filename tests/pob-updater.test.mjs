@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { createPobUpdater, installPobTool, verifyPobToolArchive } from '../pob-updater.mjs';
+
+const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+const keys = [publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64')];
+const archive = Buffer.from('signed test archive');
+const filename = 'pob4agents2-0.1.18-windows-x64.zip';
+const sums = Buffer.from(createHash('sha256').update(archive).digest('hex') + '  ' + filename + '\n');
+const signature = Buffer.from(sign(null, sums, privateKey).toString('base64'));
+
+test('PoE2 tools require both the upstream signing key and the archive hash', () => {
+  verifyPobToolArchive(sums, signature, archive, filename, keys);
+  assert.throws(() => verifyPobToolArchive(Buffer.from('tampered'), signature, archive, filename, keys), /签名/);
+  assert.throws(() => verifyPobToolArchive(sums, signature, Buffer.from('corrupt'), filename, keys), /SHA-256/);
+  assert.throws(() => verifyPobToolArchive(sums, signature, archive, 'pob1.zip', keys), /SHA-256/);
+});
+
+test('tool replacement preserves flat-install runtime data and rolls back a failed version probe', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-tool-update-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const exeDir = join(directory, 'tool');
+  await mkdir(join(exeDir, 'runtime'), { recursive: true });
+  await writeFile(join(exeDir, 'runtime', 'build.xml'), 'saved build');
+  await writeFile(join(exeDir, 'pob2.exe'), 'old exe');
+  await writeFile(join(exeDir, 'custom.txt'), 'custom data');
+  const expand = async (_, stage) => {
+    await mkdir(join(stage, 'assets', 'ssot', 'lua'), { recursive: true });
+    for (const name of ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets/ssot/lua/headless_runner.lua']) {
+      await writeFile(join(stage, name), 'new binary');
+    }
+  };
+  let actualVersion = 'pob2 0.1.12 (poe2)';
+  const ctx = { version: '0.1.18', exeDir, job: {}, keys, expand,
+    cli: async args => args[0] === '--version' ? actualVersion : {},
+    fetchRemote: async url => ({ ok: true, body: url.endsWith('.sig') ? signature : url.endsWith('.txt') ? sums : archive }) };
+  await assert.rejects(installPobTool(ctx), /版本复验/);
+  assert.equal(await readFile(join(exeDir, 'pob2.exe'), 'utf8'), 'old exe');
+  await assert.rejects(access(join(exeDir, 'cpu_worker.cjs')));
+  actualVersion = 'pob2 0.1.18 (poe2)';
+  await installPobTool(ctx);
+  assert.equal(await readFile(join(exeDir, 'pob2.exe'), 'utf8'), 'new binary');
+  assert.equal(await readFile(join(exeDir, 'runtime', 'build.xml'), 'utf8'), 'saved build');
+  assert.equal(await readFile(join(exeDir, 'custom.txt'), 'utf8'), 'custom data');
+  assert.deepEqual(await readdir(directory), ['tool']);
+});
+
+test('one-click updates serialize, deduplicate, verify actual engine files and allow failed jobs to retry', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-job-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  const manifest = join(directory, 'PoE2', 'manifest.xml');
+  await writeFile(manifest, '<Version number="0.24.0"/>');
+  let tool = '0.1.12';
+  let outdated = true;
+  let failEngine = true;
+  let invalidations = 0;
+  let installs = 0;
+  let loaded = true;
+  let failRestore = false;
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (args[0] === '--version') return `pob2 ${tool} (poe2)`;
+    if (args[0] === 'status') return { slots: { guide: { hasLoadedBuild: loaded } } };
+    if (args[0] === 'export') return 'eJtestsharecode';
+    if (args[0] === 'load') {
+      if (failRestore) throw new Error('restore failed');
+      assert.equal(await readFile(args[2], 'utf8'), 'eJtestsharecode');
+      loaded = true;
+    }
+    if (args[0] === 'update') {
+      loaded = false;
+      if (failEngine) return { state: 'up_to_date' };
+      await writeFile(manifest, '<Version number="0.25.0"/>');
+    }
+    return {};
+  };
+  const updater = createPobUpdater({ exclusive: async action => { await delay(10); return action(); },
+    context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }), cli,
+    invalidate: () => invalidations++,
+    installTool: async () => { installs++; tool = '0.1.18'; },
+    check: async () => ({ tool: { remoteVersion: '0.1.18', state: tool === '0.1.12' ? 'outdated' : 'clear' },
+      engine: { remoteVersion: '0.25.0', localVersion: outdated ? '0.24.0' : '0.26.0', state: outdated ? 'outdated' : 'newer' } }),
+  });
+  const wait = async job => {
+    const deadline = Date.now() + 3000;
+    while (job.status === 'running' && Date.now() < deadline) await delay(5);
+    assert.notEqual(job.status, 'running');
+    return job;
+  };
+  const first = updater.start();
+  assert.equal(updater.start(), first);
+  assert.equal((await wait(first)).status, 'error');
+  assert.match(first.error, /版本仍低于/);
+  assert.equal(installs, 1);
+  assert.equal(loaded, true);
+  failEngine = false;
+  const second = await wait(updater.start());
+  assert.equal(second.status, 'done', second.error);
+  assert.equal(second.result.after.engine, '0.25.0');
+  assert.equal(installs, 1);
+  assert.equal(loaded, true);
+  assert.equal(invalidations, 2);
+  assert.deepEqual(commands.find(args => args[0] === 'update'), ['update', '--force']);
+  outdated = false;
+  await writeFile(manifest, '<Version number="0.26.0"/>');
+  commands.length = 0;
+  assert.equal((await wait(updater.start())).status, 'done');
+  assert.equal(commands.some(args => args[0] === 'update'), false);
+  assert.equal(await readFile(manifest, 'utf8'), '<Version number="0.26.0"/>');
+  outdated = true;
+  failRestore = true;
+  assert.equal((await wait(updater.start())).status, 'error');
+  const backup = join(directory, '.web-pob-update-builds', 'builds.json');
+  assert.equal(await readFile(backup, 'utf8'), '["guide"]');
+  failRestore = false;
+  assert.equal((await wait(updater.start())).status, 'done');
+  assert.equal(loaded, true);
+  await assert.rejects(access(backup));
+});

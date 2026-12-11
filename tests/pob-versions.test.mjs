@@ -23,7 +23,8 @@ test('tool and engine versions are independent and compare actual versions despi
   assert.equal(local.tool.state, 'unknown');
   assert.equal(commands.length, 1);
   const remote = await checkPobVersions(directory, cli, { remote: true,
-    fetchRemote: async () => ({ ok: true, body: JSON.stringify({ tag_name: 'v0.25.0', html_url: 'https://example.com/engine' }) }) });
+    fetchRemote: async url => ({ ok: true, body: JSON.stringify(url.endsWith('/pob2.json') ? { version: '0.1.18' }
+      : { tag_name: 'v0.25.0', html_url: 'https://example.com/engine' }) }) });
   assert.equal(remote.tool.state, 'outdated');
   assert.equal(remote.engine.state, 'outdated');
   assert.equal(remote.engine.localVersion, '0.24.0');
