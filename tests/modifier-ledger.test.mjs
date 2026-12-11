@@ -1051,3 +1051,23 @@ test('Codex 0f442fa edge case: partial missing passive nodes mark tree incomplet
   assert.equal(resolvedAltLedger.context.treeAvailable, true);
   assert.equal(resolvedAltLedger.context.missingTreeNodeCount, 0);
 });
+
+test('modifier ledger marks Allowed Prefixes / Suffixes item meta lines with scope.itemMeta', () => {
+  const sample = makeSampleBuild();
+  const item = sample.equipment.items[0];
+  item.affixData.groups.others = [
+    ...(item.affixData.groups.others ?? []),
+    {
+      affixType: 'other',
+      lines: ['+1 Prefix Modifier allowed', '-1 Suffix Modifier allowed'],
+      linesByLang: {
+        en: ['+1 Prefix Modifier allowed', '-1 Suffix Modifier allowed'],
+        tw: ['允許前綴 +1', '允許後綴-1'],
+        cn: ['允许的前缀 +1', '允许的后缀 -1'],
+      },
+    },
+  ];
+  const ledger = buildModifierLedger(sample, { weaponSet: 1 });
+  const metaRows = ledger.rows.filter(r => r.scope?.itemMeta === true);
+  assert.ok(metaRows.length >= 2, 'Expected both prefix and suffix capacity rows flagged with scope.itemMeta === true');
+});

@@ -858,3 +858,159 @@ test('Real bundled poe2db-mods & bases-index benchmark + worker execution & canc
   assert.equal(abortedRun.result.stats.terminatedReason, 'cancelled');
   assert.equal(abortedRun.result.plans.length, 0);
 });
+
+test('real catalog retains unrelated matchesLock affix & solver honors rankingMode and allowMaxRoll', () => {
+  const { fireResist } = fixture.metricKeys;
+  const ringPool = enumerateClassAffixes({ rootDir: ROOT_DIR, dataDir: ROOT_DIR }, { slug: 'Rings', pools: ['normal'], itemLevel: 82 });
+  const accAffix = ringPool.affixes.find(a => a.lines.some(l => /to Accuracy Rating/i.test(l)) && a.rollRanges?.length === 1);
+  assert.ok(accAffix, 'Expected Rings pool to contain an Accuracy affix');
+
+  const probWithLock = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [fireResist]: 40 },
+    positions: [{
+      positionId: 'R1',
+      positionKind: 'equipment',
+      slotKey: 'Ring 1',
+      currentItem: {
+        instanceId: 'ring:1',
+        candidateId: 'keep:R1',
+        baseName: 'Iron Ring',
+        slug: 'Rings',
+        itemLevel: 82,
+        contributions: { [fireResist]: 10 },
+        affixes: [{
+          modId: accAffix.modId,
+          families: accAffix.families,
+          lines: accAffix.lines.map((l, idx) => l.replace(/\([^)]+\)/, String(accAffix.rollRanges[idx][0]))),
+          rollValues: [accAffix.rollRanges[0][0]],
+        }],
+      },
+    }],
+    affixLocks: [{
+      positionId: 'R1',
+      instanceId: 'ring:1',
+      affixIndex: 0,
+      preserveCurrent: true,
+      minValue: accAffix.rollRanges[0][0],
+    }],
+    goals: [{ metricKey: fireResist, mode: 'absolute', target: 85 }],
+  });
+
+  const built = buildRealPositionCatalog(probWithLock, {
+    rootDir: ROOT_DIR,
+    dataDir: ROOT_DIR,
+    maxCandidatesPerPosition: 12,
+  });
+  const frozen = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [fireResist]: 40 },
+    positions: probWithLock.positions,
+    affixLocks: [{
+      positionId: 'R1',
+      instanceId: 'ring:1',
+      affixIndex: 0,
+      preserveCurrent: true,
+      minValue: accAffix.rollRanges[0][0],
+    }],
+    goals: [{ metricKey: fireResist, mode: 'absolute', target: 85 }],
+  }, built.catalog);
+
+  const solvedLock = proposeUpgrades(frozen, built.catalog, { catalogTruncated: built.truncation.anyTruncated });
+  assert.ok(solvedLock.plans.length >= 1, 'Locked unrelated Accuracy affix should remain in top ring candidates and solve feasibly');
+  assert.equal(solvedLock.plans[0].validated.feasibility, 'feasible');
+  assert.equal(solvedLock.plans[0].validated.affixLocks[0].passed, true);
+
+  // Ranking preference check: min_changes vs extreme_min_affixes vs allowMaxRoll
+  const rankCat = buildUpgradeCatalog({
+    byPosition: {
+      R1: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'r1-two-affix-max',
+          rarity: 'RARE',
+          itemLevel: 80,
+          affixes: [
+            { pool: 'normal', affixType: 'suffix', families: ['FireResistance'], modId: 'FR1', templates: ['+(30-45)% to Fire Resistance'], rollRanges: [[30, 45]], rollValues: [45] },
+            { pool: 'normal', affixType: 'suffix', families: ['ColdResistance'], modId: 'CR1', templates: ['+(30-45)% to Cold Resistance'], rollRanges: [[30, 45]], rollValues: [45] },
+          ],
+        }],
+      },
+      R2: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'r2-one-affix-slack',
+          rarity: 'RARE',
+          itemLevel: 80,
+          affixes: [
+            { pool: 'normal', affixType: 'suffix', families: ['ColdResistance'], modId: 'CR2', templates: ['+(30-50)% to Cold Resistance'], rollRanges: [[30, 50]], rollValues: [50] },
+          ],
+        }],
+      },
+    },
+  });
+  const rankProb = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [fireResist]: 0, [fixture.metricKeys.coldResist]: 0 },
+    positions: [
+      { positionId: 'R1', positionKind: 'equipment', currentItem: { candidateId: 'keep:R1', contributions: {} } },
+      { positionId: 'R2', positionKind: 'equipment', currentItem: { candidateId: 'keep:R2', contributions: {} } },
+    ],
+    goals: [
+      { metricKey: fireResist, mode: 'absolute', target: 45 },
+      { metricKey: fixture.metricKeys.coldResist, mode: 'absolute', target: 40 },
+    ],
+  }, rankCat);
+
+  const easy = proposeUpgrades(rankProb, rankCat, { rankingMode: 'default_easy', allowMaxRoll: true });
+  const minSwap = proposeUpgrades(rankProb, rankCat, { rankingMode: 'min_changes', allowMaxRoll: true });
+  assert.equal(minSwap.plans[0].replacements.filter(r => !r.isKeep).length, 1);
+  assert.ok(easy.plans.length >= 1 && minSwap.plans.length >= 1);
+
+  // Strict allowMaxRoll: false never recommends max-roll plans even when no non-max-roll plan exists
+  const blockedMaxOnly = proposeUpgrades(rankProb, rankCat, { rankingMode: 'default_easy', allowMaxRoll: false });
+  assert.equal(blockedMaxOnly.plans.length, 0);
+  assert.ok(blockedMaxOnly.stats.excludedMaxRollCount >= 1);
+  assert.match(blockedMaxOnly.proofs.searchScopeNote, /允许满 Roll/);
+
+  // When both a 1-swap max-roll plan and a 2-swap non-max-roll plan exist, allowMaxRoll: false picks only the 2-swap slack plan
+  const mixedCat = buildUpgradeCatalog({
+    byPosition: {
+      R1: {
+        positionKind: 'equipment',
+        candidates: [
+          ...rankCat.byPosition.R1.candidates,
+          {
+            candidateId: 'r1-slack-fire',
+            rarity: 'RARE',
+            itemLevel: 80,
+            affixes: [
+              { pool: 'normal', affixType: 'suffix', families: ['FireResistance'], modId: 'FR_Low', templates: ['+(25-35)% to Fire Resistance'], rollRanges: [[25, 35]], rollValues: [35] },
+              { pool: 'normal', affixType: 'suffix', families: ['ColdResistance'], modId: 'CR_Mid', templates: ['+(30-50)% to Cold Resistance'], rollRanges: [[30, 50]], rollValues: [50] },
+            ],
+          },
+        ],
+      },
+      R2: {
+        positionKind: 'equipment',
+        candidates: [
+          {
+            candidateId: 'r2-slack-fire',
+            rarity: 'RARE',
+            itemLevel: 80,
+            affixes: [
+              { pool: 'normal', affixType: 'suffix', families: ['FireResistance'], modId: 'FR_Pad', templates: ['+(15-25)% to Fire Resistance'], rollRanges: [[15, 25]], rollValues: [25] },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const strictNoMax = proposeUpgrades(rankProb, mixedCat, { rankingMode: 'default_easy', allowMaxRoll: false });
+  assert.ok(strictNoMax.plans.length >= 1);
+  assert.equal(strictNoMax.plans.every(p => (p.difficulty?.extremeRollCount ?? 0) === 0), true);
+  assert.equal(strictNoMax.plans[0].changedPositionCount, 2);
+});

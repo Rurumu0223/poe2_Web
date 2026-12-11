@@ -188,7 +188,7 @@ function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lo
 }
 
 function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, maxAffixesPerCombo = 4, perSlotCap = 45, goalMetrics = null, relevantDirections = null }) {
-  // Guarantee best prefixes/suffixes for each GOAL metric before filling with overall normalized best
+  // Guarantee locked affixes first, then best prefixes/suffixes for each GOAL metric, then overall normalized best
   const prefixPicked = [];
   const suffixPicked = [];
   const seenRep = new Set();
@@ -199,6 +199,19 @@ function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, ma
     else if (x.affix.affixType === 'suffix') suffixPicked.push(x);
     return true;
   };
+
+  // Never let goal/score caps evict affixes required by active position affixLocks
+  const lockedReps = repAffixes
+    .filter(x => x.matchesLock)
+    .sort((a, b) => (a.affix.tier ?? 99) - (b.affix.tier ?? 99) || b.scoreMax - a.scoreMax);
+  for (const x of lockedReps) pushRep(x);
+
+  const lockedPrefixCount = prefixPicked.length;
+  const lockedSuffixCount = suffixPicked.length;
+  const goalPrefixCap = Math.max(12, lockedPrefixCount + 8);
+  const goalSuffixCap = Math.max(12, lockedSuffixCount + 8);
+  const fillPrefixCap = Math.max(14, lockedPrefixCount + 10);
+  const fillSuffixCap = Math.max(14, lockedSuffixCount + 10);
 
   if (goalMetrics?.size && relevantDirections) {
     const perGoalSlice = Math.max(2, Math.floor(10 / goalMetrics.size));
@@ -217,9 +230,9 @@ function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, ma
       let pGot = 0;
       let sGot = 0;
       for (const x of matching) {
-        if (x.affix.affixType === 'prefix' && pGot < perGoalSlice && prefixPicked.length < 12) {
+        if (x.affix.affixType === 'prefix' && pGot < perGoalSlice && prefixPicked.length < goalPrefixCap) {
           if (pushRep(x)) pGot++;
-        } else if (x.affix.affixType === 'suffix' && sGot < perGoalSlice && suffixPicked.length < 12) {
+        } else if (x.affix.affixType === 'suffix' && sGot < perGoalSlice && suffixPicked.length < goalSuffixCap) {
           if (pushRep(x)) sGot++;
         }
       }
@@ -230,10 +243,12 @@ function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, ma
     .slice()
     .sort((a, b) => b.scoreMax - a.scoreMax || (a.affix.tier ?? 99) - (b.affix.tier ?? 99));
   for (const x of bestByType) {
-    if (x.affix.affixType === 'prefix' && prefixPicked.length < 14) pushRep(x);
-    else if (x.affix.affixType === 'suffix' && suffixPicked.length < 14) pushRep(x);
+    if (x.affix.affixType === 'prefix' && prefixPicked.length < fillPrefixCap) pushRep(x);
+    else if (x.affix.affixType === 'suffix' && suffixPicked.length < fillSuffixCap) pushRep(x);
   }
   const all = [...prefixPicked, ...suffixPicked];
+  const nonLockedAll = all.filter(x => !x.matchesLock);
+  const lockedAll = all.filter(x => x.matchesLock);
 
   const combos = [];
   const seenKey = new Set();
@@ -245,15 +260,53 @@ function assembleExplicitCombinations(repAffixes, { prefixLimit, suffixLimit, ma
       if (items[i].affix.affixType === 'prefix') p++;
       else if (items[i].affix.affixType === 'suffix') s++;
       for (let j = i + 1; j < items.length; j++) {
-        if (familiesCollide(items[i].affix, items[j].affix)) return;
+        if (familiesCollide(items[i].affix, items[j].affix)) return false;
       }
     }
-    if (p > prefixLimit || s > suffixLimit) return;
+    if (p > prefixLimit || s > suffixLimit) return false;
     const idKey = items.map(x => `${x.affix.modId}:${x.affix.ilvlReq}`).sort().join('+');
-    if (seenKey.has(idKey)) return;
+    if (seenKey.has(idKey)) return false;
     seenKey.add(idKey);
     combos.push(items);
+    return true;
   };
+
+  // Seed combinations guaranteed to carry locked affixes before generic pair caps fill up
+  if (lockedAll.length) {
+    for (const locked of lockedAll) tryPush([locked]);
+    for (let i = 0; i < lockedAll.length; i++) {
+      for (let j = i + 1; j < lockedAll.length; j++) {
+        tryPush([lockedAll[i], lockedAll[j]]);
+      }
+    }
+    for (const locked of lockedAll) {
+      let added = 0;
+      for (const extra of nonLockedAll) {
+        if (tryPush([locked, extra]) && ++added >= 10) break;
+      }
+    }
+    if (maxAffixesPerCombo >= 3) {
+      const lockedSeeds = combos.filter(c => c.length === 2 && c.some(x => x.matchesLock)).slice(0, 18);
+      for (const pair of lockedSeeds) {
+        let added3 = 0;
+        for (const extra of all) {
+          if (pair.includes(extra)) continue;
+          if (tryPush([...pair, extra])) {
+            added3++;
+            if (maxAffixesPerCombo >= 4 && combos.length < perSlotCap * 4) {
+              const triple = combos[combos.length - 1];
+              if (triple.length === 3) {
+                for (const fourth of all.slice(0, 10)) {
+                  if (!triple.includes(fourth)) tryPush([...triple, fourth]);
+                }
+              }
+            }
+            if (added3 >= 8) break;
+          }
+        }
+      }
+    }
+  }
 
   // 1-affix items (all distinct representative mods for extreme minimal-affix plans)
   for (const a of all) tryPush([a]);

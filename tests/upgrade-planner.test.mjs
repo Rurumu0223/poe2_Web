@@ -11,6 +11,7 @@ import {
 import {
   computePlannerShortfall,
   fromScaledInt,
+  isGlobalAdditiveRow,
   normalizeSourceMask,
   toScaledInt,
 } from '../dist/modifier-projection.js';
@@ -856,4 +857,190 @@ test('equipped affix locks preserve every component at the worst permitted roll'
   });
   assert.deepEqual(validated.results.map(result => result.affixLocks[0].passed), [false, true]);
   assert.throws(() => buildUpgradeProblem({ ...input, affixLocks: [{ ...input.affixLocks[0], instanceId: 'old-item' }] }, catalog), /重新选择词缀锁/);
+});
+
+test('unparsed item/candidate effects stay displayable without forcing needs_review', () => {
+  const positionId = 'Boots';
+  const fireKey = TRIPLE_RESIST_KEYS[0];
+  const catalog = buildUpgradeCatalog({
+    byPosition: {
+      [positionId]: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'boots-with-unparsed',
+          slotKey: positionId,
+          type: 'Boots',
+          rarity: 'RARE',
+          itemLevel: 80,
+          affixes: [
+            {
+              pool: 'normal',
+              affixType: 'suffix',
+              families: ['FireResistance'],
+              modId: 'FireRes8',
+              templates: ['+(30-40)% to Fire Resistance'],
+              rollValues: [40],
+              rollRanges: [[30, 40]],
+            },
+            {
+              pool: 'normal',
+              affixType: 'suffix',
+              families: ['CustomUnparsed'],
+              modId: 'UnparsedFlavor',
+              templates: ['Corrupted'],
+              rollValues: [],
+              rollRanges: [],
+            },
+          ],
+        }],
+      },
+    },
+  });
+  const problem = buildUpgradeProblem({
+    sourceMode: 'manual',
+    baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [fireKey]: 25 },
+    positions: [{
+      positionId,
+      slotKey: positionId,
+      positionKind: 'equipment',
+      currentItem: {
+        instanceId: 'boots:1',
+        slotKey: positionId,
+        type: 'Boots',
+        contributions: { [fireKey]: 15 },
+        unmodeledEffects: [{
+          rowKey: null,
+          kind: 'unparsed',
+          affixType: 'rune',
+          tagKeys: ['rune'],
+          lineByLang: { tw: '未解析符文', cn: '未解析符文', en: 'Unparsed Rune Line' },
+          text: 'Unparsed Rune Line',
+          unparsed: true,
+        }],
+      },
+    }],
+    goals: [{ metricKey: fireKey, mode: 'absolute', target: 60 }],
+  }, catalog);
+  const inspectedCur = problem.positions.find(p => p.positionId === positionId).currentItem;
+  assert.ok(inspectedCur.unmodeledEffects.some(e => e.unparsed === true && e.affixType === 'rune'), 'Expected unparsed effect metadata to be preserved');
+  assert.equal((problem.confirmRequired ?? []).some(e => e.unparsed === true), false);
+
+  const res = validateUpgradePlan(problem, catalog, {
+    schemaVersion: UPGRADE_PROPOSAL_SCHEMA_VERSION,
+    problemId: problem.problemId,
+    revision: problem.revision,
+    catalogRevision: catalog.catalogRevision,
+    plans: [{ planId: 'p1', replacements: [{ positionId, candidateId: 'boots-with-unparsed' }] }],
+  });
+  assert.equal(res.results[0].feasibility, 'feasible');
+  assert.equal(res.results[0].mechanismStatus, 'clean');
+});
+
+test('item prefix/suffix capacity lines stay excluded from global goals and upgrade plans cleanly', () => {
+  const positionId = 'Amulet';
+  const metaBuild = {
+    summary: { gamePatch: '0.5.5', build: { level: 90 } },
+    equipment: {
+      slots: [{ name: positionId, label: positionId, selItemId: 201, shown: true }],
+      items: [{
+        id: 201,
+        rarity: 'UNIQUE',
+        type: 'Amulet',
+        baseName: 'Gold Amulet',
+        affixData: {
+          slug: 'Amulets',
+          groups: {
+            implicits: [],
+            prefixes: [],
+            suffixes: [{
+              affixType: 'suffix',
+              modId: 'FireRes1',
+              lines: ['+25% to Fire Resistance'],
+              linesByLang: { en: ['+25% to Fire Resistance'], tw: ['+25% 火焰抗性'], cn: ['+25% 火焰抗性'] },
+            }],
+            others: [{
+              affixType: 'other',
+              lines: ['+1 Prefix Modifier allowed', '-1 Suffix Modifier allowed'],
+              linesByLang: {
+                en: ['+1 Prefix Modifier allowed', '-1 Suffix Modifier allowed'],
+                tw: ['允許前綴 +1', '允許後綴-1'],
+                cn: ['允许的前缀 +1', '允许的后缀 -1'],
+              },
+            }],
+          },
+        },
+      }],
+    },
+  };
+  const ledger = buildModifierLedger(metaBuild, { weaponSet: 1 });
+  const metaRows = ledger.rows.filter(r => r.scope?.itemMeta === true);
+  assert.ok(metaRows.length >= 2);
+  for (const r of metaRows) {
+    assert.equal(isGlobalAdditiveRow(r), false);
+  }
+  const cat = buildUpgradeCatalog({
+    byPosition: {
+      [positionId]: {
+        positionKind: 'equipment',
+        candidates: [{
+          candidateId: 'amulet-clean',
+          slotKey: positionId,
+          type: 'Amulet',
+          rarity: 'RARE',
+          itemLevel: 80,
+          affixes: [{
+            pool: 'normal',
+            affixType: 'suffix',
+            families: ['FireResistance'],
+            modId: 'FR_New',
+            templates: ['+(30-45)% to Fire Resistance'],
+            rollValues: [45],
+            rollRanges: [[30, 45]],
+          }],
+        }],
+      },
+    },
+  });
+  const problem = buildUpgradeProblem({
+    sourceMode: 'build',
+    weaponSet: 1,
+    sourceMask: { equipment: true, tree: false, jewel: true },
+    build: metaBuild,
+    buildLedger: ledger,
+    goals: [{ metricKey: TRIPLE_RESIST_KEYS[0], mode: 'absolute', target: 40 }],
+  }, cat);
+  for (const r of metaRows) {
+    assert.equal(Object.hasOwn(problem.baselineValues, r.rowKey), false, `Expected ${r.rowKey} excluded from baselineValues`);
+  }
+
+  // Zero-baseline build metrics should stay 'allow_loss' instead of emitting 0-floor default_preserve guards
+  const zeroKey = TRIPLE_RESIST_KEYS[1];
+  const zeroLedgerBuild = structuredClone(metaBuild);
+  zeroLedgerBuild.equipment.items[0].affixData.groups.suffixes.push({
+    affixType: 'suffix',
+    modId: 'ZeroCold',
+    lines: ['+0% to Cold Resistance'],
+    linesByLang: { en: ['+0% to Cold Resistance'], tw: ['+0% 冰冷抗性'], cn: ['+0% 冰冷抗性'] },
+  });
+  const probWithZero = buildUpgradeProblem({
+    sourceMode: 'build',
+    weaponSet: 1,
+    sourceMask: { equipment: true, tree: false, jewel: true },
+    build: zeroLedgerBuild,
+    buildLedger: buildModifierLedger(zeroLedgerBuild, { weaponSet: 1 }),
+    guardOnlyKeys: null,
+    goals: [{ metricKey: TRIPLE_RESIST_KEYS[0], mode: 'absolute', target: 40 }],
+  }, cat);
+  assert.equal(probWithZero.guards.some(g => g.metricKey === zeroKey), false);
+  assert.equal(probWithZero.metrics.find(m => m.metricKey === zeroKey)?.policy, 'allow_loss');
+  const res = validateUpgradePlan(problem, cat, {
+    schemaVersion: UPGRADE_PROPOSAL_SCHEMA_VERSION,
+    problemId: problem.problemId,
+    revision: problem.revision,
+    catalogRevision: cat.catalogRevision,
+    plans: [{ planId: 'p1', replacements: [{ positionId, candidateId: 'amulet-clean' }] }],
+  });
+  assert.equal(res.results[0].feasibility, 'feasible');
+  assert.notEqual(res.results[0].mechanismStatus, 'needs_review');
 });

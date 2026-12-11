@@ -466,10 +466,11 @@ document.addEventListener('click', async event => {
   if (event.target.closest('a, button:not(.copy-en-link):not(.inline-copy-btn)')) return;
   const sel = window.getSelection?.()?.toString?.();
   if (sel) return;
-  const displayedText = (target.innerText || target.textContent || '').trim();
-  if (!displayedText) return;
+  const enText = target.dataset.enOriginal?.trim();
+  if (!enText) return;
   event.stopPropagation();
-  await copyTextToClipboard(displayedText);
+  const ok = await copyTextToClipboard(enText);
+  if (ok) showEnPopoverCopied(target, enText);
 });
 
 function makeDbIcon() {
@@ -1498,6 +1499,7 @@ const modifierPanel = setupModifierPanel({
     showTooltip(details, lastTooltipPos.x, lastTooltipPos.y);
   },
   clearSourceHighlight: () => highlightSource(),
+  highlightEquipment: slotKey => highlightSource(slotKey ? { slotKey } : null),
   focusNode: passiveTree.focusNode,
   canFocusNode: passiveTree.canFocusNode,
   pickDbUrl,
@@ -1509,6 +1511,7 @@ const modifierPanel = setupModifierPanel({
   onAddUpgradeGoal: (row, info) => {
     openUpgradePlanner({
       mode: 'build',
+      entry: 'row_goal',
       prefillGoal: {
         metricKey: row.rowKey,
         curValue: info?.curRow?.filteredValue ?? 0,
@@ -1518,6 +1521,59 @@ const modifierPanel = setupModifierPanel({
     });
   },
 });
+
+const scrollAnimations = new WeakMap();
+function cancelSmoothScroll(el) {
+  const state = scrollAnimations.get(el);
+  if (!state) return;
+  if (state.rafId) cancelAnimationFrame(state.rafId);
+  state.cleanup?.();
+  scrollAnimations.delete(el);
+}
+function smoothScrollTo(el, targetTop, durationMs = 150) {
+  if (!el) return;
+  const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  const clamped = Math.max(0, Math.min(maxTop, Math.round(targetTop)));
+  if (Math.abs(el.scrollTop - clamped) <= 1 || matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+    cancelSmoothScroll(el);
+    el.scrollTop = clamped;
+    return;
+  }
+  cancelSmoothScroll(el);
+  const startTop = el.scrollTop;
+  const delta = clamped - startTop;
+  const startTime = performance.now();
+  const onInterrupt = () => cancelSmoothScroll(el);
+  for (const evt of ['wheel', 'pointerdown', 'touchstart']) el.addEventListener(evt, onInterrupt, { passive: true, once: true });
+  const state = {
+    rafId: 0,
+    cleanup: () => {
+      for (const evt of ['wheel', 'pointerdown', 'touchstart']) el.removeEventListener(evt, onInterrupt);
+    },
+  };
+  scrollAnimations.set(el, state);
+  const step = now => {
+    if (scrollAnimations.get(el) !== state) return;
+    const t = Math.min(1, (now - startTime) / durationMs);
+    const eased = 1 - Math.pow(1 - t, 3);
+    el.scrollTop = startTop + delta * eased;
+    if (t < 1) {
+      state.rafId = requestAnimationFrame(step);
+    } else {
+      state.cleanup();
+      scrollAnimations.delete(el);
+    }
+  };
+  state.rafId = requestAnimationFrame(step);
+}
+const plannerScrollSync = { leftList: null, poolList: null, leader: null, timer: 0 };
+function setPlannerScrollLeader(who) {
+  plannerScrollSync.leader = who;
+  clearTimeout(plannerScrollSync.timer);
+  plannerScrollSync.timer = setTimeout(() => {
+    if (plannerScrollSync.leader === who) plannerScrollSync.leader = null;
+  }, 220);
+}
 
 const upgradePlanner = setupUpgradePlanner({
   $, api, make, art,
@@ -1538,6 +1594,7 @@ const upgradePlanner = setupUpgradePlanner({
   onWorkspaceRender: (workspace, state) => {
     if (!upgradePlannerOpen || !build) return;
     if (!workspace.children[1]) {
+      modifierPanel.setPlanningOverlay(null);
       $('planner-pool-content').replaceChildren(...workspace.childNodes);
       return;
     }
@@ -1545,28 +1602,79 @@ const upgradePlanner = setupUpgradePlanner({
     gear.querySelector('.upg-workspace-gear-grid')?.remove();
     gear.querySelector('h3')?.remove();
     $('planner-gear-extra').replaceChildren(...gear.childNodes);
-    const list = panel.querySelector('.upg-workspace-list');
-    const columns = panel.querySelector('.upg-workspace-columns');
-    const previousScroll = $('modifier-list').querySelector('.upg-workspace-list')?.scrollTop ?? 0;
-    $('modifier-list').replaceChildren(columns, list);
+
+    const leftList = modifierPanel.getListElement();
+    const previousScroll = leftList?.scrollTop ?? 0;
+    const overlay = upgradePlanner.getPlanningOverlay();
+    if (overlay) overlay.onSyncMiddleRow = key => modifierPanel.syncPlanningRow(key);
+    modifierPanel.setPlanningOverlay(overlay);
+    modifierPanel.render(build, reference, false, weaponSet, referenceWeaponSet);
+
     const poolContent = $('planner-pool-content');
-    const hint = make('p', 'planner-pool-hint', '在「提升值」填写希望增加的数值');
+    const hint = make('p', 'planner-pool-hint', '在中间「计划值」填目标值，展开「+」可按来源单独锁定');
+    const unmodeled = panel.querySelector('.upg-pool-unmodeled');
     const solve = panel.querySelector('.upg-workspace-solve');
     const cancel = panel.querySelector('.upg-cancel-btn');
     const pausedGoals = panel.querySelector('.upg-paused-goals');
+    const options = panel.querySelector('.upg-workspace-options');
+    const review = panel.querySelector('.upg-workspace-review');
     const actions = make('div', 'planner-pool-actions');
     actions.append(...[solve, cancel].filter(Boolean));
-    poolContent.replaceChildren(hint, pool, ...[pausedGoals].filter(Boolean), actions);
+    poolContent.replaceChildren(
+      hint,
+      pool,
+      ...[unmodeled, pausedGoals, options, review].filter(Boolean),
+      actions,
+    );
+
     const poolList = pool.querySelector('.upg-pool-list');
-    const poolChanged = list.querySelector('.is-changed') || poolList.querySelector('.is-changed');
-    list.scrollTop = poolList.scrollTop = poolChanged ? 0 : previousScroll;
-    list.addEventListener('scroll', () => { poolList.scrollTop = list.scrollTop; });
-    poolList.addEventListener('scroll', () => {
-      if (list.scrollTop <= poolList.scrollHeight - poolList.clientHeight || poolList.scrollTop > 0) {
-        list.scrollTop = poolList.scrollTop;
+    const poolChanged = Boolean(
+      leftList?.querySelector('.is-changed')
+      || poolList?.querySelector('.is-changed')
+    );
+    plannerScrollSync.leftList = leftList;
+    plannerScrollSync.poolList = poolList;
+    if (leftList && !leftList.dataset.plannerScrollBound) {
+      leftList.dataset.plannerScrollBound = '1';
+      for (const evt of ['wheel', 'pointerdown', 'touchstart']) {
+        leftList.addEventListener(evt, () => {
+          if (!document.body.classList.contains('is-upgrade-planning')) return;
+          cancelSmoothScroll(leftList);
+          setPlannerScrollLeader('left');
+        }, { passive: true });
       }
-    });
-    $('modifier-summary-bar').textContent = '计划值自动锁定 · 空白可手动锁定当前值';
+      leftList.addEventListener('scroll', () => {
+        if (!document.body.classList.contains('is-upgrade-planning')) return;
+        const targetPool = plannerScrollSync.poolList;
+        if (!targetPool || plannerScrollSync.leader === 'pool' || scrollAnimations.has(leftList)) return;
+        setPlannerScrollLeader('left');
+        const maxPoolTop = Math.max(0, targetPool.scrollHeight - targetPool.clientHeight);
+        targetPool.scrollTop = Math.min(leftList.scrollTop, maxPoolTop);
+      });
+    }
+    if (poolList) {
+      for (const evt of ['wheel', 'pointerdown', 'touchstart']) {
+        poolList.addEventListener(evt, () => setPlannerScrollLeader('pool'), { passive: true });
+      }
+      poolList.addEventListener('scroll', () => {
+        const targetLeft = plannerScrollSync.leftList;
+        if (!targetLeft || plannerScrollSync.leader === 'left') return;
+        setPlannerScrollLeader('pool');
+        smoothScrollTo(targetLeft, poolList.scrollTop, 150);
+      });
+      if (poolChanged) {
+        if (leftList) smoothScrollTo(leftList, 0, 150);
+        smoothScrollTo(poolList, 0, 150);
+      } else {
+        if (leftList) leftList.scrollTop = previousScroll;
+        const maxPoolTop = Math.max(0, poolList.scrollHeight - poolList.clientHeight);
+        poolList.scrollTop = Math.min(previousScroll, maxPoolTop);
+      }
+    } else if (leftList) {
+      leftList.scrollTop = previousScroll;
+    }
+
+    $('modifier-summary-bar').textContent = '深金「面板值」不受过滤影响 · 点击总锁保底全额，展开「+」可按来源额度设置允许降低下限';
     $('gear-hint').textContent = `✓ 已加入提升计算器 · ${state.selectedIds.length} 件`;
     const selected = new Set(state.selectedIds);
     for (const tile of $('gear-grid').querySelectorAll('.gear-tile')) {
@@ -1610,6 +1718,8 @@ function showUpgradePlannerView(open, opts = {}) {
     if (inPlace) {
       if (comparing) showView(false);
       showStatsMode('modifiers');
+      $('modifier-search').placeholder = '搜索或添加词条…';
+      $('modifier-search').setAttribute('aria-label', '搜索或添加词条');
       $('dashboard').after($('upgrade-planner-page'));
       $('open-upgrade-planner').textContent = '退出规划';
       $('gear-hint').textContent = '点击装备或珠宝加入提升计算器';
@@ -1617,15 +1727,25 @@ function showUpgradePlannerView(open, opts = {}) {
     }
     upgradePlanner?.open({ ...opts, search: $('modifier-search').value });
   } else {
+    plannerScrollSync.poolList = null;
+    if (plannerScrollSync.leftList) cancelSmoothScroll(plannerScrollSync.leftList);
+    modifierPanel?.setPlanningOverlay(null);
     $('upgrade-planner-page').hidden = true;
     $('viewer').before($('upgrade-planner-page'));
     $('open-upgrade-planner').textContent = '规划提升';
+    $('modifier-search').setAttribute('aria-label', '筛选词条');
     $('gear-hint').textContent = '悬停或点击图标查看详细参数';
     $('planner-gear-extra').replaceChildren();
     for (const tile of $('gear-grid').querySelectorAll('.gear-tile')) {
       tile.classList.remove('planner-selected');
       tile.removeAttribute('aria-pressed');
       tile.querySelector('.planner-check')?.remove();
+    }
+    const panelSources = modifierPanel.getActiveSources();
+    for (const button of $('modifier-source-toggles').querySelectorAll('button[data-source]')) {
+      const active = Boolean(panelSources[button.dataset.source]);
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
     }
     if (build) {
       $('modifier-search').dispatchEvent(new Event('input', { bubbles: true }));
@@ -2821,7 +2941,7 @@ $('empty-setup').addEventListener('click', () => showSetupPage(true));
 $('empty-planner')?.addEventListener('click', () => openUpgradePlanner({ mode: 'manual' }));
 $('open-upgrade-planner')?.addEventListener('click', () => {
   if (upgradePlannerOpen) upgradePlanner.close();
-  else openUpgradePlanner({ mode: build ? 'build' : 'manual' });
+  else openUpgradePlanner({ mode: build ? 'build' : 'manual', entry: 'toolbar' });
 });
 $('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {

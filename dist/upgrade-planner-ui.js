@@ -303,10 +303,13 @@ function createDefaultDraft() {
     goals: [],
     allowLossKeys: [],
     explicitGuards: {},
-    guardOnlyKeys: null,
+    lockedSourcesByMetric: {},
+    guardOnlyKeys: undefined,
     swappablePositionIds: null,
     affixLocksByPos: {},
     baseMode: 'helpful_and_original',
+    rankingMode: 'default_easy',
+    allowMaxRoll: true,
     maxChangedPositions: null,
     sortGoalMetric: '',
     acceptedTradeoffs: {},
@@ -359,8 +362,15 @@ export function setupUpgradePlanner({
   let openAffixLockPos = null;
   let changedPoolKeys = new Set();
   let workspaceSearch = '';
+  let workspaceSearchRevision = 0;
+  let workspaceSearchDebounceTimer = null;
+  const searchedWorkspaceMetrics = new Map();
+  let workspaceReviewOpen = false;
+  let inspectError = null;
   let inspecting = false;
   let workspaceSolveButton = null;
+  let latestPlanningOverlay = null;
+  let poolRowDomMap = new Map();
   let searchDropdownItems = [];
   let editedThresholdsByPlanPos = {}; // planId -> { posId -> thresholdMap }
   let revalidatedByPlan = {}; // planId -> { validated, difficulty, tradeBatch }
@@ -428,6 +438,24 @@ export function setupUpgradePlanner({
     return '';
   }
 
+  function getReferenceGoalTarget(goal) {
+    if (!goal || unavailableGoalReason(goal)) return null;
+    const ref = getReference?.();
+    const ledger = ref?.modifierLedgers?.[getReferenceWeaponSet?.() || draft.weaponSet] ?? ref?.modifierLedger;
+    const row = ledger?.rows?.find(entry => entry.rowKey === goal.metricKey);
+    const value = projectLedgerRow?.(row, effectiveSourceMask())?.filteredValue;
+    if (!Number.isFinite(value)) return null;
+    return Number((value + (goal.mode === 'reference_plus' ? Number(goal.delta || 0) : 0)).toFixed(4));
+  }
+
+  function expandBuildGoals() {
+    const goals = draft.goals.flatMap(goal => goal.type === 'tripleResist' || goal.metricKey === 'tripleResist'
+      ? ['stat:FireResist:points:global', 'stat:ColdResist:points:global', 'stat:LightningResist:points:global']
+        .map(metricKey => ({ ...goal, type: 'metric', metricKey }))
+      : [goal]);
+    draft.goals = [...new Map(goals.map(goal => [goal.metricKey, goal])).values()];
+  }
+
   function renderPausedGoals() {
     const paused = draft.goals.filter(goal => unavailableGoalReason(goal));
     if (!paused.length) return null;
@@ -438,8 +466,10 @@ export function setupUpgradePlanner({
       : lang === 'tw' ? '暫停的目標（此次不參與計算）' : '暂停的目标（本次不参与计算）'));
     for (const goal of paused) {
       const metric = (inspectData?.problem?.metrics ?? []).find(entry => entry.metricKey === goal.metricKey)
-        ?? metricCatalog.find(entry => entry.metricKey === goal.metricKey);
+        ?? metricCatalog.find(entry => entry.metricKey === goal.metricKey)
+        ?? searchedWorkspaceMetrics.get(goal.metricKey) ?? goal.metricMeta;
       const row = make('div', 'upg-paused-goal');
+      row.dataset.metricKey = goal.metricKey;
       const label = pickLangLabel(metric?.labelByLang, goal.metricKey);
       row.append(make('span', '', `${label} · ${unavailableGoalReason(goal)}`));
       const remove = make('button', 'button upg-mini-btn', lang === 'en' ? 'Remove' : '移除');
@@ -462,9 +492,18 @@ export function setupUpgradePlanner({
     const refBuild = getReference?.();
     const useBuild = draft.sourceMode === 'build' && Boolean(curBuild);
 
+    const activeSwappableIds = useBuild && inspectData?.problem?.positions?.length
+      ? (draft.swappablePositionIds ?? []).filter(id => {
+          const pos = inspectData.problem.positions.find(p => p.positionId === id);
+          return pos && pos.lockReason !== 'source_excluded' && pos.lockReason !== 'requires_tree_recalc'
+            && (!onWorkspaceRender || pos.currentItem?.instanceId);
+        })
+      : draft.swappablePositionIds;
+    const swappableSet = Array.isArray(activeSwappableIds) ? new Set(activeSwappableIds) : null;
+
     const affixLocks = [];
     for (const [posId, list] of Object.entries(draft.affixLocksByPos ?? {})) {
-      if (useBuild && !draft.swappablePositionIds?.includes(posId)) continue;
+      if (useBuild && swappableSet && !swappableSet.has(posId)) continue;
       for (const l of list ?? []) {
         if (!l?.enabled) continue;
         if (useBuild && onWorkspaceRender) {
@@ -525,7 +564,7 @@ export function setupUpgradePlanner({
       referenceSlot: refBuild?.slot || 'guide-reference',
       referenceHistoryId: refBuild?.historyId || null,
       sourceMask: mask,
-      swappablePositionIds: draft.swappablePositionIds,
+      swappablePositionIds: activeSwappableIds,
       goals: (draft.goals ?? []).filter(goal => !unavailableGoalReason(goal)).map(g => ({ ...g })),
       guards,
       allowLossKeys: draft.allowLossKeys ?? [],
@@ -538,6 +577,7 @@ export function setupUpgradePlanner({
   async function refreshInspect() {
     const revision = ++inspectRevision;
     inspecting = true;
+    inspectError = null;
     if (workspaceSolveButton) workspaceSolveButton.disabled = true;
     try {
       const payload = buildProblemPayload();
@@ -561,12 +601,19 @@ export function setupUpgradePlanner({
       if (revision !== inspectRevision) return;
       inspectData = data;
       if (draft.sourceMode === 'build' && onWorkspaceRender) {
-        const eligible = (data.problem?.positions ?? []).filter(pos =>
+        const allPositions = data.problem?.positions ?? [];
+        const validBuildPosIds = new Set(allPositions
+          .filter(pos => pos.lockReason !== 'requires_tree_recalc' && pos.currentItem?.instanceId)
+          .map(pos => pos.positionId));
+        const eligible = allPositions.filter(pos =>
           pos.lockReason !== 'source_excluded' && pos.lockReason !== 'requires_tree_recalc' && pos.currentItem?.instanceId
         );
         const eligibleIds = new Set(eligible.map(pos => pos.positionId));
-        draft.swappablePositionIds = (draft.swappablePositionIds ?? []).filter(id => eligibleIds.has(id));
-        if (!draft.swappablePositionIds.length && eligible.length) draft.swappablePositionIds = [eligible[0].positionId];
+        draft.swappablePositionIds = (draft.swappablePositionIds ?? []).filter(id => validBuildPosIds.has(id));
+        const activeCount = draft.swappablePositionIds.filter(id => eligibleIds.has(id)).length;
+        if (!activeCount && eligible.length) {
+          draft.swappablePositionIds = [...new Set([...draft.swappablePositionIds, eligible[0].positionId])];
+        }
         persistDraft();
       }
       if (Array.isArray(data.metrics) && data.metrics.length) {
@@ -580,7 +627,8 @@ export function setupUpgradePlanner({
     } catch (err) {
       if (revision !== inspectRevision) return;
       inspectData = null;
-      onNotice?.(err.message || '检视规划状态失败');
+      inspectError = err.message || '检视规划状态失败';
+      onNotice?.(inspectError);
     }
     if (revision !== inspectRevision) return;
     inspecting = false;
@@ -652,6 +700,8 @@ export function setupUpgradePlanner({
           searchLimits: {
             maxPlans: 3,
             timeoutMs: 5000,
+            rankingMode: draft.rankingMode || 'default_easy',
+            allowMaxRoll: draft.allowMaxRoll !== false,
             ...(draft.maxChangedPositions ? { maxChangedPositions: Number(draft.maxChangedPositions) } : {}),
           },
           realm,
@@ -759,7 +809,11 @@ export function setupUpgradePlanner({
     }
     draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(k => k !== metricKey);
     markConfigChanged();
-    if (draft.sourceMode === 'build') renderAll();
+    if (draft.sourceMode === 'build') {
+      expandBuildGoals();
+      persistDraft();
+      renderAll();
+    }
     else refreshInspect();
   }
 
@@ -1224,6 +1278,95 @@ export function setupUpgradePlanner({
     return sec;
   }
 
+  function renderPlanningLimits({ includeQuickGoals = false } = {}) {
+    const t = ui();
+    const lang = getLang?.() ?? 'tw';
+    const wrap = make('div', 'upg-limits-wrap');
+    const opts = make('div', 'upg-pos-controls');
+
+    const baseSel = make('select', 'compact-select upg-base-sel');
+    baseSel.setAttribute('aria-label', t.baseModeLabel);
+    baseSel.append(new Option(`${t.baseModeLabel}: ${t.baseHelpful}`, 'helpful_and_original'));
+    baseSel.append(new Option(`${t.baseModeLabel}: ${t.baseOriginal}`, 'original_only'));
+    baseSel.value = draft.baseMode || 'helpful_and_original';
+    baseSel.addEventListener('change', () => {
+      draft.baseMode = baseSel.value;
+      markConfigChanged();
+    });
+    opts.append(baseSel);
+
+    const rankSel = make('select', 'compact-select upg-rank-sel');
+    rankSel.setAttribute('aria-label', lang === 'en' ? 'Plan Ranking' : '方案排序');
+    rankSel.append(new Option(lang === 'en' ? 'Sort: Easy Purchase' : lang === 'tw' ? '排序: 預設易達成' : '排序: 默认易达成', 'default_easy'));
+    rankSel.append(new Option(lang === 'en' ? 'Sort: Fewest Affixes' : lang === 'tw' ? '排序: 極值最省詞綴' : '排序: 极值最省词缀', 'extreme_min_affixes'));
+    rankSel.append(new Option(lang === 'en' ? 'Sort: Fewest Swaps' : lang === 'tw' ? '排序: 最少換件' : '排序: 最少换件', 'min_changes'));
+    rankSel.value = draft.rankingMode || 'default_easy';
+    rankSel.addEventListener('change', () => {
+      draft.rankingMode = rankSel.value;
+      markConfigChanged();
+    });
+    opts.append(rankSel);
+
+    const maxWrap = make('label', 'upg-max-swap-lbl');
+    maxWrap.append(make('span', '', t.maxChangeLabel));
+    const maxInp = make('input', 'trade-num-input upg-mini-num');
+    maxInp.type = 'number';
+    maxInp.min = '1';
+    maxInp.max = '12';
+    maxInp.placeholder = '∞';
+    maxInp.value = draft.maxChangedPositions ?? '';
+    const updateMaxChanges = () => {
+      const v = Number(maxInp.value);
+      const next = Number.isInteger(v) && v >= 1 ? v : null;
+      if (draft.maxChangedPositions !== next) {
+        draft.maxChangedPositions = next;
+        markConfigChanged();
+      }
+    };
+    maxInp.addEventListener('input', updateMaxChanges);
+    maxInp.addEventListener('change', updateMaxChanges);
+    maxWrap.append(maxInp);
+    opts.append(maxWrap);
+
+    const maxRollLbl = make('label', 'upg-maxroll-lbl');
+    const maxRollCb = make('input');
+    maxRollCb.type = 'checkbox';
+    maxRollCb.checked = draft.allowMaxRoll !== false;
+    maxRollCb.addEventListener('change', () => {
+      draft.allowMaxRoll = Boolean(maxRollCb.checked);
+      markConfigChanged();
+    });
+    maxRollLbl.append(maxRollCb, make('span', '', lang === 'en' ? 'Allow Max Roll' : lang === 'tw' ? '允許滿 Roll' : '允许满 Roll'));
+    opts.append(maxRollLbl);
+    wrap.append(opts);
+
+    if (includeQuickGoals && draft.sourceMode === 'build') {
+      const qBar = make('div', 'upg-quick-goals');
+      const triBtn = make('button', 'button upg-mini-btn', t.addTripleRes);
+      triBtn.type = 'button';
+      triBtn.addEventListener('click', () => addGoalByMetric('tripleResist'));
+      qBar.append(triBtn);
+
+      if (getReference?.()) {
+        const refBtn = make('button', 'button upg-mini-btn', lang === 'en' ? '+ Match Reference (Resist)' : lang === 'tw' ? '+ 追齊參照三抗' : '+ 对照参照三抗');
+        refBtn.type = 'button';
+        refBtn.addEventListener('click', () => {
+          for (const rk of ['stat:FireResist:points:global', 'stat:ColdResist:points:global', 'stat:LightningResist:points:global']) {
+            if (!draft.goals.some(g => g.metricKey === rk)) {
+              draft.goals.push({ type: 'metric', metricKey: rk, mode: 'match_reference', delta: 0 });
+            }
+          }
+          markConfigChanged();
+          renderAll();
+        });
+        qBar.append(refBtn);
+      }
+      wrap.append(qBar);
+    }
+
+    return includeQuickGoals ? wrap : opts;
+  }
+
   function renderPositionsSection() {
     const t = ui();
     const problem = inspectData?.problem ?? null;
@@ -1232,12 +1375,10 @@ export function setupUpgradePlanner({
     const unlockedSet = Array.isArray(draft.swappablePositionIds)
       ? new Set(draft.swappablePositionIds)
       : null;
-
     const sec = make('section', 'panel upg-section upg-positions-sec');
     const head = make('div', 'upg-sec-head');
     head.append(make('h3', '', t.secPositions));
-
-    const opts = make('div', 'upg-pos-controls');
+    const opts = renderPlanningLimits();
 
     // Sort by net gain metric
     if (problem?.goals?.length) {
@@ -1255,34 +1396,6 @@ export function setupUpgradePlanner({
       });
       opts.append(sortSel);
     }
-
-    // Base mode
-    const baseSel = make('select', 'compact-select');
-    baseSel.append(new Option(`${t.baseModeLabel}: ${t.baseHelpful}`, 'helpful_and_original'));
-    baseSel.append(new Option(`${t.baseModeLabel}: ${t.baseOriginal}`, 'original_only'));
-    baseSel.value = draft.baseMode || 'helpful_and_original';
-    baseSel.addEventListener('change', () => {
-      draft.baseMode = baseSel.value;
-      markConfigChanged();
-    });
-    opts.append(baseSel);
-
-    // Max changed positions
-    const maxWrap = make('label', 'upg-max-swap-lbl');
-    maxWrap.append(make('span', '', t.maxChangeLabel));
-    const maxInp = make('input', 'trade-num-input upg-mini-num');
-    maxInp.type = 'number';
-    maxInp.min = '1';
-    maxInp.max = '12';
-    maxInp.placeholder = '∞';
-    maxInp.value = draft.maxChangedPositions ?? '';
-    maxInp.addEventListener('change', () => {
-      const v = Number(maxInp.value);
-      draft.maxChangedPositions = Number.isInteger(v) && v >= 1 ? v : null;
-      markConfigChanged();
-    });
-    maxWrap.append(maxInp);
-    opts.append(maxWrap);
 
     if (draft.sourceMode === 'manual') {
       const addSlotBtn = make('button', 'button upg-mini-btn', t.manualAddSlot);
@@ -1531,7 +1644,7 @@ export function setupUpgradePlanner({
     const sec = make('section', 'panel upg-section upg-plans-sec');
     sec.id = 'upg-plans-sec';
     const head = make('div', 'upg-sec-head');
-    head.append(make('h3', '', t.secPlans));
+    head.append(make('h3', '', draft.sourceMode === 'build' ? t.secPlans.replace(/^\d+\.\s*/, '') : t.secPlans));
     sec.append(head);
 
     if (resultStale) {
@@ -1827,22 +1940,37 @@ export function setupUpgradePlanner({
 
   function renderBuildWorkspace() {
     const problem = inspectData?.problem;
+    const lang = getLang?.() ?? 'tw';
     const workspace = make('section', 'upg-workspace');
     if (!problem) {
-      workspace.append(make('p', 'notice', '正在读取配装词条…'));
+      latestPlanningOverlay = null;
+      poolRowDomMap = new Map();
+      if (inspectError) {
+        const errWrap = make('div', 'notice is-warn upg-inspect-error');
+        errWrap.setAttribute('role', 'alert');
+        errWrap.append(make('span', '', inspectError));
+        const retryBtn = make('button', 'button upg-mini-btn', lang === 'en' ? 'Retry' : lang === 'tw' ? '重試' : '重试');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => refreshInspect());
+        errWrap.append(retryBtn);
+        workspace.append(errWrap);
+      } else {
+        workspace.append(make('p', 'notice', lang === 'en' ? 'Reading build modifiers…' : lang === 'tw' ? '正在讀取配裝詞條…' : '正在读取配装词条…'));
+      }
       return workspace;
     }
-    const lang = getLang?.() ?? 'tw';
     const copy = lang === 'en' ? {
       gear: 'Select items to replace', jewels: 'Passive jewels', current: 'Character modifiers', pool: 'Selected items',
       columns: ['Modifier', 'Current', 'Target', '', 'Item total', 'Gain'], local: 'Local', sheet: 'Sheet',
       hint: 'Disabled fields show modifiers that cannot currently be used in planning.',
       tree: 'Passive tree data is incomplete, so global totals and protection may be incomplete.',
       lock: (value, lower, goal) => `Locked: total must be ${lower ? 'at most' : 'at least'} ${value} · Click to unlock${goal ? ' and clear target' : ''}`,
+      partialLock: (value, loss, lower) => `Partial floor: total must be ${lower ? 'at most' : 'at least'} ${value} (allows losing ${loss}, cross-slot interchangeable) · Click to lock full total`,
       unlocked: 'Unlocked: click to lock the current total',
       lockUnsupported: 'This modifier cannot currently be locked', affixes: 'Item affix locks',
       unavailable: 'Source disabled or affects the passive tree', noId: 'This affix has no recognized identifier',
       empty: 'Select equipment or jewels to build the modifier pool.', solve: 'Calculate upgrades', advanced: 'Other goals and planning options',
+      unmodeledTitle: 'Base / Rune / Unparsed Effects (Unlocked by Default)',
       slots: ['Main hand', 'Off hand', 'Helmet', 'Body armour', 'Amulet', 'Ring I', 'Ring II', 'Belt', 'Gloves', 'Boots'],
     } : lang === 'tw' ? {
       gear: '選擇可更換裝備', jewels: '天賦珠寶', current: '角色詞條總覽', pool: '已選物品詞條池',
@@ -1850,10 +1978,12 @@ export function setupUpgradePlanner({
       hint: '灰色輸入框表示該詞條目前只供查看，尚不能用於規劃計算。',
       tree: '天賦資料不完整，全域總值與保底可能不完整。',
       lock: (value, lower, goal) => `已鎖定：換裝後總值不得${lower ? '高於' : '低於'} ${value} · 點擊解鎖${goal ? '並清空目標' : ''}`,
+      partialLock: (value, loss, lower) => `部分保底：總值不得${lower ? '高於' : '低於'} ${value}（允許最多降低 ${loss}，跨部位可互補）· 點擊鎖滿目前總值`,
       unlocked: '未鎖定：點擊鎖定目前總值',
       lockUnsupported: '此詞條目前無法鎖定', affixes: '物品詞綴鎖',
       unavailable: '來源關閉或影響天賦樹，無法更換', noId: '該詞綴缺少可識別的詞綴標識',
       empty: '點選裝備或珠寶，將其詞條加入詞條池。', solve: '開始規劃計算', advanced: '其他目標與規劃選項',
+      unmodeledTitle: '已選裝備基底 / 符文 / 未解析詞綴（預設不鎖）',
       slots: ['主手', '副手', '頭盔', '胸甲', '項鍊', '戒指 I', '戒指 II', '腰帶', '手套', '鞋履'],
     } : {
       gear: '选择可更换装备', jewels: '天赋珠宝', current: '角色词条总览', pool: '已选物品词条池',
@@ -1861,16 +1991,22 @@ export function setupUpgradePlanner({
       hint: '灰色输入框表示该词条目前只供查看，尚不能用于规划计算。',
       tree: '天赋数据不完整，全局总值与保底可能不完整。',
       lock: (value, lower, goal) => `已锁定：换装后总值不得${lower ? '高于' : '低于'} ${value} · 点击解锁${goal ? '并清空目标' : ''}`,
+      partialLock: (value, loss, lower) => `部分保底：总值不得${lower ? '高于' : '低于'} ${value}（允许最多降低 ${loss}，跨部位可互补）· 点击锁满当前总值`,
       unlocked: '未锁定：点击锁定当前总值',
       lockUnsupported: '此词条目前无法锁定', affixes: '物品词缀锁',
       unavailable: '来源关闭或影响天赋树，无法更换', noId: '该词缀缺少可识别的词缀标识',
       empty: '点击装备或珠宝，将其词条加入词条池。', solve: '开始规划计算', advanced: '其他目标与规划选项',
+      unmodeledTitle: '已选装备基底 / 符文 / 未解析词缀（默认不锁）',
       slots: ['主手', '副手', '头盔', '胸甲', '项链', '戒指 I', '戒指 II', '腰带', '手套', '鞋履'],
     };
-    const selected = new Set(draft.swappablePositionIds ?? []);
     const positions = problem.positions ?? [];
     const unavailable = pos => pos.lockReason === 'source_excluded' || pos.lockReason === 'requires_tree_recalc'
       || (onWorkspaceRender && !pos.currentItem?.instanceId);
+    const activeIds = (draft.swappablePositionIds ?? []).filter(id => {
+      const pos = positions.find(entry => entry.positionId === id);
+      return pos && !unavailable(pos);
+    });
+    const selected = new Set(activeIds);
     const ledger = getBuild?.()?.modifierLedgers?.[draft.weaponSet] ?? getBuild?.()?.modifierLedger;
     const mask = effectiveSourceMask();
     const allSourcesOn = mask.equipment && mask.tree && mask.jewel;
@@ -1886,7 +2022,7 @@ export function setupUpgradePlanner({
     }
     const selectedSlots = new Set(positions.filter(pos => selected.has(pos.positionId) && !unavailable(pos)).map(pos => pos.slotKey));
     for (const row of projectedRows) {
-      if (row.kind !== 'numeric' || Number.isFinite(problem.baselineValues?.[row.rowKey])) continue;
+      if (row.kind !== 'numeric' || row.scope?.itemMeta || Number.isFinite(problem.baselineValues?.[row.rowKey])) continue;
       const sources = [...(row.filteredGroups?.equipment?.sources ?? []), ...(row.filteredGroups?.jewel?.sources ?? [])]
         .filter(source => selectedSlots.has(source.slotKey));
       const values = sources.map(source => Number.isFinite(source.effectiveValue) ? source.effectiveValue : source.rawValue)
@@ -1979,33 +2115,211 @@ export function setupUpgradePlanner({
     const ledgerRows = new Map((ledger?.rows ?? []).map(row => [row.rowKey, row]));
     const displayRows = new Map(projectedRows.map(row => [row.rowKey, row]));
     const order = new Map((ledger?.categories ?? []).map((category, index) => [category.id, index]));
-    const metrics = new Map((problem.metrics ?? []).map(metric => [metric.metricKey, metric]));
-    const keys = [...new Set([...displayRows.keys(), ...Object.keys(problem.baselineValues ?? {}), ...pool.keys()])]
-      .filter(key => {
-        const row = displayRows.get(key) ?? metrics.get(key);
-        return !workspaceSearch || `${key} ${Object.values(row?.labelByLang ?? {}).join(' ')}`.toLowerCase().includes(workspaceSearch);
-      });
+    const catalog = new Map([...metricCatalog, ...searchedWorkspaceMetrics.values()].map(metric => [metric.metricKey, metric]));
+    const goalMetadata = draft.goals.filter(goal => goal.metricMeta).map(goal => ({ ...goal.metricMeta, metricKey: goal.metricKey }));
+    const metrics = new Map([...goalMetadata, ...catalog.values(), ...(problem.metrics ?? [])].map(metric => [metric.metricKey, metric]));
+    const configured = new Set([
+      ...draft.goals.filter(goal => !unavailableGoalReason(goal)).map(goal => goal.metricKey),
+      ...Object.keys(draft.explicitGuards ?? {}),
+      ...(draft.guardOnlyKeys ?? []),
+    ]);
+    const tokens = workspaceSearch.split(/\s+/).filter(Boolean);
+    const matchesSearch = (key, meta) => {
+      const text = `${key} ${Object.values(meta?.labelByLang ?? {}).join(' ')} ${catalog.get(key)?.aliases ?? ''}`.toLowerCase();
+      return tokens.every(token => text.includes(token));
+    };
+    const matchTriple = tokens.length && matchesSearch('tripleResist', catalog.get('tripleResist'));
+    const tripleKeys = matchTriple ? ['stat:FireResist:points:global', 'stat:ColdResist:points:global', 'stat:LightningResist:points:global'] : [];
+    const catalogKeys = tokens.length ? [...catalog.values()]
+      .filter(metric => metric.metricKey !== 'tripleResist' && matchesSearch(metric.metricKey, metric))
+      .map(metric => metric.metricKey) : [];
+    const keys = [...new Set([...displayRows.keys(), ...Object.keys(problem.baselineValues ?? {}), ...pool.keys(), ...configured, ...catalogKeys, ...tripleKeys])]
+      .filter(key => matchesSearch(key, metrics.get(key) ?? displayRows.get(key)) || tripleKeys.includes(key));
     keys.sort((a, b) => {
       const ra = ledgerRows.get(a) ?? {};
       const rb = ledgerRows.get(b) ?? {};
       return Number(pool.has(b)) - Number(pool.has(a))
+        || Number(configured.has(b)) - Number(configured.has(a))
         || (order.get(ra.category) ?? 99) - (order.get(rb.category) ?? 99)
         || (ra.priority ?? 50) - (rb.priority ?? 50)
         || (ra.labelByLang?.en || a).localeCompare(rb.labelByLang?.en || b);
     });
+    const getMetricData = key => {
+      const meta = metrics.get(key) ?? ledgerRows.get(key) ?? {};
+      const actualBaseline = problem.baselineValues?.[key];
+      const sourceRow = ledgerRows.get(key);
+      // A catalogued additive modifier absent from the active sources contributes zero.
+      const knownZero = Boolean(ledger) && meta.kind === 'numeric' && !meta.scope?.conditional && !meta.scope?.itemMeta
+        && (!meta.scope?.locality || meta.scope.locality === 'global')
+        && ['higher_is_better', 'lower_is_better'].includes(meta.direction)
+        && (!mask.tree || problem.context?.treeCompleteness?.available !== false)
+        && (!sourceRow || projectLedgerRow?.(sourceRow, mask)?.hasActiveSources === false);
+      const baseline = Number.isFinite(actualBaseline) ? actualBaseline : knownZero ? 0 : null;
+      const hasBaseline = Number.isFinite(baseline);
+      const unit = meta.unit || displayRows.get(key)?.unit || '';
+      const existing = draft.goals.find(goal => goal.metricKey === key && goal.type !== 'tripleResist');
+      const goalTarget = !existing || unavailableGoalReason(existing) ? null
+        : !existing.mode || existing.mode === 'absolute' ? existing.target
+        : existing.mode === 'delta' && hasBaseline ? baseline + Number(existing.delta || 0) : getReferenceGoalTarget(existing);
+      const canGuard = hasBaseline && ['higher_is_better', 'lower_is_better'].includes(meta.direction);
+      const proj = sourceRow ? projectLedgerRow?.(sourceRow, mask) : null;
+      const swappableSources = proj
+        ? [...(proj.filteredGroups?.equipment?.sources ?? []), ...(proj.filteredGroups?.jewel?.sources ?? [])]
+            .filter(src => selectedSlots.has(src.slotKey))
+        : [];
+      return { meta, actualBaseline, sourceRow, baseline, hasBaseline, unit, existing, goalTarget, canGuard, swappableSources };
+    };
+
+    const getLockState = key => {
+      const { meta, actualBaseline, baseline, hasBaseline, unit, goalTarget, canGuard, swappableSources } = getMetricData(key);
+      const hasGoal = Number.isFinite(goalTarget);
+      const explicitGuard = draft.explicitGuards?.[key];
+      const hasDefaultGuard = canGuard && Number.isFinite(actualBaseline) && !(draft.allowLossKeys ?? []).includes(key)
+        && (draft.guardOnlyKeys == null ? actualBaseline !== 0 : draft.guardOnlyKeys.includes(key));
+      const guardValue = Number.isFinite(explicitGuard) ? explicitGuard : hasDefaultGuard ? baseline : null;
+      const hasGuard = Number.isFinite(guardValue);
+      const lower = meta.direction === 'lower_is_better';
+      const threshold = hasGoal && hasGuard ? (lower ? Math.min(goalTarget, guardValue) : Math.max(goalTarget, guardValue))
+        : hasGoal ? goalTarget : guardValue;
+      const lockedSourceKeys = new Set(draft.lockedSourcesByMetric?.[key] ?? []);
+      const activeSubLocks = swappableSources.filter(s => lockedSourceKeys.has(s.sourceKey));
+      let lockedState = 'unlocked';
+      if (hasGoal || (hasGuard && (!swappableSources.length || activeSubLocks.length === swappableSources.length || (!activeSubLocks.length && (guardValue === baseline || (lower ? guardValue <= baseline : guardValue >= baseline)))))) {
+        lockedState = 'full';
+      } else if (hasGuard) {
+        lockedState = 'partial';
+      }
+      const allowedLoss = hasBaseline && Number.isFinite(guardValue)
+        ? Math.max(0, Number((lower ? guardValue - baseline : baseline - guardValue).toFixed(4)))
+        : 0;
+      const lockDisabled = !canGuard && !hasGoal && !hasGuard;
+      const lockTitle = lockDisabled ? copy.lockUnsupported
+        : lockedState === 'full' ? copy.lock(`${fmtNum.format(threshold)}${unit}`, lower, hasGoal)
+        : lockedState === 'partial' ? copy.partialLock(`${fmtNum.format(guardValue)}${unit}`, `${fmtNum.format(allowedLoss)}${unit}`, lower)
+        : copy.unlocked;
+      return {
+        hasGoal, locked: lockedState !== 'unlocked', lockedState, threshold, lower,
+        lockDisabled, lockTitle, baseline, hasBaseline, goalTarget, unit,
+        canPlan: hasBaseline, isPoolMatched: pool.has(key), isPoolChanged: changedPoolKeys.has(key),
+      };
+    };
+
+    const syncPoolRowUI = key => {
+      const dom = poolRowDomMap.get(key);
+      if (!dom) return;
+      const { baseline, hasBaseline, goalTarget } = getLockState(key);
+      if (dom.gainInput && document.activeElement !== dom.gainInput) {
+        dom.gainInput.value = hasBaseline && Number.isFinite(goalTarget) ? Number((goalTarget - baseline).toFixed(4)) : '';
+      }
+    };
+
     const list = make('div', 'upg-workspace-list');
     const poolList = make('div', 'upg-pool-list');
+    poolRowDomMap = new Map();
+    const rowDomByKey = new Map();
+    let pausedGoals;
+
+    const setMetricGoalFromValue = (key, rawValueStr, isGain) => {
+      const { sourceRow, actualBaseline, baseline, hasBaseline } = getMetricData(key);
+      if (!hasBaseline) return;
+      const value = String(rawValueStr ?? '').trim() === '' ? null : Number(rawValueStr);
+      if (value !== null && !Number.isFinite(value)) return;
+      const goal = draft.goals.find(g => g.metricKey === key && g.type !== 'tripleResist');
+      const wasPaused = goal && unavailableGoalReason(goal);
+      if (value === null) {
+        if (goal) {
+          draft.goals.splice(draft.goals.indexOf(goal), 1);
+          delete draft.explicitGuards[key];
+          if (draft.lockedSourcesByMetric) delete draft.lockedSourcesByMetric[key];
+          draft.allowLossKeys = [...new Set([...(draft.allowLossKeys ?? []), key])];
+        }
+      } else {
+        const absolute = Number((isGain ? baseline + value : value).toFixed(4));
+        if (goal) {
+          goal.mode = 'absolute';
+          goal.target = absolute;
+          if (!goal.metricMeta && !sourceRow && catalog.has(key) && !Number.isFinite(actualBaseline)) goal.metricMeta = catalog.get(key);
+        } else {
+          const newGoal = { type: 'metric', metricKey: key, mode: 'absolute', target: absolute };
+          if (!sourceRow && catalog.has(key) && !Number.isFinite(actualBaseline)) newGoal.metricMeta = catalog.get(key);
+          draft.goals.push(newGoal);
+        }
+        if (Array.isArray(draft.guardOnlyKeys) && !draft.guardOnlyKeys.includes(key)) {
+          draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(k => k !== key);
+        }
+      }
+      if (wasPaused && pausedGoals) {
+        const pausedRow = [...pausedGoals.children].find(child => child.dataset.metricKey === key);
+        pausedRow?.remove();
+        pausedGoals.hidden = pausedGoals.children.length <= 1;
+      }
+      markConfigChanged();
+      syncPoolRowUI(key);
+      latestPlanningOverlay?.onSyncMiddleRow?.(key);
+    };
+
+    const toggleSummaryLockForMetric = key => {
+      const { baseline, hasBaseline, lockedState, hasGoal } = getLockState(key);
+      if (!hasBaseline && !hasGoal) return;
+      if (lockedState === 'full') {
+        const goal = draft.goals.find(g => g.metricKey === key && g.type !== 'tripleResist');
+        if (goal) draft.goals.splice(draft.goals.indexOf(goal), 1);
+        delete draft.explicitGuards[key];
+        if (draft.lockedSourcesByMetric) delete draft.lockedSourcesByMetric[key];
+        draft.allowLossKeys = [...new Set([...(draft.allowLossKeys ?? []), key])];
+      } else {
+        draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(metricKey => metricKey !== key);
+        draft.explicitGuards[key] = baseline;
+        if (draft.lockedSourcesByMetric) delete draft.lockedSourcesByMetric[key];
+      }
+      markConfigChanged();
+      syncPoolRowUI(key);
+      latestPlanningOverlay?.onSyncMiddleRow?.(key);
+    };
+
+    const toggleSubSourceLock = (key, rawSrc) => {
+      if (!rawSrc?.sourceKey) return;
+      const { baseline, hasBaseline, swappableSources } = getMetricData(key);
+      if (!hasBaseline || getLockState(key).hasGoal) return;
+      if (!draft.lockedSourcesByMetric) draft.lockedSourcesByMetric = {};
+      const existingList = draft.lockedSourcesByMetric[key];
+      const curSet = Array.isArray(existingList) && existingList.length
+        ? new Set(existingList)
+        : getLockState(key).lockedState === 'full'
+          ? new Set(swappableSources.map(s => s.sourceKey))
+          : new Set();
+      if (curSet.has(rawSrc.sourceKey)) curSet.delete(rawSrc.sourceKey);
+      else curSet.add(rawSrc.sourceKey);
+      const validLocked = swappableSources.filter(s => curSet.has(s.sourceKey));
+      if (!validLocked.length) {
+        delete draft.lockedSourcesByMetric[key];
+        delete draft.explicitGuards[key];
+        draft.allowLossKeys = [...new Set([...(draft.allowLossKeys ?? []), key])];
+      } else if (validLocked.length === swappableSources.length) {
+        delete draft.lockedSourcesByMetric[key];
+        draft.explicitGuards[key] = baseline;
+        draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(k => k !== key);
+      } else {
+        const sumOf = arr => arr.reduce((acc, s) => acc + (Number.isFinite(s.effectiveValue) ? s.effectiveValue : (s.rawValue || 0)), 0);
+        const totalSwappable = sumOf(swappableSources);
+        const lockedSwappable = sumOf(validLocked);
+        const floorVal = Number((baseline - totalSwappable + lockedSwappable).toFixed(4));
+        draft.lockedSourcesByMetric[key] = validLocked.map(s => s.sourceKey);
+        draft.explicitGuards[key] = floorVal;
+        draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(k => k !== key);
+      }
+      markConfigChanged();
+      syncPoolRowUI(key);
+      latestPlanningOverlay?.onSyncMiddleRow?.(key);
+    };
+
     for (const key of keys) {
-      const meta = metrics.get(key) ?? ledgerRows.get(key) ?? {};
-      const baseline = problem.baselineValues?.[key];
-      const hasBaseline = Number.isFinite(baseline);
+      const { meta, baseline, hasBaseline, unit, goalTarget } = getMetricData(key);
       const displayRow = displayRows.get(key);
       const displayValue = displayRow?.kind === 'range'
         ? (Number.isFinite(displayRow.filteredValueMin) && Number.isFinite(displayRow.filteredValueMax)
           ? `${fmtNum.format(displayRow.filteredValueMin)}–${fmtNum.format(displayRow.filteredValueMax)}` : '—')
         : (displayRow?.filteredValue ?? null);
-      const unit = meta.unit || displayRow?.unit || '';
-      const existing = draft.goals.find(goal => goal.metricKey === key && goal.type !== 'tripleResist');
       const row = make('div', `upg-workspace-row${pool.has(key) ? ' is-matched' : ''}${changedPoolKeys.has(key) ? ' is-changed' : ''}`);
       row.dataset.rowKey = key;
       const label = pickLangLabel(meta.labelByLang, key);
@@ -2021,8 +2335,6 @@ export function setupUpgradePlanner({
           : displayValue == null ? '—' : `${typeof displayValue === 'number' ? `${fmtNum.format(displayValue)}${unit}` : displayValue}`));
       const target = make('input', 'trade-num-input upg-workspace-input');
       target.type = 'number'; target.step = 'any'; target.disabled = !hasBaseline;
-      let goalTarget = existing?.mode === 'absolute' ? existing.target
-        : existing?.mode === 'delta' && hasBaseline ? baseline + Number(existing.delta || 0) : null;
       target.value = Number.isFinite(goalTarget) ? goalTarget : '';
       target.setAttribute('aria-label', `${label} ${copy.columns[2]}`);
       row.append(target);
@@ -2038,7 +2350,8 @@ export function setupUpgradePlanner({
       icon.append(shackle, body); lock.append(icon);
       lock.type = 'button';
       row.append(lock);
-      const gain = make('input', 'trade-num-input upg-workspace-input');
+
+      const gain = make('input', 'trade-num-input upg-workspace-input upg-pool-gain-input');
       gain.type = 'number'; gain.step = 'any'; gain.disabled = !hasBaseline;
       gain.value = hasBaseline && Number.isFinite(goalTarget) ? Number((goalTarget - baseline).toFixed(4)) : '';
       gain.setAttribute('aria-label', `${label} ${copy.columns[5]}`);
@@ -2047,84 +2360,112 @@ export function setupUpgradePlanner({
       const poolName = make('span', 'upg-pool-name', label);
       poolName.title = label;
       poolRow.append(poolName, make('strong', 'upg-workspace-value', pool.has(key) ? `${fmtSigned.format(pool.get(key))}${unit}` : '—'), gain);
-      const canGuard = hasBaseline && ['higher_is_better', 'lower_is_better'].includes(meta.direction);
-      const getLockState = () => {
-        const hasGoal = Number.isFinite(goalTarget);
-        const explicitGuard = draft.explicitGuards?.[key];
-        const hasDefaultGuard = canGuard && !(draft.allowLossKeys ?? []).includes(key)
-          && (draft.guardOnlyKeys == null ? ['guard', 'goal_and_guard'].includes(problem.metricPolicies?.[key]) : draft.guardOnlyKeys.includes(key));
-        const guardValue = canGuard && Number.isFinite(explicitGuard) ? explicitGuard : hasDefaultGuard ? baseline : null;
-        const hasGuard = Number.isFinite(guardValue);
-        const lower = meta.direction === 'lower_is_better';
-        const threshold = hasGoal && hasGuard ? (lower ? Math.min(goalTarget, guardValue) : Math.max(goalTarget, guardValue))
-          : hasGoal ? goalTarget : guardValue;
-        return { hasGoal, locked: hasGoal || hasGuard, threshold, lower };
-      };
+
       const syncLock = () => {
-        const { hasGoal, locked, threshold, lower } = getLockState();
-        lock.disabled = !canGuard && !hasGoal;
-        lock.className = 'db-link upg-workspace-guard' + (locked ? ' is-locked' : '');
-        shackle.setAttribute('d', locked ? 'M7 10V7a5 5 0 0 1 10 0v3' : 'M7 10V7a5 5 0 0 1 9-3');
-        lock.title = lock.disabled ? copy.lockUnsupported : locked
-          ? copy.lock(`${fmtNum.format(threshold)}${unit}`, lower, hasGoal) : copy.unlocked;
-        lock.setAttribute('aria-label', `${label} · ${lock.title}`);
-        lock.setAttribute('aria-pressed', String(locked));
-      };
-      const findGoal = () => draft.goals.find(g => g.metricKey === key && g.type !== 'tripleResist');
-      const clearGoal = () => {
-        const goal = findGoal();
-        if (goal) draft.goals.splice(draft.goals.indexOf(goal), 1);
-        goalTarget = null;
-        target.value = ''; gain.value = '';
-      };
-      const clearGuard = () => {
-        delete draft.explicitGuards[key];
-        draft.allowLossKeys = [...new Set([...(draft.allowLossKeys ?? []), key])];
-      };
-      lock.addEventListener('click', () => {
-        const { hasGoal, locked } = getLockState();
-        if (locked) {
-          if (hasGoal) clearGoal();
-          clearGuard();
-        } else {
-          draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(metricKey => metricKey !== key);
-          draft.explicitGuards[key] = baseline;
-        }
-        syncLock();
-        markConfigChanged();
-      });
-      const updateGoal = (input, isGain) => {
-        const value = input.value.trim() === '' ? null : Number(input.value);
-        if (value !== null && !Number.isFinite(value)) return;
-        const goal = findGoal();
-        if (value === null) {
-          if (goal) clearGuard();
-          clearGoal();
-        } else {
-          const absolute = Number((isGain ? baseline + value : value).toFixed(4));
-          goalTarget = absolute;
-          if (goal) { goal.mode = 'absolute'; goal.target = absolute; }
-          else draft.goals.push({ type: 'metric', metricKey: key, mode: 'absolute', target: absolute });
-          if (isGain) target.value = absolute;
-          else gain.value = Number((absolute - baseline).toFixed(4));
-        }
-        syncLock();
-        markConfigChanged();
+        const st = getLockState(key);
+        if (document.activeElement !== target) target.value = Number.isFinite(st.goalTarget) ? st.goalTarget : '';
+        if (document.activeElement !== gain) gain.value = st.hasBaseline && Number.isFinite(st.goalTarget) ? Number((st.goalTarget - st.baseline).toFixed(4)) : '';
+        lock.disabled = st.lockDisabled;
+        lock.className = 'db-link upg-workspace-guard'
+          + (st.lockedState === 'full' ? ' is-locked' : st.lockedState === 'partial' ? ' is-partial' : '');
+        shackle.setAttribute('d', st.locked ? 'M7 10V7a5 5 0 0 1 10 0v3' : 'M7 10V7a5 5 0 0 1 9-3');
+        lock.title = st.lockTitle;
+        lock.setAttribute('aria-label', `${label} · ${st.lockTitle}`);
+        lock.setAttribute('aria-pressed', String(st.locked));
       };
       syncLock();
-      target.addEventListener('input', () => updateGoal(target, false));
-      gain.addEventListener('input', () => updateGoal(gain, true));
+      rowDomByKey.set(key, { syncLock });
+      lock.addEventListener('click', () => { toggleSummaryLockForMetric(key); syncLock(); });
+      target.addEventListener('input', () => { setMetricGoalFromValue(key, target.value, false); syncLock(); });
+      gain.addEventListener('input', () => { setMetricGoalFromValue(key, gain.value, true); syncLock(); });
+
       list.append(row);
-      if (pool.has(key)) poolList.append(poolRow);
+      if (pool.has(key)) {
+        poolRowDomMap.set(key, { gainInput: gain, poolRow });
+        poolList.append(poolRow);
+      }
     }
     if (!keys.length) list.append(make('p', 'upg-empty-hint', copy.empty));
     panel.append(list);
+
+    const options = make('div', 'upg-workspace-options');
+    options.append(renderPlanningLimits({ includeQuickGoals: true }));
+    panel.append(options);
+
+    // Selected items unmodeled / base / rune / unparsed effects box (default unlocked)
+    const unmodeledRows = [];
+    for (const pos of positions) {
+      if (!selected.has(pos.positionId) || unavailable(pos)) continue;
+      const slotLbl = pos.slotKey || pos.positionId;
+      for (const eff of pos.currentItem?.unmodeledEffects ?? []) {
+        const tagKind = eff.scope?.itemMeta ? 'item-meta'
+          : eff.affixType === 'rune' ? 'rune'
+          : eff.affixType === 'enchant' ? 'enchant'
+          : eff.affixType === 'implicit' ? 'implicit'
+          : eff.affixType === 'corrupted' ? 'corrupt'
+          : eff.scope?.conditional ? 'cond'
+          : eff.scope?.locality && eff.scope.locality !== 'global' ? 'local'
+          : eff.unparsed ? 'unparsed' : 'mechanic';
+        const tagText = lang === 'en' ? ({
+          'item-meta': 'Item Mod', rune: 'Rune', enchant: 'Enchant', implicit: 'Base', corrupt: 'Corrupt',
+          cond: 'Cond', local: 'Local', unparsed: 'Unparsed', mechanic: 'Special',
+        }[tagKind]) : lang === 'tw' ? ({
+          'item-meta': '物品詞綴', rune: '符文', enchant: '附魔', implicit: '基底', corrupt: '腐化',
+          cond: '條件', local: '局部', unparsed: '未解析', mechanic: '機制',
+        }[tagKind]) : ({
+          'item-meta': '物品词缀', rune: '符文', enchant: '附魔', implicit: '基底', corrupt: '腐化',
+          cond: '条件', local: '局部', unparsed: '未解析', mechanic: '机制',
+        }[tagKind]);
+        unmodeledRows.push({
+          slotLbl,
+          tagKind,
+          tagText,
+          text: pickLangLabel(eff.lineByLang, eff.text ?? eff.rowKey),
+        });
+      }
+      for (const gs of pos.currentItem?.grantedSkills ?? []) {
+        unmodeledRows.push({ slotLbl, tagKind: 'skill', tagText: lang === 'en' ? 'Skill' : '技能', text: `Grants Skill: ${gs}` });
+      }
+      if (pos.currentItem?.hasTreeImpact) {
+        unmodeledRows.push({ slotLbl, tagKind: 'tree', tagText: lang === 'en' ? 'Tree' : lang === 'tw' ? '天賦' : '天赋', text: lang === 'en' ? 'Alters Passive Tree' : lang === 'tw' ? '改寫天賦樹節點' : '改写天赋树节点' });
+      }
+    }
+    if (unmodeledRows.length) {
+      const umBox = make('div', 'upg-pool-unmodeled');
+      umBox.append(make('div', 'upg-pool-unmodeled-head', `${copy.unmodeledTitle} (${unmodeledRows.length})`));
+      const umList = make('div', 'upg-pool-unmodeled-list');
+      for (const ur of unmodeledRows) {
+        const line = make('div', 'upg-pool-unmodeled-item');
+        line.append(
+          make('span', 'tooltip-badge', ur.slotLbl),
+          make('span', `mod-scope-pill is-${ur.tagKind}`, ur.tagText),
+          make('span', 'upg-pool-unmodeled-text', ur.text),
+        );
+        umList.append(line);
+      }
+      umBox.append(umList);
+      panel.append(umBox);
+    }
+
+    const effects = positions.filter(pos => selected.has(pos.positionId) && !unavailable(pos)).flatMap(pos =>
+      (pos.currentItem?.unmodeledEffects ?? []).filter(effect => !effect?.unparsed).map(effect => ({ ...effect, positionId: pos.slotKey || pos.positionId })));
+    effects.push(...(problem.confirmRequired ?? []).filter(effect => effect.positionId == null));
+    if (effects.length) {
+      const review = make('details', 'upg-confirm-list upg-workspace-review');
+      review.open = workspaceReviewOpen;
+      review.addEventListener('toggle', () => { workspaceReviewOpen = review.open; });
+      review.append(make('summary', '', `${ui().confirmHeading} (${effects.length})`));
+      for (const effect of effects) {
+        review.append(make('div', 'upg-confirm-item', `${effect.positionId ? `[${effect.positionId}] ` : ''}${effect.text ?? effect.rowKey}`));
+      }
+      panel.append(review);
+    }
     const solve = make('button', 'button primary upg-workspace-solve', solving ? ui().solvingBtn : copy.solve);
     solve.type = 'button'; solve.id = 'upg-solve-btn'; solve.disabled = solving || inspecting || (onWorkspaceRender && !selected.size);
     workspaceSolveButton = solve;
     solve.addEventListener('click', () => startSolve());
     panel.append(solve);
-    const pausedGoals = renderPausedGoals();
+    pausedGoals = renderPausedGoals();
     if (pausedGoals) panel.append(pausedGoals);
     if (solving) {
       const cancel = make('button', 'button upg-cancel-btn', ui().cancelBtn);
@@ -2136,6 +2477,42 @@ export function setupUpgradePlanner({
     for (const text of [copy.columns[0], ...copy.columns.slice(4)]) poolColumns.append(make('span', '', text));
     poolPanel.append(poolColumns, poolList);
     workspace.append(gear, panel, poolPanel);
+
+    const poolOrderedKeys = keys.filter(k => pool.has(k));
+    const extraMatchedKeys = new Set([...catalogKeys, ...tripleKeys]);
+    const extraMetricsList = [...new Set([...poolOrderedKeys, ...configured, ...catalogKeys, ...tripleKeys])]
+      .map(k => metrics.get(k))
+      .filter(Boolean);
+    latestPlanningOverlay = {
+      sourceMask: mask,
+      searchQuery: workspaceSearch,
+      poolKeys: poolOrderedKeys,
+      extraMatchedKeys,
+      extraMetrics: extraMetricsList,
+      getRowState: key => getLockState(key),
+      isSourceSwappable: src => Boolean(src?.slotKey && selectedSlots.has(src.slotKey)),
+      isSubSourceLocked: (key, src) => {
+        if (!src?.sourceKey) return false;
+        const list = draft.lockedSourcesByMetric?.[key];
+        if (Array.isArray(list) && list.length) return list.includes(src.sourceKey);
+        return getLockState(key).lockedState === 'full';
+      },
+      onTargetInput: (key, rawVal) => {
+        setMetricGoalFromValue(key, rawVal, false);
+        rowDomByKey.get(key)?.syncLock();
+      },
+      onToggleSummaryLock: key => {
+        toggleSummaryLockForMetric(key);
+        rowDomByKey.get(key)?.syncLock();
+      },
+      onToggleSubSourceLock: (key, src) => {
+        toggleSubSourceLock(key, src);
+        rowDomByKey.get(key)?.syncLock();
+      },
+      onHoverMetric: (key, active) => {
+        poolRowDomMap.get(key)?.poolRow?.classList?.toggle('is-hover-linked', Boolean(active));
+      },
+    };
     changedPoolKeys = new Set();
     return workspace;
   }
@@ -2145,8 +2522,14 @@ export function setupUpgradePlanner({
     if (!pos || (onWorkspaceRender && !pos.currentItem?.instanceId)
       || pos.lockReason === 'source_excluded' || pos.lockReason === 'requires_tree_recalc') return;
     positionId = pos.positionId;
+    const allPos = inspectData?.problem?.positions ?? [];
+    const activeIds = (draft.swappablePositionIds ?? []).filter(id => {
+      const p = allPos.find(entry => entry.positionId === id);
+      return p && p.lockReason !== 'source_excluded' && p.lockReason !== 'requires_tree_recalc'
+        && (!onWorkspaceRender || p.currentItem?.instanceId);
+    });
     const selected = new Set(draft.swappablePositionIds ?? []);
-    if (selected.has(positionId) && selected.size <= 1 && onWorkspaceRender) {
+    if (selected.has(positionId) && activeIds.length <= 1 && onWorkspaceRender) {
       onNotice?.('请至少保留一个已选装备或珠宝。');
       return;
     }
@@ -2155,6 +2538,40 @@ export function setupUpgradePlanner({
     if (selected.has(positionId)) selected.delete(positionId);
     else selected.add(positionId);
     draft.swappablePositionIds = [...selected];
+
+    if (draft.lockedSourcesByMetric && Object.keys(draft.lockedSourcesByMetric).length) {
+      const nextSelectedSlots = new Set(
+        allPos.filter(p => selected.has(p.positionId) && p.lockReason !== 'source_excluded' && p.lockReason !== 'requires_tree_recalc')
+          .map(p => p.slotKey),
+      );
+      const curBuild = getBuild?.();
+      const ledger = curBuild?.modifierLedgers?.[draft.weaponSet] ?? curBuild?.modifierLedger;
+      const mask = effectiveSourceMask();
+      for (const [mKey, lockKeys] of Object.entries(draft.lockedSourcesByMetric)) {
+        const baseline = inspectData?.problem?.baselineValues?.[mKey];
+        const row = ledger?.rows?.find(r => r.rowKey === mKey);
+        if (!Number.isFinite(baseline) || !row) continue;
+        const proj = projectLedgerRow?.(row, mask);
+        const swappable = [
+          ...(proj?.filteredGroups?.equipment?.sources ?? []),
+          ...(proj?.filteredGroups?.jewel?.sources ?? []),
+        ].filter(s => nextSelectedSlots.has(s.slotKey));
+        const lockSet = new Set(lockKeys);
+        const kept = swappable.filter(s => lockSet.has(s.sourceKey));
+        if (!kept.length) {
+          delete draft.lockedSourcesByMetric[mKey];
+          delete draft.explicitGuards[mKey];
+        } else if (kept.length === swappable.length) {
+          delete draft.lockedSourcesByMetric[mKey];
+          draft.explicitGuards[mKey] = baseline;
+        } else {
+          const sumOf = arr => arr.reduce((acc, s) => acc + (Number.isFinite(s.effectiveValue) ? s.effectiveValue : (s.rawValue || 0)), 0);
+          draft.lockedSourcesByMetric[mKey] = kept.map(s => s.sourceKey);
+          draft.explicitGuards[mKey] = Number((baseline - sumOf(swappable) + sumOf(kept)).toFixed(4));
+        }
+      }
+    }
+
     markConfigChanged();
     renderAll();
   }
@@ -2163,31 +2580,31 @@ export function setupUpgradePlanner({
     if (!isOpenFlag) return;
     hideTooltip?.();
     if (draft.sourceMode === 'build' && getBuild?.()) {
-      const advanced = make('details', 'panel upg-advanced');
-      advanced.open = Boolean(host.querySelector('.upg-advanced')?.open);
-      const advancedLabel = getLang?.() === 'en' ? 'Other goals and planning options' : getLang?.() === 'tw' ? '其他目標與規劃選項' : '其他目标与规划选项';
-      advanced.append(make('summary', '', advancedLabel), renderGoalsAndGuardsSection());
-      const options = renderPositionsSection();
-      options.querySelector('.upg-slot-grid')?.remove();
-      options.querySelector('.upg-solve-bar')?.remove();
-      advanced.append(options);
       const workspace = renderBuildWorkspace();
       if (onWorkspaceRender) {
-        onWorkspaceRender(workspace, { selectedIds: draft.swappablePositionIds ?? [], positions: inspectData?.problem?.positions ?? [], sourceMask: effectiveSourceMask() });
-        host.replaceChildren(advanced, buildPlansSectionNode());
+        const positions = inspectData?.problem?.positions ?? [];
+        const activeSelected = (draft.swappablePositionIds ?? []).filter(id => {
+          const p = positions.find(entry => entry.positionId === id);
+          return p && p.lockReason !== 'source_excluded' && p.lockReason !== 'requires_tree_recalc'
+            && p.currentItem?.instanceId;
+        });
+        onWorkspaceRender(workspace, { selectedIds: activeSelected, positions, sourceMask: effectiveSourceMask() });
+        host.replaceChildren(buildPlansSectionNode());
       } else {
-        host.replaceChildren(renderHeader(), workspace, advanced, buildPlansSectionNode());
+        host.replaceChildren(renderHeader(), workspace, buildPlansSectionNode());
       }
     } else {
+      latestPlanningOverlay = null;
       host.replaceChildren(renderHeader(), renderGoalsAndGuardsSection(), renderPositionsSection(), buildPlansSectionNode());
     }
   }
 
-  async function open({ mode = null, prefillGoal = null, search = '' } = {}) {
+  async function open({ mode = null, prefillGoal = null, search = '', entry = null } = {}) {
     const previousInputs = JSON.stringify({
       sourceMode: draft.sourceMode,
       sourceMask: draft.sourceMask,
       weaponSet: draft.weaponSet,
+      guardOnlyKeys: draft.guardOnlyKeys,
     });
     if (mode === 'manual' || !getBuild?.()) draft.sourceMode = 'manual';
     else if (mode === 'build') draft.sourceMode = 'build';
@@ -2196,15 +2613,36 @@ export function setupUpgradePlanner({
       if (m) draft.sourceMask = { ...m };
     }
     if (draft.sourceMode === 'build') {
+      expandBuildGoals();
       draft.weaponSet = getWeaponSet?.() ?? draft.weaponSet ?? 1;
       if (!Array.isArray(draft.swappablePositionIds)) draft.swappablePositionIds = [];
-      if (draft.guardOnlyKeys == null) draft.guardOnlyKeys = [];
+      const effectiveEntry = entry || (prefillGoal?.metricKey ? 'row_goal' : 'toolbar');
+      const hasActivePolicy = draft.guardOnlyKeys !== undefined && (
+        (draft.goals ?? []).length > 0
+        || Object.keys(draft.explicitGuards ?? {}).length > 0
+        || Object.keys(draft.lockedSourcesByMetric ?? {}).length > 0
+        || (draft.allowLossKeys ?? []).length > 0
+      );
+      if (!hasActivePolicy) {
+        if (effectiveEntry === 'toolbar') {
+          draft.guardOnlyKeys = [];
+          draft.allowLossKeys = [];
+        } else if (effectiveEntry === 'row_goal') {
+          draft.guardOnlyKeys = null;
+          draft.allowLossKeys = [];
+          draft.explicitGuards = {};
+          draft.lockedSourcesByMetric = {};
+        }
+      } else if (effectiveEntry === 'row_goal' && prefillGoal?.metricKey) {
+        draft.allowLossKeys = (draft.allowLossKeys ?? []).filter(k => k !== prefillGoal.metricKey);
+      }
       if (onWorkspaceRender) draft.sourceMask = { ...effectiveSourceMask(), tree: false };
     }
     if (previousInputs !== JSON.stringify({
       sourceMode: draft.sourceMode,
       sourceMask: draft.sourceMask,
       weaponSet: draft.weaponSet,
+      guardOnlyKeys: draft.guardOnlyKeys,
     })) markConfigChanged();
     isOpenFlag = true;
     workspaceSearch = search.trim().toLowerCase();
@@ -2213,14 +2651,48 @@ export function setupUpgradePlanner({
     if (prefillGoal?.metricKey) {
       addGoalByMetric(prefillGoal.metricKey, prefillGoal);
     }
-    renderAll();
+    if (workspaceSearch && draft.sourceMode === 'build') await setWorkspaceSearch(workspaceSearch);
+    else renderAll();
   }
 
   function close() {
     isOpenFlag = false;
+    workspaceSearchRevision++;
+    clearTimeout(workspaceSearchDebounceTimer);
+    latestPlanningOverlay = null;
     host.hidden = true;
     hideTooltip?.();
     onClose?.();
+  }
+
+  async function setWorkspaceSearch(value) {
+    workspaceSearch = String(value || '').trim().toLowerCase();
+    const revision = ++workspaceSearchRevision;
+    clearTimeout(workspaceSearchDebounceTimer);
+    if (!isOpenFlag) return;
+    renderAll();
+    if (!workspaceSearch || draft.sourceMode !== 'build') return;
+    const runFetch = async () => {
+      try {
+        const response = await api(`/api/upgrade/metrics?q=${encodeURIComponent(workspaceSearch)}&limit=100`);
+        if (revision !== workspaceSearchRevision || !isOpenFlag) return;
+        let changed = false;
+        for (const metric of response?.items ?? []) {
+          if (!metricCatalog.some(entry => entry.metricKey === metric.metricKey) && !searchedWorkspaceMetrics.has(metric.metricKey)) {
+            searchedWorkspaceMetrics.set(metric.metricKey, metric);
+            changed = true;
+          }
+        }
+        const activeClass = typeof document !== 'undefined' ? document.activeElement?.className || '' : '';
+        const editingNumericInput = activeClass.includes('mod-plan-input') || activeClass.includes('upg-workspace-input');
+        if (changed && !editingNumericInput) renderAll();
+      } catch { /* locally available metrics remain searchable */ }
+    };
+    if (onWorkspaceRender && typeof setTimeout === 'function' && typeof document !== 'undefined' && document.getElementById) {
+      workspaceSearchDebounceTimer = setTimeout(runFetch, 160);
+    } else {
+      await runFetch();
+    }
   }
 
   return {
@@ -2233,7 +2705,8 @@ export function setupUpgradePlanner({
       if (isOpenFlag) refreshInspect();
     },
     togglePosition,
-    setSearch: value => { workspaceSearch = String(value || '').trim().toLowerCase(); if (isOpenFlag) renderAll(); },
+    getPlanningOverlay: () => latestPlanningOverlay,
+    setSearch: setWorkspaceSearch,
     setSource: (key, enabled) => {
       draft.sourceMask = { ...effectiveSourceMask(), [key]: enabled, tree: false };
       markConfigChanged();

@@ -155,6 +155,8 @@ const CONDITION_PATTERNS = [
   /\b(in your presence)\b/i,
 ];
 
+const ITEM_META_RE = /(?:(?:allowed|permitted)\s+(?:prefix|suffix)(?:\s+modifiers?)?|(?:prefix|suffix)(?:es)?(?:\s+modifiers?)?\s+(?:allowed|permitted)|maximum\s+(?:number\s+of\s+)?(?:prefix|suffix)(?:es)?(?:\s+modifiers?)?|effect\s+of\s+(?:prefix|suffix)es|允許(?:的)?(?:前|後)綴|允许(?:的)?(?:前|后)缀|(?:前|後|后)(?:綴|缀)效果)/i;
+
 const LOCAL_WEAPON_PATTERNS = [
   /^[+-]?\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:physical damage|attack speed|critical (?:hit|strike) chance|reload speed)$/i,
   /^adds\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\s+(?:physical|fire|cold|lightning|chaos)\s+damage$/i,
@@ -312,6 +314,7 @@ export function parseModifierLine(rawEn, translatedByLang = {}, context = {}) {
     slotByLang: localSlotLabel,
     conditional,
     condition,
+    ...(ITEM_META_RE.test(`${en} ${twLine} ${cnLine}`) ? { itemMeta: true } : {}),
     weaponSet: context.weaponSet ?? 1,
   };
   const localitySig = localSlotKey ? `${locality}:${localSlotKey}` : locality;

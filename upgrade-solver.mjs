@@ -725,6 +725,8 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     }
   };
 
+  const allowMaxRoll = limits.allowMaxRoll !== false;
+  const rankingMode = limits.rankingMode || 'default_easy';
   let minFeasibleKFound = null;
 
   for (let k = 0; k <= maxChangedPositions; k++) {
@@ -789,7 +791,8 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     const abortedThisLayer = dfs(0, k, [], new Map(), new Set());
     if (abortedThisLayer) break;
     completedLayers.push(k);
-    if (minFeasibleKFound === null && [...feasibleRecords.values()].some(r => r.pre.changedPositionCount === k)) {
+    if (minFeasibleKFound === null && [...feasibleRecords.values()].some(r =>
+      r.pre.changedPositionCount === k && (allowMaxRoll || r.pre.witnessMaxCount === 0))) {
       minFeasibleKFound = k;
     }
   }
@@ -859,9 +862,14 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   });
 
   // Select the 3 distinct perspective winners per Section 6.3
-  const bestDefaultEasy = allFeasible.slice().sort(compareDefaultEasy)[0] ?? null;
-  const bestExtremeMinAffixes = allFeasible.slice().sort(compareExtremeMinAffixes)[0] ?? null;
-  const bestMinChanges = allFeasible.slice().sort(compareMinChanges)[0] ?? null;
+  const candidatePlans = allowMaxRoll
+    ? allFeasible
+    : allFeasible.filter(rec => (rec.difficulty?.extremeRollCount ?? 0) === 0);
+  let excludedMaxRollCount = allowMaxRoll ? 0 : (allFeasible.length - candidatePlans.length);
+
+  const bestDefaultEasy = candidatePlans.slice().sort(compareDefaultEasy)[0] ?? null;
+  const bestExtremeMinAffixes = candidatePlans.slice().sort(compareExtremeMinAffixes)[0] ?? null;
+  const bestMinChanges = candidatePlans.slice().sort(compareMinChanges)[0] ?? null;
 
   const pickedBySig = new Map();
   const addRole = (rec, role) => {
@@ -872,13 +880,28 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       pickedBySig.get(rec.signature).roles.push(role);
     }
   };
-  addRole(bestDefaultEasy, 'default_easy');
-  addRole(bestExtremeMinAffixes, 'extreme_min_affixes');
-  addRole(bestMinChanges, 'min_changes');
+  if (rankingMode === 'extreme_min_affixes') {
+    addRole(bestExtremeMinAffixes, 'extreme_min_affixes');
+    addRole(bestDefaultEasy, 'default_easy');
+    addRole(bestMinChanges, 'min_changes');
+  } else if (rankingMode === 'min_changes') {
+    addRole(bestMinChanges, 'min_changes');
+    addRole(bestDefaultEasy, 'default_easy');
+    addRole(bestExtremeMinAffixes, 'extreme_min_affixes');
+  } else {
+    addRole(bestDefaultEasy, 'default_easy');
+    addRole(bestExtremeMinAffixes, 'extreme_min_affixes');
+    addRole(bestMinChanges, 'min_changes');
+  }
 
   // Fill remaining slots up to maxPlans with genuinely distinct alternatives
   if (pickedBySig.size < maxPlans) {
-    for (const rec of allFeasible.slice().sort(compareDefaultEasy)) {
+    const altCmp = rankingMode === 'extreme_min_affixes'
+      ? compareExtremeMinAffixes
+      : rankingMode === 'min_changes'
+        ? compareMinChanges
+        : compareDefaultEasy;
+    for (const rec of candidatePlans.slice().sort(altCmp)) {
       if (pickedBySig.size >= maxPlans) break;
       if (!pickedBySig.has(rec.signature)) {
         pickedBySig.set(rec.signature, { ...rec, roles: ['alternative'] });
@@ -892,16 +915,22 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     .sort((a, b) => a.pre.changedPositionCount - b.pre.changedPositionCount
       || a.pre.rawExplicitCount - b.pre.rawExplicitCount
       || a.signature.localeCompare(b.signature));
+  const effectivePendingReview = [];
   for (const rec of pendingReview) {
-    if (pickedBySig.size >= maxPlans) break;
-    if (pickedBySig.has(rec.signature)) continue;
     const difficulty = relaxPurchaseThresholds(problem, catalog, rec.validated, rec.replacements);
-    pickedBySig.set(rec.signature, {
-      ...rec,
-      validated: difficulty.validated ?? rec.validated,
-      difficulty,
-      roles: ['alternative'],
-    });
+    if (!allowMaxRoll && (difficulty.extremeRollCount ?? 0) > 0) {
+      excludedMaxRollCount += 1;
+      continue;
+    }
+    effectivePendingReview.push(rec);
+    if (pickedBySig.size < maxPlans && !pickedBySig.has(rec.signature)) {
+      pickedBySig.set(rec.signature, {
+        ...rec,
+        validated: difficulty.validated ?? rec.validated,
+        difficulty,
+        roles: ['alternative'],
+      });
+    }
   }
 
   const plans = [...pickedBySig.values()].slice(0, maxPlans).map((rec, idx) => ({
@@ -925,14 +954,15 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   const fullSearchExhausted = terminatedReason === 'completed' && !catalogTruncated && completedLayers.length === (maxChangedPositions + 1);
   const fullLayersUpTo = k => !catalogTruncated && terminatedReason !== 'cancelled' && Array.from({ length: k }, (_, i) => i).every(i => completedLayers.includes(i));
 
+  const incompleteRelaxShortlist = !allowMaxRoll && rawFeasibleList.length > recordsToRelax.length && !candidatePlans.length;
   let minChangesProof = 'unproven_incomplete_search';
   if (bestMinChanges) {
     const kMin = bestMinChanges.difficulty.changedPositionCount;
-    const unresolvedSmallerPlan = pendingReview.some(r => r.pre.changedPositionCount < kMin);
+    const unresolvedSmallerPlan = effectivePendingReview.some(r => r.pre.changedPositionCount < kMin);
     minChangesProof = (!unresolvedSmallerPlan && (kMin === 0 || (fullLayersUpTo(kMin) && (interruptedLayer === null || interruptedLayer > kMin))))
       ? 'proven_minimal'
       : 'found_within_budget';
-  } else if (fullSearchExhausted && !pendingReview.length) {
+  } else if (fullSearchExhausted && !effectivePendingReview.length && !incompleteRelaxShortlist) {
     minChangesProof = 'proven_infeasible';
   }
 
@@ -954,11 +984,24 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   }
 
   const optimalProof = keyRec => {
-    if (!keyRec) return fullSearchExhausted && !pendingReview.length ? 'proven_infeasible' : 'unproven_incomplete_search';
-    return fullSearchExhausted && !pendingReview.length ? 'proven_optimal_in_scope' : 'found_within_budget';
+    if (!keyRec) {
+      return fullSearchExhausted && !effectivePendingReview.length && !incompleteRelaxShortlist
+        ? 'proven_infeasible'
+        : 'unproven_incomplete_search';
+    }
+    return fullSearchExhausted && !effectivePendingReview.length ? 'proven_optimal_in_scope' : 'found_within_budget';
   };
 
   nearMisses.sort((a, b) => a.normalizedShortfall - b.normalizedShortfall || a.changedPositionCount - b.changedPositionCount);
+  const searchScopeNote = (!allowMaxRoll && excludedMaxRollCount > 0 && !plans.length)
+    ? '已关闭「允许满 Roll」，已排除必须依赖满 Roll 才能达标的候选方案；如需此类方案请重新勾选「允许满 Roll」。'
+    : catalogTruncated
+      ? '部分位置候选经过裁剪或上限截断，结论仅代表当前目录样本范围，不构成全局最省或无解证明。'
+      : (effectivePendingReview.length
+        ? '部分数值候选仍需复核，无法据此证明无解或最优。'
+        : !fullSearchExhausted
+          ? `搜索于阶段 (${terminatedReason}) 中止，已完成层 [${completedLayers.join(', ')}]，最优性与最少件数待确认。`
+          : `已在允许位置和无截断候选目录下穷尽搜索 k = 0..${maxChangedPositions}。`);
 
   return {
     algorithmVersion: SOLVER_ALGORITHM_VERSION,
@@ -977,13 +1020,7 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       minChanges: minChangesProof,
       defaultEasy: optimalProof(bestDefaultEasy),
       extremeMinAffixes: optimalProof(bestExtremeMinAffixes),
-      searchScopeNote: catalogTruncated
-        ? '部分位置候选经过裁剪或上限截断，结论仅代表当前目录样本范围，不构成全局最省或无解证明。'
-        : (pendingReview.length
-          ? '部分数值候选仍需复核，无法据此证明无解或最优。'
-          : !fullSearchExhausted
-          ? `搜索于阶段 (${terminatedReason}) 中止，已完成层 [${completedLayers.join(', ')}]，最优性与最少件数待确认。`
-          : `已在允许位置和无截断候选目录下穷尽搜索 k = 0..${maxChangedPositions}。`),
+      searchScopeNote,
     },
     nearMisses: plans.length ? [] : nearMisses.slice(0, 3),
     stats: {
@@ -991,6 +1028,7 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       prunedBranches,
       feasibleCount: rawFeasibleList.length,
       relaxedShortlistCount: allFeasible.length,
+      excludedMaxRollCount,
       completedLayers,
       interruptedLayer,
       terminatedReason,

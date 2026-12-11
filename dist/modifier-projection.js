@@ -39,6 +39,7 @@ export function isGlobalAdditiveRow(row) {
     row
     && row.kind === 'numeric'
     && !row.scope?.conditional
+    && !row.scope?.itemMeta
     && (!row.scope?.locality || row.scope.locality === 'global'),
   );
 }

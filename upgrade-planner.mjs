@@ -160,7 +160,8 @@ function extractAffixLinesWithValues(affix, values = null) {
   return [];
 }
 
-function computeAffixMetricContributions(affix, rollValuesOverride = null, context = {}) {
+function computeAffixMetricContributions(affix, rollValuesOverride = null, context = {}, options = {}) {
+  const { recordUnparsed = false } = options;
   const contribScaled = {};
   const unmodeled = [];
   const vals = rollValuesOverride ?? affix.rollValues ?? null;
@@ -183,7 +184,7 @@ function computeAffixMetricContributions(affix, rollValuesOverride = null, conte
   for (const enLine of lines) {
     const parsed = parseModifierLine(enLine, {}, context);
     if (!parsed) {
-      unmodeled.push({ text: enLine, kind: 'unparsed' });
+      if (recordUnparsed) unmodeled.push({ text: enLine, kind: 'unparsed' });
       continue;
     }
     const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -776,6 +777,10 @@ function buildItemSnapshotFromBuildData(buildData, slotKey, ledger, sourceMask, 
           rowKey: row.rowKey,
           kind: row.kind,
           scope: row.scope ?? null,
+          affixType: s.affixType ?? null,
+          tagKeys: Array.isArray(s.tagKeys) ? s.tagKeys : [],
+          tagsByLang: s.tagsByLang ?? null,
+          lineByLang: s.lineByLang ?? null,
           text: s.lineByLang?.en || row.labelByLang?.en || row.rowKey,
         });
       }
@@ -792,7 +797,7 @@ function getCurrentAffixLockComponents(affix, item, positionKind) {
     slot: { name: item.slotKey },
     item: { type: item.type ?? (positionKind === 'jewel' ? 'Jewel' : null) },
     weaponSet: item.weaponSet ?? 1,
-  });
+  }, { recordUnparsed: true });
   const components = Object.entries(contribScaled).map(([metricKey, minScaled]) => ({
     metricKey,
     minScaled,
@@ -888,6 +893,7 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
   const affixes = [];
   const allTextLines = [];
 
+  const unparsedDisplayItems = [];
   if (groups && typeof groups === 'object') {
     for (const groupKey of ['implicits', 'prefixes', 'suffixes', 'others']) {
       const list = groups[groupKey];
@@ -908,6 +914,25 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
         }
         const affixType = entry.affixType ?? (groupKey === 'implicits' ? 'implicit' : groupKey === 'prefixes' ? 'prefix' : groupKey === 'suffixes' ? 'suffix' : 'other');
         const isRune = Array.isArray(entry.tagKeys) && entry.tagKeys.includes('rune');
+        lines.forEach((enLine, lineIdx) => {
+          const cleaned = String(enLine || '').replace(/^(?:\{[^{}]+\}\s*)+/, '').trim();
+          if (!cleaned || /^(?:corrupted|mirrored|split|unidentified|sanctified|已腐化|已复制|已複製)$/i.test(cleaned)) return;
+          if (!parseModifierLine(cleaned, {}, { slot, item, weaponSet: 1 })) {
+            const twLine = entry.linesByLang?.tw?.[lineIdx] ?? cleaned;
+            const cnLine = entry.linesByLang?.cn?.[lineIdx] ?? twLine;
+            unparsedDisplayItems.push({
+              rowKey: null,
+              kind: 'unparsed',
+              scope: null,
+              affixType: isRune ? 'rune' : affixType,
+              tagKeys: Array.isArray(entry.tagKeys) ? entry.tagKeys : [],
+              tagsByLang: entry.tagsByLang ?? null,
+              lineByLang: { tw: twLine, cn: cnLine, en: cleaned },
+              text: cleaned,
+              unparsed: true,
+            });
+          }
+        });
         affixes.push({
           affixType,
           pool: isRune ? 'rune' : (groupKey === 'implicits' ? 'base_implicit' : (item?.rarity === 'UNIQUE' ? 'unique' : 'normal')),
@@ -970,7 +995,7 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
 
   const mechanisms = [];
   const seenMech = new Set();
-  for (const eff of unmodeledEffects) {
+  for (const eff of [...unmodeledEffects, ...unparsedDisplayItems]) {
     const txt = String(eff?.text || eff?.rowKey || '').trim();
     if (!txt || seenMech.has(txt)) continue;
     seenMech.add(txt);
@@ -981,8 +1006,10 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
       || eff?.kind === 'mechanic'
       || /\b(?:Keystone|Trigger|Allocate|Convert|Cannot|immune|Gain\s+\d+%\s+of|Socketed)\b/i.test(txt),
     );
-    const isOrdinaryRangeOrLocal = !isCritical && (
+    const isOrdinaryOrUnparsed = !isCritical && (
       eff?.kind === 'range'
+      || eff?.kind === 'unparsed'
+      || Boolean(eff?.scope?.itemMeta)
       || eff?.scope?.locality === 'local_armour'
       || eff?.scope?.locality === 'local_weapon'
     );
@@ -990,9 +1017,14 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
       effectId: eff?.rowKey || `mech:${txt.toLowerCase().slice(0, 48)}`,
       rowKey: eff?.rowKey ?? null,
       scope: eff?.scope ?? null,
+      affixType: eff?.affixType ?? null,
+      tagKeys: Array.isArray(eff?.tagKeys) ? eff.tagKeys : [],
+      tagsByLang: eff?.tagsByLang ?? null,
+      lineByLang: eff?.lineByLang ?? null,
+      unparsed: Boolean(eff?.unparsed),
       text: txt,
       critical: isCritical,
-      ...(isOrdinaryRangeOrLocal ? { verifiedIndependent: true, dependencyClass: 'independent' } : {}),
+      ...(isOrdinaryOrUnparsed ? { verifiedIndependent: true, dependencyClass: 'independent' } : {}),
     });
   }
 
@@ -1004,6 +1036,7 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
     hasTreeImpact,
     grantedSkills,
     mechanisms,
+    unparsedDisplayItems,
     iconNames: [...new Set(iconNames)],
   };
 }
@@ -1151,7 +1184,7 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
           mechanisms: meta.mechanisms,
           requiresStats: item?.requiresStats ?? null,
           contributionsScaled: itemContributions,
-          unmodeledEffects: itemUnmodeled,
+          unmodeledEffects: [...itemUnmodeled, ...(meta.unparsedDisplayItems ?? [])],
         }, slotName, isJewel ? 'jewel' : 'equipment');
         positions.push({ positionId: slotName, positionKind: isJewel ? 'jewel' : 'equipment', slotKey: slotName, currentItem });
       }
@@ -1340,6 +1373,7 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
   for (const pos of normalizedPositions) {
     if (pos.locked) continue;
     for (const eff of pos.currentItem?.unmodeledEffects ?? []) {
+      if (eff?.unparsed) continue;
       confirmRequired.push({
         positionId: pos.positionId,
         text: eff.text ?? eff.rowKey ?? '未知效果',
@@ -1365,6 +1399,7 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
     } else if (
       defaultGuardExisting
       && Number.isInteger(curS)
+      && (sourceMode !== 'build' || curS !== 0)
       && (meta.direction === 'higher_is_better' || meta.direction === 'lower_is_better')
       && (!guardOnlySet || guardOnlySet.has(key))
       && (!sourceMask.tree || treeCompleteness.available)
@@ -1822,6 +1857,7 @@ function validateSinglePlan(problem, catalog, plan, minimalityProof = null) {
     const pushEff = eff => {
       if (!eff) return;
       const obj = typeof eff === 'string' ? { text: eff } : eff;
+      if (obj.unparsed || obj.kind === 'unparsed') return;
       const baseName = String(obj.id || obj.name || obj.rowKey || obj.text || '').trim().toLowerCase();
       if (!baseName) return;
       const cond = String(obj.condition || (obj.conditional ? 'conditional' : '')).trim().toLowerCase();
