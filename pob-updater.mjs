@@ -49,6 +49,7 @@ export async function installPobTool({ version, exeDir, cli, job, fetchRemote = 
   } });
   verifyPobToolArchive(sums, signature, archive, filename, keys);
 
+  await mkdir(dirname(exeDir), { recursive: true });
   const temporary = await mkdtemp(join(dirname(exeDir), '.pob2-update-'));
   const stage = join(temporary, 'stage');
   const backup = join(temporary, 'backup');
@@ -64,8 +65,10 @@ export async function installPobTool({ version, exeDir, cli, job, fetchRemote = 
     if (files.some(name => !TOOL_FILES.includes(name))) throw new Error('PoE2 工具安装包目录结构不受支持。');
     for (const name of ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets/ssot/lua/headless_runner.lua']) await access(join(stage, name));
     await mkdir(backup);
-    Object.assign(job, { phase: 'apply', percent: 44, message: '签名及文件校验通过，正在替换工具…' });
-    await cli(['stop'], { timeout: 30000 });
+    Object.assign(job, { phase: 'apply', percent: 44, message: '签名及文件校验通过，正在安装工具…' });
+    const hasTool = await access(join(exeDir, 'pob2.exe')).then(() => true, () => false);
+    if (hasTool) await cli(['stop'], { timeout: 30000 });
+    await mkdir(exeDir, { recursive: true });
     try {
       for (const name of files) {
         try {
@@ -132,7 +135,7 @@ async function restoreBuilds(checkpoint, cli) {
   await rm(checkpoint.directory, { recursive: true, force: true });
 }
 
-export function createPobUpdater({ exclusive, context, cli, invalidate, check = checkPobVersions, installTool = installPobTool }) {
+export function createPobUpdater({ exclusive, context, cli, invalidate, activateTool = async () => {}, check = checkPobVersions, installTool = installPobTool }) {
   let job = null;
   return {
     getJob: () => job,
@@ -150,11 +153,13 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, check = 
           Object.assign(current, { phase: 'check', percent: 3, message: '正在检测 PoE2 工具与引擎更新…' });
           const before = await check(ctx.engineDir, cli, { remote: true });
           current.result = { before };
+          current.installing = !before.tool.localVersion;
           if (!before.tool.remoteVersion || !before.engine.remoteVersion) throw new Error('未获取到工具或引擎远端版本，请稍后重试。');
-          checkpoint = await checkpointBuilds(ctx.runtime, cli);
-          if (before.tool.state === 'outdated') {
+          if (before.tool.localVersion) checkpoint = await checkpointBuilds(ctx.runtime, cli);
+          if (!before.tool.localVersion || before.tool.state === 'outdated') {
             await installTool({ version: before.tool.remoteVersion, exeDir: ctx.exeDir, cli, job: current });
             changed = true;
+            await activateTool(ctx);
           }
           if (!before.engine.localVersion || before.engine.state === 'outdated') {
             Object.assign(current, { phase: 'engine', percent: 55, receivedBytes: 0, totalBytes: null,
@@ -163,6 +168,11 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, check = 
             const update = await cli([before.engine.localVersion ? 'update' : 'bootstrap', '--force'], { online: true, timeout: 600000 });
             changed = true;
             if (update.networkError) throw new Error('引擎更新下载失败，请检查网络后重试。');
+            const installed = await readPobVersions(ctx.engineDir, cli);
+            if (!before.engine.localVersion && compareL10nPatches(installed.engine, before.engine.remoteVersion) < 0) {
+              current.message = '基础引擎已安装，正在同步最新 PoB2 引擎…';
+              await cli(['update', '--force'], { online: true, timeout: 600000 });
+            }
           }
           Object.assign(current, { phase: 'verify', percent: 92, message: '正在复验已安装版本与配装状态…' });
           const after = await readPobVersions(ctx.engineDir, cli);
@@ -172,6 +182,7 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, check = 
           if (toolComparison == null || toolComparison < 0 || engineComparison == null || engineComparison < 0) {
             throw new Error('更新后版本仍低于目标版本，请重试。');
           }
+          await cli(['status'], { timeout: 60000 });
         } catch (error) {
           failure = error;
         } finally {

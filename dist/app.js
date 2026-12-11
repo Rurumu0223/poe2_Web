@@ -2503,7 +2503,9 @@ let pobUpdatePolling = false;
 
 function setPobUpdateBusy(busy) {
   for (const id of ['setup-update-pob', 'setup-check-pob', 'setup-save-dir', 'setup-reset-dir']) $(id).disabled = busy;
-  $('setup-update-pob').textContent = busy ? '正在更新…' : '一键更新工具与引擎';
+  const installed = setupData?.pob?.installed;
+  $('setup-update-pob').textContent = busy ? '正在安装 / 更新…' : installed ? '一键更新' : '一键安装';
+  $('setup-update-pob').title = installed ? '自动更新工具并补齐或更新 PoB2 引擎' : '自动下载安装工具与 PoB2 引擎';
 }
 
 async function pollPobUpdate() {
@@ -2519,10 +2521,11 @@ async function pollPobUpdate() {
       if (job.status === 'running') await new Promise(resolve => setTimeout(resolve, 1000));
     } while (job.status === 'running');
     if (job?.status === 'done') {
-      await reloadActiveBuildsAfterUpdate();
-      await loadSetupOverview();
+      await Promise.all([reloadActiveBuildsAfterUpdate(), loadSetupOverview(), loadTradeDataStatus()]);
+      notice('');
       setSetupFeedback(job.message);
     } else if (job?.status === 'error') {
+      await loadSetupOverview();
       setSetupFeedback(job.message);
     }
   } catch (error) {
@@ -2551,7 +2554,8 @@ function renderPobVersions(versions) {
   const labels = { clear: '已最新', outdated: '可更新', newer: '本机版本较新', unknown: '未获取远端版本' };
   $('setup-pob-versions').replaceChildren(...[['tool', 'pob4agents2'], ['engine', 'PoB2 引擎']].map(([key, label]) => {
     const item = versions[key] || {};
-    return kvRow(`${label} 版本检测`, `本机 ${item.localVersion || '未检测到'} · 远端 ${item.remoteVersion || '未获取'} · ${labels[item.state] || labels.unknown}`);
+    const state = !item.localVersion && item.remoteVersion ? '待安装' : labels[item.state] || labels.unknown;
+    return kvRow(`${label} 版本检测`, `本机 ${item.localVersion || '未检测到'} · 远端 ${item.remoteVersion || '未获取'} · ${state}`);
   }));
 }
 
@@ -2795,7 +2799,7 @@ function showSetupPage(open, { refreshData = true } = {}) {
 function renderSetupOverview(data) {
   setupData = data;
   const pob = data.pob ?? {};
-  $('setup-update-pob').disabled = !pob.installed || pobUpdatePolling;
+  setPobUpdateBusy(pobUpdatePolling);
   const pkgs = data.packages ?? {};
   const ready = Boolean(pob.installed && pob.engine);
 
@@ -2805,8 +2809,8 @@ function renderSetupOverview(data) {
   $('setup-summary').textContent = ready
     ? '所有核心前置已就绪，你可以随时返回配装查看器，或在此检查 Git 版本并一键热更新。'
     : (pob.installed
-      ? '已找到 pob2.exe，但 PoB2 计算引擎尚未初始化，请按下方第 1 步执行初始化命令。'
-      : '尚未配置 pob4agents2 安装目录，请在下方第 1 步选择本地目录并保存。');
+      ? '已找到 pob4agents2，点击「一键更新」即可自动补齐 PoB2 引擎。'
+      : '点击「一键安装」即可自动下载工具与 PoB2 引擎，也可以选择已有的安装目录。');
 
   $('setup-enter-viewer').textContent = build ? '返回配装查看器' : (ready ? '进入配装查看器' : '先看查看器');
 
@@ -2820,6 +2824,7 @@ function renderSetupOverview(data) {
     kvRow('检测方式', pob.configuredDir ? '手动指定目录（与托盘同步）' : '自动探测'),
     kvRow('可执行文件', pob.exe || '未找到 pob2.exe'),
     kvRow('运行数据目录', pob.runtimeDir || '—'),
+    ...(!pob.installed ? [kvRow('自动安装目录', pob.installDir || '—')] : []),
   );
   if (document.activeElement !== $('setup-pob-input')) {
     $('setup-pob-input').value = pob.configuredDir || '';
@@ -2922,9 +2927,9 @@ async function savePobDirectory(dirValue) {
       }
       setSetupFeedback(`配置已保存并与桌面托盘同步（${data.pob.exe}）。点击右上角「返回配装查看器」即可开始使用。`);
     } else if (data.pob?.installed) {
-      setSetupFeedback('目录已保存，但 PoB2 引擎尚未初始化，请执行下方初始化命令后再点「重新检测」。');
+      setSetupFeedback('目录已保存，点击「一键更新」即可自动补齐 PoB2 引擎。');
     } else {
-      setSetupFeedback('已恢复自动查找，当前默认路径中未检测到 pob2.exe，请手动选择目录。');
+      setSetupFeedback('已恢复自动查找，点击「一键安装」即可下载安装，也可以选择已有的目录。');
     }
   } catch (error) {
     setSetupFeedback(error.message);

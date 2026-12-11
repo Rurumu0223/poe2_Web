@@ -41,6 +41,12 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
       fetchRemote('https://raw.githubusercontent.com/Path-of-Agents/pob4agents/main/bucket/pob2.json',
         { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? JSON.parse(result.body) : null).catch(() => null),
     ]);
+    if (!engineRelease?.tag_name) {
+      const manifest = await fetchRemote('https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/master/manifest.xml',
+        { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? result.body.toString() : '').catch(() => '');
+      const version = manifest.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1];
+      if (version) engineRelease = { tag_name: version, html_url: ENGINE_RELEASES };
+    }
   }
   const toolRemoteVersion = toolChannel?.version || toolUpdate?.cli?.latest || null;
   const engineRemoteVersion = engineRelease?.tag_name?.replace(/^v/, '') || engineUpdate?.remotePobVersion || null;

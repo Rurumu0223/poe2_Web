@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { createPobUpdater, installPobTool, verifyPobToolArchive } from '../pob-updater.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -50,6 +51,107 @@ test('tool replacement preserves flat-install runtime data and rolls back a fail
   assert.deepEqual(await readdir(directory), ['tool']);
 });
 
+test('signed tools install into an empty directory without calling a missing executable', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-first-tool-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const exeDir = join(directory, 'new-install', 'bin');
+  const commands = [];
+  await installPobTool({ version: '0.1.18', exeDir, job: {}, keys,
+    fetchRemote: async url => ({ ok: true, body: url.endsWith('.sig') ? signature : url.endsWith('.txt') ? sums : archive }),
+    expand: async (_, stage) => {
+      await mkdir(join(stage, 'assets', 'ssot', 'lua'), { recursive: true });
+      for (const name of ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets/ssot/lua/headless_runner.lua']) {
+        await writeFile(join(stage, name), 'new binary');
+      }
+    },
+    cli: async args => { commands.push(args); return 'pob2 0.1.18 (poe2)'; },
+  });
+  assert.deepEqual(commands, [['--version']]);
+  assert.equal(await readFile(join(exeDir, 'pob2.exe'), 'utf8'), 'new binary');
+});
+
+test('the same button offers first install, initialization and updates', async () => {
+  const source = await readFile(new URL('../dist/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function setPobUpdateBusy(');
+  const end = source.indexOf('async function pollPobUpdate(', start);
+  const elements = new Map();
+  const sandbox = { setupData: { pob: { installed: false } }, $: id => {
+    if (!elements.has(id)) elements.set(id, {});
+    return elements.get(id);
+  } };
+  runInNewContext(source.slice(start, end), sandbox);
+  sandbox.setPobUpdateBusy(false);
+  const button = elements.get('setup-update-pob');
+  assert.equal(button.textContent, '一键安装');
+  assert.equal(button.disabled, false);
+  sandbox.setPobUpdateBusy(true);
+  assert.equal(button.disabled, true);
+  sandbox.setupData.pob.installed = true;
+  sandbox.setupData.pob.engine = false;
+  sandbox.setPobUpdateBusy(false);
+  assert.equal(button.textContent, '一键更新');
+  assert.equal(button.disabled, false);
+  sandbox.setupData.pob.engine = true;
+  sandbox.setPobUpdateBusy(false);
+  assert.equal(button.textContent, '一键更新');
+});
+
+test('first install persists the tool, bootstraps missing engines and resumes after initialization failure', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-first-install-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const engineDir = join(directory, 'engine');
+  const manifest = join(engineDir, 'PoE2', 'manifest.xml');
+  let tool = null;
+  let engine = null;
+  let failBootstrap = true;
+  let activated = 0;
+  let installs = 0;
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (!tool) throw new Error('ENOENT');
+    if (args[0] === '--version') return `pob2 ${tool} (poe2)`;
+    if (args[0] === 'bootstrap') {
+      if (failBootstrap) throw new Error('download failed');
+      engine = '0.24.0';
+      await mkdir(join(engineDir, 'PoE2'), { recursive: true });
+      await writeFile(manifest, `<Version number="${engine}"/>`);
+    }
+    if (args[0] === 'update') {
+      engine = '0.25.0';
+      await writeFile(manifest, `<Version number="${engine}"/>`);
+    }
+    return { slots: {} };
+  };
+  const updater = createPobUpdater({ exclusive: async action => action(),
+    context: async () => ({ runtime: directory, engineDir, exeDir: join(directory, 'bin') }), cli,
+    invalidate: () => {}, activateTool: async () => activated++,
+    installTool: async () => { installs++; tool = '0.1.18'; },
+    check: async () => ({ tool: { localVersion: tool, remoteVersion: '0.1.18', state: tool ? 'clear' : 'unknown' },
+      engine: { localVersion: engine, remoteVersion: '0.25.0', state: engine === '0.25.0' ? 'clear' : 'unknown' } }),
+  });
+  const wait = async job => {
+    const deadline = Date.now() + 3000;
+    while (job.status === 'running' && Date.now() < deadline) await delay(5);
+    assert.notEqual(job.status, 'running');
+    return job;
+  };
+  const first = updater.start();
+  assert.equal(updater.start(), first);
+  assert.equal((await wait(first)).status, 'error');
+  assert.match(first.error, /download failed/);
+  assert.equal(activated, 1);
+  assert.equal(installs, 1);
+  assert.equal(commands.some(args => args[0] === 'export'), false);
+  failBootstrap = false;
+  const second = await wait(updater.start());
+  assert.equal(second.status, 'done', second.error);
+  assert.equal(second.result.after.engine, '0.25.0');
+  assert.equal(installs, 1);
+  assert.ok(commands.some(args => args[0] === 'bootstrap'));
+  assert.ok(commands.some(args => args[0] === 'update'));
+});
+
 test('one-click updates serialize, deduplicate, verify actual engine files and allow failed jobs to retry', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-job-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -85,7 +187,7 @@ test('one-click updates serialize, deduplicate, verify actual engine files and a
     context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }), cli,
     invalidate: () => invalidations++,
     installTool: async () => { installs++; tool = '0.1.18'; },
-    check: async () => ({ tool: { remoteVersion: '0.1.18', state: tool === '0.1.12' ? 'outdated' : 'clear' },
+    check: async () => ({ tool: { localVersion: tool, remoteVersion: '0.1.18', state: tool === '0.1.12' ? 'outdated' : 'clear' },
       engine: { remoteVersion: '0.25.0', localVersion: outdated ? '0.24.0' : '0.26.0', state: outdated ? 'outdated' : 'newer' } }),
   });
   const wait = async job => {

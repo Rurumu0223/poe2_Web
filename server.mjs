@@ -207,7 +207,14 @@ const pobUpdater = createPobUpdater({
     await Promise.allSettled([...pendingCli]);
     return pobUpdateScope.run(true, operation);
   }),
-  context: async () => ({ ...await tradeDataContext(), exeDir }),
+  context: async () => {
+    if (!existsSync(exe)) refreshPobPaths(configuredRoot || defaultRuntime);
+    return { ...await tradeDataContext(), exeDir };
+  },
+  activateTool: async ctx => {
+    await saveLauncherPobDir(ctx.installRoot);
+    refreshPobPaths(ctx.installRoot);
+  },
   cli,
   invalidate: () => {
     refreshPobPaths();
@@ -231,9 +238,7 @@ async function executeCli(args, { online = false, text = false, timeout = 45000 
   try {
     output = (await run(exe, command, options)).stdout;
   } catch (error) {
-    if (error.code === 'ENOENT') throw new HttpError(503, isDesktopHost
-      ? '找不到 pob2.exe。请右键点击任务栏右下角托盘图标，选择「选择 pob4agents2 目录」指定安装位置。'
-      : '找不到 pob2.exe。请将安装目录拖到 start.cmd 上重新启动。');
+    if (error.code === 'ENOENT') throw new HttpError(503, '找不到 pob2.exe，请在「环境配置」点击「一键安装」，或选择已有的 pob4agents2 目录。');
     if (!text && error.stdout) output = error.stdout;
     else throw new HttpError(422, error.killed ? 'PoB2 操作超时，请重试。' : 'PoB2 命令执行失败。');
   }
@@ -271,12 +276,7 @@ async function status() {
   try {
     await access(exe);
   } catch {
-    const setupMessage = isDesktopHost
-      ? (configuredRoot
-        ? '指定目录中找不到 pob2.exe。请点击右上角「环境配置」重新选择 pob4agents2 目录，或恢复自动查找。'
-        : '尚未配置 pob4agents2 目录。请点击右上角「环境配置」选择本机 pob4agents2 文件夹，或按前置准备引导完成安装。')
-      : ((configuredRoot ? '指定目录中找不到 pob2.exe。' : '未自动检测到 pob2.exe。')
-        + ' 请点击右上角「环境配置」指定 pob4agents2 目录，或把文件夹拖到 start.cmd 上启动。');
+    const setupMessage = '尚未检测到 pob4agents2，请在「环境配置」点击「一键安装」，或选择已有的安装目录。';
     return { ...base, installed: false, setupMessage, configuredDir: configuredRoot || null };
   }
   const [version, info] = await Promise.all([
@@ -290,8 +290,7 @@ async function status() {
   const treeExists = await access(join(engineDir, 'PoE2', 'TreeData')).then(() => true, () => false);
   const engine = info?.engineAvailable ?? treeExists;
   const setupMessage = engine ? undefined
-    : '已找到 pob2.exe，PoB2 引擎尚未就绪。请在 PowerShell 执行以下命令，完成后刷新页面。\n' +
-      '$env:POB2_RUNTIME_DIR = ' + powershellString(runtime) + '\n& ' + powershellString(exe) + ' bootstrap';
+    : '已找到 pob2.exe，请在「环境配置」点击「一键更新」，自动补齐 PoB2 引擎。';
   const slots = Object.entries(info?.slots ?? {}).filter(([, slot]) => slot.hasLoadedBuild)
     .map(([id, slot]) => ({ id, level: slot.buildInfo?.level, name: slot.buildInfo?.ascendClassNameZh ?? slot.buildInfo?.className }));
   const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
@@ -331,6 +330,7 @@ async function setupOverview() {
       exe: st.installed ? exe : null,
       configuredDir: configuredRoot || null,
       runtimeDir: runtime,
+      installDir: configuredRoot || (st.installed ? installRoot : defaultRuntime),
       setupMessage: st.setupMessage ?? null,
       bootstrapCommand,
       guideUrl: 'https://github.com/Path-of-Agents/pob4agents#2-初始化本地-pob-引擎与语言',
@@ -864,7 +864,6 @@ const server = createServer(async (request, response) => {
       if (Object.values(listUpdateJobs()).some(job => ['running', 'applying', 'reloading'].includes(job.status))) {
         throw new HttpError(409, '请等待其他组件更新完成后再更新 PoB2。');
       }
-      await access(exe);
       return sendJson(response, 202, { job: pobUpdater.start() });
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/data/status') {

@@ -35,3 +35,17 @@ test('tool and engine versions are independent and compare actual versions despi
   assert.equal(unavailable.tool.state, 'unknown');
   assert.equal(unavailable.engine.state, 'unknown');
 });
+
+test('a fresh machine can discover PoE2 versions when the GitHub API is rate limited', async () => {
+  const result = await checkPobVersions(join(tmpdir(), 'poe2-missing-engine'), async () => { throw new Error('ENOENT'); },
+    { remote: true, fetchRemote: async url => {
+      if (url.includes('api.github.com')) return { ok: false, status: 403 };
+      if (url.endsWith('/pob2.json')) return { ok: true, body: JSON.stringify({ version: '0.1.18' }) };
+      return { ok: true, body: Buffer.from('<PoBVersion><Version number="0.25.0" /></PoBVersion>') };
+    } });
+  assert.equal(result.tool.localVersion, null);
+  assert.equal(result.tool.remoteVersion, '0.1.18');
+  assert.equal(result.engine.localVersion, null);
+  assert.equal(result.engine.remoteVersion, '0.25.0');
+  assert.equal(result.engine.source, 'official');
+});
