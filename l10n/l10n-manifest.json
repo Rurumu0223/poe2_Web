@@ -9,27 +9,53 @@
   "size": 1684638,
   "sha256": "30fccba301b697e46075a00ed0250748f6b9e09cd31f580bc51290aafc27f630",
   "companions": {
+    "trade2-mapping.json.gz": {
+      "size": 278808,
+      "sha256": "ca11bb43cd8f7fc8d31e5a636041eb5e79d857f8d355c43a4bd49fc7136920b2"
+    },
+    "trade-affix-links.json.gz": {
+      "size": 107278,
+      "sha256": "13eefca80b2678075f270234e0851edd973e7243404f5c5113071eab04f1d82b"
+    },
     "trade-rules.json": {
       "size": 11601,
       "sha256": "90f12ac637792dccc915896396defe9424af0b4e7de2d3f514f352fac3d08e68",
       "version": "1.0.0"
     },
-    "trade2-mapping.json.gz": {
-      "size": 278808,
-      "sha256": "ca11bb43cd8f7fc8d31e5a636041eb5e79d857f8d355c43a4bd49fc7136920b2"
-    },
     "uniques-index.json.gz": {
-      "size": 133111,
-      "sha256": "a86af9b15e0425aa093fc1019a5b26abca670a471a8b22f41dd09b73bac6882e"
+      "size": 133121,
+      "sha256": "9939c8413b643da7a08000a11d9432cc66d780ea69fdc2e94ae5840866a3f6ae"
     },
     "bases-index.json.gz": {
-      "size": 30574,
-      "sha256": "2d53ad76a8bcd9764a24033d8760cb5aa7c8a5ed196bc3ab9e318247ecd3b2f6"
-    },
-    "trade-affix-links.json.gz": {
-      "size": 107107,
-      "sha256": "ea609f34162a992afb9626a032828454cd217df624291a221aa20ebf7b429ea5"
+      "size": 30506,
+      "sha256": "a97d1fa561797c005184f5e58d2e0982dadd9b7c4305026e90db6fd0f0be98b1"
     }
   },
-  "passiveCount": 1393
+  "passiveCount": 1393,
+  "audit": {
+    "schema": 1,
+    "checkedAt": "2026-12-11T16:40:26.594Z",
+    "checked": {
+      "records": 24096,
+      "links": 657,
+      "parts": 681,
+      "gems": 970,
+      "passives": 1235,
+      "bases": 991,
+      "uniqueMods": 2268
+    },
+    "coverage": {
+      "total": 11495,
+      "linked": 5451,
+      "missing": 6044,
+      "localizedById": 5413,
+      "ratio": 0.4742061765985211,
+      "ambiguous": 0
+    },
+    "warnings": 57,
+    "roundTrips": {
+      "queries": 2952,
+      "imports": 657
+    }
+  }
 }

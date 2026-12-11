@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync } from 'node:zlib';
 import { readReleasePrivateKey, signReleaseManifest } from './release-signing.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -39,15 +38,6 @@ function buildL10n() {
   const output = join(outRoot, 'l10n');
   mkdirSync(output, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(source, 'l10n-manifest.json'), 'utf8'));
-  const links = join(source, 'trade-affix-links.json.gz');
-  if (existsSync(links)) {
-    const { sources } = JSON.parse(gunzipSync(readFileSync(links)));
-    for (const [key, file] of [['mods', 'poe2db-mods.json.gz'], ['market', 'trade2-mapping.json.gz']]) {
-      if (fileMetadata(join(source, file)).sha256 !== sources?.[key]?.sha256) {
-        throw new Error('市集关联与 ' + file + ' 版本不同，请先重建关联表。');
-      }
-    }
-  }
   const companions = {};
   for (const file of ['poe2db-mods.json.gz', 'trade-rules.json', 'trade2-mapping.json.gz', 'trade-affix-links.json.gz', 'uniques-index.json.gz', 'bases-index.json.gz']) {
     copyFileSync(join(source, file), join(output, file));
@@ -98,6 +88,12 @@ function buildApp() {
   const builds = existsSync(desktopOut) ? readdirSync(desktopOut).filter(name => name.startsWith('build-')).sort().reverse() : [];
   const desktop = builds.map(name => join(desktopOut, name)).find(path => existsSync(join(path, 'poe2-web-desktop-' + version + '-x64-portable.zip')));
   if (desktop) {
+    const bundled = join(desktop, 'poe2-web-desktop-portable', 'payload', 'web', 'l10n');
+    for (const name of ['poe2db-mods.json.gz', 'trade2-mapping.json.gz', 'trade-affix-links.json.gz', 'trade-rules.json', 'uniques-index.json.gz', 'bases-index.json.gz']) {
+      if (!existsSync(join(bundled, name)) || fileMetadata(join(bundled, name)).sha256 !== fileMetadata(join(root, 'l10n', name)).sha256) {
+        throw new Error('桌面包内置词库与本次数据不同，请重新构建桌面版本。');
+      }
+    }
     for (const name of readdirSync(desktop).filter(name => name.endsWith('.zip') || name.endsWith('.exe'))) {
       const publishedName = name.endsWith('.exe') ? 'poe2-web-desktop-' + version + '-x64-setup.exe' : name;
       copyFileSync(join(desktop, name), join(output, publishedName));
@@ -109,6 +105,10 @@ function buildApp() {
 }
 
 try {
+  mkdirSync(outRoot, { recursive: true });
+  execFileSync(process.execPath, ['scripts/audit-data.mjs', '--prepare', '--report', join(outRoot, 'data-audit.json')], { cwd: root, stdio: 'inherit', windowsHide: true });
+  const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
+  execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
   rmSync(stageBase, { recursive: true, force: true });
   buildL10n();
   buildAssets();

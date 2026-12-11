@@ -1,0 +1,207 @@
+import { gunzipSync } from 'node:zlib';
+import { affixLinkKey, buildGemLinks, buildPassiveLinks, hashData, tradeRolls, tradeSkeleton, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { MODS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
+import { validateMappingPayload } from './trade-search.mjs';
+import { validateRulesPayload } from './trade-rules.mjs';
+
+export const DATA_AUDIT_SCHEMA = 1;
+const poolDomains = { normal: 'explicit', corrupted: 'implicit', corruption_upgrade: 'implicit', desecrated: 'desecrated' };
+
+export function decodeDataFile(file, bytes) {
+  if (!bytes) throw new Error(`缺少 ${file}`);
+  return JSON.parse(file.endsWith('.gz') ? gunzipSync(bytes) : bytes);
+}
+
+function numericSignature(text) {
+  const rolls = tradeRolls(tradeSkeleton(text), text);
+  return rolls && JSON.stringify(rolls.map(range => JSON.stringify(range)).sort());
+}
+
+// All inputs are the candidate generation's bytes. Never consult active caches or fall back to bundled data.
+export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks = true, requireTreeMatch = true } = {}) {
+  const report = { schema: DATA_AUDIT_SCHEMA, checkedAt: new Date().toISOString(), ok: false,
+    files: Object.fromEntries([...files].filter(([name]) => name !== 'l10n-manifest.json').map(([name, bytes]) => [name, hashData(bytes)])),
+    errors: [], warnings: [], unmatched: [], coverage: null, changes: null,
+    checked: { records: 0, links: 0, parts: 0, gems: 0, passives: 0, bases: 0, uniqueMods: 0 } };
+  const error = (code, location, message) => report.errors.push({ code, location, message });
+  const warning = (code, location, message) => report.warnings.push({ code, location, message });
+  let mods, market, rules, links;
+  try {
+    mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+    market = decodeDataFile(TRADE_MAPPING_FILE, files.get(TRADE_MAPPING_FILE));
+    rules = decodeDataFile('trade-rules.json', files.get('trade-rules.json'));
+    if (!Object.keys(mods.classes ?? {}).length) throw new Error('编年史词池为空');
+    if (!validateMappingPayload(market)) throw new Error('官方市集数据结构无效');
+    if (!validateRulesPayload(rules)) throw new Error('市集规则结构无效');
+    if (files.has(TRADE_LINKS_FILE)) {
+      links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+      if (!validateTradeAffixLinks(links)) throw new Error('关联表结构无效');
+    } else if (requireLinks) throw new Error('缺少市集关联表');
+  } catch (e) {
+    error('structure', 'package', e.message);
+    return report;
+  }
+  const stats = new Map();
+  for (const stat of market.stats) {
+    const idDomain = stat.id?.split('.')[0];
+    if (!stat.id || !stat.en || !stat.d || (idDomain !== stat.d && !(idDomain === 'rune' && stat.d === 'augment'))) error('stat-domain', stat.id, '官方词条 ID 与词条域不一致');
+    if (stats.has(stat.id)) error('duplicate-stat', stat.id, '官方词条 ID 重复');
+    stats.set(stat.id, stat);
+    if (stat.opt && (!Array.isArray(stat.opt) || new Set(stat.opt.map(option => String(option.id))).size !== stat.opt.length)) {
+      error('stat-options', stat.id, '固定选项列表无效或 ID 重复');
+    }
+  }
+  if (market.statCount != null && market.statCount !== stats.size) error('stat-count', TRADE_MAPPING_FILE, '官方词条数量与声明不符');
+  const categories = new Set();
+  for (const category of rules.categories) {
+    if (categories.has(category.id)) error('duplicate-category', category.id, '装备类别 ID 重复');
+    categories.add(category.id);
+    for (const slug of category.slugs ?? []) if (!mods.classes[slug]) warning('missing-pool', category.id, `没有 ${slug} 的编年史词池`);
+  }
+  if (!rules.realmAdapters[rules.defaultRealm]) error('default-realm', 'trade-rules.json', '默认服务区不存在');
+  for (const [realm, config] of Object.entries(rules.realmAdapters)) {
+    try {
+      const url = new URL(config.webBaseUrl);
+      if (url.protocol !== 'https:' || !url.pathname.endsWith('/trade2/search/poe2')) throw new Error();
+    } catch { error('trade-url', realm, '服务区地址必须指向 PoE2 Trade2'); }
+  }
+  if (links) {
+    for (const [source, file] of [['mods', MODS_FILE], ['market', TRADE_MAPPING_FILE]]) {
+      if (links.sources[source].sha256 !== hashData(files.get(file))) error('source-hash', file, '关联表来源指纹不一致');
+    }
+    if (links.sources.tree && (!treeBytes || links.sources.tree.sha256 !== hashData(treeBytes))) {
+      (requireTreeMatch ? error : warning)('tree-source', TRADE_LINKS_FILE, '天赋关联与当前天赋树不一致');
+    }
+  }
+  const seenLinks = new Set();
+  const coveredIds = new Set();
+  const coverage = { total: 0, linked: 0, missing: 0, localizedById: 0 };
+  for (const [slug, pools] of Object.entries(mods.classes)) for (const [pool, rows] of Object.entries(pools)) {
+    if (!Array.isArray(rows)) { error('pool-rows', `${slug}/${pool}`, '词池必须是数组'); continue; }
+    for (const record of rows) {
+      const location = `${slug}/${pool}/${record.h || record.n || record.en}`;
+      report.checked.records++;
+      if (typeof record.en !== 'string' || !record.en.trim()) { error('record-text', location, '缺少英文词条'); continue; }
+      for (const lang of ['cn', 'tw']) {
+        if (record[lang] && numericSignature(record.en) !== numericSignature(record[lang])) {
+          warning('locale-numbers', location, `${lang} 数值或条件常数与英文不同，需要人工核对翻译`);
+        }
+        if (record.localeMatch?.[lang] && !['id', 'signature'].includes(record.localeMatch[lang])) error('locale-evidence', location, '汉化匹配依据无效');
+        if (record.localeMatch?.[lang] === 'id' && !record.h) error('locale-id', location, '按 ID 汉化的记录缺少共享 ID');
+      }
+      const key = affixLinkKey(pool, record);
+      if (!key) continue;
+      coverage.total++;
+      const link = links?.links[key];
+      if (!link) {
+        coverage.missing++;
+        report.unmatched.push({ slug, pool, key, text: record.en });
+        continue;
+      }
+      coverage.linked++;
+      if (record.localeMatch?.cn === 'id' || record.localeMatch?.tw === 'id') coverage.localizedById++;
+      if (seenLinks.has(key)) continue;
+      seenLinks.add(key);
+      report.checked.links++;
+      if (link.domain !== poolDomains[pool]) error('link-domain', location, '关联表词条域与来源词池不一致');
+      if (!Array.isArray(link.modIds) || !link.modIds.length || link.modIds.some(id => typeof id !== 'string' || !id)) error('mod-ids', location, '关联表缺少 PoB2 词缀 ID');
+      const lines = record.en.split(/\r?\n/);
+      let nextLine = 0;
+      for (const part of link.parts) {
+        report.checked.parts++;
+        const stat = stats.get(part.id);
+        if (!stat) { error('missing-stat', location, `官方词条不存在 ${part.id}`); continue; }
+        coveredIds.add(part.id);
+        if (part.start !== nextLine || part.start + part.count > lines.length) error('part-lines', location, '复合词条行号重叠、缺失或越界');
+        nextLine = part.start + part.count;
+        const text = lines.slice(part.start, nextLine).join(' ');
+        if (stat.d !== link.domain || stat.opt?.length) error('part-domain', location, '数值词缀关联到了其它域或选项词条');
+        if (tradeSkeleton(stat.en) !== tradeSkeleton(text)) error('part-text', location, '官方词条与编年史英文定义不一致');
+        if (JSON.stringify(tradeRolls(stat.en, text)) !== JSON.stringify(part.ranges)) error('part-ranges', location, '词缀数值范围与来源不一致');
+      }
+      if (nextLine !== lines.length) error('part-coverage', location, '复合词条未完整覆盖');
+    }
+  }
+  for (const key of Object.keys(links?.links ?? {})) if (!seenLinks.has(key)) error('orphan-link', key, '关联表记录在编年史来源中不存在');
+  for (const id of Object.keys(links?.aliases ?? {})) if (!coveredIds.has(id)) error('orphan-alias', id, '汉化别名没有对应的已核验词条');
+  let treeNodes = {};
+  if (treeBytes) {
+    try { treeNodes = decodeDataFile('tree.gz', treeBytes)?.data?.nodes ?? {}; }
+    catch (e) { error('tree-structure', 'tree', e.message); }
+  }
+  for (const [kind, catalog] of [['gems', mods.gems], ['passives', mods.passives]]) {
+    const slugs = new Set(Object.values(catalog ?? {}).map(row => row.s));
+    const nodeIds = new Set(Object.values(treeNodes).map(node => Number(node.skill)));
+    for (const [id, entry] of Object.entries(links?.[kind] ?? {})) {
+      report.checked[kind]++;
+      if (entry.poe2dbSlug && !slugs.has(entry.poe2dbSlug)) error('catalog-slug', `${kind}/${id}`, '关联的编年史条目不存在');
+      if (kind === 'gems' && !categories.has(entry.tradeCategory)) error('gem-category', id, '宝石市集类别不存在');
+      if (kind === 'passives' && (Number(id) !== entry.id || (requireTreeMatch && !nodeIds.has(entry.id)))) error('passive-id', id, '天赋 ID 与天赋树不一致');
+      for (const statId of entry.tradeOptionIds ?? []) if (!stats.has(statId) || !statId.includes('|')) error('catalog-option', `${kind}/${id}`, `官方固定选项不存在 ${statId}`);
+    }
+  }
+  if (links?.gems) {
+    const engineGems = Object.entries(links.gems).map(([gemId, gem]) => ({ ...gem, gemId }));
+    const expected = buildGemLinks({ engineGems, mods, market }).gems;
+    for (const [id, entry] of Object.entries(links.gems)) {
+      if (entry.poe2dbSlug !== expected[id]?.poe2dbSlug || JSON.stringify(entry.tradeOptionIds ?? []) !== JSON.stringify(expected[id]?.tradeOptionIds ?? [])) {
+        error('gem-association', id, '宝石名称、编年史条目与官方选项不对应');
+      }
+    }
+  }
+  if (links?.passives && treeBytes && links.sources.tree?.sha256 === hashData(treeBytes)) {
+    const expected = buildPassiveLinks({ treeBytes, mods, market }).passives;
+    for (const [id, entry] of Object.entries(links.passives)) {
+      if (JSON.stringify(entry) !== JSON.stringify(expected[id])) error('passive-association', id, '天赋名称、节点 ID 与官方选项不对应');
+    }
+  }
+  for (const [file, key] of [['bases-index.json.gz', 'bases'], ['uniques-index.json.gz', 'uniques']]) {
+    if (!files.has(file) && !requireLinks) continue;
+    try {
+      const payload = decodeDataFile(file, files.get(file));
+      if (payload.schema !== 1 || !Array.isArray(payload[key]) || !payload[key].length) throw new Error('物品索引为空或结构无效');
+      const countKey = key === 'bases' ? 'baseCount' : 'uniqueCount';
+      if (payload[countKey] !== payload[key].length) error('index-count', file, '索引数量与声明不符');
+      const names = new Set();
+      for (const item of payload[key]) {
+        if (!item.n || names.has(item.n)) error('index-name', file, `物品名为空或重复 ${item.n}`);
+        if (/^Metadata\//i.test(item.n)) error('index-display-name', item.n, '物品显示名误用了引擎内部路径');
+        names.add(item.n);
+        if (item.cat && !categories.has(item.cat)) error('index-category', item.n, `物品类别不存在 ${item.cat}`);
+        if (key === 'bases') {
+          report.checked.bases++;
+          if (item.slug && !mods.classes[item.slug]) warning('base-pool', item.n, `缺少 ${item.slug} 的词池`);
+        } else for (const mod of [...item.imp, ...item.exp]) {
+          report.checked.uniqueMods++;
+          if (!mod.statId) continue;
+          const stat = stats.get(mod.statId);
+          if (!stat || stat.d !== mod.d) error('unique-stat', item.n, `暗金词条 ID 或词条域无效 ${mod.statId}`);
+          // The unique index supports the official increased/reduced and more/less inverse pairs.
+          const canonical = text => tradeSkeleton(text).replace(/\breduced\b/g, 'increased').replace(/\bless\b/g, 'more');
+          if (stat && canonical(stat.en) !== canonical(mod.en)) error('unique-text', item.n, `暗金词条定义不一致 ${mod.statId}`);
+          if ((mod.min != null && !Number.isFinite(mod.min)) || (mod.max != null && !Number.isFinite(mod.max))
+            || (mod.min != null && mod.max != null && mod.min > mod.max)) error('unique-range', item.n, '暗金数值范围无效');
+        }
+      }
+    } catch (e) { error('index-structure', file, e.message); }
+  }
+  if (links && ['total', 'linked', 'localizedById'].some(key => links.coverage[key] !== coverage[key])) error('coverage-count', TRADE_LINKS_FILE, '关联覆盖数量与实际记录不符');
+  report.coverage = { ...coverage, ratio: coverage.total ? coverage.linked / coverage.total : 0, ambiguous: links?.coverage.ambiguous ?? null };
+  if (previousFiles?.has(TRADE_LINKS_FILE)) {
+    const previous = decodeDataFile(TRADE_LINKS_FILE, previousFiles.get(TRADE_LINKS_FILE));
+    const oldKeys = new Set(Object.keys(previous.links));
+    const newKeys = new Set(Object.keys(links?.links ?? {}));
+    report.changes = { previousCoverage: previous.coverage,
+      added: [...newKeys].filter(key => !oldKeys.has(key)), removed: [...oldKeys].filter(key => !newKeys.has(key)),
+      changed: [...newKeys].filter(key => oldKeys.has(key) && JSON.stringify(previous.links[key]) !== JSON.stringify(links.links[key])) };
+    if (report.changes.removed.length) warning('coverage-loss', TRADE_LINKS_FILE, `${report.changes.removed.length} 个旧关联已失效并退出匹配`);
+  }
+  for (const [slug, failure] of Object.entries(mods.syncStatus?.retained ?? {})) warning('retained-source', slug, `沿用旧词池 ${failure.message}`);
+  report.ok = report.errors.length === 0;
+  return report;
+}
+
+export function assertDataAudit(report) {
+  if (!report.ok) throw new Error('数据匹配验收失败，已保留原数据。' + report.errors.slice(0, 4).map(row => `${row.location} ${row.message}`).join('；'));
+  return report;
+}

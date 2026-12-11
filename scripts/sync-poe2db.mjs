@@ -331,21 +331,24 @@ async function fetchUniqueItemNames() {
   return mergeItemLanguages(us, tw, cn);
 }
 
-export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, requireComplete = false, previousGems = {}, previousItems = {}, previousPassives = {} } = {}) {
+const defaultL10nSource = { fetchSingleSlug, probePoe2dbPatch, fetchTriLingualGems, fetchTriLingualPassives, fetchUniqueItemNames };
+
+export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, requireComplete = false, previousClasses = {}, previousSyncStatus, previousGems = {}, previousItems = {}, previousPassives = {}, source = defaultL10nSource } = {}) {
   if (!slugs?.length) throw new Error('未找到可用装备大类列表。');
   onProgress?.({ phase: 'probe', completed: 0, total: slugs.length + 2, percent: 2, message: '正在探测流放编年史最新版本…' });
-  const patch = await probePoe2dbPatch().catch(() => null);
+  const patch = await source.probePoe2dbPatch().catch(() => null);
   if (log) console.log(`Syncing l10n for ${slugs.length} slugs from poe2db.tw (patch ${patch})...`);
 
   const classes = {};
   const itemGroups = {};
   const artMap = new Map();
   const failed = [];
+  const retained = {};
   let done = 0;
 
   await runPool(slugs, 4, async slug => {
     try {
-      const { pools, art, items } = await fetchSingleSlug(slug);
+      const { pools, art, items } = await source.fetchSingleSlug(slug);
       if (!Object.keys(pools).length) throw new Error('没有取得装备词池');
       classes[slug] = pools;
       itemGroups[slug] = items;
@@ -358,6 +361,10 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
       }
     } catch (error) {
       failed.push(slug);
+      if (Object.keys(previousClasses[slug] ?? {}).length) {
+        classes[slug] = previousClasses[slug];
+        retained[slug] = { since: previousSyncStatus?.retained?.[slug]?.since || new Date().toISOString(), message: error.message };
+      }
       if (log) console.error(`  failed ${slug}: ${error.message}`);
     }
   });
@@ -365,13 +372,14 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
   if (!Object.keys(classes).length) {
     throw new Error('无法从流放编年史同步词缀汉化数据，请检查网络连接。');
   }
-  if (requireComplete && failed.length) throw new Error(`编年史以下部位同步失败：${failed.join('、')}`);
+  const missing = failed.filter(slug => !classes[slug]);
+  if (requireComplete && missing.length) throw new Error(`编年史以下部位同步失败且没有可保留的旧词池：${missing.join('、')}`);
 
   onProgress?.({ phase: 'gems', completed: slugs.length, total: slugs.length + 2, percent: 91, message: '正在同步技能宝石与天赋三语词库…' });
   const [freshGems, freshPassives, uniqueNames] = await Promise.all([
-    fetchTriLingualGems(log),
-    fetchTriLingualPassives(log),
-    fetchUniqueItemNames(),
+    source.fetchTriLingualGems(log),
+    source.fetchTriLingualPassives(log),
+    source.fetchUniqueItemNames(),
   ]);
   const gems = { ...previousGems, ...freshGems };
   const passives = { ...previousPassives, ...freshPassives };
@@ -397,6 +405,7 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
     gems,
     passives,
     items,
+    syncStatus: { retained, missing },
   };
 
   await mkdir(outDir, { recursive: true });
@@ -417,7 +426,7 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
   };
   await writeFile(join(outDir, 'l10n-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   if (log) console.log(`L10n done! ${(modsGz.length / 1024).toFixed(1)}KB (${modsPayload.slugCount} slugs, ${modsPayload.gemCount} gems, ${modsPayload.passiveCount} passives)`);
-  return { manifest, artMap, patch, updatedAt };
+  return { manifest, artMap, patch, updatedAt, retained: Object.keys(retained) };
 }
 
 export async function refreshCatalogOnlyToDir(outDir, { log = true } = {}) {
@@ -532,6 +541,7 @@ async function main() {
   const onlyIdx = process.argv.indexOf('--only');
   const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : 'all';
   const existingModsPath = join(l10nDir, 'poe2db-mods.json.gz');
+  const previous = existsSync(existingModsPath) ? JSON.parse(gunzipSync(readFileSync(existingModsPath))) : {};
   let slugs = [];
   if (existsSync(fallbackWeightsPath)) {
     const weights = JSON.parse(gunzipSync(readFileSync(fallbackWeightsPath)).toString('utf8'));
@@ -547,7 +557,8 @@ async function main() {
     return;
   }
   if (only === 'all' || only === 'l10n') {
-    const res = await syncL10nToDir(l10nDir, { slugs, log: true });
+    const res = await syncL10nToDir(l10nDir, { slugs, log: true, requireComplete: true, previousClasses: previous.classes,
+      previousSyncStatus: previous.syncStatus, previousGems: previous.gems, previousPassives: previous.passives, previousItems: previous.items });
     seedArtMap = res.artMap;
     patch = res.patch;
   }

@@ -21,6 +21,7 @@ import { validateRulesPayload } from './trade-rules.mjs';
 import { reloadTreeData } from './tree.mjs';
 import { activeAssetsDir, activateAssetsPackage } from './assets-store.mjs';
 import { verifyReleaseManifest } from './release-signatures.mjs';
+import { auditL10nFiles, assertDataAudit } from './data-audit.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
@@ -396,7 +397,8 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
   return {
     engine: engine && { ...engine, usedByLinks: engine.sha256 === sources?.engine?.sha256 },
     tree: inputs.tree && { sha256: inputs.tree.sha256, usedByLinks: treeMatches },
-    poe2db: inputs.mods && { source: inputs.mods.source, patch: inputs.mods.payload.patch, updatedAt: inputs.mods.payload.updatedAt, upstreamPatch, samples },
+    poe2db: inputs.mods && { source: inputs.mods.source, patch: inputs.mods.payload.patch, updatedAt: inputs.mods.payload.updatedAt, upstreamPatch, samples,
+      retainedClasses: Object.keys(inputs.mods.payload.syncStatus?.retained ?? {}) },
     market: inputs.market && { source: inputs.market.payload.source, version: inputs.market.payload.mappingVersion, updatedAt: inputs.market.payload.updatedAt, count: inputs.market.payload.stats.length, remote: marketRemote },
     release: release && { state: release.state, version: release.remoteVersion, changedCompanions: release.changedCompanions ?? [], message: release.message },
     links: inputs.links && { compatible, source: inputs.links.source, createdAt: inputs.links.payload.createdAt, coverage: inputs.links.payload.coverage },
@@ -462,7 +464,8 @@ async function refreshUpstreamL10n(ctx, files, job) {
   const temp = await mkdtemp(join(tmpdir(), 'poe2-l10n-'));
   try {
     const synced = await syncL10nToDir(temp, {
-      slugs: Object.keys(previous.classes), previousGems: previous.gems, previousItems: previous.items, previousPassives: previous.passives, requireComplete: true,
+      slugs: Object.keys(previous.classes), previousClasses: previous.classes, previousSyncStatus: previous.syncStatus,
+      previousGems: previous.gems, previousItems: previous.items, previousPassives: previous.passives, requireComplete: true,
       onProgress: progress => {
         job.phase = 'sync';
         job.percent = Math.min(78, Math.round(progress.percent * 0.8));
@@ -470,6 +473,7 @@ async function refreshUpstreamL10n(ctx, files, job) {
       },
     });
     files.set(MODS_FILE, await readFile(join(temp, MODS_FILE)));
+    const retainedNote = synced.retained.length ? `以下部位未取得新数据，保留旧词池：${synced.retained.join('、')}。` : '';
     job.percent = 80;
     job.message = '正在同步官方市集词条元数据…';
     try {
@@ -478,10 +482,10 @@ async function refreshUpstreamL10n(ctx, files, job) {
       const bytes = await readFile(join(temp, TRADE_MAPPING_FILE));
       decodeL10nFile(TRADE_MAPPING_FILE, bytes);
       files.set(TRADE_MAPPING_FILE, bytes);
-      return null;
+      return retainedNote || null;
     } catch (error) {
       if (!files.has(TRADE_MAPPING_FILE)) throw error;
-      return '官方市集词条暂时无法同步，本次沿用本地官方词条快照。';
+      return retainedNote + '官方市集词条暂时无法同步，本次沿用本地官方词条快照。';
     }
   } finally {
     for (const file of [MODS_FILE, TRADE_MAPPING_FILE, 'l10n-manifest.json']) await unlink(join(temp, file)).catch(() => {});
@@ -492,6 +496,7 @@ async function refreshUpstreamL10n(ctx, files, job) {
 async function updateL10nFiles(ctx, mode, job) {
   return withL10nWrite(async () => {
     const files = await readCurrentL10n(ctx);
+    const previousFiles = new Map(files);
     if (!files.has(MODS_FILE) || !files.has(TRADE_MAPPING_FILE)) throw new Error('缺少可用的编年史词池或官方市集词条包。');
     let updateMethod = mode;
     let marketNote = null;
@@ -539,7 +544,7 @@ async function updateL10nFiles(ctx, mode, job) {
     if (downloadedLinks && !modsAndMarketCompatible) throw new Error('发布的关联包与词库版本不一致，已保留原词库。');
     const engine = await inspectTradeEngine(ctx.engineDir);
     if (mode === 'local' && !engine) throw new Error('请先配置已初始化的 PoB2 引擎，再重建关联。');
-    if (engine && (mode !== 'release' || !compatible)) {
+    if (engine && (mode !== 'release' || !compatible || linkData?.sources.engine.sha256 !== engine.sha256)) {
       job.phase = 'build';
       job.percent = 91;
       job.message = '正在用 PoB2 交易哈希重建词缀、中文别名与官方市集的关联…';
@@ -556,6 +561,14 @@ async function updateL10nFiles(ctx, mode, job) {
       linkData = null;
     }
 
+    job.phase = 'audit';
+    job.percent = 95;
+    job.message = '正在核验词条 ID、词条域、数值范围、汉化关联与匹配覆盖变化…';
+    const audit = assertDataAudit(auditL10nFiles(files, { treeBytes: currentTree?.bytes, previousFiles,
+      requireLinks: Boolean(linkData), requireTreeMatch: Boolean(engine) }));
+    const auditSummary = { schema: audit.schema, checkedAt: audit.checkedAt, checked: audit.checked, coverage: audit.coverage, warnings: audit.warnings.length,
+      changes: audit.changes && { added: audit.changes.added.length, removed: audit.changes.removed.length, changed: audit.changes.changed.length } };
+    files.set('data-audit.json', Buffer.from(JSON.stringify(audit, null, 2) + '\n'));
     const mods = decodeL10nFile(MODS_FILE, modsBytes);
     const companions = {};
     for (const file of L10N_COMPANION_FILES) {
@@ -569,6 +582,7 @@ async function updateL10nFiles(ctx, mode, job) {
       gemCount: Object.keys(mods.gems ?? {}).length,
       passiveCount: Object.keys(mods.passives ?? {}).length,
       file: MODS_FILE, size: modsBytes.length, sha256: sha256Buffer(modsBytes), companions,
+      audit: auditSummary,
     }, null, 2)));
     job.phase = 'apply';
     job.percent = 97;
@@ -578,7 +592,7 @@ async function updateL10nFiles(ctx, mode, job) {
     clearGemPackCache();
     reloadTreeData();
     reloadTradeMapping();
-    return { updateMethod, marketNote, links: linkData?.coverage ?? null, ...getL10nStatus(ctx.baseRoot, ctx.installRoot, ctx.dataDir) };
+    return { updateMethod, marketNote, audit: auditSummary, links: linkData?.coverage ?? null, ...getL10nStatus(ctx.baseRoot, ctx.installRoot, ctx.dataDir) };
   });
 }
 
@@ -588,7 +602,7 @@ async function expandZipWindows(zipPath, destDir) {
   await run('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 60_000 });
 }
 
-async function validateAssetsPackage(directory, manifest) {
+export async function validateAssetsPackage(directory, manifest) {
   const artFile = manifest.artIndex?.file || 'art-index.json.gz';
   if (artFile !== 'art-index.json.gz') throw new Error('资源包图标索引路径无效。');
   const entries = [{ ...manifest.artIndex, file: artFile }, ...(manifest.tree || [])];

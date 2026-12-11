@@ -16,6 +16,9 @@ $nodeHash = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
 $nodeDir = Join-Path $toolsDir $nodePackage
 $nodeExe = Join-Path $nodeDir 'node.exe'
 
+& node (Join-Path $repo 'scripts/audit-data.mjs') --prepare
+if ($LASTEXITCODE -ne 0) { throw 'Data matching validation failed before desktop packaging.' }
+
 function Remove-StagingDirectory([string]$Directory) {
     if (!(Test-Path -LiteralPath $Directory)) { return }
     $absolute = (Resolve-Path -LiteralPath $Directory).ProviderPath

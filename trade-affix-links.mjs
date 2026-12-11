@@ -171,8 +171,7 @@ function parseEngineGems(engineDir) {
   return out;
 }
 
-function buildGemLinks({ engineDir, mods, market }) {
-  const engineGems = parseEngineGems(engineDir);
+export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDir), mods, market }) {
   if (!engineGems.length) return { gems: {}, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
 
   const dbByKey = new Map();
@@ -261,8 +260,8 @@ export function inspectTreeData({ baseRoot = MODULE_ROOT, dataDir = baseRoot } =
   return null;
 }
 
-function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
-  const info = inspectTreeData({ baseRoot, dataDir });
+function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes } = {}) {
+  const info = treeBytes ? { bytes: treeBytes, sha256: hashData(treeBytes) } : inspectTreeData({ baseRoot, dataDir });
   if (!info) return { nodes: [], sha256: null };
   try {
     const parsed = JSON.parse(gunzipSync(info.bytes).toString('utf8'));
@@ -277,8 +276,8 @@ function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = 
   return { nodes: [], sha256: null };
 }
 
-function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, mods, market }) {
-  const { nodes: treeNodes, sha256: treeSha256 } = loadTreeNodesForLinks({ baseRoot, dataDir });
+export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes, mods, market }) {
+  const { nodes: treeNodes, sha256: treeSha256 } = loadTreeNodesForLinks({ baseRoot, dataDir, treeBytes });
   if (!treeNodes.length) return { passives: {}, treeSha256: null, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
 
   const dbByKey = new Map();

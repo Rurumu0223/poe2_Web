@@ -2598,13 +2598,14 @@ async function loadTradeDataStatus(remote = false) {
     const sampleDiffs = poe2db?.samples?.filter(sample => sample.state === 'different').length || 0;
     const sampleCount = poe2db?.samples?.filter(sample => sample.state !== 'unavailable').length || 0;
     const marketDiff = market?.remote;
+    const retainedNote = poe2db?.retainedClasses?.length ? ` · ${poe2db.retainedClasses.join('、')} 沿用旧词池` : '';
     const marketCheck = marketDiff ? ` · 上游新增 ${marketDiff.added}、移除 ${marketDiff.removed}、变更 ${marketDiff.changed}` : ' · 上游暂未取到';
     const pobDetails = [pob2.engine?.localVersion ? `引擎 ${pob2.engine.localVersion}` : null,
       engine ? `${time(engine.updatedAt)} · ${engine.usedByLinks ? '与关联表一致' : '本机引擎可用于重建'}` : null].filter(Boolean);
     if (remote) renderPobVersions(pob2);
     $('trade-data-status').replaceChildren(
       kvRow('PoB2', pobDetails.join(' · ') || '未检测到本机引擎'),
-      kvRow('编年史', poe2db ? `${poe2db.patch || '版本未知'} · ${time(poe2db.updatedAt)}${remote ? ` · 上游 ${poe2db.upstreamPatch || '未知'}${sampleCount ? ` · 抽查 ${sampleCount} 类，${sampleDiffs} 类有变化` : ''}` : ''}` : '未加载词池'),
+      kvRow('编年史', poe2db ? `${poe2db.patch || '版本未知'} · ${time(poe2db.updatedAt)}${retainedNote}${remote ? ` · 上游 ${poe2db.upstreamPatch || '未知'}${sampleCount ? ` · 抽查 ${sampleCount} 类，${sampleDiffs} 类有变化` : ''}` : ''}` : '未加载词池'),
       kvRow('官方市集词条', market ? `${market.version || '版本未知'} · ${market.count} 条 · ${time(market.updatedAt)} · ${market.source || '来源未知'}${remote ? marketCheck : ''}` : '未加载'),
       kvRow('已核验关联', links ? `${links.coverage.linked} / ${links.coverage.total} 条 · ${links.compatible ? '已生效' : '需重建'} · ${time(links.createdAt)}` : '尚未生成'),
       ...(release ? [kvRow('远端词库包', release.message)] : []),
@@ -2673,7 +2674,7 @@ async function pollUpdateJob(target) {
       clearInterval(updatePollTimers.get(target));
       updatePollTimers.delete(target);
       const btn = $(`upd-btn-${target}`);
-      if (btn) btn.disabled = false;
+      if (btn) { btn.disabled = false; btn.textContent = '再次更新'; }
       if (target === 'l10n') {
         const topBtn = $('update-l10n');
         topBtn.disabled = false;
@@ -2694,7 +2695,7 @@ async function pollUpdateJob(target) {
       clearInterval(updatePollTimers.get(target));
       updatePollTimers.delete(target);
       const btn = $(`upd-btn-${target}`);
-      if (btn) btn.disabled = false;
+      if (btn) { btn.disabled = false; btn.textContent = '重试更新'; }
       if (target === 'l10n') {
         const topBtn = $('update-l10n');
         topBtn.disabled = false;
@@ -2734,7 +2735,7 @@ async function startPackageUpdate(target, mode = 'release') {
     pollUpdateJob(target);
   } catch (error) {
     renderUpdateProgress(target, { status: 'error', percent: 0, message: error.message });
-    if (btn) btn.disabled = false;
+    if (btn) { btn.disabled = false; btn.textContent = '重试更新'; }
     if (target === 'l10n') {
       setTradeUpdateButtons(false);
       $('update-l10n').disabled = false;

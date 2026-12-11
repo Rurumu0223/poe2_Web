@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PoE2 配装查看器",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "identifier": "com.rurumu0223.poe2web",
   "app": {
     "windows": [],

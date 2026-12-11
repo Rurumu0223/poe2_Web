@@ -147,8 +147,8 @@ export function buildBasesIndex({ engineDir }) {
   for (const file of readdirSync(basesDir).filter(f => f.endsWith('.lua') && !SKIP_FILES.has(f)).sort()) {
     const txt = readFileSync(join(basesDir, file), 'utf8');
     for (const match of txt.matchAll(/itemBases\["([^"]+)"\]\s*=\s*\{([\s\S]*?)\r?\n\}/g)) {
-      const name = match[1].trim();
       const body = match[2];
+      const name = (body.match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1] || match[1]).trim();
       if (!name || seen.has(name) || VARIANT_PREFIX.test(name)) continue;
       if (/\b(?:demigods|not_for_sale|unobtainable)\s*=\s*true\b/i.test(body)) continue;
 
