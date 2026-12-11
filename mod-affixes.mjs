@@ -863,6 +863,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   category = null,
   enText = '',
   domain = 'explicit',
+  affixType: requestedAffixType = null,
   linkedParts = [],
   knownAffixes = {},
 } = {}) {
@@ -902,7 +903,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
       if (!entry || (entry.lineCount > count) !== hybrid) return [];
       return [{ ...entry, ranges, isHybridOnly: hybrid }];
     });
-    return [...verified, ...fallback];
+    return [...verified, ...fallback].filter(entry => !requestedAffixType || entry.affixType === requestedAffixType);
   };
   for (const poolName of poolOrder) {
     const hits = [];
@@ -952,16 +953,21 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     };
   }
 
-  // Pick dominant affixType (prefix vs suffix)
+  // A shared official stat can occur on both a prefix and a suffix.
   const typeCounts = new Map();
+  const maxByType = new Map();
   for (const e of collected) {
     if (e.affixType === 'prefix' || e.affixType === 'suffix') {
       typeCounts.set(e.affixType, (typeCounts.get(e.affixType) ?? 0) + 1);
+      const { max } = summarizeRanges(e.ranges);
+      if (Number.isFinite(max)) maxByType.set(e.affixType, Math.max(maxByType.get(e.affixType) ?? -Infinity, max));
     }
   }
   let affixType = null;
   if (typeCounts.size) {
-    affixType = [...typeCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    affixType = [...typeCounts.entries()].sort((a, b) =>
+      (maxByType.get(b[0]) ?? -Infinity) - (maxByType.get(a[0]) ?? -Infinity) || b[1] - a[1],
+    )[0][0];
   } else {
     affixType = collected[0].affixType ?? null;
   }
@@ -1021,13 +1027,17 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
       const pool = compiled?.pools?.get(chosenPool);
       if (!pool) continue;
       for (const h of getHits(pool, true)) {
+        if (h.affixType !== affixType) continue;
         const { max } = summarizeRanges(h.ranges);
         if (Number.isFinite(max) && max > hybridMax) hybridMax = max;
       }
     }
   }
-  const combinedMaxRoll = Number.isFinite(maxRoll) && hybridMax > 0
-    ? Number((maxRoll + hybridMax).toFixed(1))
+  const additionalAffixMax = [...maxByType.entries()]
+    .filter(([type]) => type !== affixType)
+    .reduce((sum, [, max]) => sum + Math.max(0, max), 0);
+  const combinedMaxRoll = Number.isFinite(maxRoll)
+    ? Number((maxRoll + hybridMax + additionalAffixMax).toFixed(1))
     : maxRoll;
 
   return {
@@ -1040,6 +1050,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     minRoll,
     maxRoll,
     hybridMax: hybridMax > 0 ? hybridMax : null,
+    additionalAffixMax: additionalAffixMax > 0 ? additionalAffixMax : null,
     combinedMaxRoll,
     tierCount: tiers.length,
     tiers,

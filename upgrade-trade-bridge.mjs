@@ -230,6 +230,7 @@ export function buildTradeDraftForPlanPosition(problem, catalog, plan, positionI
   let hybridGroupCounter = new Map();
   let curEntryCursor = 0;
   let curPartCursor = 0;
+  const boundsByRow = new Map();
 
   for (const row of draft.stats) {
     let matchedEntry = null;
@@ -246,7 +247,7 @@ export function buildTradeDraftForPlanPosition(problem, catalog, plan, positionI
       const state = hybridGroupCounter.get(row.hybridGroupId);
       matchedEntry = state.entry;
       curPartCursor = state.partOffset;
-      state.partOffset += 1;
+      state.partOffset += Math.max(1, row.actualValues?.length ?? 1);
     } else {
       // Match by modId or next single entry
       matchedEntry = entryLookup.find(e => e.modId && row.modId && e.modId === row.modId)
@@ -261,9 +262,31 @@ export function buildTradeDraftForPlanPosition(problem, catalog, plan, positionI
       const compIdx = Math.min(curPartCursor, Math.max(0, matchedEntry._compBoundsList.length - 1));
       const comp = matchedEntry._compBoundsList[compIdx];
       if (comp) {
-        const { tradeMin, tradeMax } = computeScalarConstraint(matchedEntry, comp, matchedEntry._isImplicit);
+        const isDamageRange = row.actualValues?.length === 2
+          && /(?:\d+(?:\.\d+)?|#)\s+to\s+(?:\d+(?:\.\d+)?|#)\s+.*\bdamage\b/i.test(row.textByLang?.en ?? '');
+        let scalarBounds = comp;
+        if (isDamageRange && matchedEntry._compBoundsList[compIdx + 1]) {
+          const upper = matchedEntry._compBoundsList[compIdx + 1];
+          // Trade2's scalar damage filter uses the two endpoints' mean.
+          scalarBounds = Object.fromEntries(['rMin', 'rMax', 'min', 'max'].map(key => [key,
+            Number.isFinite(comp[key]) && Number.isFinite(upper[key]) ? (comp[key] + upper[key]) / 2 : null,
+          ]));
+          manualReviewItems.push({
+            code: 'damage_range_components',
+            positionId,
+            text: row.textByLang?.[lang] || row.textByLang?.en,
+            componentBounds: [comp, upper].map(({ min, max }) => ({ min, max })),
+            reason: `规划按伤害下限计算，当前市集适配使用两端均值筛选。请核对物品伤害下限至少为 ${comp.min}，并核对各端点门槛。`,
+          });
+        }
+        let { tradeMin, tradeMax } = computeScalarConstraint(matchedEntry, scalarBounds, matchedEntry._isImplicit);
+        if (isDamageRange) {
+          if (tradeMin !== null) tradeMin = Math.floor(tradeMin * 10) / 10;
+          if (tradeMax !== null) tradeMax = Math.ceil(tradeMax * 10) / 10;
+        }
         row.min = tradeMin;
         row.max = tradeMax;
+        boundsByRow.set(row, { min: scalarBounds.min, max: scalarBounds.max });
       }
       row.tier = matchedEntry.tier ?? row.tier ?? null;
       row.tierCount = matchedEntry.tierCount ?? row.tierCount ?? null;
@@ -294,6 +317,52 @@ export function buildTradeDraftForPlanPosition(problem, catalog, plan, positionI
       });
     }
   }
+
+  // Trade2 applies a stat filter to the item's combined value for that stat ID.
+  const mergedRows = [];
+  const rowsByStatId = new Map();
+  for (const row of draft.stats) {
+    if (!row.enabled || !row.statId) {
+      mergedRows.push(row);
+      continue;
+    }
+    const previous = rowsByStatId.get(row.statId);
+    if (!previous) {
+      rowsByStatId.set(row.statId, row);
+      mergedRows.push(row);
+      continue;
+    }
+    const previousBounds = boundsByRow.get(previous);
+    const rowBounds = boundsByRow.get(row);
+    const addBound = side => {
+      if (previous[side] == null && row[side] == null) return null;
+      const left = previous[side] ?? previousBounds?.[side];
+      const right = row[side] ?? rowBounds?.[side];
+      return left == null || right == null ? null : Number((left + right).toFixed(4));
+    };
+    const merged = {
+      ...previous,
+      min: addBound('min'),
+      max: addBound('max'),
+      origAffixIndexes: [...(previous.origAffixIndexes ?? [previous.origAffixIdx]), row.origAffixIdx],
+      modId: null,
+      affixLinkKey: null,
+      matchMethod: null,
+      affixType: null,
+      tierLadder: null,
+      tier: null,
+      tierCount: null,
+      tierLabel: null,
+      textByLang: previous.officialTextByLang || previous.textByLang,
+    };
+    boundsByRow.set(merged, {
+      min: previousBounds?.min == null || rowBounds?.min == null ? null : previousBounds.min + rowBounds.min,
+      max: previousBounds?.max == null || rowBounds?.max == null ? null : previousBounds.max + rowBounds.max,
+    });
+    mergedRows[mergedRows.indexOf(previous)] = merged;
+    rowsByStatId.set(row.statId, merged);
+  }
+  draft.stats = mergedRows;
 
   // Check if local-only class/subclass cannot be expressed without limitBaseType
   const rulesLocal = rules?.categoryById?.get(category);
@@ -344,11 +413,29 @@ export function buildTradeDraftForPlanPosition(problem, catalog, plan, positionI
     lang,
   }, ctx);
 
+  const purchaseIssues = compiled.feasibilityIssues ?? [];
+  const requirementsFailed = plan?.validated?.valid === false || plan?.validated?.feasibility === 'infeasible';
+  if (purchaseIssues.length || requirementsFailed) {
+    compiled.ready = false;
+    compiled.tradeUrl = null;
+    compiled.error = requirementsFailed
+      ? '采购门槛未通过目标与保底复验，请调整后重新计算。'
+      : '采购门槛未通过市集词池复验，请调整后重新计算。';
+  }
+  if (requirementsFailed) {
+    manualReviewItems.push({ code: 'plan_requirements_not_met', positionId, reason: compiled.error });
+  }
+  for (const issue of purchaseIssues) {
+    manualReviewItems.push({ ...issue, positionId, reason: issue.message });
+  }
+
   // If allowBroad is false and draft still had unmapped/ambiguous stats blocking compiled.ready,
   // also pre-build a clean fallback preview without failing the bridge response!
   const unmappedAll = draft.stats.length > 0 && draft.stats.every(s => s.matchStatus === 'unmatched');
   let readiness = 'exact';
-  if (unmappedAll) {
+  if (purchaseIssues.length || requirementsFailed) {
+    readiness = 'blocked';
+  } else if (unmappedAll) {
     readiness = 'unmapped';
   } else if (!compiled.ready) {
     readiness = 'blocked';

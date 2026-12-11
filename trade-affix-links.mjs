@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
+import { activeAssetsDir } from './assets-store.mjs';
 
 const MODULE_ROOT = dirname(fileURLToPath(import.meta.url));
 const LINK_SCHEMA = 1;
@@ -246,7 +247,7 @@ function buildGemLinks({ engineDir, mods, market }) {
 
 export function inspectTreeData({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
   const candidates = [
-    dataDir && join(dataDir, '.assets-cache', 'tree', '0_5', 'data.json.gz'),
+    dataDir && join(activeAssetsDir(dataDir), 'tree', '0_5', 'data.json.gz'),
     baseRoot && join(baseRoot, 'assets', 'tree', '0_5', 'data.json.gz'),
     join(MODULE_ROOT, 'assets', 'tree', '0_5', 'data.json.gz'),
   ].filter(Boolean);

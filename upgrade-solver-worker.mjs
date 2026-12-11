@@ -16,6 +16,7 @@ if (!isMainThread && parentPort) {
       const frozenProblem = buildUpgradeProblem(problemInput, catalog);
       const result = proposeUpgrades(frozenProblem, catalog, {
         ...(limits ?? {}),
+        tradeContext: limits?.tradeContext ?? { baseRoot: catalogOptions?.rootDir, dataDir: catalogOptions?.dataDir, installRoot: catalogOptions?.installRoot },
         catalogTruncated: Boolean(limits?.catalogTruncated ?? builtCat.truncation?.anyTruncated),
       });
       parentPort.postMessage({

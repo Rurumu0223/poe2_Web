@@ -5,7 +5,7 @@ import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComp
 import { setupTradeModal } from './trade-modal.js';
 import { setupTradeWishlist } from './trade-wishlist.js';
 import { setupModifierPanel, shouldIncludeFilteredRow } from './modifier-panel.js';
-import { projectLedgerRow, canCompareLedgerRow } from './modifier-projection.js';
+import { projectLedgerRow, canCompareLedgerRow, plannerRowValue } from './modifier-projection.js';
 import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 
 const $ = id => document.getElementById(id);
@@ -169,10 +169,18 @@ function highlightSource(target) {
   highlightedSource?.classList?.remove('source-highlight');
   let resolved = target;
   if (resolved && !resolved.classList && typeof resolved === 'object' && resolved.slotKey) {
-    resolved = [...document.querySelectorAll('.gear-tile[data-slot-key]')].find(el => el.dataset.slotKey === resolved.slotKey) ?? null;
+    const tiles = [...document.querySelectorAll('.gear-tile[data-slot-key]')];
+    resolved = (resolved.itemId != null
+      ? tiles.find(el => el.dataset.slotKey === resolved.slotKey && el.dataset.itemId === String(resolved.itemId))
+      : null)
+      ?? tiles.find(el => el.dataset.slotKey === resolved.slotKey)
+      ?? null;
   }
   highlightedSource = resolved && resolved.classList ? resolved : null;
-  highlightedSource?.classList?.add('source-highlight');
+  if (highlightedSource) {
+    highlightedSource.classList.add('source-highlight');
+    highlightedSource.scrollIntoView?.({ block: 'nearest' });
+  }
 }
 
 function linkTooltipSource(row, entry, equipmentPanel) {
@@ -458,20 +466,6 @@ document.addEventListener('scroll', () => {
 }, true);
 
 document.addEventListener('close', () => hideEnPopover(), true);
-
-document.addEventListener('click', async event => {
-  if (enPopover.contains(event.target)) return;
-  const target = event.target?.closest?.('[data-en-original][data-en-copyable="1"]');
-  if (!target || (itemLang === 'en' && target.dataset.enAlways !== '1')) return;
-  if (event.target.closest('a, button:not(.copy-en-link):not(.inline-copy-btn)')) return;
-  const sel = window.getSelection?.()?.toString?.();
-  if (sel) return;
-  const enText = target.dataset.enOriginal?.trim();
-  if (!enText) return;
-  event.stopPropagation();
-  const ok = await copyTextToClipboard(enText);
-  if (ok) showEnPopoverCopied(target, enText);
-});
 
 function makeDbIcon() {
   const ns = 'http://www.w3.org/2000/svg';
@@ -853,7 +847,7 @@ function showTooltip(details, x, y) {
       }
       if (entry.onFocus) {
         row.addEventListener('click', event => {
-          if (event.target.closest('a, button, [data-en-copyable="1"]')) return;
+          if (event.target.closest('a, button')) return;
           event.stopPropagation();
           entry.onFocus();
         });
@@ -1499,10 +1493,11 @@ const modifierPanel = setupModifierPanel({
     showTooltip(details, lastTooltipPos.x, lastTooltipPos.y);
   },
   clearSourceHighlight: () => highlightSource(),
-  highlightEquipment: slotKey => highlightSource(slotKey ? { slotKey } : null),
+  highlightEquipment: (slotKey, itemId) => highlightSource(slotKey ? { slotKey, itemId } : null),
   focusNode: passiveTree.focusNode,
   canFocusNode: passiveTree.canFocusNode,
   pickDbUrl,
+  makeInlineCopyButton,
   getItemById: (itemId, isRef) => {
     const src = isRef ? reference : build;
     return src?.equipment?.items?.find(it => Number(it.id) === Number(itemId)) ?? null;
@@ -1514,66 +1509,13 @@ const modifierPanel = setupModifierPanel({
       entry: 'row_goal',
       prefillGoal: {
         metricKey: row.rowKey,
-        curValue: info?.curRow?.filteredValue ?? 0,
+        curValue: plannerRowValue(info?.curRow) ?? 0,
         mode: 'delta',
         delta: 20,
       },
     });
   },
 });
-
-const scrollAnimations = new WeakMap();
-function cancelSmoothScroll(el) {
-  const state = scrollAnimations.get(el);
-  if (!state) return;
-  if (state.rafId) cancelAnimationFrame(state.rafId);
-  state.cleanup?.();
-  scrollAnimations.delete(el);
-}
-function smoothScrollTo(el, targetTop, durationMs = 150) {
-  if (!el) return;
-  const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-  const clamped = Math.max(0, Math.min(maxTop, Math.round(targetTop)));
-  if (Math.abs(el.scrollTop - clamped) <= 1 || matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
-    cancelSmoothScroll(el);
-    el.scrollTop = clamped;
-    return;
-  }
-  cancelSmoothScroll(el);
-  const startTop = el.scrollTop;
-  const delta = clamped - startTop;
-  const startTime = performance.now();
-  const onInterrupt = () => cancelSmoothScroll(el);
-  for (const evt of ['wheel', 'pointerdown', 'touchstart']) el.addEventListener(evt, onInterrupt, { passive: true, once: true });
-  const state = {
-    rafId: 0,
-    cleanup: () => {
-      for (const evt of ['wheel', 'pointerdown', 'touchstart']) el.removeEventListener(evt, onInterrupt);
-    },
-  };
-  scrollAnimations.set(el, state);
-  const step = now => {
-    if (scrollAnimations.get(el) !== state) return;
-    const t = Math.min(1, (now - startTime) / durationMs);
-    const eased = 1 - Math.pow(1 - t, 3);
-    el.scrollTop = startTop + delta * eased;
-    if (t < 1) {
-      state.rafId = requestAnimationFrame(step);
-    } else {
-      state.cleanup();
-      scrollAnimations.delete(el);
-    }
-  };
-  state.rafId = requestAnimationFrame(step);
-}
-const plannerScrollSync = { leftList: null, poolList: null, leader: null, timer: 0 };
-function setPlannerScrollLeader(who) {
-  plannerScrollSync.leader = who;
-  clearTimeout(plannerScrollSync.timer);
-  plannerScrollSync.timer = setTimeout(() => {
-    if (plannerScrollSync.leader === who) plannerScrollSync.leader = null;
-  }, 220);
-}
 
 const upgradePlanner = setupUpgradePlanner({
   $, api, make, art,
@@ -1598,7 +1540,7 @@ const upgradePlanner = setupUpgradePlanner({
       $('planner-pool-content').replaceChildren(...workspace.childNodes);
       return;
     }
-    const [gear, panel, pool] = workspace.children;
+    const [gear, panel] = workspace.children;
     gear.querySelector('.upg-workspace-gear-grid')?.remove();
     gear.querySelector('h3')?.remove();
     $('planner-gear-extra').replaceChildren(...gear.childNodes);
@@ -1611,7 +1553,13 @@ const upgradePlanner = setupUpgradePlanner({
     modifierPanel.render(build, reference, false, weaponSet, referenceWeaponSet);
 
     const poolContent = $('planner-pool-content');
-    const hint = make('p', 'planner-pool-hint', '在中间「计划值」填目标值，展开「+」可按来源单独锁定');
+    poolContent.hidden = false;
+    const hintText = itemLang === 'en'
+      ? 'Values align by modifier. Target is the new total, and Gain is the change from the current total.'
+      : itemLang === 'tw'
+        ? '左右數值依詞條對齊。計畫值填換裝後總值，提升值填相對目前值的變化量。'
+        : '左右数值按词条对齐。计划值填换装后总值，提升值填相对当前值的变化量。';
+    const hint = make('p', 'planner-pool-hint', hintText);
     const unmodeled = panel.querySelector('.upg-pool-unmodeled');
     const solve = panel.querySelector('.upg-workspace-solve');
     const cancel = panel.querySelector('.upg-cancel-btn');
@@ -1622,57 +1570,21 @@ const upgradePlanner = setupUpgradePlanner({
     actions.append(...[solve, cancel].filter(Boolean));
     poolContent.replaceChildren(
       hint,
-      pool,
       ...[unmodeled, pausedGoals, options, review].filter(Boolean),
       actions,
     );
 
-    const poolList = pool.querySelector('.upg-pool-list');
-    const poolChanged = Boolean(
-      leftList?.querySelector('.is-changed')
-      || poolList?.querySelector('.is-changed')
-    );
-    plannerScrollSync.leftList = leftList;
-    plannerScrollSync.poolList = poolList;
     if (leftList && !leftList.dataset.plannerScrollBound) {
       leftList.dataset.plannerScrollBound = '1';
-      for (const evt of ['wheel', 'pointerdown', 'touchstart']) {
-        leftList.addEventListener(evt, () => {
-          if (!document.body.classList.contains('is-upgrade-planning')) return;
-          cancelSmoothScroll(leftList);
-          setPlannerScrollLeader('left');
-        }, { passive: true });
-      }
+      let scrollIdleTimer = 0;
       leftList.addEventListener('scroll', () => {
         if (!document.body.classList.contains('is-upgrade-planning')) return;
-        const targetPool = plannerScrollSync.poolList;
-        if (!targetPool || plannerScrollSync.leader === 'pool' || scrollAnimations.has(leftList)) return;
-        setPlannerScrollLeader('left');
-        const maxPoolTop = Math.max(0, targetPool.scrollHeight - targetPool.clientHeight);
-        targetPool.scrollTop = Math.min(leftList.scrollTop, maxPoolTop);
-      });
+        leftList.classList.add('is-scrolling');
+        clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = setTimeout(() => leftList.classList.remove('is-scrolling'), 700);
+      }, { passive: true });
     }
-    if (poolList) {
-      for (const evt of ['wheel', 'pointerdown', 'touchstart']) {
-        poolList.addEventListener(evt, () => setPlannerScrollLeader('pool'), { passive: true });
-      }
-      poolList.addEventListener('scroll', () => {
-        const targetLeft = plannerScrollSync.leftList;
-        if (!targetLeft || plannerScrollSync.leader === 'left') return;
-        setPlannerScrollLeader('pool');
-        smoothScrollTo(targetLeft, poolList.scrollTop, 150);
-      });
-      if (poolChanged) {
-        if (leftList) smoothScrollTo(leftList, 0, 150);
-        smoothScrollTo(poolList, 0, 150);
-      } else {
-        if (leftList) leftList.scrollTop = previousScroll;
-        const maxPoolTop = Math.max(0, poolList.scrollHeight - poolList.clientHeight);
-        poolList.scrollTop = Math.min(previousScroll, maxPoolTop);
-      }
-    } else if (leftList) {
-      leftList.scrollTop = previousScroll;
-    }
+    if (leftList) leftList.scrollTop = previousScroll;
 
     $('modifier-summary-bar').textContent = '深金「面板值」不受过滤影响 · 点击总锁保底全额，展开「+」可按来源额度设置允许降低下限';
     $('gear-hint').textContent = `✓ 已加入提升计算器 · ${state.selectedIds.length} 件`;
@@ -1710,7 +1622,7 @@ function showUpgradePlannerView(open, opts = {}) {
   document.body.classList.toggle('is-upgrade-planning', inPlace);
   $('dashboard').classList.toggle('is-upgrade-planning', inPlace);
   $('planner-gear-extra').hidden = !inPlace;
-  $('planner-pool-panel').hidden = !inPlace;
+  $('planner-pool-content').hidden = !inPlace;
   $('modifier-source-toggles').querySelector('[data-source="tree"]').hidden = inPlace;
   if (upgradePlannerOpen) {
     $('empty').hidden = true;
@@ -1723,12 +1635,13 @@ function showUpgradePlannerView(open, opts = {}) {
       $('dashboard').after($('upgrade-planner-page'));
       $('open-upgrade-planner').textContent = '退出规划';
       $('gear-hint').textContent = '点击装备或珠宝加入提升计算器';
-      $('planner-pool-content').replaceChildren(make('p', 'planner-pool-hint', '正在读取配装词条…'));
+      $('planner-pool-content').hidden = false;
+      const loadingText = itemLang === 'en' ? 'Loading build modifiers…' : itemLang === 'tw' ? '正在讀取配裝詞條…' : '正在读取配装词条…';
+      $('planner-pool-content').replaceChildren(make('p', 'planner-pool-hint', loadingText));
     }
     upgradePlanner?.open({ ...opts, search: $('modifier-search').value });
   } else {
-    plannerScrollSync.poolList = null;
-    if (plannerScrollSync.leftList) cancelSmoothScroll(plannerScrollSync.leftList);
+    $('planner-pool-content').hidden = true;
     modifierPanel?.setPlanningOverlay(null);
     $('upgrade-planner-page').hidden = true;
     $('viewer').before($('upgrade-planner-page'));
@@ -2509,6 +2422,7 @@ function renderUpdateRow(pkg) {
   const badgeId = `upd-badge-${t}`;
   if (pkg.state === 'clear') setBadge(badgeId, 'Clear · 已最新', 'is-ok');
   else if (pkg.state === 'outdated') setBadge(badgeId, '有新版本可更新', 'is-warn');
+  else if (pkg.securityError) setBadge(badgeId, '签名校验失败', 'is-err');
   else setBadge(badgeId, '未获取远端版本', '');
 
   const verEl = $(`upd-ver-${t}`);
@@ -2517,7 +2431,7 @@ function renderUpdateRow(pkg) {
     : (t === 'l10n' && pkg.localSha ? ` (${pkg.localSha})` : (pkg.localDetail ? `（${pkg.localDetail}）` : ''));
   const remoteText = pkg.remoteVersion
     ? `v${pkg.remoteVersion}${pkg.remoteCommit ? ` (${pkg.remoteCommit})` : (pkg.remoteSha ? ` (${pkg.remoteSha})` : (pkg.remoteDetail ? `（${pkg.remoteDetail}）` : ''))}`
-    : '未获取到（私有仓库或未发布）';
+    : '未获取到';
 
   const localSpan = make('span', '');
   localSpan.append('当前版本：', make('b', '', `v${pkg.localVersion || '未知'}${localExtra}`));
@@ -2536,7 +2450,7 @@ function renderUpdateRow(pkg) {
     if (t === 'app') btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '重新安装本体';
     else if (t === 'l10n') btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '同步/更新词库';
     else btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '更新资源包';
-    btn.title = pkg.canAutoUpdate ? '下载完成后自动热加载新版本' : '需公开 GitHub Release 或配置镜像地址后可一键更新';
+    btn.title = pkg.canAutoUpdate ? '验签和文件校验通过后自动热加载新版本' : (pkg.securityError || '远端签名发布包暂不可用');
   }
 }
 
@@ -2575,6 +2489,33 @@ function setTradeUpdateButtons(busy) {
 let tradeDataCheckSeq = 0;
 let tradeDataCheckingRemote = false;
 
+let pobVersionsChecking = false;
+
+function renderPobVersions(versions) {
+  const labels = { clear: '已最新', outdated: '可更新', newer: '本机版本较新', unknown: '未获取远端版本' };
+  $('setup-pob-versions').replaceChildren(...[['tool', 'pob4agents2'], ['engine', 'PoB2 引擎']].map(([key, label]) => {
+    const item = versions[key] || {};
+    return kvRow(`${label} 版本检测`, `本机 ${item.localVersion || '未检测到'} · 远端 ${item.remoteVersion || '未获取'} · ${labels[item.state] || labels.unknown}`);
+  }));
+}
+
+async function loadPobVersions() {
+  if (pobVersionsChecking) return;
+  pobVersionsChecking = true;
+  const button = $('setup-check-pob');
+  button.disabled = true;
+  button.textContent = '正在检测…';
+  try {
+    renderPobVersions(await api('/api/pob/versions?remote=1'));
+  } catch (error) {
+    $('setup-pob-versions').replaceChildren(kvRow('版本检测', error.message));
+  } finally {
+    pobVersionsChecking = false;
+    button.disabled = false;
+    button.textContent = '检测工具与引擎新版';
+  }
+}
+
 async function loadTradeDataStatus(remote = false) {
   if (tradeDataCheckingRemote) return;
   const seq = ++tradeDataCheckSeq;
@@ -2588,20 +2529,13 @@ async function loadTradeDataStatus(remote = false) {
     const result = await api(`/api/trade/data/status${remote ? '?remote=1' : ''}`);
     if (seq !== tradeDataCheckSeq) return;
     const { pob2, engine, poe2db, market, links, release } = result;
-    const remoteCli = pob2.cliUpdate?.cli;
-    const remoteEngine = pob2.engineUpdate;
-    const storedEngine = pob2.lastEngineCheck;
-    const engineVersion = remoteEngine?.localPobVersion || storedEngine?.localVersion;
     const sampleDiffs = poe2db?.samples?.filter(sample => sample.state === 'different').length || 0;
     const sampleCount = poe2db?.samples?.filter(sample => sample.state !== 'unavailable').length || 0;
     const marketDiff = market?.remote;
     const marketCheck = marketDiff ? ` · 上游新增 ${marketDiff.added}、移除 ${marketDiff.removed}、变更 ${marketDiff.changed}` : ' · 上游暂未取到';
-    const pobDetails = [pob2.version, remoteCli?.latest ? `上游 CLI ${remoteCli.latest}` : null,
-      engineVersion ? `本机引擎 ${engineVersion}` : null,
-      storedEngine?.dataVersion ? `数据 ${storedEngine.dataVersion}` : null,
-      remote ? (remoteEngine?.remotePobVersion ? `上游引擎 ${remoteEngine.remotePobVersion}` : '上游引擎版本未取到') : null,
-      engine ? `${time(engine.updatedAt)} · ${engine.usedByLinks ? '与关联表一致' : '本机引擎可用于重建'}` : null,
-      remote && !remoteCli ? '上游 CLI 未取到' : null].filter(Boolean);
+    const pobDetails = [pob2.engine?.localVersion ? `引擎 ${pob2.engine.localVersion}` : null,
+      engine ? `${time(engine.updatedAt)} · ${engine.usedByLinks ? '与关联表一致' : '本机引擎可用于重建'}` : null].filter(Boolean);
+    if (remote) renderPobVersions(pob2);
     $('trade-data-status').replaceChildren(
       kvRow('PoB2', pobDetails.join(' · ') || '未检测到本机引擎'),
       kvRow('编年史', poe2db ? `${poe2db.patch || '版本未知'} · ${time(poe2db.updatedAt)}${remote ? ` · 上游 ${poe2db.upstreamPatch || '未知'}${sampleCount ? ` · 抽查 ${sampleCount} 类，${sampleDiffs} 类有变化` : ''}` : ''}` : '未加载词池'),
@@ -2790,6 +2724,7 @@ function showSetupPage(open, { refreshData = true } = {}) {
   $('open-setup').classList.toggle('primary', setupOpen);
   if (setupOpen && refreshData) {
     loadSetupOverview();
+    loadPobVersions();
     loadTradeDataStatus();
     checkRemoteUpdatesUI({ silent: true });
   }
@@ -2817,7 +2752,8 @@ function renderSetupOverview(data) {
   else setBadge('setup-pob-badge', '未找到目录', 'is-err');
 
   $('setup-pob-kv').replaceChildren(
-    kvRow('PoB2 版本', pob.version || '未检测到'),
+    kvRow('pob4agents2 工具版本', pob.toolVersion || pob.version || '未检测到'),
+    kvRow('PoB2 计算引擎版本', pob.engineVersion || '未检测到'),
     kvRow('检测方式', pob.configuredDir ? '手动指定目录（与托盘同步）' : '自动探测'),
     kvRow('可执行文件', pob.exe || '未找到 pob2.exe'),
     kvRow('运行数据目录', pob.runtimeDir || '—'),
@@ -2946,10 +2882,11 @@ $('open-upgrade-planner')?.addEventListener('click', () => {
 $('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('正在重新检测本机环境与 Git 远端版本…');
-  await Promise.all([loadSetupOverview(), loadTradeDataStatus(), checkRemoteUpdatesUI({ silent: true })]);
+  await Promise.all([loadSetupOverview(), loadTradeDataStatus(), loadPobVersions(), checkRemoteUpdatesUI({ silent: true })]);
   setSetupFeedback('检测完成。');
 });
 $('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
+$('setup-check-pob').addEventListener('click', () => loadPobVersions());
 $('trade-data-check').addEventListener('click', () => loadTradeDataStatus(true));
 $('trade-data-rebuild').addEventListener('click', () => startPackageUpdate('l10n', 'local'));
 $('trade-data-sync').addEventListener('click', () => startPackageUpdate('l10n', 'upstream'));

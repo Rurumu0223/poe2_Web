@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { translatePassiveNode } from './l10n.mjs';
 import { getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
+import { activeAssetsDir } from './assets-store.mjs';
 
 const cache = new Map();
 const translatedNodeCache = new Map();
@@ -251,7 +252,7 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
   if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
   const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir });
   if (version === '0_5') {
-    const cachedDataPath = dataDir ? join(dataDir, '.assets-cache', 'tree', version, 'data.json.gz') : null;
+    const cachedDataPath = dataDir ? join(activeAssetsDir(dataDir), 'tree', version, 'data.json.gz') : null;
     const baseDataPath = baseRoot ? join(baseRoot, 'assets', 'tree', version, 'data.json.gz') : null;
     const chosenSource = (cachedDataPath && existsSync(cachedDataPath))
       ? cachedDataPath

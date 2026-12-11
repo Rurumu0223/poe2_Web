@@ -8,6 +8,7 @@ import {
   UPGRADE_PROPOSAL_SCHEMA_VERSION,
   validateUpgradePlan,
 } from './upgrade-planner.mjs';
+import { buildTradeBatchForPlan } from './upgrade-trade-bridge.mjs';
 
 export const SOLVER_ALGORITHM_VERSION = 'k-layered-bnb/1.0';
 
@@ -107,6 +108,12 @@ function fastValidateOverrideCandidates(problem, catalog, replacements, override
     }],
   };
   return validateUpgradePlan(problem, tempCatalog, prop).results[0];
+}
+
+function passesPurchaseRequirements(result) {
+  return result?.valid
+    && (result.feasibility === 'feasible' || result.feasibility === 'incomplete_data')
+    && !result.incompleteReasons?.includes('incomplete_passive_tree');
 }
 
 function computePlanDifficultyMetrics(problem, replacements, candByPos, requiredExplicitSetByPos, relaxedThresholdsByPos) {
@@ -264,7 +271,7 @@ export function relaxPurchaseThresholds(problem, catalog, validatedPlan, rawRepl
       if (aff.pool === 'base_implicit' || aff.affixType === 'implicit') continue;
       mask[idx] = false;
       const check = fastValidateOverrideCandidates(problem, catalog, replacements, buildOverrides());
-      if (check?.valid && check.feasibility === 'feasible') {
+      if (passesPurchaseRequirements(check)) {
         // Explicit affix is truly optional; leave excluded during Step B so required affixes carry true threshold demand
       } else {
         reqSet.add(idx);
@@ -347,7 +354,7 @@ export function relaxPurchaseThresholds(problem, catalog, validatedPlan, rawRepl
         if (nextVal === prevVal) continue;
         th[move.side] = nextVal;
         const check = fastValidateOverrideCandidates(problem, catalog, replacements, buildOverrides());
-        if (check?.valid && check.feasibility === 'feasible') {
+        if (passesPurchaseRequirements(check)) {
           accepted = true;
           progress = true;
           break;
@@ -407,8 +414,8 @@ export function revalidatePlanThresholds(problem, catalog, replacements = [], th
         const edited = posOv[idx]?.[c] ?? aff.rollThresholds?.[c] ?? null;
         if (edited && (edited.min != null || edited.max != null)) {
           return {
-            min: edited.min != null ? Math.max(rMin, Math.min(rMax, Number(edited.min))) : rMin,
-            max: edited.max != null ? Math.max(rMin, Math.min(rMax, Number(edited.max))) : rMax,
+            min: edited.min != null ? Number(edited.min) : rMin,
+            max: edited.max != null ? Number(edited.max) : rMax,
           };
         }
         return { min: rMin, max: rMax };
@@ -494,6 +501,16 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   const stopAfterMinK = Boolean(limits.stopAfterMinK);
   const signal = limits.signal ?? null;
   const catalogTruncated = Boolean(limits.catalogTruncated || catalog?.truncated);
+  let purchaseRejectedCount = 0;
+  const passesTradeValidation = plan => {
+    if (!limits.tradeContext || !plan.replacements.length) return true;
+    const batch = buildTradeBatchForPlan(problem, catalog, plan, { ctx: limits.tradeContext });
+    if (batch.items.some(item => item.compiled?.feasibilityIssues?.length)) {
+      purchaseRejectedCount += 1;
+      return false;
+    }
+    return true;
+  };
 
   const reqs = buildStrictRequirementBounds(problem);
   const unlockedPositions = (problem.positions ?? []).filter(p => !p.locked);
@@ -572,6 +589,55 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       return s;
     };
     return scoreOf(b) - scoreOf(a) || a.pos.positionId.localeCompare(b.pos.positionId);
+  });
+
+  // Independent bounds are necessary conditions. Each metric can use a
+  // different candidate, so reaching these bounds does not prove joint feasibility.
+  const requirementBounds = hasAnyMultiSlot ? [] : [...reqs].map(([metricKey, { direction, boundScaled }]) => {
+    const baseline = problem.baselineScaled?.[metricKey] ?? 0;
+    const sign = direction === 'lower_is_better' ? -1 : 1;
+    const gains = candidatesByPosIdx.map(entry => entry.maxPositiveDeltaByMetric.get(metricKey) ?? 0)
+      .sort((a, b) => b - a).slice(0, maxChangedPositions);
+    const deficit = Math.max(0, sign * (boundScaled - baseline));
+    const totalGain = gains.reduce((sum, gain) => sum + gain, 0);
+    let minimumChangedPositions = deficit === 0 ? 0 : null;
+    let accumulatedGain = 0;
+    for (let i = 0; i < gains.length && minimumChangedPositions === null; i++) {
+      accumulatedGain += gains[i];
+      if (accumulatedGain >= deficit) minimumChangedPositions = i + 1;
+    }
+
+    const selectedCurrent = candidatesByPosIdx.reduce((sum, entry) => sum + (entry.pos.currentItem?.contributionsScaled?.[metricKey] ?? 0), 0);
+    const fixedContribution = baseline - selectedCurrent;
+    const requiredSelectedContribution = boundScaled - fixedContribution;
+    const bestContributions = candidatesByPosIdx.map(entry => (entry.pos.currentItem?.contributionsScaled?.[metricKey] ?? 0)
+      + (entry.maxPositiveDeltaByMetric.get(metricKey) ?? 0)).sort((a, b) => b - a);
+    let minimumContributingPositions = null;
+    if (direction !== 'lower_is_better' && requiredSelectedContribution > 0 && bestContributions.every(value => value >= 0)) {
+      let sum = 0;
+      for (let i = 0; i < bestContributions.length; i++) {
+        sum += bestContributions[i];
+        if (sum >= requiredSelectedContribution) {
+          minimumContributingPositions = i + 1;
+          break;
+        }
+      }
+    }
+    return {
+      metricKey,
+      direction,
+      before: fromScaledInt(baseline),
+      target: fromScaledInt(boundScaled),
+      shortfallAtBaseline: fromScaledInt(deficit),
+      optimisticAfter: fromScaledInt(baseline + sign * totalGain),
+      shortfallAtOptimistic: fromScaledInt(Math.max(0, deficit - totalGain)),
+      minimumChangedPositions,
+      fixedContribution: fromScaledInt(fixedContribution),
+      currentSelectedContribution: fromScaledInt(selectedCurrent),
+      requiredSelectedContribution: fromScaledInt(requiredSelectedContribution),
+      maximumSingleContribution: direction === 'lower_is_better' ? null : fromScaledInt(bestContributions[0] ?? 0),
+      minimumContributingPositions,
+    };
   });
 
   const feasibleRecords = new Map(); // signature -> record
@@ -837,7 +903,7 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     ), 16);
   }
 
-  const allFeasible = recordsToRelax.map(rec => {
+  const relaxRecord = rec => {
     const relaxed = rec.pre.changedPositionCount === 0
       ? {
           extremeRollCount: 0,
@@ -859,7 +925,18 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       validated: relaxed.validated ?? rec.validated,
       difficulty: relaxed,
     };
-  });
+  };
+  const allFeasible = recordsToRelax.map(relaxRecord)
+    .filter(rec => passesPurchaseRequirements(rec.validated) && passesTradeValidation(rec));
+  if (!allFeasible.length && purchaseRejectedCount > 0 && rawFeasibleList.length > recordsToRelax.length) {
+    const attempted = new Set(recordsToRelax.map(rec => rec.signature));
+    for (const rec of rawFeasibleList) {
+      if (attempted.has(rec.signature)) continue;
+      if (checkBudgetStop(maxChangedPositions)) break;
+      const relaxed = relaxRecord(rec);
+      if (passesPurchaseRequirements(relaxed.validated) && passesTradeValidation(relaxed)) allFeasible.push(relaxed);
+    }
+  }
 
   // Select the 3 distinct perspective winners per Section 6.3
   const candidatePlans = allowMaxRoll
@@ -916,12 +993,22 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       || a.pre.rawExplicitCount - b.pre.rawExplicitCount
       || a.signature.localeCompare(b.signature));
   const effectivePendingReview = [];
-  for (const rec of pendingReview) {
+  for (let index = 0; index < pendingReview.length; index++) {
+    const rec = pendingReview[index];
+    if (pickedBySig.size >= maxPlans || checkBudgetStop(rec.pre.changedPositionCount)) {
+      effectivePendingReview.push(...pendingReview.slice(index));
+      break;
+    }
     const difficulty = relaxPurchaseThresholds(problem, catalog, rec.validated, rec.replacements);
     if (!allowMaxRoll && (difficulty.extremeRollCount ?? 0) > 0) {
       excludedMaxRollCount += 1;
       continue;
     }
+    if (!passesPurchaseRequirements(difficulty.validated)) {
+      effectivePendingReview.push(rec);
+      continue;
+    }
+    if (!passesTradeValidation({ ...rec, difficulty, validated: difficulty.validated })) continue;
     effectivePendingReview.push(rec);
     if (pickedBySig.size < maxPlans && !pickedBySig.has(rec.signature)) {
       pickedBySig.set(rec.signature, {
@@ -951,8 +1038,8 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
     validated: rec.validated,
   }));
 
-  const fullSearchExhausted = terminatedReason === 'completed' && !catalogTruncated && completedLayers.length === (maxChangedPositions + 1);
-  const fullLayersUpTo = k => !catalogTruncated && terminatedReason !== 'cancelled' && Array.from({ length: k }, (_, i) => i).every(i => completedLayers.includes(i));
+  const fullSearchExhausted = terminatedReason === 'completed' && !catalogTruncated && purchaseRejectedCount === 0 && completedLayers.length === (maxChangedPositions + 1);
+  const fullLayersUpTo = k => !catalogTruncated && purchaseRejectedCount === 0 && terminatedReason !== 'cancelled' && Array.from({ length: k }, (_, i) => i).every(i => completedLayers.includes(i));
 
   const incompleteRelaxShortlist = !allowMaxRoll && rawFeasibleList.length > recordsToRelax.length && !candidatePlans.length;
   let minChangesProof = 'unproven_incomplete_search';
@@ -995,6 +1082,8 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
   nearMisses.sort((a, b) => a.normalizedShortfall - b.normalizedShortfall || a.changedPositionCount - b.changedPositionCount);
   const searchScopeNote = (!allowMaxRoll && excludedMaxRollCount > 0 && !plans.length)
     ? '已关闭「允许满 Roll」，已排除必须依赖满 Roll 才能达标的候选方案；如需此类方案请重新勾选「允许满 Roll」。'
+    : purchaseRejectedCount > 0
+      ? '部分候选未通过市集词池与采购门槛复验，已排除；当前结果仅覆盖通过复验的候选，无法据此证明全局无解或最优。'
     : catalogTruncated
       ? '部分位置候选经过裁剪或上限截断，结论仅代表当前目录样本范围，不构成全局最省或无解证明。'
       : (effectivePendingReview.length
@@ -1023,10 +1112,12 @@ export function proposeUpgrades(problem, catalog, limits = {}) {
       searchScopeNote,
     },
     nearMisses: plans.length ? [] : nearMisses.slice(0, 3),
+    requirementBounds,
     stats: {
       visitedNodes,
       prunedBranches,
-      feasibleCount: rawFeasibleList.length,
+      feasibleCount: allFeasible.length,
+      purchaseRejectedCount,
       relaxedShortlistCount: allFeasible.length,
       excludedMaxRollCount,
       completedLayers,

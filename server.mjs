@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getIcon } from './art.mjs';
+import { activeAssetsDir } from './assets-store.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
@@ -27,6 +28,7 @@ import { revalidatePlanThresholds } from './upgrade-solver.mjs';
 import { solveUpgradesInWorker, solveWithRealCatalogInWorker } from './upgrade-solver-worker.mjs';
 import { buildTradeBatchForPlan, buildTradeDraftForPlanPosition } from './upgrade-trade-bridge.mjs';
 import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
+import { checkPobVersions, readPobVersions } from './pob-versions.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -273,6 +275,7 @@ async function setupOverview() {
   const l10n = getL10nStatus(baseRoot, installRoot, dataRoot);
   const packages = getLocalPackageVersions({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot });
   const runtime = st.runtimeDir || runtimeHint || defaultRuntime;
+  const versions = await readPobVersions(enginePaths(st).engineDir, cli);
   const bootstrapCommand = st.installed && !st.engine
     ? `$env:POB2_RUNTIME_DIR = ${powershellString(runtime)}\n& ${powershellString(exe)} bootstrap`
     : null;
@@ -288,12 +291,14 @@ async function setupOverview() {
       installed: Boolean(st.installed),
       engine: Boolean(st.engine),
       version: st.version ?? null,
+      toolVersion: versions.tool,
+      engineVersion: versions.engine,
       exe: st.installed ? exe : null,
       configuredDir: configuredRoot || null,
       runtimeDir: runtime,
       setupMessage: st.setupMessage ?? null,
       bootstrapCommand,
-      guideUrl: 'https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言',
+      guideUrl: 'https://github.com/Path-of-Agents/pob4agents#2-初始化本地-pob-引擎与语言',
     },
     l10n,
     history: {
@@ -635,10 +640,11 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && staticFiles.has(url.pathname)) {
       const [baseDir, file, type] = staticFiles.get(url.pathname);
       if (baseDir === 'assets') {
-        const cachedAsset = join(dataRoot, '.assets-cache', file);
+        const assetsDir = activeAssetsDir(dataRoot);
+        const cachedAsset = join(assetsDir, file);
         const treeMatch = file.match(/^tree\/([^/]+)\//);
         const cachedTreePairReady = !treeMatch
-          || existsSync(join(dataRoot, '.assets-cache', 'tree', treeMatch[1], 'data.json.gz'));
+          || existsSync(join(assetsDir, 'tree', treeMatch[1], 'data.json.gz'));
         const targetPath = (existsSync(cachedAsset) && cachedTreePairReady)
           ? cachedAsset
           : join(baseRoot, 'assets', file);
@@ -801,21 +807,18 @@ const server = createServer(async (request, response) => {
       const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';
       return sendJson(response, 200, await getTradeMeta({ baseRoot, dataDir: dataRoot, installRoot }, { refreshLeagues }));
     }
+    if (request.method === 'GET' && url.pathname === '/api/pob/versions') {
+      const ctx = await tradeDataContext();
+      return sendJson(response, 200, await checkPobVersions(ctx.engineDir, cli, { remote: url.searchParams.get('remote') === '1' }));
+    }
     if (request.method === 'GET' && url.pathname === '/api/trade/data/status') {
       const remote = url.searchParams.get('remote') === '1';
       const ctx = await tradeDataContext();
-      const [data, version, engineUpdate, cliUpdate, updateState] = await Promise.all([
+      const [data, versions] = await Promise.all([
         getTradeDataStatus(ctx, { remote }),
-        cli(['--version'], { text: true }).catch(() => null),
-        remote ? cli(['update', '--check'], { online: true, timeout: 12000 }).catch(() => null) : null,
-        remote ? cli(['update', '--check', '--cli'], { online: true, timeout: 12000 }).catch(() => null) : null,
-        readFile(join(ctx.runtime, 'update_state.json'), 'utf8').then(JSON.parse).catch(() => null),
+        checkPobVersions(ctx.engineDir, cli, { remote }),
       ]);
-      const checkedEngine = updateState?.engineDir && resolve(updateState.engineDir) === resolve(ctx.engineDir) ? updateState : null;
-      return sendJson(response, 200, { ...data, pob2: { version, engineUpdate, cliUpdate, lastEngineCheck: checkedEngine && {
-        localVersion: checkedEngine.localPobVersion, remoteVersion: checkedEngine.remotePobVersion,
-        dataVersion: checkedEngine.dataVersion, checkedAt: checkedEngine.checkedAt,
-      } } });
+      return sendJson(response, 200, { ...data, pob2: versions });
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/rules') {
       return sendJson(response, 200, getTradeRulesSnapshot({ baseRoot, dataDir: dataRoot }));
@@ -1088,6 +1091,7 @@ const server = createServer(async (request, response) => {
           problem = buildRequestedUpgradeProblem(resolvedInput, catalog);
           workerRes = await solveUpgradesInWorker(problem, catalog, {
             ...(input?.searchLimits ?? {}),
+            tradeContext: tradeCtx,
             catalogTruncated: Boolean(input?.catalogTruncated || input?.searchLimits?.catalogTruncated || truncation?.anyTruncated),
             signal: ac.signal,
           });

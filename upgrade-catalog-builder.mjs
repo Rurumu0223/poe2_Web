@@ -1,4 +1,4 @@
-import { fromScaledInt, toScaledInt } from './dist/modifier-projection.js';
+import { fromScaledInt, isPlannerAdditiveRow, plannerRowValue, toScaledInt } from './dist/modifier-projection.js';
 import {
   enumerateClassAffixes,
   listBasesForSlug,
@@ -35,8 +35,8 @@ function evaluateTemplateContributionsScaled(affix, rollMode = 'max', slotContex
     if (!parsed) continue;
     const list = Array.isArray(parsed) ? parsed : [parsed];
     for (const p of list) {
-      if (p.kind === 'numeric' && !p.scope?.conditional && (!p.scope?.locality || p.scope.locality === 'global') && Number.isFinite(p.value)) {
-        const s = toScaledInt(p.value);
+      if (isPlannerAdditiveRow(p) && Number.isFinite(plannerRowValue(p))) {
+        const s = toScaledInt(plannerRowValue(p));
         if (s !== null) out[p.rowKey] = (out[p.rowKey] ?? 0) + s;
       } else {
         hasUnmodeled = true;
@@ -74,13 +74,13 @@ function familiesCollide(affixA, affixB) {
   return fA.some(f => fB.has(f));
 }
 
-function selectRepresentativeBases(allBases, originalBaseName, relevantDirections, baseMode) {
+function selectRepresentativeBases(allBases, originalBaseName, relevantDirections, baseMode, slotContext) {
   const chosen = [];
   const orig = originalBaseName
     ? allBases.find(b => b.baseName.toLowerCase() === String(originalBaseName).toLowerCase()) ?? null
     : null;
   if (orig) {
-    const ev = evaluateBaseContributions(orig, relevantDirections);
+    const ev = evaluateBaseContributions(orig, relevantDirections, slotContext);
     chosen.push({ base: orig, ...ev, isOriginal: true });
   } else {
     chosen.push({
@@ -100,7 +100,7 @@ function selectRepresentativeBases(allBases, originalBaseName, relevantDirection
   for (const b of allBases) {
     if (orig && b.baseName === orig.baseName) continue;
     if (b.hasSpecialImplicit) continue;
-    const ev = evaluateBaseContributions(b, relevantDirections);
+    const ev = evaluateBaseContributions(b, relevantDirections, slotContext);
     if (!ev.helpsGoal) continue;
     const sig = Object.entries(ev.contribMax)
       .filter(([, s]) => s !== 0)
@@ -118,12 +118,12 @@ function selectRepresentativeBases(allBases, originalBaseName, relevantDirection
   return chosen;
 }
 
-function evaluateBaseContributions(base, relevantDirections) {
+function evaluateBaseContributions(base, relevantDirections, slotContext) {
   const contribMax = {};
   const contribMid = {};
   for (const imp of base.implicitAffixes ?? []) {
-    const evMax = evaluateTemplateContributionsScaled(imp, 'max', {});
-    const evMid = evaluateTemplateContributionsScaled(imp, 'mid', {});
+    const evMax = evaluateTemplateContributionsScaled(imp, 'max', slotContext);
+    const evMid = evaluateTemplateContributionsScaled(imp, 'mid', slotContext);
     for (const [k, s] of Object.entries(evMax.contributionsScaled)) contribMax[k] = (contribMax[k] ?? 0) + s;
     for (const [k, s] of Object.entries(evMid.contributionsScaled)) contribMid[k] = (contribMid[k] ?? 0) + s;
   }
@@ -134,12 +134,12 @@ function evaluateBaseContributions(base, relevantDirections) {
   };
 }
 
-function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lockFamilies, goalMetrics = null) {
+function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lockFamilies, goalMetrics, slotContext) {
   // Filter to affixes that help at least one target/guard metric or match a position affix lock
   const relevant = [];
   const metricScales = new Map();
   for (const affix of poolAffixes) {
-    const evMax = evaluateTemplateContributionsScaled(affix, 'max', {});
+    const evMax = evaluateTemplateContributionsScaled(affix, 'max', slotContext);
     const matchesLock = lockIds.has(affix.modId)
       || (affix.affixLinkKey && lockIds.has(affix.affixLinkKey))
       || (affix.families ?? []).some(f => lockFamilies.has(f));
@@ -153,7 +153,7 @@ function buildRepresentativeAffixes(poolAffixes, relevantDirections, lockIds, lo
     relevant.push({
       affix,
       evMax,
-      evMid: evaluateTemplateContributionsScaled(affix, 'mid', {}),
+      evMid: evaluateTemplateContributionsScaled(affix, 'mid', slotContext),
       matchesLock,
       scoreMax: 0,
     });
@@ -460,24 +460,27 @@ export function buildRealPositionCatalog(problem, {
     }
 
     const itemLevel = itemLevelByPosition?.[posId] ?? pos.currentItem?.itemLevel ?? 82;
+    const slotKey = pos.slotKey ?? posId;
+    const type = pos.currentItem?.type ?? (positionKind === 'jewel' ? 'Jewel' : slug);
+    const slotContext = { slot: { name: slotKey }, item: { type }, weaponSet: problem.context?.weaponSet ?? 1 };
     const lockIds = new Set((problem.affixLocks ?? []).filter(l => l.positionId === posId).flatMap(l => [l.modId, l.affixLinkKey].filter(Boolean)));
     const lockFamilies = new Set((problem.affixLocks ?? []).filter(l => l.positionId === posId).flatMap(l => l.families ?? []));
 
     const allBases = listBasesForSlug({ rootDir, dataDir }, { slug, maxReqLevel });
-    const selectedBases = selectRepresentativeBases(allBases, pos.currentItem?.baseName, relevantDirections, baseMode);
+    const selectedBases = selectRepresentativeBases(allBases, pos.currentItem?.baseName, relevantDirections, baseMode, slotContext);
     const poolRes = enumerateClassAffixes({ rootDir, dataDir, installRoot }, { slug, pools, itemLevel });
     poolCoverage.patch = poolCoverage.patch ?? poolRes.poolCoverage.patch;
     poolCoverage.source = poolCoverage.source ?? poolRes.poolCoverage.source;
     poolCoverage.byPosition[posId] = { slug, ...poolRes.poolCoverage, baseCount: selectedBases.length };
 
-    const { kept: repAffixes, metricScales } = buildRepresentativeAffixes(poolRes.affixes, relevantDirections, lockIds, lockFamilies, goalMetricSet);
+    const { kept: repAffixes, metricScales } = buildRepresentativeAffixes(poolRes.affixes, relevantDirections, lockIds, lockFamilies, goalMetricSet, slotContext);
     const isJewel = positionKind === 'jewel';
     const prefixLimit = isJewel ? 2 : 3;
     const suffixLimit = isJewel ? 2 : 3;
     const explicitCombos = assembleExplicitCombinations(repAffixes, {
       prefixLimit,
       suffixLimit,
-      maxAffixesPerCombo: isJewel ? 3 : 4,
+      maxAffixesPerCombo: 4,
       perSlotCap: maxCandidatesPerPosition,
       goalMetrics: goalMetricSet,
       relevantDirections,
@@ -502,7 +505,8 @@ export function buildRealPositionCatalog(problem, {
         rawCandidates.push({
           candidateId: `real:${posId}:${baseSlug}:imp:${++candSeq}`,
           rarity: 'RARE',
-          type: isJewel ? 'Jewel' : null,
+          type,
+          slotKey,
           baseName: b.baseName,
           slug,
           itemLevel,
@@ -528,7 +532,8 @@ export function buildRealPositionCatalog(problem, {
           const ev = evaluateCandidateLegality({
             candidateId,
             rarity: 'RARE',
-            type: isJewel ? 'Jewel' : null,
+            type,
+            slotKey,
             baseName: b.baseName,
             slug,
             itemLevel,
@@ -539,7 +544,8 @@ export function buildRealPositionCatalog(problem, {
           rawCandidates.push({
             candidateId,
             rarity: 'RARE',
-            type: isJewel ? 'Jewel' : null,
+            type,
+            slotKey,
             baseName: b.baseName,
             slug,
             itemLevel,
@@ -662,10 +668,12 @@ export function summarizePositionPotentials(problem, opts = {}) {
     const isJewel = pos.positionKind === 'jewel';
     const prefixLimit = isJewel ? 2 : 3;
     const suffixLimit = isJewel ? 2 : 3;
+    const slotKey = pos.slotKey ?? pos.positionId;
+    const slotContext = { slot: { name: slotKey }, item: { type: cur.type ?? (isJewel ? 'Jewel' : slug) } };
 
     let poolMaxByMetric = {};
     if (slug) {
-      const cacheKey = `${slug}|${ilvl}|${pos.positionKind}`;
+      const cacheKey = `${slug}|${ilvl}|${pos.positionKind}|${slotKey}|${slotContext.item.type}`;
       if (!slotCache.has(cacheKey)) {
         const computed = {};
         try {
@@ -677,7 +685,7 @@ export function summarizePositionPotentials(problem, opts = {}) {
           const bases = listBasesForSlug({ rootDir, dataDir, installRoot }, { slug });
           const maxImplicitByKey = {};
           for (const b of bases) {
-            const evB = evaluateBaseContributions(b, metricDirs);
+            const evB = evaluateBaseContributions(b, metricDirs, slotContext);
             for (const [k, s] of Object.entries(evB.contribMax)) {
               const dir = metricDirs.get(k) ?? 'higher_is_better';
               if (!(k in maxImplicitByKey) || (dir === 'lower_is_better' ? s < maxImplicitByKey[k] : s > maxImplicitByKey[k])) {
@@ -691,7 +699,7 @@ export function summarizePositionPotentials(problem, opts = {}) {
             // Pick best non-colliding affixes up to prefixLimit + suffixLimit
             const candidates = [];
             for (const a of poolRes.affixes ?? []) {
-              const { contributionsScaled } = evaluateTemplateContributionsScaled(a, 'max');
+              const { contributionsScaled } = evaluateTemplateContributionsScaled(a, 'max', slotContext);
               const s = contributionsScaled[mKey] ?? 0;
               if (dir === 'lower_is_better' ? s < 0 : s > 0) {
                 candidates.push({ affix: a, scaled: s });

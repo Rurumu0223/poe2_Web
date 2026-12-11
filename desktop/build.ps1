@@ -98,9 +98,9 @@ try {
 
     $release = Join-Path $tauri "target/$target/release"
     $out = Join-Path $desktop 'out'
-    $installers = @(Get-ChildItem -LiteralPath (Join-Path $release 'bundle/nsis') -Filter '*-setup.exe' -File)
-    if ($installers.Count -eq 0) { throw 'Tauri did not emit an NSIS installer.' }
     $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json).version
+    $installers = @(Get-ChildItem -LiteralPath (Join-Path $release 'bundle/nsis') -Filter "*_${version}_x64-setup.exe" -File)
+    if ($installers.Count -eq 0) { throw 'Tauri did not emit an NSIS installer.' }
     # Each build gets its own directory so a running portable copy keeps its payload.
     $buildName = 'build-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
     $staging = Join-Path $out ".$buildName.tmp"

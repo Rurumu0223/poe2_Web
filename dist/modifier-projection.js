@@ -35,13 +35,30 @@ export function getLedgerTreeCompleteness(ledger) {
 }
 
 export function isGlobalAdditiveRow(row) {
+  return row?.kind === 'numeric' && isPlannerAdditiveRow(row) && !row.scope?.conditional
+    && (!row.scope?.locality || row.scope.locality === 'global');
+}
+
+export function isPlannerAdditiveRow(row) {
   return Boolean(
     row
-    && row.kind === 'numeric'
-    && !row.scope?.conditional
+    && (row.kind === 'numeric' || row.kind === 'range' && row.operation === 'range')
     && !row.scope?.itemMeta
-    && (!row.scope?.locality || row.scope.locality === 'global'),
+    && (!row.scope?.locality || ['global', 'local_weapon', 'local_armour'].includes(row.scope.locality)),
   );
+}
+
+export function plannerRowValue(row) {
+  if (!row) return null;
+  const projected = Object.hasOwn(row, 'filteredValue');
+  return row.kind === 'range'
+    ? (projected ? row.filteredValueMin : row.valueMin)
+    : (projected ? row.filteredValue : row.value);
+}
+
+export function plannerSourceValue(row, source) {
+  return row.kind === 'range' ? source.valueMin
+    : Number.isFinite(source.effectiveValue) ? source.effectiveValue : source.rawValue;
 }
 
 export function projectLedgerRow(row, activeSources) {

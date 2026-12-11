@@ -1,3 +1,4 @@
+import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -726,7 +727,7 @@ test('Codex 796bb96 regressions: dropped-all-stats batch block, renamed override
   const allowed = new Set([manifest.file, ...Object.keys(manifest.companions)]);
   const mirror = createServer((req, res) => {
     const name = req.url.slice(1);
-    if (name === 'l10n-manifest.json') return res.end(JSON.stringify(manifest));
+    if (name === 'l10n-manifest.json') return res.end(JSON.stringify(signTestRelease(manifest)));
     if (!allowed.has(name)) { res.statusCode = 404; return res.end(); }
     res.end(readFileSync(join(folder, name)));
   });
@@ -741,7 +742,7 @@ test('Codex 796bb96 regressions: dropped-all-stats batch block, renamed override
     await rm(tmpDir, { recursive: true, force: true });
   });
 
-  const job = startUpdateJob('l10n', { rootDir: baseRoot, baseRoot, dataDir: tmpDir });
+  const job = startUpdateJob('l10n', { releasePublicKey: testReleasePublicKey, rootDir: baseRoot, baseRoot, dataDir: tmpDir });
   for (let i = 0; i < 150 && !['done', 'error'].includes(job.status); i++) await delay(30);
   assert.equal(job.status, 'done', `Expected l10n release update to succeed even after newer tree asset, got error: ${job.error}`);
 

@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import {
   fromScaledInt,
   getLedgerTreeCompleteness,
-  isGlobalAdditiveRow,
+  isPlannerAdditiveRow,
+  plannerRowValue,
+  plannerSourceValue,
   normalizeSourceMask,
   projectLedgerRow,
   roundVal,
@@ -20,7 +22,7 @@ export const UPGRADE_PROBLEM_SCHEMA_VERSION = 'poe2-upgrade-problem/1.0';
 export const UPGRADE_CATALOG_SCHEMA_VERSION = 'poe2-upgrade-catalog/1.0';
 export const UPGRADE_PROPOSAL_SCHEMA_VERSION = 'poe2-upgrade-proposal/1.0';
 export const UPGRADE_RESULT_SCHEMA_VERSION = 'poe2-upgrade-result/1.0';
-export const PLANNER_RULES_VERSION = '1.0.0';
+export const PLANNER_RULES_VERSION = '1.1.0';
 
 export class UpgradeProblemInputError extends Error {}
 
@@ -57,10 +59,16 @@ function defaultMetricMeta(metricKey, overrides = {}) {
     cn: overrides.label || metricKey,
     en: overrides.labelEn || overrides.label || metricKey,
   };
-  const kind = overrides.kind ?? panelDef?.kind ?? 'numeric';
-  const operation = overrides.operation ?? panelDef?.operation ?? (metricKey.includes(':points:') ? 'points' : metricKey.includes(':increased:') ? 'increased' : metricKey.includes(':cap:') ? 'cap' : 'flat');
+  const kind = overrides.kind ?? panelDef?.kind ?? (metricKey.includes(':range:flat:') ? 'range' : 'numeric');
+  const operation = overrides.operation ?? panelDef?.operation ?? (kind === 'range' ? 'range' : metricKey.includes(':points:') ? 'points' : metricKey.includes(':increased:') ? 'increased' : metricKey.includes(':cap:') ? 'cap' : 'flat');
   const unit = overrides.unit ?? panelDef?.unit ?? (metricKey.includes(':%:') || metricKey.includes(':points:') || metricKey.includes(':cap:') ? '%' : (canon?.unit ?? ''));
-  const scope = overrides.scope ?? { locality: 'global', conditional: false, condition: null };
+  const scopeMatch = metricKey.match(/:(global|local_weapon|local_armour)(?::([^|]+))?\|(perm|cond:(.*))$/i);
+  const scope = overrides.scope ?? {
+    locality: scopeMatch?.[1] ?? 'global',
+    slotKey: scopeMatch?.[2] ?? null,
+    conditional: scopeMatch?.[4] != null,
+    condition: scopeMatch?.[4] ?? null,
+  };
   const statKey = overrides.statKey ?? panelDef?.statKey ?? canon?.statKey ?? null;
   const direction = inferMetricDirection({ metricKey, kind, scope, direction: overrides.direction });
   return {
@@ -71,6 +79,7 @@ function defaultMetricMeta(metricKey, overrides = {}) {
     unit,
     scope,
     direction,
+    valueBasis: kind === 'range' ? 'range_minimum' : 'modifier_sum',
     labelByLang,
   };
 }
@@ -82,12 +91,13 @@ export function inferMetricDirection(metric) {
   }
   const key = String(metric.metricKey ?? metric.rowKey ?? '');
   if (UNKNOWN_KIND_SET.has(metric.kind)) return 'unknown';
-  if (metric.scope?.conditional) return 'unknown';
+  if (metric.scope?.itemMeta) return 'unknown';
+  if (/^mod:.+:range:flat:(?:global|local_(?:weapon|armour):[^|]+)\|/i.test(key)) return 'higher_is_better';
   if (LOWER_IS_BETTER_RE.test(key)) return 'lower_is_better';
   if (PANEL_DEF_BY_ROW_KEY.has(key) || CANONICAL_BY_ROW_KEY.has(key)) {
     return 'higher_is_better';
   }
-  if (/^mod:[a-z0-9_]+:(?:flat|increased|points|cap):/i.test(key)) {
+  if (/^mod:.+:(?:flat|increased|points|cap):[^:]*:(?:global|local_(?:weapon|armour):[^|]+)\|/i.test(key)) {
     return 'higher_is_better';
   }
   return 'unknown';
@@ -132,32 +142,24 @@ function formatTemplateLine(template, values = []) {
 }
 
 function extractAffixLinesWithValues(affix, values = null) {
-  if (Array.isArray(affix.lines) && affix.lines.length && !values) {
-    return affix.lines;
+  let lines = affix.templates;
+  if (!Array.isArray(lines) || !lines.length) {
+    if (affix.template) {
+      lines = String(affix.template).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    } else if (Array.isArray(affix.lines) && affix.lines.length) {
+      lines = affix.lines;
+    } else {
+      lines = String(affix.text || affix.en || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    }
   }
-  if (Array.isArray(affix.templates) && affix.templates.length) {
-    let cursor = 0;
-    return affix.templates.map(tpl => {
-      const tokenMatches = [...String(tpl).matchAll(/\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?\d+(?:\.\d+)?)|#/g)];
-      const slice = values ? values.slice(cursor, cursor + tokenMatches.length) : [];
-      cursor += tokenMatches.length;
-      return formatTemplateLine(tpl, slice);
-    });
-  }
-  if (typeof affix.template === 'string' && affix.template.trim()) {
-    return String(affix.template)
-      .split(/\r?\n/)
-      .map(s => s.trim())
-      .filter(Boolean)
-      .map(line => (values ? formatTemplateLine(line, values) : line));
-  }
-  if (typeof affix.text === 'string' && affix.text.trim()) {
-    return String(affix.text).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  }
-  if (typeof affix.en === 'string' && affix.en.trim()) {
-    return [affix.en.trim()];
-  }
-  return [];
+  if (!values) return Array.isArray(affix.lines) && affix.lines.length ? affix.lines : lines;
+  let cursor = 0;
+  return lines.map(line => {
+    const count = [...String(line).matchAll(/\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?\d+(?:\.\d+)?)|#/g)].length;
+    const componentValues = values.slice(cursor, cursor + count);
+    cursor += count;
+    return formatTemplateLine(line, componentValues);
+  });
 }
 
 function computeAffixMetricContributions(affix, rollValuesOverride = null, context = {}, options = {}) {
@@ -189,10 +191,8 @@ function computeAffixMetricContributions(affix, rollValuesOverride = null, conte
     }
     const list = Array.isArray(parsed) ? parsed : [parsed];
     for (const p of list) {
-      if (isGlobalAdditiveRow(p) && Number.isFinite(p.value)) {
-        addScaledMap(contribScaled, p.rowKey, toScaledInt(p.value));
-      } else if (p.kind === 'numeric' && Number.isFinite(p.value) && p.scope?.locality && p.scope.locality !== 'global') {
-        addScaledMap(contribScaled, p.rowKey, toScaledInt(p.value));
+      if (isPlannerAdditiveRow(p) && Number.isFinite(plannerRowValue(p))) {
+        addScaledMap(contribScaled, p.rowKey, toScaledInt(plannerRowValue(p)));
       } else {
         unmodeled.push({ rowKey: p.rowKey, text: enLine, kind: p.kind, conditional: Boolean(p.scope?.conditional) });
       }
@@ -608,7 +608,7 @@ function normalizeCandidate(raw, positionId, positionKind = 'equipment') {
   const occupies = Array.isArray(raw?.occupies) && raw.occupies.length
     ? raw.occupies.map(String)
     : [String(positionId)];
-  const evaluation = evaluateCandidateLegality({ ...raw, isKeep, candidateId }, { positionKind });
+  const evaluation = evaluateCandidateLegality({ ...raw, slotKey: raw?.slotKey ?? positionId, isKeep, candidateId }, { positionKind });
   const contributions = {};
   for (const [k, s] of Object.entries(evaluation.contributionsScaled)) {
     contributions[k] = fromScaledInt(s);
@@ -622,6 +622,8 @@ function normalizeCandidate(raw, positionId, positionKind = 'equipment') {
     candidateId,
     positionId: String(positionId),
     positionKind,
+    slotKey: raw?.slotKey ?? positionId,
+    weaponSet: raw?.weaponSet ?? 1,
     isKeep,
     instanceId: raw?.instanceId ?? null,
     occupies,
@@ -670,11 +672,12 @@ export function buildUpgradeCatalog(input = {}) {
 
   for (const [posId, posEntry] of Object.entries(rawPositions)) {
     const positionKind = posEntry?.positionKind ?? (posId.startsWith('J') || /^Jewel/i.test(posId) ? 'jewel' : 'equipment');
+    const slotKey = posEntry?.slotKey ?? posEntry?.keepItem?.slotKey ?? posEntry?.currentItem?.slotKey ?? posId;
     const rawList = Array.isArray(posEntry) ? posEntry : (Array.isArray(posEntry?.candidates) ? posEntry.candidates : []);
     const list = [];
     let hasKeep = false;
     for (const rawCand of rawList) {
-      const normalized = normalizeCandidate(rawCand, posId, positionKind);
+      const normalized = normalizeCandidate({ ...rawCand, slotKey: rawCand?.slotKey ?? slotKey }, posId, positionKind);
       if (normalized.isKeep) hasKeep = true;
       list.push(normalized);
       if (normalized.candidateId) candidatesById.set(`${posId}::${normalized.candidateId}`, normalized);
@@ -683,6 +686,7 @@ export function buildUpgradeCatalog(input = {}) {
       const keepBaseline = posEntry?.keepItem ?? posEntry?.currentItem ?? {};
       const keepCand = normalizeCandidate({
         ...keepBaseline,
+        slotKey: keepBaseline.slotKey ?? slotKey,
         candidateId: `keep:${posId}`,
         isKeep: true,
       }, posId, positionKind);
@@ -692,6 +696,7 @@ export function buildUpgradeCatalog(input = {}) {
     byPosition[posId] = {
       positionId: posId,
       positionKind,
+      slotKey,
       candidates: list,
     };
   }
@@ -764,10 +769,10 @@ function buildItemSnapshotFromBuildData(buildData, slotKey, ledger, sourceMask, 
     ].filter(s => s.slotKey === slotKey && s.side === side);
     if (!matchingSources.length) continue;
 
-    if (isGlobalAdditiveRow(row)) {
+    if (isPlannerAdditiveRow(row)) {
       let sumS = 0;
       for (const s of matchingSources) {
-        const val = Number.isFinite(s.effectiveValue) ? s.effectiveValue : s.rawValue;
+        const val = plannerSourceValue(row, s);
         if (Number.isFinite(val)) sumS += toScaledInt(val);
       }
       if (sumS !== 0) addScaledMap(itemContributions, row.rowKey, sumS);
@@ -815,7 +820,7 @@ function normalizePositionItem(rawItem, positionId, positionKind) {
   let finalScaled = contribsScaled;
   let unmodeledEffects = Array.isArray(rawItem?.unmodeledEffects) ? [...rawItem.unmodeledEffects] : [];
   if (!Object.keys(finalScaled).length && Array.isArray(rawItem?.affixes) && rawItem.affixes.length) {
-    const ev = evaluateCandidateLegality({ ...rawItem, isKeep: false }, { positionKind });
+    const ev = evaluateCandidateLegality({ ...rawItem, slotKey: rawItem.slotKey ?? positionId, isKeep: false }, { positionKind });
     finalScaled = ev.contributionsScaled;
     unmodeledEffects = ev.unmodeledEffects;
   }
@@ -827,6 +832,7 @@ function normalizePositionItem(rawItem, positionId, positionKind) {
     isKeep: true,
     instanceId: rawItem?.instanceId ?? null,
     slotKey: rawItem?.slotKey ?? positionId,
+    weaponSet: rawItem?.weaponSet ?? 1,
     rarity: rawItem?.rarity ?? null,
     title: rawItem?.title ?? null,
     name: rawItem?.name ?? rawItem?.title ?? null,
@@ -1124,8 +1130,8 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
         scope: row.scope,
         labelByLang: row.labelByLang,
       });
-      if (isGlobalAdditiveRow(row) && Number.isFinite(projected.filteredValue)) {
-        baselineScaled[row.rowKey] = toScaledInt(projected.filteredValue);
+      if (isPlannerAdditiveRow(row) && Number.isFinite(plannerRowValue(projected))) {
+        baselineScaled[row.rowKey] = toScaledInt(plannerRowValue(projected));
       }
     }
 
@@ -1313,18 +1319,20 @@ export function buildUpgradeProblem(input = {}, catalog = null) {
         if (!cmp.comparable) {
           throw new UpgradeProblemInputError(`目标 "${metricKey}" 当前口径不可与参照对比（原因：${cmp.reason}）。`);
         }
-        if (!Number.isFinite(refRow?.filteredValue)) {
+        const referenceValue = plannerRowValue(refRow);
+        if (!Number.isFinite(referenceValue)) {
           throw new UpgradeProblemInputError(`参照配装在 "${metricKey}" 没有可用的当前口径数值。`);
         }
         const delta = mode === 'reference_plus' ? Number(g.delta || 0) : 0;
-        targetValue = fromScaledInt(toScaledInt(refRow.filteredValue) + toScaledInt(delta));
+        targetValue = fromScaledInt(toScaledInt(referenceValue) + toScaledInt(delta));
       } else {
         const refRow = refProjectedByKey.get(metricKey);
-        if (!Number.isFinite(refRow?.filteredValue)) {
+        const referenceValue = plannerRowValue(refRow);
+        if (!Number.isFinite(referenceValue)) {
           throw new UpgradeProblemInputError(`手工模式下参照对比目标 "${metricKey}" 缺少参照数值。`);
         }
         const delta = mode === 'reference_plus' ? Number(g.delta || 0) : 0;
-        targetValue = fromScaledInt(toScaledInt(refRow.filteredValue) + toScaledInt(delta));
+        targetValue = fromScaledInt(toScaledInt(referenceValue) + toScaledInt(delta));
       }
     }
     if (!Number.isFinite(targetValue)) {
@@ -1564,6 +1572,7 @@ function reconstructTemplateCandidate(catalog, positionId, positionKind, templat
   }
   const cand = normalizeCandidate({
     candidateId: template.candidateId || `tpl:${positionId}:${stableHash(template)}`,
+    slotKey: template.slotKey ?? catalog.byPosition?.[positionId]?.slotKey ?? positionId,
     isKeep: false,
     instanceId: template.instanceId ?? null,
     occupies: template.occupies,
@@ -2336,7 +2345,7 @@ export function listPlannerMetrics({ curLedger = null, refLedger = null } = {}, 
   });
 
   for (const row of [...(curLedger?.rows ?? []), ...(refLedger?.rows ?? [])]) {
-    if (!isGlobalAdditiveRow(row)) continue;
+    if (!isPlannerAdditiveRow(row)) continue;
     const meta = defaultMetricMeta(row.rowKey, {
       statKey: row.statKey ?? null,
       kind: row.kind,

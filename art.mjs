@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
+import { activeAssetsDir } from './assets-store.mjs';
 
 const pending = new Map();
 const unavailable = new Map();
@@ -66,7 +67,7 @@ function loadArtIndex(rootDir, dataDir = rootDir) {
   let count = exact.size;
 
   const candidates = [];
-  if (dataDir) candidates.push([join(dataDir, '.assets-cache', 'art-index.json.gz'), 'cache']);
+  if (dataDir) candidates.push([join(activeAssetsDir(dataDir), 'art-index.json.gz'), 'cache']);
   if (rootDir) {
     candidates.push([join(rootDir, 'assets', 'art-index.json.gz'), 'builtin']);
     candidates.push([join(rootDir, 'data', 'art-index.json.gz'), 'legacy']);

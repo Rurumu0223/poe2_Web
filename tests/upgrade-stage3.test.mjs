@@ -13,7 +13,9 @@ import {
   listPlannerMetrics,
 } from '../upgrade-planner.mjs';
 import { buildRealPositionCatalog, summarizePositionPotentials } from '../upgrade-catalog-builder.mjs';
-import { proposeUpgrades, revalidatePlanThresholds } from '../upgrade-solver.mjs';
+import { enumerateClassAffixes } from '../mod-affixes.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, searchTradeStats } from '../trade-search.mjs';
+import { proposeUpgrades, relaxPurchaseThresholds, revalidatePlanThresholds } from '../upgrade-solver.mjs';
 import { buildTradeBatchForPlan, buildTradeDraftForPlanPosition } from '../upgrade-trade-bridge.mjs';
 import { importTradeWishlistBatch, listTradeWishlist } from '../trade-wishlist.mjs';
 
@@ -22,6 +24,121 @@ const SPELL_KEY = 'mod:spell_damage_inc:increased:%:global|perm';
 const FIRE_KEY = 'stat:FireResist:points:global';
 const COLD_KEY = 'stat:ColdResist:points:global';
 const LIGHT_KEY = 'stat:LightningResist:points:global';
+const RARITY_KEY = 'mod:item_rarity_inc:increased:%:global|perm';
+
+test('review plans preserve rarity at +0 and export one combined official stat floor', () => {
+  const pool = enumerateClassAffixes({ rootDir: ROOT_DIR }, { slug: 'Amulets', pools: ['normal'], itemLevel: 82 });
+  const affix = modId => {
+    const entry = pool.affixes.find(row => row.modId === modId);
+    assert.ok(entry);
+    return { ...entry, rollValues: entry.rollRanges.map(([, max]) => max) };
+  };
+  const catalog = buildUpgradeCatalog({ byPosition: { A: { positionKind: 'equipment', candidates: [{
+    candidateId: 'review-amulet', rarity: 'RARE', slug: 'Amulets', baseName: 'Gold Amulet', itemLevel: 82,
+    affixes: [affix('ItemFoundRarityIncreasePrefix_47'), affix('BaseSpirit_54')],
+  }] } } });
+  const problem = buildUpgradeProblem({
+    sourceMode: 'manual', baselineMode: 'fixed_plus_positions',
+    fixedContributions: { [RARITY_KEY]: 78 },
+    positions: [{ positionId: 'A', positionKind: 'equipment', currentItem: {
+      slug: 'Amulets', baseName: 'Absent Amulet', itemLevel: 82,
+      contributions: { [RARITY_KEY]: 16, 'stat:Spirit:flat:global': 50 },
+      grantedSkills: [{ name: 'Cast on Critical', level: 18 }],
+    } }],
+    goals: [], guardOnlyKeys: [RARITY_KEY, 'stat:Spirit:flat:global'],
+  }, catalog);
+  const replacements = [{ positionId: 'A', candidateId: 'review-amulet' }];
+  const relaxed = relaxPurchaseThresholds(problem, catalog, null, replacements);
+  assert.equal(relaxed.validated.mechanismStatus, 'needs_review');
+  assert.equal(relaxed.validated.feasibility, 'incomplete_data');
+  assert.equal(relaxed.validated.metrics.find(row => row.metricKey === RARITY_KEY).worstCaseAfter, 94);
+  assert.deepEqual(relaxed.relaxedThresholdsByPos.A[0][0], { min: 16, max: 19 });
+  const plan = { replacements, difficulty: relaxed, validated: relaxed.validated };
+  const item = buildTradeBatchForPlan(problem, catalog, plan, { ctx: { baseRoot: ROOT_DIR } }).items[0];
+  const rarity = item.draft.stats.find(row => row.statId === 'explicit.stat_3917489142');
+  assert.equal(rarity.min, 16);
+  assert.equal(rarity.max, null);
+  assert.equal(rarity.group, 'prefix');
+  assert.deepEqual(item.compiled.feasibilityIssues, []);
+
+  const doubleCatalog = buildUpgradeCatalog({ byPosition: { A: { positionKind: 'equipment', candidates: [{
+    candidateId: 'double-rarity', rarity: 'RARE', slug: 'Amulets', baseName: 'Gold Amulet', itemLevel: 82,
+    affixes: [affix('ItemFoundRarityIncreasePrefix_47'), affix('ItemFoundRarityIncrease_40')],
+  }] } } });
+  const doublePlan = {
+    replacements: [{ positionId: 'A', candidateId: 'double-rarity' }],
+    difficulty: { requiredAffixIndexesByPos: { A: [0, 1] }, relaxedThresholdsByPos: { A: { 0: [{ min: 17, max: 19 }], 1: [{ min: 16, max: 18 }] } } },
+  };
+  const combined = buildTradeBatchForPlan(problem, doubleCatalog, doublePlan, { ctx: { baseRoot: ROOT_DIR } }).items[0];
+  assert.equal(combined.draft.stats.length, 1);
+  assert.equal(combined.draft.stats[0].min, 33);
+  assert.equal(combined.draft.stats[0].max, null);
+  assert.deepEqual(combined.compiled.queryPayload.query.stats[0].filters, [{ id: 'explicit.stat_3917489142', value: { min: 33 } }]);
+  assert.deepEqual(combined.compiled.feasibilityIssues, []);
+  const bounded = buildTradeBatchForPlan(problem, doubleCatalog, {
+    ...doublePlan,
+    difficulty: { ...doublePlan.difficulty, relaxedThresholdsByPos: { A: { 0: [{ min: 17, max: 18 }], 1: [{ min: 16, max: 18 }] } } },
+  }, { ctx: { baseRoot: ROOT_DIR } }).items[0];
+  assert.equal(bounded.draft.stats[0].min, 33);
+  assert.equal(bounded.draft.stats[0].max, 36);
+  const incompleteTree = proposeUpgrades({
+    ...problem,
+    context: { ...problem.context, sourceMask: { ...problem.context.sourceMask, tree: true }, treeCompleteness: { available: false } },
+  }, catalog);
+  assert.equal(incompleteTree.plans.length, 0);
+  assert.notEqual(incompleteTree.proofs.minChanges, 'proven_infeasible');
+});
+
+test('planner rejects beyond-pool purchases before ranking and keeps edited bounds explicit', () => {
+  const ctx = { baseRoot: ROOT_DIR };
+  const catalog = buildUpgradeCatalog({ byPosition: { R: { positionKind: 'equipment', candidates: [50, 40].map(value => ({
+    candidateId: `fire-${value}`, rarity: 'RARE', slug: 'Rings', baseName: 'Iron Ring', itemLevel: 82,
+    affixes: [{ affixType: 'suffix', pool: 'normal', modId: `fire-${value}`, template: `+${value}% to Fire Resistance`, rollRanges: [[value, value]], rollValues: [value] }],
+  })) } } });
+  const problem = buildUpgradeProblem({
+    sourceMode: 'manual', baselineMode: 'fixed_plus_positions', fixedContributions: {},
+    positions: [{ positionId: 'R', positionKind: 'equipment', currentItem: { slug: 'Rings', baseName: 'Iron Ring', contributions: {} } }],
+    goals: [{ metricKey: FIRE_KEY, mode: 'absolute', target: 40 }],
+  }, catalog);
+  const solved = proposeUpgrades(problem, catalog, { tradeContext: ctx });
+  assert.ok(solved.stats.purchaseRejectedCount > 0);
+  assert.ok(solved.plans.length);
+  assert.ok(solved.plans.every(plan => plan.replacements.every(rep => rep.candidateId === 'fire-40')));
+  const crowdedCatalog = buildUpgradeCatalog({ byPosition: { R: { positionKind: 'equipment', candidates: [
+    ...Array.from({ length: 49 }, (_, index) => ({ ...catalog.byPosition.R.candidates.find(candidate => candidate.candidateId === 'fire-50'), candidateId: `over-${index}` })),
+    catalog.byPosition.R.candidates.find(candidate => candidate.candidateId === 'fire-40'),
+  ] } } });
+  const crowded = proposeUpgrades(problem, crowdedCatalog, { tradeContext: ctx });
+  assert.ok(crowded.plans.some(plan => plan.replacements.some(rep => rep.candidateId === 'fire-40')));
+  const rejectedCatalog = buildUpgradeCatalog({ byPosition: { R: { positionKind: 'equipment', candidates: catalog.byPosition.R.candidates.filter(candidate => candidate.candidateId === 'fire-50') } } });
+  const rejected = proposeUpgrades(problem, rejectedCatalog, { tradeContext: ctx });
+  assert.equal(rejected.plans.length, 0);
+  assert.notEqual(rejected.proofs.minChanges, 'proven_infeasible');
+  const over = buildTradeBatchForPlan(problem, catalog, {
+    replacements: [{ positionId: 'R', candidateId: 'fire-50' }],
+    difficulty: { requiredAffixIndexesByPos: { R: [0] } },
+  }, { ctx }).items[0];
+  assert.equal(over.readiness, 'blocked');
+  assert.equal(over.compiled.ready, false);
+  assert.equal(over.compiled.tradeUrl, null);
+  assert.ok(over.compiled.feasibilityIssues.some(issue => issue.code === 'exceeds_slot_max'));
+  const edited = revalidatePlanThresholds(problem, catalog, [{ positionId: 'R', candidateId: 'fire-40' }], { R: { 0: [{ min: 999, max: 999 }] } }, { R: [0] });
+  assert.equal(edited.difficulty.relaxedThresholdsByPos.R[0][0].min, 999);
+  assert.equal(edited.validated.valid, false);
+  const invalid = buildTradeBatchForPlan(problem, catalog, {
+    replacements: [{ positionId: 'R', candidateId: 'fire-40' }],
+    difficulty: edited.difficulty,
+    validated: edited.validated,
+  }, { ctx }).items[0];
+  assert.equal(invalid.compiled.ready, false);
+  assert.equal(invalid.compiled.tradeUrl, null);
+
+  const rarityStat = searchTradeStats(ctx, { query: 'rarity of items found', category: 'accessory.amulet' }).items.find(row => row.id === 'explicit.stat_3917489142');
+  assert.equal(rarityStat.tierLadder.maxRoll, 19);
+  assert.equal(rarityStat.tierLadder.combinedMaxRoll, 37);
+  const draft = buildTradeDraftFromItem({ rarity: 'RARE', type: 'Amulet', baseName: 'Gold Amulet', raw: 'Item Level: 82\nImplicits: 0\n19% increased Rarity of Items found' }, { ctx });
+  assert.deepEqual(compileTradeLink(draft, ctx).feasibilityIssues, []);
+});
 
 test('purchase validation excludes optional affixes and retains the required base', () => {
   const catalog = buildUpgradeCatalog({ byPosition: {
@@ -224,14 +341,14 @@ test('Real-build position extraction populates affixes, grantedSkills, tree-impa
   assert.equal(noGearProb.positions.find(p => p.positionId === 'Weapon 1').locked, true);
   assert.equal(noGearProb.positions.find(p => p.positionId === 'Weapon 1').lockReason, 'source_excluded');
 
-  // Ordinary range mod on Ring 1 (e.g. Adds 6 to 12 Physical Damage) -> verifiedIndependent tradeoff, NOT blocking feasible solve!
+  // Range damage is a numeric planning metric using the lower endpoint.
   fakeBuild.modifierLedgers[1].rows.push({
     rowKey: 'mod:adds physical damage to attacks:range:flat:global|perm',
     kind: 'range',
     operation: 'range',
     scope: { locality: 'global', conditional: false },
     groups: {
-      equipment: { count: 1, valueMin: 6, valueMax: 12, sources: [{ side: 'current', slotKey: 'Ring 1', lineByLang: { en: 'Adds 6 to 12 Physical Damage to Attacks' } }] },
+      equipment: { count: 1, valueMin: 6, valueMax: 12, sources: [{ side: 'current', slotKey: 'Ring 1', valueMin: 6, valueMax: 12, lineByLang: { en: 'Adds 6 to 12 Physical Damage to Attacks' } }] },
       tree: { count: 0, sources: [] },
       jewel: { count: 0, sources: [] },
     },
@@ -242,9 +359,11 @@ test('Real-build position extraction populates affixes, grantedSkills, tree-impa
     build: fakeBuild,
     swappablePositionIds: ['Ring 1'],
     goals: [{ metricKey: FIRE_KEY, mode: 'absolute', target: 70 }],
-    allowLossKeys: [SPELL_KEY],
+    allowLossKeys: [SPELL_KEY, 'mod:adds physical damage to attacks:range:flat:global|perm'],
   });
-  assert.equal(ringWithRangeProb.positions.find(p => p.positionId === 'Ring 1').currentItem.mechanisms[0].verifiedIndependent, true);
+  const rangeItem = ringWithRangeProb.positions.find(p => p.positionId === 'Ring 1').currentItem;
+  assert.equal(rangeItem.contributions['mod:adds physical damage to attacks:range:flat:global|perm'], 6);
+  assert.ok(!rangeItem.mechanisms.some(effect => effect.rowKey?.includes(':range:')));
   const ringCatalog = buildUpgradeCatalog({
     byPosition: {
       'Ring 1': {
@@ -266,7 +385,7 @@ test('Real-build position extraction populates affixes, grantedSkills, tree-impa
   const ringSolved = proposeUpgrades(ringWithRangeProb, ringCatalog);
   assert.equal(ringSolved.plans.length, 1);
   assert.equal(ringSolved.plans[0].validated.mechanismStatus, 'tradeoff_notice');
-  assert.equal(ringSolved.plans[0].validated.mechanismChanges.length, 1);
+  assert.equal(ringSolved.plans[0].validated.mechanismChanges.length, 0);
 });
 
 test('Unrelated fixed-slot Mana/Armour guards never drown out goal metrics and complete rapidly', () => {
@@ -672,6 +791,8 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   });
   assert.equal(revalOut.status, 200);
   assert.equal(revalOut.json.validated.feasibility, 'infeasible');
+  assert.equal(revalOut.json.tradeBatch.items[0].compiled.ready, false);
+  assert.equal(revalOut.json.tradeBatch.items[0].compiled.tradeUrl, null);
 
   // 5. Trade-draft endpoint + wishlist batch deduplication
   const draftOut = await postJson('/api/upgrade/trade-draft', {

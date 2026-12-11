@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import test from 'node:test';
+import { checkPobVersions } from '../pob-versions.mjs';
+
+test('tool and engine versions are independent and compare actual versions despite contradictory upstream flags', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-versions-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  await writeFile(join(directory, 'PoE2', 'manifest.xml'), '<Version number="0.24.0" />');
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (args[0] === '--version') return 'pob2 0.1.12 (poe2)';
+    if (args.includes('--cli')) return { cli: { current: '0.1.12', latest: '0.1.18', upToDate: false } };
+    return { state: 'up_to_date', localPobVersion: '0.23.0', remotePobVersion: '0.25.0', dataVersion: 'data-28' };
+  };
+  const local = await checkPobVersions(directory, cli);
+  assert.equal(local.tool.localVersion, '0.1.12');
+  assert.equal(local.engine.localVersion, '0.24.0');
+  assert.equal(local.tool.state, 'unknown');
+  assert.equal(commands.length, 1);
+  const remote = await checkPobVersions(directory, cli, { remote: true,
+    fetchRemote: async () => ({ ok: true, body: JSON.stringify({ tag_name: 'v0.25.0', html_url: 'https://example.com/engine' }) }) });
+  assert.equal(remote.tool.state, 'outdated');
+  assert.equal(remote.engine.state, 'outdated');
+  assert.equal(remote.engine.localVersion, '0.24.0');
+  assert.equal(remote.engine.remoteVersion, '0.25.0');
+  assert.equal(remote.engine.source, 'official');
+  const unavailable = await checkPobVersions(join(directory, 'missing'), async () => { throw new Error('offline'); },
+    { remote: true, fetchRemote: async () => { throw new Error('offline'); } });
+  assert.equal(unavailable.tool.state, 'unknown');
+  assert.equal(unavailable.engine.state, 'unknown');
+});

@@ -80,6 +80,12 @@
             <span class="setup-badge" id="setup-pob-badge">检测中</span>
           </div>
           <div class="setup-kv" id="setup-pob-kv"></div>
+          <div class="setup-kv" id="setup-pob-versions"></div>
+          <div class="setup-code-actions">
+            <button class="button" id="setup-check-pob" type="button">检测工具与引擎新版</button>
+            <a class="button" href="https://github.com/Path-of-Agents/pob4agents/releases" target="_blank" rel="noopener noreferrer">pob4agents2 发布页</a>
+            <a class="button" href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases" target="_blank" rel="noopener noreferrer">PoB2 发布页</a>
+          </div>
           <div class="setup-dir-form">
             <label class="setup-field">
               <span>pob4agents2 安装目录（含 <code>bin\pob2.exe</code> 或 <code>pob2.exe</code>）</span>
@@ -286,13 +292,9 @@
             </div>
             <div class="modifier-summary-bar" id="modifier-summary-bar"></div>
             <div class="modifier-list" id="modifier-list"></div>
+            <div id="planner-pool-content" class="planner-pool-content" hidden></div>
           </div>
           <div id="model-limit" class="model-limit" hidden></div>
-        </section>
-
-        <section class="panel planner-pool-panel" id="planner-pool-panel" hidden>
-          <div class="panel-title"><div><h2>已选物品词条池</h2><p>所选装备与珠宝的词条合计</p></div></div>
-          <div id="planner-pool-content"></div>
         </section>
 
         <section class="panel gear-panel reference-gear" id="reference-panel" aria-labelledby="reference-heading" hidden>

@@ -151,6 +151,7 @@ const CONDITION_PATTERNS = [
   /\b(on (?:kill|hit|block|critical hit|full life|low life|full energy shield|low mana)[^.;,]*)/i,
   /\b(for each [^.;,]+)/i,
   /\b(per \d+ [^.;,]+)/i,
+  /\b(every \d+(?:\.\d+)? seconds?[^.;,]*)/i,
   /\b(recently)\b/i,
   /\b(in your presence)\b/i,
 ];
@@ -183,10 +184,10 @@ export const COMPOSITE_EXPANSIONS = new Map([
 ]);
 
 const NUMBER_RE = /(?<![\w.])[+-]?\d+(?:\.\d+)?%?(?![\w.])/g;
-const RANGE_RE = /^adds\s+(\d+(?:\.\d+)?)\s+to\s+(\d+(?:\.\d+)?)\s+(.+)$/i;
-const ADDITIVE_RE = /\b(?:increased|reduced|chance to|to maximum|faster|slower|regenerate|additional|gain)\b|^[+-]\d/i;
+const RANGE_RE = /^(adds|.+?\b(?:deal|deals|gain|gains|have))\s+(\d+(?:\.\d+)?)\s+to\s+(\d+(?:\.\d+)?)\s+((?:(?:added|additional|attack|spell)\s+)*(?:physical|fire|cold|lightning|chaos|elemental)\s+damage.*)$/i;
+const ADDITIVE_RE = /\b(?:increased|reduced|chance to|to maximum|faster|slower|regenerate|regeneration|additional|gain|gains|gained|grants|recover|restore)\b|^[+-]\d/i;
 const MORE_LESS_RE = /\b(?:more|less)\b/i;
-const COMPLEX_RE = /\b(?:at most|at least|up to|instead|doubled|tripled|maximum of|(?:passives|passive skills) in (?:(?:its|the) )?radius|equal to)\b/i;
+const COMPLEX_RE = /\b(?:at most|at least|up to|instead|doubled|tripled|maximum of|(?:passives|passive skills) in (?:(?:its|the) )?radius|grants? skill|grants? (?:level )?\d+\s+(?!life\b|mana\b|rage\b|guard\b|charges?\b)|trigger)\b/i;
 
 function cleanLine(raw) {
   return String(passiveText(raw) ?? '')
@@ -323,11 +324,12 @@ export function parseModifierLine(rawEn, translatedByLang = {}, context = {}) {
   // 1. Range damage lines: "Adds 12 to 24 Fire Damage ..."
   const rangeMatch = en.match(RANGE_RE);
   if (rangeMatch) {
-    const valueMin = Number(rangeMatch[1]);
-    const valueMax = Number(rangeMatch[2]);
-    const tail = rangeMatch[3].trim();
-    const normKey = `adds ${tail.toLowerCase()}`;
-    const enLabel = `Adds # to # ${tail}`;
+    const prefix = rangeMatch[1];
+    const valueMin = Number(rangeMatch[2]);
+    const valueMax = Number(rangeMatch[3]);
+    const tail = rangeMatch[4].trim();
+    const normKey = `${prefix} ${tail}`.toLowerCase();
+    const enLabel = `${prefix} # to # ${tail}`;
     const locTw = twLine.replace(/\d+(?:\.\d+)?\s*(?:至|到|-|–)\s*\d+(?:\.\d+)?/, '#–#');
     const locCn = cnLine.replace(/\d+(?:\.\d+)?\s*(?:至|到|-|–)\s*\d+(?:\.\d+)?/, '#–#');
     return {
@@ -352,8 +354,12 @@ export function parseModifierLine(rawEn, translatedByLang = {}, context = {}) {
   }
 
   // 2. Single-number numeric modifiers
-  const numbers = [...en.matchAll(NUMBER_RE)];
-  if (numbers.length === 1 && !/[<>]|(?:every)\s+\d/i.test(en) && !COMPLEX_RE.test(en)) {
+  const conditionStart = conditional ? en.toLowerCase().indexOf(condition.toLowerCase()) : -1;
+  const conditionEnd = conditionStart + (condition?.length ?? 0);
+  const numbers = [...en.matchAll(NUMBER_RE)].filter(match => conditionStart < 0
+    || match.index < conditionStart || match.index >= conditionEnd);
+  const numericExpression = conditionStart < 0 ? en : en.slice(0, conditionStart) + en.slice(conditionEnd);
+  if (numbers.length === 1 && !/[<>]|(?:every)\s+\d/i.test(numericExpression) && !COMPLEX_RE.test(numericExpression)) {
     const [{ 0: token, index }] = numbers;
     const isPct = token.endsWith('%');
     const numericRaw = Number(token.replace('%', ''));

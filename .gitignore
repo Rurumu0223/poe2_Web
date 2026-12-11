@@ -14,3 +14,5 @@
 /.env
 /.env.*
 /pob4agents2/
+/release-signing/
+**/private-key.pem

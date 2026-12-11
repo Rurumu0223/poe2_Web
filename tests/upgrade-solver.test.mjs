@@ -23,6 +23,39 @@ function metricVal(planResult, key) {
   return planResult.metrics.find(m => m.metricKey === key);
 }
 
+test('independent bounds preserve joint conflicts, change limits, lower-is-better goals, and multi-slot safety', () => {
+  const { fireResist, coldResist } = fixture.metricKeys;
+  const catalog = buildUpgradeCatalog({ byPosition: { R: { candidates: [
+    { candidateId: 'fire', contributions: { [fireResist]: 20 } },
+    { candidateId: 'cold', contributions: { [coldResist]: 20 } },
+  ] } } });
+  const input = { sourceMode: 'manual', baselineMode: 'fixed_plus_positions', guardOnlyKeys: [],
+    positions: [{ positionId: 'R', currentItem: { contributions: {} } }],
+    goals: [fireResist, coldResist].map(metricKey => ({ metricKey, mode: 'absolute', target: 20 })),
+  };
+  const conflict = proposeUpgrades(buildUpgradeProblem(input, catalog), catalog);
+  assert.equal(conflict.plans.length, 0);
+  assert.equal(conflict.proofs.minChanges, 'proven_infeasible');
+  assert.ok(conflict.requirementBounds.every(bound => bound.shortfallAtOptimistic === 0), 'Individual reachability cannot establish joint feasibility');
+  const noChanges = proposeUpgrades(buildUpgradeProblem(input, catalog), catalog, { maxChangedPositions: 0 });
+  assert.ok(noChanges.requirementBounds.every(bound => bound.optimisticAfter === 0 && bound.shortfallAtOptimistic === 20));
+
+  const lowerKey = 'stat:FixtureCost:flat:global';
+  const lowerCatalog = buildUpgradeCatalog({ byPosition: { R: { candidates: [{ candidateId: 'lower', contributions: { [lowerKey]: 3 } }] } } });
+  const lower = proposeUpgrades(buildUpgradeProblem({ ...input,
+    positions: [{ positionId: 'R', currentItem: { contributions: { [lowerKey]: 10 } } }],
+    metrics: [{ metricKey: lowerKey, direction: 'lower_is_better' }],
+    goals: [{ metricKey: lowerKey, mode: 'absolute', target: 2 }],
+  }, lowerCatalog), lowerCatalog);
+  assert.equal(lower.requirementBounds[0].optimisticAfter, 3);
+  assert.equal(lower.requirementBounds[0].shortfallAtOptimistic, 1);
+  assert.equal(lower.requirementBounds[0].minimumContributingPositions, null);
+
+  const multiSlotCatalog = buildUpgradeCatalog({ byPosition: { R: { candidates: [{ candidateId: 'multi', occupies: ['R', 'S'], contributions: { [fireResist]: 20 } }] } } });
+  const multiSlot = proposeUpgrades(buildUpgradeProblem({ ...input, positions: [...input.positions, { positionId: 'S', currentItem: { contributions: {} } }] }, multiSlotCatalog), multiSlotCatalog);
+  assert.deepEqual(multiSlot.requirementBounds, [], 'Multi-slot displacement needs full validation');
+});
+
 test('real catalog does not verify a base missing from the index', () => {
   const metricKey = 'mod:cast_speed_inc:increased:%:global|perm';
   const problem = buildUpgradeProblem({

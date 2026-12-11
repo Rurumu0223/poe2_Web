@@ -1,3 +1,4 @@
+import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
@@ -83,7 +84,7 @@ test('the updater retains the active pack when a declared companion is unavailab
   const files = new Set([manifest.file, ...Object.keys(manifest.companions)]);
   const mirror = createServer((request, response) => {
     const name = request.url.slice(1);
-    if (name === 'l10n-manifest.json') return response.end(JSON.stringify(manifest));
+    if (name === 'l10n-manifest.json') return response.end(JSON.stringify(signTestRelease(manifest)));
     if (name === 'trade-affix-links.json.gz' || !files.has(name)) {
       response.statusCode = 404;
       return response.end();
@@ -105,7 +106,7 @@ test('the updater retains the active pack when a declared companion is unavailab
     }
     await rmdir(directory);
   });
-  const job = startUpdateJob('l10n', { rootDir: baseRoot, baseRoot, dataDir: directory });
+  const job = startUpdateJob('l10n', { releasePublicKey: testReleasePublicKey, rootDir: baseRoot, baseRoot, dataDir: directory });
   for (let i = 0; i < 100 && !['done', 'error'].includes(job.status); i++) await delay(30);
   assert.equal(job.status, 'error');
   assert.match(job.error, /trade-affix-links\.json\.gz/);

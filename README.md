@@ -29,6 +29,14 @@
 
 启动脚本的目录参数也可用 `POB4AGENTS2_DIR` 设置。已有独立运行目录时，查看器沿用 `POB2_RUNTIME_DIR`。页面提示引擎未就绪时，在该安装对应的 PowerShell 环境里执行 `pob2 bootstrap`，完成后刷新页面。[pob4agents2 安装与初始化](https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言)
 
+## 发布与签名
+
+公开源码和更新包由 GitHub 仓库权限控制上传。三个在线更新清单使用 Ed25519 签名，客户端内置公钥，并在安装前校验签名和文件 SHA-256。
+
+维护者的私钥保存在仓库外的 `%LOCALAPPDATA%\poe2_Web\release-signing\private-key.pem`，也可用 `POE2_RELEASE_PRIVATE_KEY` 指定私钥文件路径。私钥文件应仅当前用户可读写，并单独备份。克隆源码可用于开发构建，官方发布还需要匹配内置公钥的私钥和 GitHub 仓库写权限。
+
+同步版本号后，运行 `desktop/build.ps1 -Action Build` 构建 Windows 安装包与便携包，再运行 `node scripts/build-releases.mjs` 生成签名分包，最后运行 `node scripts/publish-releases.mjs` 上传到 GitHub Releases。发布脚本通过本机 Git 凭据管理器获取授权。
+
 ## 代码入口
 
 | 文件 | 用途 |

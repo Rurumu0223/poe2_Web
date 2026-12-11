@@ -1,6 +1,8 @@
 import {
   canCompareCombinedDps,
   canCompareLedgerRow,
+  isPlannerAdditiveRow,
+  plannerSourceValue,
   projectLedgerRow,
   roundVal,
 } from './modifier-projection.js';
@@ -28,6 +30,9 @@ const UI_TEXT = {
     colAction: '操作',
     colPlanTarget: '計畫值',
     colLock: '鎖',
+    colItemTotal: '裝備值',
+    colGain: '提升值',
+    rangePlanningTip: '點傷按傷害下限計算。計畫值填換裝後下限，提升值為下限的變化量。',
     colReference: '參照',
     colDelta: '差值',
     sourceCount: n => `${n} 處`,
@@ -40,11 +45,16 @@ const UI_TEXT = {
     tagRune: '符文',
     tagEnchant: '附魔',
     tagCorrupt: '腐化',
+    tagDesecrated: '褻瀆',
+    tagFractured: '破裂',
     tagUnique: '傳奇',
     tagItemMeta: '物品詞綴',
     tagUnparsed: '未解析',
     tagFixed: '固定',
     poolSectionHeading: '已選物品關聯詞條',
+    splitAllSources: (count, total) => total ? `全部來源 (${count}) · ${total}` : `全部來源 (${count})`,
+    splitPoolSources: (count, total) => total ? `已選計算來源 (${count}) · ${total}` : `已選計算來源 (${count})`,
+    splitPoolEmpty: '目前所選裝備無此詞條',
     otherSectionPrefix: '',
     expandTip: '展開來源明細',
     collapseTip: '收起來源明細',
@@ -99,6 +109,9 @@ const UI_TEXT = {
     colAction: '操作',
     colPlanTarget: '计划值',
     colLock: '锁',
+    colItemTotal: '装备值',
+    colGain: '提升值',
+    rangePlanningTip: '点伤按伤害下限计算。计划值填换装后下限，提升值为下限的变化量。',
     colReference: '参照',
     colDelta: '差值',
     sourceCount: n => `${n} 处`,
@@ -111,11 +124,16 @@ const UI_TEXT = {
     tagRune: '符文',
     tagEnchant: '附魔',
     tagCorrupt: '腐化',
+    tagDesecrated: '亵渎',
+    tagFractured: '破裂',
     tagUnique: '传奇',
     tagItemMeta: '物品词缀',
     tagUnparsed: '未解析',
     tagFixed: '固定',
     poolSectionHeading: '已选物品关联词条',
+    splitAllSources: (count, total) => total ? `全部来源 (${count}) · ${total}` : `全部来源 (${count})`,
+    splitPoolSources: (count, total) => total ? `已选计算来源 (${count}) · ${total}` : `已选计算来源 (${count})`,
+    splitPoolEmpty: '当前所选装备无此词条',
     otherSectionPrefix: '',
     expandTip: '展开来源明细',
     collapseTip: '收起来源明细',
@@ -170,6 +188,9 @@ const UI_TEXT = {
     colAction: 'Action',
     colPlanTarget: 'Target',
     colLock: 'Lock',
+    colItemTotal: 'Item value',
+    colGain: 'Gain',
+    rangePlanningTip: 'Damage ranges use the lower endpoint. Target sets the new minimum damage, and Gain changes that minimum.',
     colReference: 'Reference',
     colDelta: 'Delta',
     sourceCount: n => `${n}`,
@@ -182,11 +203,16 @@ const UI_TEXT = {
     tagRune: 'Rune',
     tagEnchant: 'Enchant',
     tagCorrupt: 'Corrupt',
+    tagDesecrated: 'Desecrated',
+    tagFractured: 'Fractured',
     tagUnique: 'Unique',
     tagItemMeta: 'Item Mod',
     tagUnparsed: 'Unparsed',
     tagFixed: 'Fixed',
     poolSectionHeading: 'Selected Items Modifiers',
+    splitAllSources: (count, total) => total ? `All sources (${count}) · ${total}` : `All sources (${count})`,
+    splitPoolSources: (count, total) => total ? `Selected pool (${count}) · ${total}` : `Selected pool (${count})`,
+    splitPoolEmpty: 'No selected gear source',
     otherSectionPrefix: '',
     expandTip: 'Expand sources',
     collapseTip: 'Collapse sources',
@@ -329,7 +355,7 @@ export function setupModifierPanel({
   $, make, getLang, describeOnHover, hideTooltip, getPinnedKey, refreshPinnedTooltip,
   clearSourceHighlight, highlightEquipment, focusNode, canFocusNode,
   pickDbUrl, openTradeForItem, openTradeForPassive, getItemById,
-  getEquipmentPanel, onAddUpgradeGoal,
+  getEquipmentPanel, onAddUpgradeGoal, makeInlineCopyButton = null,
 }) {
   const activeSources = { equipment: true, tree: true, jewel: true };
   let searchQuery = '';
@@ -489,7 +515,7 @@ export function setupModifierPanel({
         slotKey: src.slotKey,
         itemId: src.itemId,
         nodeId: src.nodeId,
-        onFocus: src.nodeId != null && canFocusNode?.(src.nodeId, sideIdx)
+        onFocus: !planningOverlay && src.nodeId != null && canFocusNode?.(src.nodeId, sideIdx)
           ? () => { hideTooltip?.(); focusNode?.(src.nodeId, sideIdx); }
           : (src.slotKey ? () => highlightEquipment?.(src.slotKey, src.itemId, isRef) : null),
         tradeItem: item || null,
@@ -686,6 +712,8 @@ export function setupModifierPanel({
     if (affixType === 'enchant') return { cls: 'is-enchant', text: t.tagEnchant };
     if (affixType === 'implicit') return { cls: 'is-implicit', text: t.tagImplicit };
     if (affixType === 'corrupted') return { cls: 'is-corrupt', text: t.tagCorrupt };
+    if (affixType === 'desecrated') return { cls: 'is-desecrated', text: t.tagDesecrated };
+    if (affixType === 'fractured') return { cls: 'is-fractured', text: t.tagFractured };
     return null;
   }
 
@@ -719,10 +747,13 @@ export function setupModifierPanel({
     const eqSources = [...(row.filteredGroups?.equipment?.sources ?? []), ...(row.filteredGroups?.jewel?.sources ?? [])];
     if (eqSources.length) {
       const types = new Set(eqSources.map(s => s.affixType).filter(Boolean));
+      const tagKeySet = new Set(eqSources.flatMap(s => s.tagKeys ?? []));
       if (types.has('rune')) addPill('is-rune', t.tagRune);
       if (types.has('enchant')) addPill('is-enchant', t.tagEnchant);
       if (types.has('implicit')) addPill('is-implicit', t.tagImplicit);
       if (types.has('corrupted')) addPill('is-corrupt', t.tagCorrupt);
+      if (types.has('desecrated') || tagKeySet.has('desecrated')) addPill('is-desecrated', t.tagDesecrated);
+      if (types.has('fractured') || tagKeySet.has('fractured')) addPill('is-fractured', t.tagFractured);
       if (eqSources.every(s => s.isUniqueItem)) addPill('is-unique', t.tagUnique);
     }
 
@@ -777,8 +808,181 @@ export function setupModifierPanel({
     btn.setAttribute('aria-pressed', String(state !== 'unlocked'));
   }
 
-  function renderSourcesDrawer(curRow, lang, t, overlay, canPlanRow, key) {
+  function appendEntryLabelWithCopy(container, text, enText, cls = 'mod-drawer-label') {
+    const lbl = make('span', cls, text || '');
+    if (enText && enText !== text) {
+      lbl.dataset.enOriginal = enText;
+      lbl.dataset.enCopyable = '1';
+      if (makeInlineCopyButton) {
+        const wrap = make('span', 'name-copy-wrap');
+        wrap.append(lbl);
+        const copyBtn = makeInlineCopyButton(enText);
+        if (copyBtn) wrap.append(copyBtn);
+        container.append(wrap);
+        return;
+      }
+    }
+    container.append(lbl);
+  }
+
+  function appendEntryMetaTags(infoWrap, entry, t) {
+    if (entry.badge) infoWrap.append(make('span', 'tooltip-badge', entry.badge));
+    const affTag = affixTypeLabel(entry.affixType, t);
+    if (affTag) infoWrap.append(make('span', `mod-scope-pill ${affTag.cls}`, affTag.text));
+    const tagKeys = entry.tagKeys ?? [];
+    for (const [ti, tk] of tagKeys.entries()) {
+      const tagLabel = affixTypeLabel(tk, t);
+      if (tagLabel) infoWrap.append(make('span', `mod-scope-pill ${tagLabel.cls}`, tagLabel.text));
+      else if (entry.tags?.[ti]) infoWrap.append(make('span', 'mod-scope-pill', entry.tags[ti]));
+    }
+    if (entry.tierLabel) infoWrap.append(make('span', `tier-badge is-${entry.tierTone || 'mid'}`, entry.tierLabel));
+  }
+
+  function makeSubLockButton(key, rawSrc, overlay, canPlanRow, t, subLockEntries) {
+    const subBtn = make('button', 'db-link mod-sub-lock-btn');
+    subBtn.type = 'button';
+    const { icon, shackle } = makeLockIconSvg();
+    const subLbl = make('span', 'mod-sub-lock-text', t.subFloorBtnInactive);
+    subBtn.append(icon, subLbl);
+    const syncSub = () => {
+      const rowSt = overlay.getRowState?.(key);
+      const hasGoal = Boolean(rowSt?.hasGoal);
+      const locked = !hasGoal && Boolean(overlay.isSubSourceLocked?.(key, rawSrc));
+      const fullSummary = !hasGoal && rowSt?.lockedState === 'full';
+      subBtn.disabled = !canPlanRow || hasGoal;
+      subBtn.className = `db-link mod-sub-lock-btn${locked ? ' is-locked' : ''}`;
+      shackle.setAttribute('d', locked ? 'M7 10V7a5 5 0 0 1 10 0v3' : 'M7 10V7a5 5 0 0 1 9-3');
+      subLbl.textContent = locked ? t.subFloorBtnActive : t.subFloorBtnInactive;
+      subBtn.title = !canPlanRow
+        ? (rowSt?.lockTitle || '')
+        : hasGoal
+          ? t.subLockGoalDisabled
+          : locked
+            ? (fullSummary ? t.subLockFullTip : t.subLockLocked)
+            : t.subLockUnlocked;
+      subBtn.setAttribute('aria-pressed', String(locked));
+    };
+    syncSub();
+    subBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      overlay.onToggleSubSourceLock?.(key, rawSrc);
+      syncPlanningRow(key);
+    });
+    subLockEntries.push({ rawSrc, syncSub });
+    return subBtn;
+  }
+
+  function renderPlanningSplitDrawer(curRow, lang, t, overlay, canPlanRow, key) {
     const mask = overlay?.sourceMask || activeSources;
+    const sections = buildSectionsForSide(curRow, 0, lang, t, '', mask);
+    if (!sections.length) return null;
+    const matchedEntries = [];
+    const unmatchedEntries = [];
+    for (const sec of sections) {
+      for (const entry of sec.entries) {
+        const isMatched = Boolean(
+          entry._rawSource
+          && (entry.sourceType === 'equipment' || entry.sourceType === 'jewel')
+          && overlay.isSourceSwappable?.(entry._rawSource),
+        );
+        if (isMatched) matchedEntries.push(entry);
+        else unmatchedEntries.push(entry);
+      }
+    }
+    const leftEntries = [...matchedEntries, ...unmatchedEntries];
+    if (!leftEntries.length) return null;
+
+    const rowSt = overlay.getRowState?.(key);
+    const leftTotalText = curRow.filteredSourceCount > 0 ? displayValueForRow(curRow, t) : '';
+    const computedPoolSum = matchedEntries.reduce((sum, entry) => {
+      const src = entry._rawSource;
+      const v = src ? plannerSourceValue(curRow, src) : null;
+      return Number.isFinite(v) ? sum + v : sum;
+    }, 0);
+    const poolSumVal = Number.isFinite(rowSt?.poolValue)
+      ? rowSt.poolValue
+      : (matchedEntries.length ? computedPoolSum : null);
+    const rightTotalText = Number.isFinite(poolSumVal)
+      ? `${signedFmt.format(poolSumVal)}${rowSt?.unit || curRow.unit || ''}`
+      : '';
+
+    const drawer = make('div', 'mod-sources-split');
+    const subLockEntries = [];
+
+    const leftHead = make('div', 'mod-split-head is-left', t.splitAllSources(leftEntries.length, leftTotalText));
+    const rightHead = make('div', 'mod-split-head is-right', t.splitPoolSources(matchedEntries.length, rightTotalText));
+    drawer.append(leftHead, rightHead);
+
+    for (let idx = 0; idx < leftEntries.length; idx++) {
+      const entry = leftEntries[idx];
+      const isMatched = idx < matchedEntries.length;
+
+      // Left cell (full build sources, matched hoisted & highlighted, unmatched dimmed below)
+      const leftCell = make('div', `mod-split-cell is-left ${isMatched ? 'is-matched-source' : 'is-dimmed-source'}`);
+      const leftLine = make('div', `mod-drawer-entry${isMatched ? ' is-matched-source' : ' is-dimmed-source'}`);
+      const infoWrap = make('div', 'mod-drawer-main');
+      appendEntryMetaTags(infoWrap, entry, t);
+      appendEntryLabelWithCopy(infoWrap, entry.label || '', entry.labelEn || '', 'mod-drawer-label');
+      if (entry.note) {
+        const noteSpan = make('small', 'mod-drawer-note', entry.note);
+        if (entry.noteEn) {
+          noteSpan.dataset.enOriginal = entry.noteEn;
+          noteSpan.dataset.enCopyable = '1';
+        }
+        infoWrap.append(noteSpan);
+      }
+      if (entry.onFocus) {
+        leftLine.classList.add('is-clickable');
+        leftLine.addEventListener('click', ev => {
+          if (ev.target.closest('button, a')) return;
+          ev.stopPropagation();
+          entry.onFocus();
+        });
+      }
+      const leftRight = make('div', 'mod-drawer-right');
+      if (entry.value) leftRight.append(make('span', 'mod-drawer-val', entry.value));
+      leftLine.append(infoWrap, leftRight);
+      leftCell.append(leftLine);
+
+      // Right cell (selected calculator sources only, aligned horizontally with top N left entries)
+      const rightCell = make(
+        'div',
+        `mod-split-cell is-right${isMatched ? ' is-matched-source' : (idx === 0 && !matchedEntries.length ? ' is-empty-hint' : ' is-empty')}`,
+      );
+      if (isMatched) {
+        const rightLine = make('div', 'mod-drawer-entry mod-pool-drawer-entry is-matched-source');
+        const rMain = make('div', 'mod-pool-drawer-main');
+        if (entry.badge) rMain.append(make('span', 'tooltip-badge', entry.badge));
+        const rName = make('span', 'mod-pool-drawer-name', entry.label || '');
+        rName.title = entry.label || '';
+        if (entry.labelEn && entry.labelEn !== entry.label) rName.dataset.enOriginal = entry.labelEn;
+        rMain.append(rName);
+        if (entry.onFocus) {
+          rightLine.classList.add('is-clickable');
+          rightLine.addEventListener('click', ev => {
+            if (ev.target.closest('button, a')) return;
+            ev.stopPropagation();
+            entry.onFocus();
+          });
+        }
+        const rActions = make('div', 'mod-drawer-right mod-pool-drawer-actions');
+        if (entry.value) rActions.append(make('span', 'mod-drawer-val', entry.value));
+        rActions.append(makeSubLockButton(key, entry._rawSource, overlay, canPlanRow, t, subLockEntries));
+        rightLine.append(rMain, rActions);
+        rightCell.append(rightLine);
+      } else if (idx === 0 && !matchedEntries.length) {
+        rightCell.append(make('span', 'mod-split-empty-text', t.splitPoolEmpty));
+      }
+
+      drawer.append(leftCell, rightCell);
+    }
+
+    return { drawer, subLockEntries };
+  }
+
+  function renderSourcesDrawer(curRow, lang, t, overlay, canPlanRow, key) {
+    if (overlay) return renderPlanningSplitDrawer(curRow, lang, t, overlay, canPlanRow, key);
+    const mask = activeSources;
     const sections = buildSectionsForSide(curRow, 0, lang, t, '', mask);
     const drawer = make('div', 'mod-sources-drawer');
     if (!sections.length) return null;
@@ -789,16 +993,8 @@ export function setupModifierPanel({
       for (const entry of sec.entries) {
         const line = make('div', 'mod-drawer-entry');
         const infoWrap = make('div', 'mod-drawer-main');
-        if (entry.badge) infoWrap.append(make('span', 'tooltip-badge', entry.badge));
-        const affTag = affixTypeLabel(entry.affixType, t);
-        if (affTag) infoWrap.append(make('span', `mod-scope-pill ${affTag.cls}`, affTag.text));
-        if (entry.tierLabel) infoWrap.append(make('span', `tier-badge is-${entry.tierTone || 'mid'}`, entry.tierLabel));
-        const lbl = make('span', 'mod-drawer-label', entry.label || '');
-        if (entry.labelEn && entry.labelEn !== entry.label) {
-          lbl.dataset.enOriginal = entry.labelEn;
-          lbl.dataset.enCopyable = '1';
-        }
-        infoWrap.append(lbl);
+        appendEntryMetaTags(infoWrap, entry, t);
+        appendEntryLabelWithCopy(infoWrap, entry.label || '', entry.labelEn || '', 'mod-drawer-label');
         if (entry.note) {
           const noteSpan = make('small', 'mod-drawer-note', entry.note);
           if (entry.noteEn) {
@@ -810,51 +1006,13 @@ export function setupModifierPanel({
         if (entry.onFocus) {
           line.classList.add('is-clickable');
           line.addEventListener('click', ev => {
-            if (ev.target.closest('button, a, [data-en-copyable="1"]')) return;
+            if (ev.target.closest('button, a')) return;
             ev.stopPropagation();
             entry.onFocus();
           });
         }
         const rightWrap = make('div', 'mod-drawer-right');
         if (entry.value) rightWrap.append(make('span', 'mod-drawer-val', entry.value));
-
-        if (overlay && entry._rawSource && (entry.sourceType === 'equipment' || entry.sourceType === 'jewel')) {
-          const rawSrc = entry._rawSource;
-          const swappable = canPlanRow && overlay.isSourceSwappable?.(rawSrc);
-          if (swappable) {
-            const subBtn = make('button', 'db-link mod-sub-lock-btn');
-            subBtn.type = 'button';
-            const { icon, shackle } = makeLockIconSvg();
-            const subLbl = make('span', 'mod-sub-lock-text', t.subFloorBtnInactive);
-            subBtn.append(icon, subLbl);
-            const syncSub = () => {
-              const rowSt = overlay.getRowState?.(key);
-              const hasGoal = Boolean(rowSt?.hasGoal);
-              const locked = !hasGoal && Boolean(overlay.isSubSourceLocked?.(key, rawSrc));
-              const fullSummary = !hasGoal && rowSt?.lockedState === 'full';
-              subBtn.disabled = hasGoal;
-              subBtn.className = `db-link mod-sub-lock-btn${locked ? ' is-locked' : ''}`;
-              shackle.setAttribute('d', locked ? 'M7 10V7a5 5 0 0 1 10 0v3' : 'M7 10V7a5 5 0 0 1 9-3');
-              subLbl.textContent = locked ? t.subFloorBtnActive : t.subFloorBtnInactive;
-              subBtn.title = hasGoal
-                ? t.subLockGoalDisabled
-                : locked
-                  ? (fullSummary ? t.subLockFullTip : t.subLockLocked)
-                  : t.subLockUnlocked;
-              subBtn.setAttribute('aria-pressed', String(locked));
-            };
-            syncSub();
-            subBtn.addEventListener('click', ev => {
-              ev.stopPropagation();
-              overlay.onToggleSubSourceLock?.(key, rawSrc);
-              syncPlanningRow(key);
-            });
-            subLockEntries.push({ rawSrc, syncSub });
-            rightWrap.append(subBtn);
-          } else {
-            rightWrap.append(make('span', 'mod-sub-fixed-pill', t.tagFixed));
-          }
-        }
         line.append(infoWrap, rightWrap);
         grp.append(line);
       }
@@ -886,6 +1044,9 @@ export function setupModifierPanel({
     if (dom.targetInput && document.activeElement !== dom.targetInput) {
       dom.targetInput.value = Number.isFinite(st.goalTarget) ? st.goalTarget : '';
     }
+    if (dom.gainInput && document.activeElement !== dom.gainInput) {
+      dom.gainInput.value = Number.isFinite(st.gain) ? st.gain : '';
+    }
     if (dom.lockBtn && dom.shackle) {
       dom.lockBtn.disabled = Boolean(st.lockDisabled);
       applyLockVisual(dom.lockBtn, dom.shackle, st.lockedState, st.lockTitle);
@@ -895,13 +1056,8 @@ export function setupModifierPanel({
 
   function render(currentBuild, referenceBuild, comparing = false, weaponSet = 1, referenceWeaponSet = 1) {
     lastRenderArgs = { current: currentBuild, reference: referenceBuild, comparing, weaponSet, referenceWeaponSet };
-    const isGlobalPlannerGoalRow = row => Boolean(
-      row && row.kind === 'numeric' && !row.scope?.conditional && !row.scope?.itemMeta
-      && (!row.scope?.locality || row.scope.locality === 'global'),
-    );
-
     const makeAddGoalButton = (sample, curRow, refRow, t) => {
-      if (!onAddUpgradeGoal || !isGlobalPlannerGoalRow(sample)) return null;
+      if (!onAddUpgradeGoal || !isPlannerAdditiveRow(sample)) return null;
       const btn = make('button', 'mod-add-goal-btn', t.addGoalBtn);
       btn.type = 'button';
       btn.title = t.addGoalTip;
@@ -1115,6 +1271,8 @@ export function setupModifierPanel({
         sheetHead,
         make('span', 'mod-col-plan', t.colPlanTarget),
         make('span', 'mod-col-lock', t.colLock),
+        make('span', 'mod-col-pool-value', t.colItemTotal),
+        make('span', 'mod-col-pool-gain', t.colGain),
       );
     } else {
       header.append(
@@ -1197,6 +1355,7 @@ export function setupModifierPanel({
 
       let drawerEl = null;
       let subLockEntries = [];
+      let poolExpBtn = null;
       const mountDrawer = () => {
         drawerEl?.remove();
         const rendered = renderSourcesDrawer(cur, lang, t, overlay, canPlan, key);
@@ -1213,6 +1372,7 @@ export function setupModifierPanel({
         targetInp.step = 'any';
         targetInp.disabled = !canPlan;
         targetInp.value = Number.isFinite(rowState?.goalTarget) ? rowState.goalTarget : '';
+        targetInp.title = cur.kind === 'range' ? t.rangePlanningTip : '';
         targetInp.setAttribute('aria-label', `${pickLang(cur.labelByLang, lang, key)} ${t.colPlanTarget}`);
         targetInp.addEventListener('input', () => {
           overlay.onTargetInput?.(key, targetInp.value);
@@ -1235,14 +1395,45 @@ export function setupModifierPanel({
         lockCell.append(lockBtn);
         rowEl.append(planCell, lockCell);
 
-        if (isPoolMatched && overlay.onHoverMetric) {
-          wrap.addEventListener('mouseenter', () => overlay.onHoverMetric(key, true));
-          wrap.addEventListener('mouseleave', () => overlay.onHoverMetric(key, false));
+        const itemCell = make('div', 'mod-col-pool-value');
+        itemCell.title = cur.kind === 'range' ? t.rangePlanningTip : '';
+        const poolMatchCount = [
+          ...(cur.filteredGroups?.equipment?.sources ?? []),
+          ...(cur.filteredGroups?.jewel?.sources ?? []),
+        ].filter(src => overlay.isSourceSwappable?.(src)).length;
+        if (hasSources) {
+          poolExpBtn = make(
+            'button',
+            `mod-expand-btn mod-pool-expand-btn${isExpanded ? ' is-open' : ''}${poolMatchCount > 0 ? ' has-pool' : ' is-empty-pool'}`,
+            isExpanded ? '−' : '+',
+          );
+          poolExpBtn.type = 'button';
+          poolExpBtn.setAttribute('aria-expanded', String(isExpanded));
+          poolExpBtn.title = isExpanded ? t.collapseTip : t.expandTip;
+          itemCell.append(poolExpBtn);
         }
+        const poolValText = Number.isFinite(rowState?.poolValue)
+          ? `${signedFmt.format(rowState.poolValue)}${rowState.unit || cur.unit || ''}`
+          : '—';
+        itemCell.append(make('span', 'mod-pool-val-text', poolValText));
+        const gainCell = make('div', 'mod-col-pool-gain');
+        const gainInp = make('input', 'trade-num-input upg-workspace-input mod-pool-gain-input');
+        gainInp.type = 'number';
+        gainInp.step = 'any';
+        gainInp.disabled = !canPlan;
+        gainInp.value = Number.isFinite(rowState?.gain) ? rowState.gain : '';
+        gainInp.title = cur.kind === 'range' ? t.rangePlanningTip : '';
+        gainInp.setAttribute('aria-label', `${pickLang(cur.labelByLang, lang, key)} ${t.colGain}`);
+        gainInp.addEventListener('input', () => {
+          overlay.onGainInput?.(key, gainInp.value);
+          syncPlanningRow(key);
+        });
+        gainCell.append(gainInp);
+        rowEl.append(itemCell, gainCell);
 
         wrap.append(rowEl);
         if (isExpanded) mountDrawer();
-        planningRowDomMap.set(key, { targetInput: targetInp, lockBtn, shackle, subLockEntries });
+        planningRowDomMap.set(key, { targetInput: targetInp, gainInput: gainInp, lockBtn, shackle, subLockEntries });
       } else {
         const actCell = make('div', 'mod-col-act');
         const goalBtn = makeAddGoalButton(cur, cur, null, t);
@@ -1253,15 +1444,17 @@ export function setupModifierPanel({
       }
 
       if (hasSources) {
-        expBtn.addEventListener('click', ev => {
+        const toggleExpand = ev => {
           ev.stopPropagation();
           const nowOpen = !expandedRowKeys.has(key);
           if (nowOpen) expandedRowKeys.add(key);
           else expandedRowKeys.delete(key);
-          expBtn.textContent = nowOpen ? '−' : '+';
-          expBtn.classList.toggle('is-open', nowOpen);
-          expBtn.setAttribute('aria-expanded', String(nowOpen));
-          expBtn.title = nowOpen ? t.collapseTip : t.expandTip;
+          for (const btn of [expBtn, poolExpBtn].filter(Boolean)) {
+            btn.textContent = nowOpen ? '−' : '+';
+            btn.classList.toggle('is-open', nowOpen);
+            btn.setAttribute('aria-expanded', String(nowOpen));
+            btn.title = nowOpen ? t.collapseTip : t.expandTip;
+          }
           if (nowOpen) mountDrawer();
           else {
             drawerEl?.remove();
@@ -1271,7 +1464,9 @@ export function setupModifierPanel({
           if (overlay && planningRowDomMap.has(key)) {
             planningRowDomMap.get(key).subLockEntries = subLockEntries;
           }
-        });
+        };
+        expBtn.addEventListener('click', toggleExpand);
+        poolExpBtn?.addEventListener('click', toggleExpand);
       }
 
       return wrap;

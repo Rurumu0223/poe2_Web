@@ -1052,6 +1052,7 @@ function buildRowTierLadder(row, target, ctx = {}) {
       category: target?.category || null,
       enText,
       domain: row?.domain || 'explicit',
+      affixType: row?.matchMethod === 'affix-id' ? row.affixType : null,
       linkedParts: linked?.affixPartsByStat.get(row.statId),
       knownAffixes: linked?.affixLinks,
     },
