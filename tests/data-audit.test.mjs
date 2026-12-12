@@ -12,7 +12,7 @@ import { auditL10nFiles, auditOfficialTradeStats, decodeDataFile } from '../data
 import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, hashData } from '../trade-affix-links.mjs';
 import { activeL10nDir, activateL10nFiles, L10N_FILES, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from '../l10n-store.mjs';
 import { auditTradeRoundTrips, readAuditFiles } from '../scripts/audit-data.mjs';
-import { syncL10nToDir } from '../scripts/sync-poe2db.mjs';
+import { mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.mjs';
 import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
 import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
@@ -31,6 +31,28 @@ const mutateLinks = mutate => {
   return changed;
 };
 const audit = candidate => auditL10nFiles(candidate, { treeBytes });
+
+test('overlapping passive catalogs keep the most specific kind regardless of fetch completion order', () => {
+  const notable = {
+    kind: 'notable',
+    us: new Map([['Shared_Node', 'Shared Node']]),
+    tw: new Map(),
+    cn: new Map([['Shared_Node', '共享节点']]),
+  };
+  const ascendancy = {
+    kind: 'ascendancy',
+    us: new Map([['Shared_Node', 'Shared Node']]),
+    tw: new Map(),
+    cn: new Map(),
+  };
+
+  assert.deepEqual(mergeTriLingualPassives([notable, ascendancy]), {
+    'Shared Node': { s: 'Shared_Node', k: 'ascendancy', cn: '共享节点' },
+  });
+  assert.deepEqual(mergeTriLingualPassives([ascendancy, notable]), {
+    'Shared Node': { s: 'Shared_Node', k: 'ascendancy', cn: '共享节点' },
+  });
+});
 
 test('reviewed current IDs preserve historical PoB2 wording and use the latest jewel bounds', () => {
   const ctx = { baseRoot: root, dataDir: root };

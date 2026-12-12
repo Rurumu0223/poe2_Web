@@ -1,6 +1,6 @@
 # POE2 配装查看器
 
-本地网页配装查看器。通过 [pob4agents2](https://github.com/exilemoulei/pob4agents/tree/poe2-v0.1.12/poe2) 导入、计算和读取配装，由网页展示结果。
+本地网页配装查看器。通过 [pob4agents2](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.2/poe2) 导入、计算和读取配装，由网页展示结果。
 
 ## 已归档的功能
 
@@ -17,7 +17,7 @@
 
 ## 在 Windows 上启动
 
-需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.1.12` 验证。
+需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.2.2` 验证。
 
 双击 `start.cmd`，或在仓库目录运行 `node server.mjs`，然后打开[本机页面](http://127.0.0.1:4387/)。
 

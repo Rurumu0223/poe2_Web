@@ -299,6 +299,82 @@ test('failed GitHub fallback explains temporary GitCode staging cleanup and pres
 
   assert.equal(job.status, 'error');
   assert.match(job.error, /看不到 _gitcode_engine 属于正常现象/);
-  assert.match(job.error, /GitCode 错误：EPERM/);
+  assert.match(job.error, /默认源错误：EPERM/);
   assert.match(job.error, /GitHub 重试错误：GitHub fallback denied/);
+});
+
+test('engine updates retry GitHub when the default source succeeds but leaves the engine below the official target', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-stale-source-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  const manifest = join(directory, 'PoE2', 'manifest.xml');
+  await writeFile(manifest, '<Version number="0.24.0"/>');
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (args[0] === '--version') return 'pob2 0.1.18 (poe2)';
+    if (args[0] === 'status') return { slots: {} };
+    if (args[0] === 'update' && !args.includes('--source')) return { state: 'up_to_date' };
+    if (args[0] === 'update' && args.includes('--source')) {
+      assert.deepEqual(args, ['update', '--force', '--source', 'github']);
+      await writeFile(manifest, '<Version number="0.25.0"/>');
+    }
+    return {};
+  };
+  const updater = createPobUpdater({
+    exclusive: async action => action(),
+    context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }),
+    cli,
+    invalidate: () => {},
+    check: async () => ({
+      tool: { localVersion: '0.1.18', remoteVersion: '0.1.18', state: 'clear' },
+      engine: { localVersion: '0.24.0', remoteVersion: '0.25.0', state: 'outdated' },
+    }),
+  });
+  const job = updater.start();
+  const deadline = Date.now() + 3000;
+  while (job.status === 'running' && Date.now() < deadline) await delay(5);
+
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.result.after.engine, '0.25.0');
+  assert.ok(commands.some(args => args[0] === 'update' && !args.includes('--source')));
+  assert.ok(commands.some(args => args[0] === 'update' && args.includes('--source') && args.includes('github')));
+});
+
+test('engine updates retry GitHub after a structured network failure from the default source', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-network-failure-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  const manifest = join(directory, 'PoE2', 'manifest.xml');
+  await writeFile(manifest, '<Version number="0.24.0"/>');
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (args[0] === '--version') return 'pob2 0.1.18 (poe2)';
+    if (args[0] === 'status') return { slots: {} };
+    if (args[0] === 'update' && !args.includes('--source')) return { networkError: 'connection reset' };
+    if (args[0] === 'update' && args.includes('--source')) {
+      assert.deepEqual(args, ['update', '--force', '--source', 'github']);
+      await writeFile(manifest, '<Version number="0.25.0"/>');
+    }
+    return {};
+  };
+  const updater = createPobUpdater({
+    exclusive: async action => action(),
+    context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }),
+    cli,
+    invalidate: () => {},
+    check: async () => ({
+      tool: { localVersion: '0.1.18', remoteVersion: '0.1.18', state: 'clear' },
+      engine: { localVersion: '0.24.0', remoteVersion: '0.25.0', state: 'outdated' },
+    }),
+  });
+  const job = updater.start();
+  const deadline = Date.now() + 3000;
+  while (job.status === 'running' && Date.now() < deadline) await delay(5);
+
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.result.after.engine, '0.25.0');
+  assert.ok(commands.some(args => args[0] === 'update' && !args.includes('--source')));
+  assert.ok(commands.some(args => args[0] === 'update' && args.includes('--source') && args.includes('github')));
 });

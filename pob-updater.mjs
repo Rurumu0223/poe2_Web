@@ -15,23 +15,30 @@ const TOOL_FILES = ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets', 'LICEN
 async function updateEngine(cli, args) {
   // Release files held by the PoB2 background process before replacing the engine.
   await cli(['stop'], { timeout: 30000 }).catch(() => {});
+  const runUpdate = async updateArgs => {
+    const update = await cli(updateArgs, { online: true, timeout: 600000 });
+    if (update?.networkError) throw new Error(`PoB2 引擎更新源报告网络错误：${update.networkError}`);
+    return update;
+  };
   try {
-    return await cli(args, { online: true, timeout: 600000 });
+    return await runUpdate(args);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const denied = /\bEPERM\b|\bEACCES\b|operation not permitted|access denied/i.test(message);
-    if (denied && /_gitcode_engine/i.test(message)) {
-      try {
-        return await cli([...args, '--source', 'github'], { online: true, timeout: 600000 });
-      } catch (fallbackError) {
-        const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-        throw new Error(`GitCode 引擎包在临时解压时无法写入。失败后暂存目录会自动清理，因此看不到 _gitcode_engine 属于正常现象。已改用 GitHub 通道重试，但仍失败。请检查引擎目录写入权限或安全软件拦截。GitCode 错误：${message} GitHub 重试错误：${fallbackMessage}`);
-      }
+    const githubRequested = args.includes('--source') && args[args.indexOf('--source') + 1] === 'github';
+    if (githubRequested) {
+      if (denied) throw new Error(`PoB2 GitHub 引擎包仍无法写入。请确认引擎目录可写，并检查安全软件是否拦截。原始错误：${message}`);
+      throw error;
     }
-    if (denied) {
-      throw new Error(`PoB2 引擎更新被 Windows 拒绝写入。请确认引擎目录可写，并检查安全软件是否拦截。原始错误：${message}`);
+    try {
+      return await runUpdate([...args, '--source', 'github']);
+    } catch (fallbackError) {
+      const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+      const context = /_gitcode_engine/i.test(message)
+        ? '失败后暂存目录会自动清理，因此看不到 _gitcode_engine 属于正常现象。'
+        : '';
+      throw new Error(`默认 PoB2 引擎更新源失败，已切换到 GitHub 通道重试，但仍失败。${context} 请检查网络与引擎目录写入权限。默认源错误：${message} GitHub 重试错误：${fallbackMessage}`);
     }
-    throw error;
   }
 }
 
@@ -177,24 +184,37 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
           const before = await check(ctx.engineDir, cli, { remote: true });
           current.result = { before };
           current.installing = !before.tool.localVersion;
-          if (!before.tool.remoteVersion || !before.engine.remoteVersion) throw new Error('未获取到工具或引擎远端版本，请稍后重试。');
+          if (!before.tool.remoteVersion || !before.engine.remoteVersion ||
+              compareL10nPatches(before.tool.remoteVersion, before.tool.remoteVersion) == null ||
+              compareL10nPatches(before.engine.remoteVersion, before.engine.remoteVersion) == null) {
+            throw new Error('未获取到有效的工具或引擎远端版本，请稍后重试。');
+          }
           if (before.tool.localVersion) checkpoint = await checkpointBuilds(ctx.runtime, cli);
-          if (!before.tool.localVersion || before.tool.state === 'outdated') {
+          const toolComparisonBefore = compareL10nPatches(before.tool.localVersion, before.tool.remoteVersion);
+          if (!before.tool.localVersion || toolComparisonBefore == null || toolComparisonBefore < 0) {
             await installTool({ version: before.tool.remoteVersion, exeDir: ctx.exeDir, cli, job: current });
             changed = true;
             await activateTool(ctx);
           }
-          if (!before.engine.localVersion || before.engine.state === 'outdated') {
+          const engineComparisonBefore = compareL10nPatches(before.engine.localVersion, before.engine.remoteVersion);
+          if (!before.engine.localVersion || engineComparisonBefore == null || engineComparisonBefore < 0) {
             Object.assign(current, { phase: 'engine', percent: 55, receivedBytes: 0, totalBytes: null,
               message: `正在拉取 PoB2 引擎 ${before.engine.remoteVersion}，下载和校验可能需要几分钟…` });
             // Older tools incorrectly report up_to_date with mismatched versions.
-            const update = await updateEngine(cli, [before.engine.localVersion ? 'update' : 'bootstrap', '--force']);
+            await updateEngine(cli, [before.engine.localVersion ? 'update' : 'bootstrap', '--force']);
             changed = true;
-            if (update.networkError) throw new Error('引擎更新下载失败，请检查网络后重试。');
-            const installed = await readPobVersions(ctx.engineDir, cli);
-            if (!before.engine.localVersion && compareL10nPatches(installed.engine, before.engine.remoteVersion) < 0) {
-              current.message = '基础引擎已安装，正在同步最新 PoB2 引擎…';
-              await updateEngine(cli, ['update', '--force']);
+            let installed = await readPobVersions(ctx.engineDir, cli);
+            const installedComparison = compareL10nPatches(installed.engine, before.engine.remoteVersion);
+            if (installedComparison == null || installedComparison < 0) {
+              Object.assign(current, { percent: 78,
+                message: `默认更新源安装的引擎版本 ${installed.engine || '未检测到'} 低于目标 ${before.engine.remoteVersion}，正在切换 GitHub 通道重试…` });
+              try {
+                await updateEngine(cli, ['update', '--force', '--source', 'github']);
+              } catch (error) {
+                throw new Error(`默认更新源安装的 PoB2 引擎版本为 ${installed.engine || '未检测到'}，低于目标 ${before.engine.remoteVersion}。GitHub 通道重试失败：${error.message}`);
+              }
+              changed = true;
+              installed = await readPobVersions(ctx.engineDir, cli);
             }
           }
           Object.assign(current, { phase: 'verify', percent: 92, message: '正在复验已安装版本与配装状态…' });
@@ -202,9 +222,8 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
           current.result.after = after;
           const toolComparison = compareL10nPatches(after.tool, before.tool.remoteVersion);
           const engineComparison = compareL10nPatches(after.engine, before.engine.remoteVersion);
-          if (toolComparison == null || toolComparison < 0 || engineComparison == null || engineComparison < 0) {
-            throw new Error('更新后版本仍低于目标版本，请重试。');
-          }
+          if (toolComparison == null || toolComparison < 0) throw new Error(`更新后 pob4agents2 版本仍低于目标版本（本机 ${after.tool || '未检测到'}，目标 ${before.tool.remoteVersion}）。`);
+          if (engineComparison == null || engineComparison < 0) throw new Error(`更新后 PoB2 引擎版本仍低于目标版本（本机 ${after.engine || '未检测到'}，目标 ${before.engine.remoteVersion}）。GitHub 通道也未能达到目标版本，请检查引擎目录写入权限与网络后重试。`);
           await cli(['status'], { timeout: 60000 });
         } catch (error) {
           failure = error;

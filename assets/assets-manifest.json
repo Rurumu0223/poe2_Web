@@ -3,12 +3,12 @@
   "kind": "assets",
   "patch": "1.0.0",
   "treeVersion": "0_5",
-  "updatedAt": "2026-12-09T14:36:33.896Z",
-  "artCount": 4115,
+  "updatedAt": "2026-12-12T15:41:48.893Z",
+  "artCount": 4474,
   "artIndex": {
     "file": "art-index.json.gz",
-    "size": 47197,
-    "sha256": "7e199a245fc607284ed2a5434c63728923e5ac71601bfc048117b888a5ce1b98"
+    "size": 53266,
+    "sha256": "f1da702022853b4811232b5730353b7978e8243a3d8886a6bcc6db5c274d4a7c"
   },
   "tree": [
     {

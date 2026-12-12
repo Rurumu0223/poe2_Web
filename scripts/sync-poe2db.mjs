@@ -83,8 +83,8 @@ export async function fetchTriLingualGems(log = false) {
 }
 
 export async function fetchTriLingualPassives(log = false) {
-  const passives = {};
-  await runPool(passiveListSpecs, 2, async ({ slug: page, kind }) => {
+  const catalogs = new Array(passiveListSpecs.length);
+  await runPool(passiveListSpecs, 2, async ({ slug: page, kind }, index) => {
     try {
       const [usHtml, twHtml, cnHtml] = await Promise.all([
         fetchText(`https://poe2db.tw/us/${page}`),
@@ -94,23 +94,33 @@ export async function fetchTriLingualPassives(log = false) {
       const us = parsePassiveListHtml(usHtml);
       const tw = parsePassiveListHtml(twHtml);
       const cn = parsePassiveListHtml(cnHtml);
-      for (const [slug, en] of us) {
-        const prev = passives[en];
-        if (!prev) {
-          const entry = { s: slug, k: kind };
-          if (tw.get(slug) && tw.get(slug) !== en) entry.tw = tw.get(slug);
-          if (cn.get(slug) && cn.get(slug) !== en) entry.cn = cn.get(slug);
-          passives[en] = entry;
-        } else {
-          if (!prev.tw && tw.get(slug) && tw.get(slug) !== en) prev.tw = tw.get(slug);
-          if (!prev.cn && cn.get(slug) && cn.get(slug) !== en) prev.cn = cn.get(slug);
-        }
-      }
+      catalogs[index] = { kind, us, tw, cn };
       if (log) console.log(`  passive list ${page}: ${us.size} passives`);
     } catch (error) {
       if (log) console.error(`  passive list failed ${page}: ${error.message}`);
     }
   });
+  return mergeTriLingualPassives(catalogs.filter(Boolean));
+}
+
+export function mergeTriLingualPassives(catalogs) {
+  const passives = {};
+  const kindPriority = { notable: 1, ascendancy: 2, keystone: 3 };
+  for (const { kind, us, tw, cn } of catalogs) {
+    for (const [slug, en] of us) {
+      const previous = passives[en];
+      if (!previous) {
+        const entry = { s: slug, k: kind };
+        if (tw.get(slug) && tw.get(slug) !== en) entry.tw = tw.get(slug);
+        if (cn.get(slug) && cn.get(slug) !== en) entry.cn = cn.get(slug);
+        passives[en] = entry;
+        continue;
+      }
+      if ((kindPriority[kind] ?? 0) > (kindPriority[previous.k] ?? 0)) previous.k = kind;
+      if (!previous.tw && tw.get(slug) && tw.get(slug) !== en) previous.tw = tw.get(slug);
+      if (!previous.cn && cn.get(slug) && cn.get(slug) !== en) previous.cn = cn.get(slug);
+    }
+  }
   return passives;
 }
 
