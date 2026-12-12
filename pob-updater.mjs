@@ -18,8 +18,18 @@ async function updateEngine(cli, args) {
   try {
     return await cli(args, { online: true, timeout: 600000 });
   } catch (error) {
-    if (/\bEPERM\b|\bEACCES\b|operation not permitted|access denied/i.test(error.message)) {
-      throw new Error(`PoB2 引擎暂存文件无法写入。请退出其它 PoB2 窗口，确认引擎目录可写后重试。原始错误：${error.message}`);
+    const message = error instanceof Error ? error.message : String(error);
+    const denied = /\bEPERM\b|\bEACCES\b|operation not permitted|access denied/i.test(message);
+    if (denied && /_gitcode_engine/i.test(message)) {
+      try {
+        return await cli([...args, '--source', 'github'], { online: true, timeout: 600000 });
+      } catch (fallbackError) {
+        const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+        throw new Error(`GitCode 引擎包在临时解压时无法写入。失败后暂存目录会自动清理，因此看不到 _gitcode_engine 属于正常现象。已改用 GitHub 通道重试，但仍失败。请检查引擎目录写入权限或安全软件拦截。GitCode 错误：${message} GitHub 重试错误：${fallbackMessage}`);
+      }
+    }
+    if (denied) {
+      throw new Error(`PoB2 引擎更新被 Windows 拒绝写入。请确认引擎目录可写，并检查安全软件是否拦截。原始错误：${message}`);
     }
     throw error;
   }

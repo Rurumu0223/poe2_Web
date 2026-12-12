@@ -228,7 +228,7 @@ test('one-click updates serialize, deduplicate, verify actual engine files and a
   await assert.rejects(access(backup));
 });
 
-test('engine updates stop the PoB2 process and explain staging permission failures', async t => {
+test('engine updates retry GitCode staging failures through the signed GitHub source', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-permission-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await mkdir(join(directory, 'PoE2'));
@@ -238,10 +238,48 @@ test('engine updates stop the PoB2 process and explain staging permission failur
     commands.push(args);
     if (args[0] === '--version') return 'pob2 0.1.18 (poe2)';
     if (args[0] === 'status') return { slots: {} };
-    if (args[0] === 'update') {
-      const error = new Error("EPERM: operation not permitted, open 'E:/pob4agents/engine/staging/.gitcode_engine/PoE2/msvcp140.dll'");
+    if (args[0] === 'update' && !args.includes('--source')) {
+      const error = new Error("EPERM: operation not permitted, open 'E:/pob4agents/engine/.staging/_gitcode_engine/PoE2/msvcp140.dll'");
       error.code = 'EPERM';
       throw error;
+    }
+    if (args[0] === 'update' && args.includes('--source')) {
+      assert.deepEqual(args, ['update', '--force', '--source', 'github']);
+      await writeFile(join(directory, 'PoE2', 'manifest.xml'), '<Version number="0.25.0"/>');
+    }
+    return {};
+  };
+  const updater = createPobUpdater({
+    exclusive: async action => action(),
+    context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }),
+    cli,
+    invalidate: () => {},
+    check: async () => ({
+      tool: { localVersion: '0.1.18', remoteVersion: '0.1.18', state: 'clear' },
+      engine: { localVersion: '0.24.0', remoteVersion: '0.25.0', state: 'outdated' },
+    }),
+  });
+  const job = updater.start();
+  const deadline = Date.now() + 3000;
+  while (job.status === 'running' && Date.now() < deadline) await delay(5);
+
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.result.after.engine, '0.25.0');
+  assert.ok(commands.findIndex(args => args[0] === 'stop') < commands.findIndex(args => args[0] === 'update'));
+  assert.ok(commands.some(args => args[0] === 'update' && args.includes('--source') && args.includes('github')));
+});
+
+test('failed GitHub fallback explains temporary GitCode staging cleanup and preserves both errors', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-fallback-failure-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  await writeFile(join(directory, 'PoE2', 'manifest.xml'), '<Version number="0.24.0"/>');
+  const cli = async args => {
+    if (args[0] === '--version') return 'pob2 0.1.18 (poe2)';
+    if (args[0] === 'status') return { slots: {} };
+    if (args[0] === 'update' && args.includes('--source')) throw new Error('GitHub fallback denied');
+    if (args[0] === 'update') {
+      throw new Error("EPERM: operation not permitted, open 'E:/pob4agents/engine/.staging/_gitcode_engine/PoE2/msvcp140.dll'");
     }
     return {};
   };
@@ -260,6 +298,7 @@ test('engine updates stop the PoB2 process and explain staging permission failur
   while (job.status === 'running' && Date.now() < deadline) await delay(5);
 
   assert.equal(job.status, 'error');
-  assert.match(job.error, /请退出其它 PoB2 窗口/);
-  assert.ok(commands.findIndex(args => args[0] === 'stop') < commands.findIndex(args => args[0] === 'update'));
+  assert.match(job.error, /看不到 _gitcode_engine 属于正常现象/);
+  assert.match(job.error, /GitCode 错误：EPERM/);
+  assert.match(job.error, /GitHub 重试错误：GitHub fallback denied/);
 });
