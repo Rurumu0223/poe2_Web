@@ -2189,14 +2189,25 @@ async function fetchBuild(slot) {
   }
 }
 
-async function refreshImportedData() {
+async function refreshImportedData({ force = false, manual = false } = {}) {
+  const button = manual ? $('refresh-role-info') : null;
+  if (button) {
+    button.disabled = true;
+    button.textContent = '正在更新…';
+    notice('正在重新读取当前与参照角色的在线装备信息…');
+  }
+
   try {
     const result = await api('/api/data/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ after: lastImportedDataRefresh }),
+      body: JSON.stringify({ force, after: force ? null : lastImportedDataRefresh }),
     });
-    if (!result?.refreshedAt || result.refreshedAt === lastImportedDataRefresh) return;
+    if (!result?.refreshedAt) {
+      if (manual) notice('当前没有可刷新的角色信息，请先导入当前或参照配装。');
+      return;
+    }
+    if (!manual && result.refreshedAt === lastImportedDataRefresh) return;
     lastImportedDataRefresh = result.refreshedAt;
     for (const item of result.items ?? []) {
       if (item.build?.history) setHistoryState(item.build.history);
@@ -2204,10 +2215,33 @@ async function refreshImportedData() {
       else render(item.build);
     }
     if (result.wishlist) tradeWishlist?.applyState(result.wishlist);
-    if (result.errors?.length) {
+    if (manual) {
+      const currentCount = (result.items ?? []).filter(item => item.role === 'current').length;
+      const referenceCount = (result.items ?? []).filter(item => item.role === 'reference').length;
+      const roleErrors = (result.errors ?? []).filter(item => item.role !== 'wishlist');
+      const details = roleErrors[0]?.message ? ` ${roleErrors[0].message}` : '';
+      if (currentCount || referenceCount) {
+        const skipped = result.skippedCount ? `，跳过 ${result.skippedCount} 个无在线来源的配装` : '';
+        const failed = roleErrors.length ? `，失败 ${roleErrors.length} 项。${details}` : '';
+        notice(`角色信息已更新：当前 ${currentCount} 个，参照 ${referenceCount} 个${skipped}${failed}`);
+      } else if (roleErrors.length) {
+        notice(`角色信息更新失败：${roleErrors.length} 项。${details}`);
+      } else if (result.skippedCount) {
+        notice('没有可重读的在线角色来源。本地文件或分享码配装请重新导入以刷新装备信息。');
+      } else {
+        notice('没有设置当前或参照角色，请先导入配装。');
+      }
+    } else if (result.errors?.length) {
       notice(`后台刷新完成，${result.errors.length} 项更新失败。`);
     }
-  } catch { /* A transient background refresh failure should not interrupt the current view. */ }
+  } catch (error) {
+    if (manual) notice(`角色信息更新失败：${error.message}`);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = '刷新角色信息';
+    }
+  }
 }
 
 async function refresh() {
@@ -2245,6 +2279,7 @@ function openImport(role) {
 }
 
 $('open-import').addEventListener('click', () => openImport('current'));
+$('refresh-role-info').addEventListener('click', () => refreshImportedData({ force: true, manual: true }));
 $('empty-import').addEventListener('click', () => openImport('current'));
 $('open-reference').addEventListener('click', () => openImport('reference'));
 $('replace-reference').addEventListener('click', () => openImport('reference'));
