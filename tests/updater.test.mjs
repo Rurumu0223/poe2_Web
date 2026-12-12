@@ -14,11 +14,17 @@ import test from 'node:test';
 import { reloadArtIndex } from '../art.mjs';
 import { activeAssetsDir, activateAssetsPackage } from '../assets-store.mjs';
 import { inspectTreeData } from '../trade-affix-links.mjs';
-import { checkAllUpdates, getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
+import { checkAllUpdates, getLocalPackageVersions, startUpdateJob, validateAssetsPackage } from '../updater.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
 const builtinManifest = JSON.parse(readFileSync(join(baseRoot, 'assets', 'assets-manifest.json')));
 const run = promisify(execFile);
+
+test('asset package validation accepts the current 1_0 tree export format', async () => {
+  assert.equal(builtinManifest.treeVersion, '1_0');
+  assert.ok(builtinManifest.tree.some(entry => entry.file === 'tree/1_0/data.json.gz'));
+  await validateAssetsPackage(join(baseRoot, 'assets'), builtinManifest);
+});
 
 test('assets updates detect content changes and activate only complete verified packages', { skip: process.platform !== 'win32' }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-assets-test-'));

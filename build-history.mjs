@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 function historyDir(runtime) {
@@ -33,7 +33,10 @@ async function readIndex(runtime) {
 
 async function writeIndex(runtime, data) {
   await mkdir(historyDir(runtime), { recursive: true });
-  await writeFile(indexPath(runtime), JSON.stringify(data, null, 2) + '\n', 'utf8');
+  const destination = indexPath(runtime);
+  const temporary = `${destination}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  await writeFile(temporary, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  await rename(temporary, destination);
 }
 
 function sortEntries(entries) {
@@ -181,6 +184,48 @@ export async function markHistoryActive(runtime, id, role) {
   else data.activeCurrentId = entry.id;
   await writeIndex(runtime, data);
   return sanitizeHistoryResponse(data);
+}
+
+export async function refreshHistoryBuild(runtime, id, { snapshotContent, snapshotExt = 'xml', buildData } = {}) {
+  const data = await readIndex(runtime);
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry) return null;
+
+  const info = buildData?.summary?.build ?? {};
+  const mainGroup = buildData?.skills?.groups?.find(group => group.isMain);
+  const now = new Date().toISOString();
+  if (typeof snapshotContent === 'string' && snapshotContent.trim()) {
+    const ext = snapshotExt === 'xml' ? 'xml' : 'txt';
+    const previousSnapshotFile = entry.snapshotFile;
+    const snapshotFile = previousSnapshotFile?.toLowerCase().endsWith(`.${ext}`)
+      ? previousSnapshotFile
+      : `${entry.id}.${ext}`;
+    const destination = join(historyDir(runtime), snapshotFile);
+    const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
+    await mkdir(historyDir(runtime), { recursive: true });
+    await writeFile(temporary, snapshotContent, 'utf8');
+    await rename(temporary, destination);
+    entry.snapshotFile = snapshotFile;
+    if (previousSnapshotFile && previousSnapshotFile !== snapshotFile) {
+      await unlink(join(historyDir(runtime), previousSnapshotFile)).catch(() => {});
+    }
+    const contentHash = createHash('sha256').update(snapshotContent).digest('hex');
+    if (!data.entries.some(other => other.id !== entry.id && other.contentHash === contentHash)) {
+      entry.contentHash = contentHash;
+    }
+  }
+
+  entry.level = info.level ?? entry.level;
+  entry.className = info.className ?? entry.className;
+  entry.classNameZh = info.classNameZh ?? entry.classNameZh;
+  entry.ascendClassName = info.ascendClassName ?? entry.ascendClassName;
+  entry.ascendClassNameZh = info.ascendClassNameZh ?? entry.ascendClassNameZh;
+  entry.mainSkill = mainGroup?.displayLabel ?? entry.mainSkill;
+  entry.mainSkillZh = mainGroup?.displayLabelZh ?? entry.mainSkillZh;
+  entry.gamePatch = buildData?.summary?.gamePatch ?? entry.gamePatch;
+  entry.dataUpdatedAt = now;
+  await writeIndex(runtime, data);
+  return { entry, history: sanitizeHistoryResponse(data) };
 }
 
 export async function updateHistoryEntry(runtime, id, { label, category } = {}) {

@@ -643,9 +643,17 @@ export async function validateAssetsPackage(directory, manifest) {
           || !Object.values(payload.art).every(path => typeof path === 'string' && path.length > 0)) {
           throw new Error('资源包图标索引内容无效。');
         }
-      } else if (!Object.keys(payload?.data?.nodes ?? {}).length || !Array.isArray(payload?.data?.edges)
-        || !payload.skills || !payload.masteries || !payload.frames) {
-        throw new Error('资源包天赋树数据无效。');
+      } else {
+        const nodes = payload?.data?.nodes;
+        const hasConnections = Object.values(nodes ?? {}).some(node =>
+          Array.isArray(node?.out) || Array.isArray(node?.in) || Array.isArray(node?.connections));
+        const hasEdges = Array.isArray(payload?.data?.edges) || hasConnections;
+        if (!Object.keys(nodes ?? {}).length || !hasEdges
+          || !Object.keys(payload?.skills ?? {}).length
+          || !Object.keys(payload?.masteries ?? {}).length
+          || !Object.keys(payload?.frames ?? {}).length) {
+          throw new Error('资源包天赋树数据无效。');
+        }
       }
     } else if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP') {
       throw new Error(`${entry.file} 图集格式无效。`);

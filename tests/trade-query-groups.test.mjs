@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildTradeDraftFromGem, compileTradeLink, pickDefaultLeague, searchTradeGems, searchTradeStats } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeLink, pickDefaultLeague, searchTradeGems, searchTradeStats } from '../trade-search.mjs';
 import { getTree } from '../tree.mjs';
 import { nodeDetails, passiveText } from '../dist/passive-data.js';
 import { listTradeWishlist, refreshTradeWishlistAll, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
@@ -221,6 +221,26 @@ test('official 0_5 tree applies class/ascendancy overridePairs (Witch & Abyssal 
   const oracleLocked = await getTree('', '0_5', { classId: 11, className: 'Druid', ascendClassName: 'Oracle', allocatedNodes: [] }, ctx);
   const oracleUnlocked = await getTree('', '0_5', { classId: 11, className: 'Druid', ascendClassName: 'Oracle', allocatedNodes: [5571] }, ctx);
   assert.ok(oracleUnlocked.nodes.length - oracleLocked.nodes.length > 100, 'The Unseen Path reveals hidden Oracle nodes only when allocated');
+});
+
+test('official 1_0 tree uses the matching sprite atlases and connection-based edge export', async () => {
+  const tree = await getTree('', '1_0', { classId: 7, className: 'Sorceress', allocatedNodes: [] }, ctx);
+  assert.deepEqual(tree.atlases, [
+    '/tree/1_0/skills.webp',
+    '/tree/1_0/mastery-effect-active.webp',
+    '/tree/1_0/frame.webp',
+  ]);
+  assert.ok(tree.nodes.length > 4500);
+  assert.ok(tree.edges.length > 5500);
+  assert.ok(tree.nodes.every(node => Array.isArray(node.icon) && node.icon.length === 5));
+  assert.ok(tree.nodes.some(node => node.id === 4 && node.icon[1] === 884 && node.icon[2] === 68));
+  assert.ok(tree.nodes.every(node => !node.tradeOptionIds?.length), '0_5 Trade2 passive IDs must not be reused for the changed 1_0 node identities');
+  assert.throws(() => buildTradeDraftFromPassive({
+    id: 56265,
+    name: 'Throatseeker',
+    rawName: 'Throatseeker',
+    treeVersion: '1_0',
+  }, { ctx }), /没有已核验|没有对应/);
 });
 
 test('class overrides keep translations, trade links and comparison details bound to the effective node', async () => {

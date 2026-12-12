@@ -5,7 +5,7 @@ import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
-import { getVerifiedTradeAffixLinks, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
+import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
   getRealmAdapter,
@@ -1578,7 +1578,9 @@ export function buildTradeDraftFromPassive(node, {
   if (node?.overrideRenamed === true || node?.isRenamedOverride === true) {
     throw new Error('该天赋已被宝珠改写，无法按原天赋在市集检索。');
   }
-  const verified = hasValidNodeId ? (db.passiveLinks?.[String(nodeId)] ?? null) : null;
+  const verifiedLinks = getVerifiedFourDomainLinks({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir,
+    treeVersion: node?.treeVersion || node?.version || '0_5' });
+  const verified = hasValidNodeId ? (verifiedLinks?.passives?.[String(nodeId)] ?? null) : null;
   if (verified?.name) {
     const candidateEn = node?.rawName || node?.names?.en
       || (typeof node?.name === 'string' && node.name.trim() && !/[\u4e00-\u9fff]/.test(node.name) ? node.name : null);
@@ -2666,24 +2668,30 @@ export function getSnapshotHydrationContext(ctx = {}) {
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
   const gemCatalog = loadGemCatalog(ctx);
-  const passiveLinksByNodeId = new Map();
-  for (const [idStr, meta] of Object.entries(db.passiveLinks ?? {})) {
-    const id = Number(idStr);
-    if (!Number.isFinite(id)) continue;
-    const slug = meta?.poe2dbSlug || null;
-    passiveLinksByNodeId.set(id, {
-      name: meta?.name ?? null,
-      poe2dbId: slug,
-      poe2dbSlug: slug,
-      dbUrls: slug ? buildPoE2DBUrls(slug) : null,
-      tradeOptionIds: Array.isArray(meta?.tradeOptionIds) && meta.tradeOptionIds.length ? meta.tradeOptionIds : null,
-    });
+  const passiveLinksByTreeVersion = {};
+  for (const version of ['0_5', '1_0']) {
+    const passiveLinksByNodeId = new Map();
+    const links = getVerifiedFourDomainLinks({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir, treeVersion: version });
+    for (const [idStr, meta] of Object.entries(links?.passives ?? {})) {
+      const id = Number(idStr);
+      if (!Number.isFinite(id)) continue;
+      const slug = meta?.poe2dbSlug || null;
+      passiveLinksByNodeId.set(id, {
+        name: meta?.name ?? null,
+        poe2dbId: slug,
+        poe2dbSlug: slug,
+        dbUrls: slug ? buildPoE2DBUrls(slug) : null,
+        tradeOptionIds: Array.isArray(meta?.tradeOptionIds) && meta.tradeOptionIds.length ? meta.tradeOptionIds : null,
+      });
+    }
+    passiveLinksByTreeVersion[version] = passiveLinksByNodeId;
   }
   return {
     affixLinks: db.affixLinks ?? null,
     gemsById: gemCatalog.byGemId ?? null,
     gemsByName: gemCatalog.byName ?? null,
-    passiveLinksByNodeId: passiveLinksByNodeId.size ? passiveLinksByNodeId : null,
+    passiveLinksByNodeId: passiveLinksByTreeVersion['0_5']?.size ? passiveLinksByTreeVersion['0_5'] : null,
+    passiveLinksByTreeVersion,
     dataVersions: {
       rulesVersion: rules.rulesVersion ?? null,
       mappingVersion: db.mappingVersion ?? null,

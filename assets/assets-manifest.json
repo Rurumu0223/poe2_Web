@@ -2,8 +2,8 @@
   "schema": 1,
   "kind": "assets",
   "patch": "1.0.0",
-  "treeVersion": "0_5",
-  "updatedAt": "2026-12-12T15:41:48.893Z",
+  "treeVersion": "1_0",
+  "updatedAt": "2026-12-12T16:31:31.770Z",
   "artCount": 4474,
   "artIndex": {
     "file": "art-index.json.gz",
@@ -30,6 +30,36 @@
       "file": "tree/0_5/skills.webp",
       "size": 435894,
       "sha256": "e8c35e33b61573a5ce04f27ad4e6532aa8d6f2b61f8488dd617eaf87a461319c"
+    },
+    {
+      "file": "tree/1_0/data.json.gz",
+      "size": 584727,
+      "sha256": "85422ec76f5a8c4d53ef36998c214c47d5eb5b054676f26364489bba68d70ee3"
+    },
+    {
+      "file": "tree/1_0/frame.webp",
+      "size": 92112,
+      "sha256": "30cd2b70f2e98a72169a4621e2faf9794bc0d6bed2d36bddb64ed5fc749d3332"
+    },
+    {
+      "file": "tree/1_0/mastery-effect-active.webp",
+      "size": 770942,
+      "sha256": "33f0e592f82f4c6a4c0d8ac0156261c7e4ba53bfa0bb5b59e28dede21b90381e"
+    },
+    {
+      "file": "tree/1_0/skills.webp",
+      "size": 531698,
+      "sha256": "776d36e936e8b4fc2583b6a35376d24aeed3abc2dcc8b2c0dd7321b1d00d0e06"
     }
-  ]
+  ],
+  "treeVersions": [
+    "0_5",
+    "1_0"
+  ],
+  "treeExport": {
+    "repository": "grindinggear/poe2-skilltree-export",
+    "version": "1.0.0 preview",
+    "commit": "73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18",
+    "commitUrl": "https://github.com/grindinggear/poe2-skilltree-export/commit/73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18"
+  }
 }

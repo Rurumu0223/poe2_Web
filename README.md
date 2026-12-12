@@ -6,7 +6,7 @@
 
 - 导入 PoB2 分享码、支持的角色或配装链接，以及 XML 或 TXT 文件，并自动保存到本机 PoB2 运行目录的多配装历史库（「配装库」），支持备注命名、筛选管理与多角色/多参照自由切换。[多配装历史库说明](docs/gemini/build-history.md)
 - 查看装备图标、词条、武器组、技能石和可缩放的天赋盘。装备与宝珠接入内置 1.0 编年史三语词缀包与本地字典兜底，支持「繁中（默认）/ 简中 / EN」即时切换、前后缀拆分、T 级与区间展示、对应语言编年史快捷入口与免改代码热更新，同时内置图标直链索引加速首次加载。[装备与宝珠词缀及三语热更新说明](docs/gemini/item-affix-tiers.md)
-- 分别加载当前角色与参照配装，左右并排显示装备，中间显示属性和差值。
+- 分别加载当前角色与参照配装，左右并排显示装备，中间显示属性和差值。当前与参照角色的在线来源链接每 10 分钟重新载入一次，并更新到原有配装记录，刷新装备及其属性；本地文件或单独分享码没有可重读的在线链接。
 - 从 PoB2 读取属性来源，按穿戴装备、天赋宝珠、药剂与护符、技能与光环、机制转化、天赋树与基础配置分块着色展示。悬停查看明细，点击属性数值固定提示，悬停固定提示中的装备会高亮对应装备格。[面板属性来源分类说明](docs/gemini/stat-source-categories.md)
 - 在配装对比中对齐共同的技能和辅助宝石，查看双方的等级、品质、腐化状态、武器组和辅助词条。悬停参数可查看技能或宝石来源。
 - 在一张天赋盘上查看双方加点、词条收益和节点来源。[天赋对比交互规则](docs/passive-tree-comparison.md)
@@ -21,7 +21,7 @@
 
 双击 `start.cmd`，或在仓库目录运行 `node server.mjs`，然后打开[本机页面](http://127.0.0.1:4387/)。
 
-查看器依次查找同级的 `pob4agents2`、Windows 默认安装目录 `%LOCALAPPDATA%\pob4agents2` 和 PATH 中的 `pob2.exe`。自定义安装可以把 `pob4agents2` 文件夹拖到 `start.cmd` 上，也可以在 PowerShell 中运行：
+查看器依次查找同级的 `pob4agents2`、Windows 默认安装目录 `%LOCALAPPDATA%\pob4agents2` 和 PATH 中的 `pob2.exe`。从 pob4agents2 GitHub Release 下载 Windows x64 ZIP 后可以解压使用，需保留 `bin\pob2.exe` 结构，并将解压目录命名为 `pob4agents2` 放在程序同级或 `%LOCALAPPDATA%` 下。首次使用仍需在该目录的 PowerShell 环境运行 `pob2 bootstrap` 下载并初始化 PoB2 引擎。普通 PoB Community 桌面版安装包不包含本项目调用的 `pob2.exe` 命令行工具。自定义安装可以把 `pob4agents2` 文件夹拖到 `start.cmd` 上，也可以在 PowerShell 中运行：
 
 ```powershell
 .\start.cmd 'D:\Tools\pob4agents2'
@@ -48,9 +48,9 @@
 | `mod-affixes.mjs`、`l10n.mjs`、`l10n/` | 独立编年史 1.0 三语汉化词缀包、本地字典兜底与仅汉化包热更新 |
 | `stat-sources.mjs` | PoB2 面板来源明细及装备槽位映射 |
 | `skill-sources.mjs`、`dist/skill-compare.js` | 宝石数据读取与技能对比 |
-| `tree.mjs`、`art.mjs`、`net-fetch.mjs`、`assets/` | 独立静态资源包（天赋 0.5 布局/图集与 4,136 条图标直链索引）、自动接管 Windows 系统代理的图标拉取与本地缓存 |
+| `tree.mjs`、`art.mjs`、`net-fetch.mjs`、`assets/` | 独立静态资源包（PoB2 `0_5` / `1_0` 天赋布局与匹配图集、4,474 条图标直链索引）、自动接管 Windows 系统代理的图标拉取与本地缓存 |
 | `scripts/sync-poe2db.mjs`、`scripts/build-releases.mjs` | 编年史分包同步脚本与三包（本体 / 资源包 / 汉化包）发布构建脚本 |
 
 当前和参照配装槽保存在本机 PoB2 运行目录。仓库包含网页代码和天赋静态资源，装备与技能图标缓存在本机的 `.art-cache/`。
 
-天赋 0.5 版坐标和图标来自 [Grinding Gear Games 的 0.5.2 天赋树导出](https://github.com/grindinggear/poe2-skilltree-export/tree/1e9eb2d8c1946398c3aaaacfbaead5c75c0d1fa6)，装备与技能图标来自 [PoE2DB](https://poe2db.tw/)。
+天赋坐标和图标按 PoB2 天赋树版本配对，资源包保留 `0_5` 旧版并新增 `1_0`。`1_0` 使用 GGG 2026-12-11 导出提交 `73854d1`，装备与技能图标索引来自 PoE2DB。[GGG 1.0.0 preview 天赋树导出](https://github.com/grindinggear/poe2-skilltree-export/commit/73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18) [PoE2DB](https://poe2db.tw/)

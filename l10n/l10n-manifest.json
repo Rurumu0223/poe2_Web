@@ -12,12 +12,12 @@
   "dataRevision": 3,
   "companions": {
     "trade2-mapping.json.gz": {
-      "size": 303816,
-      "sha256": "bb5778728265b333bc51b9befef909be623b5ff5df8794550dc65e660615546a"
+      "size": 305477,
+      "sha256": "0b40542fa171045187c196acd00e08a1aa57cb91d8cb701cc5e7d34db23fc942"
     },
     "trade-affix-links.json.gz": {
       "size": 145641,
-      "sha256": "69e7ca404857ef07ab20421145060529a30ae133f1fd60b3d6a259d41e3a86c5"
+      "sha256": "d449f41f2da8373ce39df448be3205841d0fc2279ecf12395e8a69791ae8e0f6"
     },
     "reviewed-mappings.json": {
       "size": 1978255,
@@ -39,7 +39,7 @@
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-12T15:54:15.511Z",
+    "checkedAt": "2026-12-12T17:08:45.931Z",
     "checked": {
       "records": 24145,
       "links": 1454,

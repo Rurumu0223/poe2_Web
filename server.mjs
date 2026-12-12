@@ -14,7 +14,7 @@ import { activeAssetsDir } from './assets-store.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
-import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, updateHistoryEntry } from './build-history.mjs';
+import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, refreshHistoryBuild, updateHistoryEntry } from './build-history.mjs';
 import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
 import { buildWeaponSetModifierLedgers, resolveCoreStatsWeaponSet } from './modifier-ledger.mjs';
 import { detectSystemProxy } from './net-fetch.mjs';
@@ -512,6 +512,88 @@ async function loadFromHistory(id, role) {
   return { ...built, historyId: id, history };
 }
 
+const ACTIVE_DATA_REFRESH_INTERVAL = 10 * 60_000;
+let activeDataRefreshPromise = null;
+let activeDataRefreshAttemptAt = 0;
+let activeDataRefreshResult = null;
+
+async function refreshActiveData({ force = false, after = null } = {}) {
+  if (activeDataRefreshPromise) return activeDataRefreshPromise;
+  if (!force && Date.now() - activeDataRefreshAttemptAt < ACTIVE_DATA_REFRESH_INTERVAL) {
+    if (activeDataRefreshResult?.refreshedAt && Date.parse(activeDataRefreshResult.refreshedAt) > Date.parse(after || '')) {
+      return activeDataRefreshResult;
+    }
+    return { ran: false, refreshedAt: activeDataRefreshResult?.refreshedAt ?? null };
+  }
+
+  activeDataRefreshAttemptAt = Date.now();
+  activeDataRefreshPromise = serial(async () => {
+    const runtime = await resolveRuntimeDir();
+    const history = await listHistory(runtime);
+    const active = [
+      ['current', history.activeCurrentId, viewSlot],
+      ['reference', history.activeReferenceId, referenceSlot],
+    ].filter(([, id]) => id);
+    const items = [];
+    const errors = [];
+    let skipped = 0;
+
+    for (const [role, id, slot] of active) {
+      const entry = history.entries.find(row => row.id === id);
+      if (!entry?.sourceUrl) {
+        skipped++;
+        continue;
+      }
+      try {
+        const source = await getHistorySnapshot(runtime, id);
+        if (!source?.entry?.sourceUrl) {
+          skipped++;
+          continue;
+        }
+        await cli(['load', source.entry.sourceUrl, '--target', slot], { online: true });
+        const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
+        const snapshotContent = exported && /<PathOfBuilding2(?:[>\s])/i.test(exported) ? exported : null;
+        if (!snapshotContent) throw new Error('PoB2 已载入角色，但没有导出可保存的新配装快照。');
+        const buildData = await build(slot);
+        const saved = await refreshHistoryBuild(runtime, id, { snapshotContent, snapshotExt: 'xml', buildData });
+        if (!saved) throw new Error('角色历史记录已不存在。');
+        buildData.historyId = id;
+        buildData.history = saved.history;
+        items.push({ role, build: buildData });
+      } catch (error) {
+        errors.push({ role, label: entry.label, message: error?.message || '更新角色装备失败。' });
+      }
+    }
+
+    let wishlist = null;
+    try {
+      const currentWishlist = await listTradeWishlist({ baseRoot, dataDir: dataRoot, installRoot });
+      if (currentWishlist.count) {
+        const refreshed = await refreshTradeWishlistAll({ baseRoot, dataDir: dataRoot, installRoot }, { lang: 'cn' });
+        wishlist = refreshed.wishlist;
+      }
+    } catch (error) {
+      errors.push({ role: 'wishlist', message: error?.message || '更新预购清单失败。' });
+    }
+
+    return {
+      ran: true,
+      refreshedAt: new Date().toISOString(),
+      refreshedCount: items.length,
+      skippedCount: skipped,
+      errors,
+      items,
+      wishlist,
+    };
+  }).then(result => {
+    activeDataRefreshResult = result;
+    return result;
+  }).finally(() => {
+    activeDataRefreshPromise = null;
+  });
+  return activeDataRefreshPromise;
+}
+
 async function fetchSnapshotExtras(slot) {
   const target = ['--target', slot];
   const [config, notes, audit] = await Promise.all([
@@ -844,6 +926,13 @@ const server = createServer(async (request, response) => {
       const updated = await deleteHistoryEntry(runtime, input.id);
       if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
       return sendJson(response, 200, updated);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/data/refresh') {
+      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '后台数据刷新请求必须来自本机页面。');
+      }
+      const input = await readRequest(request).catch(() => ({}));
+      return sendJson(response, 200, await refreshActiveData({ force: input?.force === true, after: input?.after }));
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/meta') {
       const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';
@@ -1371,6 +1460,10 @@ if (!delegatedToOverlay) {
       await writeFile(stateFile, JSON.stringify({ pid: process.pid, port, serverStamp, token: shutdownToken }), 'utf8');
     } catch { /* ignore state write error */ }
     refreshLiveLeaguesIfStale(false).catch(() => {});
+    setTimeout(() => refreshActiveData().catch(error => console.error('[background-refresh]', error.message)), 5000).unref();
+    setInterval(() => {
+      refreshActiveData().catch(error => console.error('[background-refresh]', error.message));
+    }, ACTIVE_DATA_REFRESH_INTERVAL);
     console.log('Local: ' + origin);
     console.log('READY ' + JSON.stringify({ origin, port, pid: process.pid, serverStamp }));
     if (shouldOpen) openPage();

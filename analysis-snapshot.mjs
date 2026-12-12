@@ -772,7 +772,7 @@ function hydrateAffixList(list, affixLinks) {
   }
 }
 
-function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, gemsByName = null, passiveLinksByNodeId = null, dataVersions = null } = {}) {
+function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, gemsByName = null, passiveLinksByNodeId = null, passiveLinksByTreeVersion = null, dataVersions = null } = {}) {
   if (!snapshot || typeof snapshot !== 'object') return snapshot;
   if (dataVersions && snapshot.meta) {
     snapshot.meta.dataVersions = {
@@ -814,6 +814,7 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
     }
   }
   if (snapshot.passiveTree?.allocatedNodes) {
+    passiveLinksByNodeId = passiveLinksByTreeVersion?.[snapshot.passiveTree.version] ?? passiveLinksByNodeId;
     const hydratedById = new Map();
     for (const node of snapshot.passiveTree.allocatedNodes) {
       const rawHit = passiveLinksByNodeId?.get(Number(node.id)) ?? null;

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -520,19 +520,35 @@ export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch 
   const artGz = gzipSync(Buffer.from(JSON.stringify(artPayload)), { level: 9 });
   await writeFile(join(outDir, 'art-index.json.gz'), artGz);
 
-  const treeDir = join(outDir, 'tree', '0_5');
-  const treeFiles = ['data.json.gz', 'frame.webp', 'mastery-effect-active.webp', 'skills.webp']
-    .filter(f => existsSync(join(treeDir, f)))
-    .map(f => {
-      const bytes = readFileSync(join(treeDir, f));
-      return { file: 'tree/0_5/' + f, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
-    });
+  const treeRoot = join(outDir, 'tree');
+  const requiredTreeFiles = ['data.json.gz', 'frame.webp', 'mastery-effect-active.webp', 'skills.webp'];
+  const treeVersions = existsSync(treeRoot)
+    ? readdirSync(treeRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && /^\d+_\d+(?:_\d+)?$/.test(entry.name))
+      .map(entry => entry.name)
+      .sort()
+    : [];
+  const completeTreeVersions = treeVersions.filter(version =>
+    requiredTreeFiles.every(file => existsSync(join(treeRoot, version, file))));
+  const treeFiles = completeTreeVersions.flatMap(version => requiredTreeFiles.map(file => {
+    const bytes = readFileSync(join(treeRoot, version, file));
+    return { file: `tree/${version}/${file}`, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  }));
+  if (!completeTreeVersions.length) throw new Error('没有完整的官方天赋树坐标与图集资源，无法生成资源包清单。');
+  const previousManifestPath = join(outDir, 'assets-manifest.json');
+  const previousManifest = existsSync(previousManifestPath)
+    ? JSON.parse(readFileSync(previousManifestPath, 'utf8'))
+    : {};
+  const primaryTreeVersion = completeTreeVersions.includes(previousManifest.treeVersion)
+    ? previousManifest.treeVersion
+    : completeTreeVersions.at(-1);
 
   const manifest = {
     schema: 1,
     kind: 'assets',
     patch,
-    treeVersion: '0_5',
+    treeVersion: primaryTreeVersion,
+    treeVersions: completeTreeVersions,
     updatedAt,
     artCount: artPayload.count,
     artIndex: {
@@ -541,6 +557,7 @@ export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch 
       sha256: createHash('sha256').update(artGz).digest('hex'),
     },
     tree: treeFiles,
+    ...(previousManifest.treeExport ? { treeExport: previousManifest.treeExport } : {}),
   };
   await writeFile(join(outDir, 'assets-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   if (log) console.log(`Assets done! art=${(artGz.length / 1024).toFixed(1)}KB (${artPayload.count} entries)`);

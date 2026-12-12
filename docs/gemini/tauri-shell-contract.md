@@ -104,7 +104,7 @@ flowchart TB
 
 本仓库已按 `scripts/build-releases.mjs` 拆分为三套独立资产：
 - **本体（`app`）**：由 **Tauri Updater** 负责检查与升级（安装包或客户端更新）；
-- **资源包（`assets-latest`）**：含 `assets-manifest.json`、`art-index.json.gz`、`tree/0_5/*`，可由壳子或服务端按需增量更新至 `POE2_WEB_DATA_DIR/.assets-cache/`；
+- **资源包（`assets-latest`）**：含 `assets-manifest.json`、`art-index.json.gz` 与按 PoB2 树版本区分的 `tree/0_5/*`、`tree/1_0/*`，可由壳子或服务端按需增量更新至 `POE2_WEB_DATA_DIR/.assets-cache/`；
 - **汉化词缀包（`l10n-latest`）**：含 `l10n-manifest.json`、`poe2db-mods.json.gz`，已由 `server.mjs` 的 `POST /api/l10n/update` 完整承接（优先拉 Release，私有/断网自动直连 `poe2db.tw` 同步），**壳子菜单若提供「更新汉化词库」，直接调该接口即可，不要重复写下载逻辑**。
 
 ### 3.6 网络代理与合规红线

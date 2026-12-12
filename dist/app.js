@@ -27,6 +27,7 @@ let referenceSlot;
 let referenceRequest;
 let historyState = { activeCurrentId: null, activeReferenceId: null, entries: [] };
 let lastEngineSlots = [];
+let lastImportedDataRefresh = null;
 let historyFilter = 'all';
 let historySearch = '';
 let historyRenamingId = null;
@@ -2188,6 +2189,27 @@ async function fetchBuild(slot) {
   }
 }
 
+async function refreshImportedData() {
+  try {
+    const result = await api('/api/data/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ after: lastImportedDataRefresh }),
+    });
+    if (!result?.refreshedAt || result.refreshedAt === lastImportedDataRefresh) return;
+    lastImportedDataRefresh = result.refreshedAt;
+    for (const item of result.items ?? []) {
+      if (item.build?.history) setHistoryState(item.build.history);
+      if (item.role === 'reference') renderReference(item.build);
+      else render(item.build);
+    }
+    if (result.wishlist) tradeWishlist?.applyState(result.wishlist);
+    if (result.errors?.length) {
+      notice(`后台刷新完成，${result.errors.length} 项更新失败。`);
+    }
+  } catch { /* A transient background refresh failure should not interrupt the current view. */ }
+}
+
 async function refresh() {
   try {
     const state = await api('/api/status');
@@ -3034,3 +3056,6 @@ if (!state?.installed || !state?.engine) {
     await loadHistoryBuild(resumeId, 'current');
   }
 }
+
+setTimeout(refreshImportedData, 5000);
+setInterval(refreshImportedData, 10 * 60_000);

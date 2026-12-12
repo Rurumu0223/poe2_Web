@@ -9,14 +9,18 @@ import { activeAssetsDir } from './assets-store.mjs';
 const cache = new Map();
 const translatedNodeCache = new Map();
 const officialExportCache = new Map();
-export const treeAtlases = [
-  '/tree/0_5/skills.webp',
-  '/tree/0_5/mastery-effect-active.webp',
-  '/tree/0_5/frame.webp',
-];
+const treeAtlasFiles = ['skills.webp', 'mastery-effect-active.webp', 'frame.webp'];
+const treeAssetVersions = ['0_5', '1_0'];
+export const treeAtlases = treeAssetVersions.flatMap(version =>
+  treeAtlasFiles.map(file => `/tree/${version}/${file}`));
 
-// Grinding Gear Games' 0.5.2 tree export and sprite metadata.
-// https://github.com/grindinggear/poe2-skilltree-export/tree/1e9eb2d8c1946398c3aaaacfbaead5c75c0d1fa6
+function treeAtlasesFor(version) {
+  return treeAssetVersions.includes(version)
+    ? treeAtlasFiles.map(file => `/tree/${version}/${file}`)
+    : [];
+}
+
+// Official tree exports are bundled per PoB tree version so node IDs and sprite frames stay aligned.
 
 export function reloadTreeData() {
   officialExportCache.clear();
@@ -45,7 +49,38 @@ function iconFrame(node, atlases) {
   return [atlas, x, y, w, h];
 }
 
-function buildOfficialTree(source, tree) {
+function officialTreeEdges(data, rawNodes) {
+  if (Array.isArray(data.edges)) return data.edges;
+
+  const edgeByKey = new Map();
+  const connectionByKey = new Map();
+  for (const node of rawNodes) {
+    const from = Number(node.skill);
+    if (!Number.isFinite(from)) continue;
+    for (const connection of node.connections ?? []) {
+      const to = Number(connection.to);
+      if (!Number.isFinite(to)) continue;
+      const key = `${Math.min(from, to)}/${Math.max(from, to)}`;
+      connectionByKey.set(key, connection);
+    }
+  }
+
+  for (const node of rawNodes) {
+    const from = Number(node.skill);
+    if (!Number.isFinite(from)) continue;
+    for (const rawTarget of [...(node.out ?? []), ...(node.in ?? [])]) {
+      const to = Number(rawTarget);
+      if (!Number.isFinite(to)) continue;
+      const key = `${Math.min(from, to)}/${Math.max(from, to)}`;
+      if (edgeByKey.has(key)) continue;
+      const connection = connectionByKey.get(key) ?? {};
+      edgeByKey.set(key, { ...connection, from: Math.min(from, to), to: Math.max(from, to) });
+    }
+  }
+  return [...edgeByKey.values()];
+}
+
+function buildOfficialTree(source, tree, version) {
   const { data } = source;
   const allocated = new Set((tree.allocatedNodes ?? []).map(Number));
   const classId = tree.classId == null ? null : Number(tree.classId);
@@ -131,7 +166,7 @@ function buildOfficialTree(source, tree) {
   if ((tree.allocatedNodes ?? []).some(id => !visible.has(Number(id)))) return;
 
   const edges = [];
-  for (const edge of data.edges) {
+  for (const edge of officialTreeEdges(data, rawNodes)) {
     const { from, to } = edge;
     if (!visible.has(from) || !visible.has(to)) continue;
     const start = data.nodes[from];
@@ -155,7 +190,7 @@ function buildOfficialTree(source, tree) {
   return {
     nodes,
     edges,
-    atlases: treeAtlases,
+    atlases: treeAtlasesFor(version),
     classStart: classStart?.skill,
     ascendancyStart: showAscendancy ? ascendancyStart.skill : undefined,
   };
@@ -219,9 +254,9 @@ async function parseTree(engineDir, version) {
   return nodes;
 }
 
-function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir } = {}) {
+function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion } = {}) {
   if (!engineDir && !baseRoot && !dataDir) return nodes;
-  const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir })?.passives ?? null;
+  const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir, treeVersion })?.passives ?? null;
   return nodes.map(node => {
     const rawVerified = verifiedPassives?.[String(node.id)] ?? null;
     const verified = rawVerified?.name && node.name
@@ -247,9 +282,9 @@ function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir } = 
   });
 }
 
-function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir } = {}) {
+function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, treeVersion } = {}) {
   if (!tree || (!engineDir && !baseRoot && !dataDir)) return {};
-  const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir })?.passives ?? null;
+  const verifiedPassives = getVerifiedFourDomainLinks({ baseRoot, dataDir, treeVersion })?.passives ?? null;
   const enrichMapEntry = (entry, idOverride) => {
     if (!entry) return entry;
     const rawName = entry.name || entry.nameZh;
@@ -298,30 +333,28 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir } 
 
 export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
   if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
-  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir });
-  if (version === '0_5') {
-    const cachedDataPath = dataDir ? join(activeAssetsDir(dataDir), 'tree', version, 'data.json.gz') : null;
-    const baseDataPath = baseRoot ? join(baseRoot, 'assets', 'tree', version, 'data.json.gz') : null;
-    const chosenSource = (cachedDataPath && existsSync(cachedDataPath))
-      ? cachedDataPath
-      : (baseDataPath && existsSync(baseDataPath))
-        ? baseDataPath
-        : 'bundled-url';
-    const exportKey = `${version}|${chosenSource}`;
-    if (!officialExportCache.has(exportKey)) {
-      const loader = chosenSource !== 'bundled-url'
-        ? readFile(chosenSource)
-        : readFile(new URL('./assets/tree/0_5/data.json.gz', import.meta.url))
-            .catch(() => readFile(new URL('./dist/tree/0_5/data.json.gz', import.meta.url)));
-      officialExportCache.set(
-        exportKey,
-        loader.then(bytes => JSON.parse(gunzipSync(bytes))).catch(() => null),
-      );
-    }
-    const source = await officialExportCache.get(exportKey);
-    const graph = source && buildOfficialTree(source, tree);
-    if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot, { baseRoot, dataDir }) };
+  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version });
+  const cachedDataPath = dataDir ? join(activeAssetsDir(dataDir), 'tree', version, 'data.json.gz') : null;
+  const baseDataPath = baseRoot ? join(baseRoot, 'assets', 'tree', version, 'data.json.gz') : null;
+  const chosenSource = (cachedDataPath && existsSync(cachedDataPath))
+    ? cachedDataPath
+    : (baseDataPath && existsSync(baseDataPath))
+      ? baseDataPath
+      : 'bundled-url';
+  const exportKey = `${version}|${chosenSource}`;
+  if (!officialExportCache.has(exportKey)) {
+    const bundledData = new URL(`./assets/tree/${version}/data.json.gz`, import.meta.url);
+    const loader = chosenSource !== 'bundled-url'
+      ? readFile(chosenSource)
+      : readFile(bundledData).catch(() => null);
+    officialExportCache.set(
+      exportKey,
+      loader.then(bytes => bytes ? JSON.parse(gunzipSync(bytes)) : null).catch(() => null),
+    );
   }
+  const source = await officialExportCache.get(exportKey);
+  const graph = source && buildOfficialTree(source, tree, version);
+  if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }) };
   const key = join(engineDir, version);
   if (!cache.has(key)) {
     cache.set(key, parseTree(engineDir, version).catch(error => {
@@ -340,5 +373,10 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
       edges.set(from + '/' + to, [from, to]);
     }
   }
-  return { nodes: enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir }), edges: [...edges.values()], ...metaExtra };
+  return {
+    nodes: enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }),
+    edges: [...edges.values()],
+    atlases: treeAtlasesFor(version),
+    ...metaExtra,
+  };
 }

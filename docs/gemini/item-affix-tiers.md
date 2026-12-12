@@ -7,13 +7,13 @@
 | 文件 | 变更类型 | 职责与改动摘要 |
 | --- | --- | --- |
 | `l10n/poe2db-mods.json.gz`、`l10n/l10n-manifest.json` | 独立汉化包 | 内置 **PoE2 1.0.0** 编年史 81 大类三语词缀包（约 999 KB）与独立校验清单；前端「更新词库」**仅拉取此包**。 |
-| `assets/art-index.json.gz`、`assets/tree/0_5/*`、`assets/assets-manifest.json` | 独立资源包 | 将原先分散在 `dist/tree/0_5/`（天赋坐标与图集，1.68 MB）和 `data/art-index.json.gz`（4,115 条图标索引，46 KB）统一规整到 `assets/`，与本体代码及汉化包彻底解耦。 |
+| `assets/art-index.json.gz`、`assets/tree/{0_5,1_0}/*`、`assets/assets-manifest.json` | 独立资源包 | 将天赋坐标与对应图集、图标索引统一规整到 `assets/`，与本体代码及汉化包解耦；资源包按 PoB2 天赋树版本提供匹配的坐标和图集。 |
 | `scripts/sync-poe2db.mjs` | 新增/升级 | 拆分为 `syncL10nToDir`（只生成 `l10n/`）和 `syncAssetsToDir`（只生成 `assets/`），支持 `--only l10n` / `--only assets`；同时导出 `fetchSingleSlug(slug)` 供单大类实时刷新复用。 |
 | `scripts/build-releases.mjs` | 新增 | 一键在 `../releases/` 下产出三个独立 Release 目录：`l10n/`（汉化包）、`assets/`（资源包）、`app/`（约 90 KB 纯本体包 + 完整开箱合集包）。 |
 | `l10n.mjs` | 新增 | 惰性读取本机 `pob4agents2/runtime/engine/Data/poe2/zh-rTW` 与 `zh-rCN`（1.0.0 GGPK 全量字典）及 `han_fold.json`，提供装备名/基底名/暗金名三语映射，以及暗金词条、涂油、授予技能、符文羁绊等编年史词池外的兜底翻译。 |
 | `mod-affixes.mjs` | 新增/升级 | 按优先级加载 `.l10n-cache/overrides.json` → `.l10n-cache/poe2db-mods.json.gz` → `l10n/poe2db-mods.json.gz` → `pob4agents2` 0.5.5 回退表；以英文原文匹配前后缀、T 级、区间与 Roll 百分比，再输出三语展示与编年史链接；`updateL10nBundle` 仅拉取汉化包（默认 `releases/download/l10n-latest/`，支持 `POE2_L10N_URL`）。 |
-| `art.mjs`、`tree.mjs` | 修改 | 改为从 `assets/`（及 `.assets-cache/`）读取图标索引与天赋树 0_5 静态数据；`art.mjs` 用 Node 原生 `fetch`（并发 6 + 自动重试）替代逐进程调用 `curl.exe`。 |
-| `server.mjs` | 修改 | `/tree/0_5/*.webp` 改为从 `assets/` 提供（URL 不变）；`/api/build` 调用 `enrichItemAffixes`；新增 `/api/l10n/status`、`/api/l10n/update` 与旧后端自动平滑替换机制（`.server-state-<port>.json`）。 |
+| `art.mjs`、`tree.mjs` | 修改 | 改为从 `assets/`（及 `.assets-cache/`）读取图标索引与 PoB2 `0_5` / `1_0` 天赋树静态数据；`art.mjs` 用 Node 原生 `fetch`（并发 6 + 自动重试）替代逐进程调用 `curl.exe`。 |
+| `server.mjs` | 修改 | `/tree/{version}/*.webp` 按配装树版本提供对应图集；`/api/build` 调用 `enrichItemAffixes`；新增 `/api/l10n/status`、`/api/l10n/update` 与旧后端自动平滑替换机制（`.server-state-<port>.json`）。 |
 | `dist/index.html`、`dist/app.js`、`dist/jewel-compare.js`、`dist/passive-tree.js`、`dist/styles.css` | 修改 | `dist/` 仅保留纯前端页面代码（约 158 KB）；顶栏新增 **`繁中（默认）/ 简中 / EN`** 切换与「更新词库」按钮；实现前后缀拆分、T 级与区间、满 Roll 高亮、编年史书本入口及固定提示框单类刷新。 |
 | `.gitignore` | 修改 | 忽略本地缓存 `/.art-cache/`、`/.assets-cache/`、`/.l10n-cache/` 与 `/.server-state-*.json`。 |
 

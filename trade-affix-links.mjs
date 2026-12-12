@@ -255,11 +255,11 @@ export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDi
   };
 }
 
-export function inspectTreeData({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+export function inspectTreeData({ baseRoot = MODULE_ROOT, dataDir = baseRoot, version = '0_5' } = {}) {
   const candidates = [
-    dataDir && join(activeAssetsDir(dataDir), 'tree', '0_5', 'data.json.gz'),
-    baseRoot && join(baseRoot, 'assets', 'tree', '0_5', 'data.json.gz'),
-    join(MODULE_ROOT, 'assets', 'tree', '0_5', 'data.json.gz'),
+    dataDir && join(activeAssetsDir(dataDir), 'tree', version, 'data.json.gz'),
+    baseRoot && join(baseRoot, 'assets', 'tree', version, 'data.json.gz'),
+    join(MODULE_ROOT, 'assets', 'tree', version, 'data.json.gz'),
   ].filter(Boolean);
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -573,23 +573,26 @@ export function validateTradeAffixLinks(payload) {
   return true;
 }
 
-function isTreeSourceCompatible(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+function isTreeSourceCompatible(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot, treeVersion = null } = {}) {
   const hasPassives = Boolean(payload?.passives && Object.keys(payload.passives).length);
   const expectedTreeSha = payload?.sources?.tree?.sha256;
   if (!expectedTreeSha) return !hasPassives;
-  const currentTree = inspectTreeData({ baseRoot, dataDir });
+  const sourceVersion = payload?.sources?.treeVersion ?? '0_5';
+  const requestedVersion = treeVersion ?? sourceVersion;
+  if (requestedVersion !== sourceVersion) return false;
+  const currentTree = inspectTreeData({ baseRoot, dataDir, version: requestedVersion });
   return Boolean(currentTree && currentTree.sha256 === expectedTreeSha);
 }
 
-function applyTreeCompatibility(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
-  if (isTreeSourceCompatible(payload, { baseRoot, dataDir })) {
+function applyTreeCompatibility(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot, treeVersion = null } = {}) {
+  if (isTreeSourceCompatible(payload, { baseRoot, dataDir, treeVersion })) {
     return { ...payload, passivesCompatible: true };
   }
   // Tree changed (or legacy pack lacks tree sha256): strip only stale passives while preserving verified gear & gem links.
   return { ...payload, passives: {}, passivesCompatible: false };
 }
 
-export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot } = {}) {
+export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeVersion = null } = {}) {
   const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified?.payload) return null;
   if (verified.payload.sources.reviewed && readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE)?.sha256 !== verified.payload.sources.reviewed.sha256) return null;
@@ -597,7 +600,7 @@ export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = b
   if (!mods || mods.sha256 !== verified.payload.sources?.mods?.sha256) return null;
   const market = readData(baseRoot, dataDir, TRADE_MAPPING_FILE);
   if (!market || market.sha256 !== verified.payload.sources?.market?.sha256) return null;
-  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir });
+  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir, treeVersion });
 }
 
 export function readTradeAffixInputs({ baseRoot, dataDir = baseRoot } = {}) {
