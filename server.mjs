@@ -14,7 +14,7 @@ import { activeAssetsDir } from './assets-store.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
-import { deleteHistoryEntry, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, refreshHistoryBuild, updateHistoryEntry } from './build-history.mjs';
+import { bindHistorySource, deleteHistoryEntry, fingerprintEquippedItems, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, refreshHistoryBuild, updateHistoryEntry } from './build-history.mjs';
 import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
 import { buildWeaponSetModifierLedgers, resolveCoreStatsWeaponSet } from './modifier-ledger.mjs';
 import { detectSystemProxy } from './net-fetch.mjs';
@@ -147,7 +147,30 @@ const viewSlot = 'guide';
 const referenceSlot = 'guide-reference';
 const analysisCurrentSlot = 'guide-analysis-current';
 const analysisReferenceSlot = 'guide-analysis-ref';
-const supportedHosts = new Set(['poe.ninja', 'pobb.in', 'poe2db.tw', 'maxroll.gg', 'solvedexile.com', 'www.wegame.com.cn', 'wegame.com.cn']);
+const supportedHosts = new Set(['poe.ninja', 'www.poe.ninja', 'pobb.in', 'poe2db.tw', 'maxroll.gg', 'solvedexile.com', 'www.wegame.com.cn', 'wegame.com.cn']);
+
+function parsePoeNinjaCharacterUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value ?? '').trim());
+  } catch {
+    throw new HttpError(400, '请输入完整的忍者网角色构筑页面链接。');
+  }
+  if (url.protocol !== 'https:' || !['poe.ninja', 'www.poe.ninja'].includes(url.hostname)
+    || url.username || url.password || url.port || !/^\/poe2\/builds(?:\/|$)/i.test(url.pathname)) {
+    throw new HttpError(400, '请使用 https://poe.ninja/poe2/builds/ 下的角色构筑页面链接。');
+  }
+  url.hash = '';
+  return url;
+}
+
+function isPoeNinjaUrl(value) {
+  try {
+    return ['poe.ninja', 'www.poe.ninja'].includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
 const staticFiles = new Map([
   ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['dist', 'styles.css', 'text/css; charset=utf-8']],
@@ -514,11 +537,16 @@ async function loadFromHistory(id, role) {
 
 const ACTIVE_DATA_REFRESH_INTERVAL = 10 * 60_000;
 let activeDataRefreshPromise = null;
+let activeDataRefreshAllowsNinja = false;
 let activeDataRefreshAttemptAt = 0;
 let activeDataRefreshResult = null;
 
-async function refreshActiveData({ force = false, after = null } = {}) {
-  if (activeDataRefreshPromise) return activeDataRefreshPromise;
+async function refreshActiveData({ force = false, after = null, allowNinjaRefresh = false, roles = null } = {}) {
+  if (activeDataRefreshPromise) {
+    if (!allowNinjaRefresh || activeDataRefreshAllowsNinja) return activeDataRefreshPromise;
+    await activeDataRefreshPromise.catch(() => {});
+    return refreshActiveData({ force, after, allowNinjaRefresh, roles });
+  }
   if (!force && Date.now() - activeDataRefreshAttemptAt < ACTIVE_DATA_REFRESH_INTERVAL) {
     if (activeDataRefreshResult?.refreshedAt && Date.parse(activeDataRefreshResult.refreshedAt) > Date.parse(after || '')) {
       return activeDataRefreshResult;
@@ -527,21 +555,27 @@ async function refreshActiveData({ force = false, after = null } = {}) {
   }
 
   activeDataRefreshAttemptAt = Date.now();
+  activeDataRefreshAllowsNinja = allowNinjaRefresh;
   activeDataRefreshPromise = serial(async () => {
     const runtime = await resolveRuntimeDir();
     const history = await listHistory(runtime);
     const active = [
       ['current', history.activeCurrentId, viewSlot],
       ['reference', history.activeReferenceId, referenceSlot],
-    ].filter(([, id]) => id);
+    ].filter(([role, id]) => id && (!Array.isArray(roles) || roles.includes(role)));
     const items = [];
     const errors = [];
     let skipped = 0;
+    let needsManualRefreshCount = 0;
 
     for (const [role, id, slot] of active) {
       const entry = history.entries.find(row => row.id === id);
       if (!entry?.sourceUrl) {
         skipped++;
+        continue;
+      }
+      if (isPoeNinjaUrl(entry.sourceUrl) && !allowNinjaRefresh) {
+        needsManualRefreshCount++;
         continue;
       }
       try {
@@ -554,12 +588,19 @@ async function refreshActiveData({ force = false, after = null } = {}) {
         const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
         const snapshotContent = exported && /<PathOfBuilding2(?:[>\s])/i.test(exported) ? exported : null;
         if (!snapshotContent) throw new Error('PoB2 已载入角色，但没有导出可保存的新配装快照。');
+        const previousEquipmentFingerprint = source.entry.equipmentFingerprint
+          ?? fingerprintEquippedItems(builtSlotCache.get(slot));
         const buildData = await build(slot);
-        const saved = await refreshHistoryBuild(runtime, id, { snapshotContent, snapshotExt: 'xml', buildData });
+        const saved = await refreshHistoryBuild(runtime, id, {
+          snapshotContent,
+          snapshotExt: 'xml',
+          buildData,
+          previousEquipmentFingerprint,
+        });
         if (!saved) throw new Error('角色历史记录已不存在。');
         buildData.historyId = id;
         buildData.history = saved.history;
-        items.push({ role, build: buildData });
+        items.push({ role, build: buildData, equipmentChanged: saved.equipmentChanged });
       } catch (error) {
         errors.push({ role, label: entry.label, message: error?.message || '更新角色装备失败。' });
       }
@@ -581,6 +622,7 @@ async function refreshActiveData({ force = false, after = null } = {}) {
       refreshedAt: new Date().toISOString(),
       refreshedCount: items.length,
       skippedCount: skipped,
+      needsManualRefreshCount,
       errors,
       items,
       wishlist,
@@ -590,6 +632,7 @@ async function refreshActiveData({ force = false, after = null } = {}) {
     return result;
   }).finally(() => {
     activeDataRefreshPromise = null;
+    activeDataRefreshAllowsNinja = false;
   });
   return activeDataRefreshPromise;
 }
@@ -905,6 +948,48 @@ const server = createServer(async (request, response) => {
       if (role !== 'current' && role !== 'reference') throw new HttpError(400, '配装用途无效。');
       return sendJson(response, 200, await serial(() => loadFromHistory(input?.id, role)));
     }
+    if (request.method === 'POST' && url.pathname === '/api/history/source') {
+      if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '来源绑定请求必须来自本机页面。');
+      }
+      const input = await readRequest(request);
+      const role = input?.role ?? 'current';
+      if (role !== 'current' && role !== 'reference') throw new HttpError(400, '配装用途无效。');
+      const sourceUrl = parsePoeNinjaCharacterUrl(input?.sourceUrl).href;
+      return sendJson(response, 200, await serial(async () => {
+        const runtime = await resolveRuntimeDir();
+        const history = await listHistory(runtime);
+        const id = role === 'reference' ? history.activeReferenceId : history.activeCurrentId;
+        const slot = role === 'reference' ? referenceSlot : viewSlot;
+        let buildData = builtSlotCache.get(slot);
+        if (!buildData) {
+          try {
+            buildData = await build(slot);
+          } catch {
+            throw new HttpError(422, '当前没有已载入的角色配装，无法绑定忍者网刷新来源。');
+          }
+        }
+
+        if (id) {
+          const saved = await bindHistorySource(runtime, id, sourceUrl, buildData);
+          if (!saved) throw new HttpError(404, '当前配装历史记录已不存在。');
+          return { role, sourceUrl, historyId: saved.entry.id, history: saved.history };
+        }
+
+        const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
+        if (!exported || !/<PathOfBuilding2(?:[>\s])/i.test(exported)) {
+          throw new HttpError(422, '当前配装无法导出为本地快照，来源尚未保存。');
+        }
+        const saved = await recordBuild(runtime, {
+          role,
+          rawSource: sourceUrl,
+          snapshotContent: exported,
+          snapshotExt: 'xml',
+          buildData,
+        });
+        return { role, sourceUrl, historyId: saved.id, history: saved.history };
+      }));
+    }
     if (request.method === 'POST' && url.pathname === '/api/history/update') {
       if (request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
         throw new HttpError(403, '修改请求必须来自本机页面。');
@@ -932,7 +1017,12 @@ const server = createServer(async (request, response) => {
         throw new HttpError(403, '后台数据刷新请求必须来自本机页面。');
       }
       const input = await readRequest(request).catch(() => ({}));
-      return sendJson(response, 200, await refreshActiveData({ force: input?.force === true, after: input?.after }));
+      return sendJson(response, 200, await refreshActiveData({
+        force: input?.force === true,
+        after: input?.after,
+        allowNinjaRefresh: input?.allowNinjaRefresh === true,
+        roles: Array.isArray(input?.roles) ? input.roles.filter(role => role === 'current' || role === 'reference') : null,
+      }));
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/meta') {
       const refreshLeagues = url.searchParams.get('refreshLeagues') === '1';

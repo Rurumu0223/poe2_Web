@@ -86,7 +86,7 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '新增 PoB2 1.0 天赋盘图标与节点数据。修复 PoB2 引擎更新源返回旧版本或网络失败时，只报告版本低于目标却不切换来源的问题。更新器会复验实际引擎版本，目标未达成时自动重试 GitHub 签名通道。GitCode 暂存目录失败后会清理，不需要手动创建 _gitcode_engine。更新前会停止 PoB2 后台进程。新增「刷新角色信息」按钮，可主动重读当前与参照角色的在线来源并更新装备快照，后台仍每 10 分钟自动刷新；本功能不抓取市集价格或挂单报价。\n\nWindows 用户可下载 portable.zip 解压运行，或使用 setup.exe 安装。发布清单采用维护者本机私钥签名。'
+    ? '新增 PoB2 1.0 天赋盘图标与节点数据。修复 PoB2 引擎更新源返回旧版本或网络失败时，只报告版本低于目标却不切换来源的问题。更新器会复验实际引擎版本，目标未达成时自动重试 GitHub 签名通道。GitCode 暂存目录失败后会清理，不需要手动创建 _gitcode_engine。更新前会停止 PoB2 后台进程。新增「刷新角色信息」按钮，可主动重读在线来源并更新装备快照，后台仍每 10 分钟自动刷新；本功能不抓取市集价格或挂单报价。忍者网角色需要首次绑定角色构筑页，刷新时会打开网页供用户登录并手动刷新，之后由程序重读装备、比较前后变化并更新当前角色记录。\n\nWindows 用户可下载 portable.zip 解压运行，或使用 setup.exe 安装。发布清单采用维护者本机私钥签名。'
     : target.tag === 'l10n-latest'
       ? '本次检查编年史 81 个分类，版本仍为 1.0.0；5 个分类有译文更新，三个盾牌分类上游返回 404，沿用上一版已收录词池。官方 Trade2 目录从 8,870 条更新到 8,889 条，新增 19 条，没有删除或既有英文定义变化。关联验收覆盖 8,161 / 11,323 条，2,911 条检索编译与 1,454 条词缀导入回归通过，61 项来源数值差异保留人工复核。'
       : target.tag === 'assets-latest'

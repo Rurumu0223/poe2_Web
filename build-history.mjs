@@ -64,6 +64,28 @@ function defaultLabel(buildData) {
   return [title, level, skill].filter(Boolean).join(' · ');
 }
 
+export function fingerprintEquippedItems(buildData) {
+  const itemsById = new Map((buildData?.equipment?.items ?? []).map(item => [String(item.id), item]));
+  const equipped = (buildData?.equipment?.slots ?? []).flatMap(slot => {
+    if (!slot.selItemId) return [];
+    const item = itemsById.get(String(slot.selItemId));
+    if (!item) return [];
+    return [{
+      slot: slot.name,
+      type: item.type ?? null,
+      rarity: item.rarity ?? null,
+      name: item.name ?? null,
+      title: item.title ?? null,
+      baseName: item.baseName ?? null,
+      itemLevel: item.itemLevel ?? null,
+      properties: item.properties ?? [],
+      mods: item.mods ?? [],
+      corrupted: Boolean(item.corrupted),
+    }];
+  });
+  return createHash('sha256').update(JSON.stringify(equipped)).digest('hex');
+}
+
 function detectSourceMeta(rawSource, fileName) {
   const trimmed = String(rawSource ?? '').replace(/^\uFEFF/, '').trim();
   if (/^https?:/i.test(trimmed)) {
@@ -120,6 +142,7 @@ export async function recordBuild(runtime, { role, customLabel, fileName, rawSou
     entry.mainSkill = mainGroup?.displayLabel ?? entry.mainSkill;
     entry.mainSkillZh = mainGroup?.displayLabelZh ?? entry.mainSkillZh;
     entry.gamePatch = buildData?.summary?.gamePatch ?? entry.gamePatch;
+    entry.equipmentFingerprint = fingerprintEquippedItems(buildData);
     if (snapshotContent && !entry.snapshotFile) {
       const ext = snapshotExt === 'xml' ? 'xml' : 'txt';
       const snapName = `${entry.id}.${ext}`;
@@ -148,6 +171,7 @@ export async function recordBuild(runtime, { role, customLabel, fileName, rawSou
       mainSkill: mainGroup?.displayLabel ?? null,
       mainSkillZh: mainGroup?.displayLabelZh ?? null,
       gamePatch: buildData?.summary?.gamePatch ?? null,
+      equipmentFingerprint: fingerprintEquippedItems(buildData),
       ...sourceMeta,
       snapshotFile,
       contentHash,
@@ -186,13 +210,32 @@ export async function markHistoryActive(runtime, id, role) {
   return sanitizeHistoryResponse(data);
 }
 
-export async function refreshHistoryBuild(runtime, id, { snapshotContent, snapshotExt = 'xml', buildData } = {}) {
+export async function bindHistorySource(runtime, id, sourceUrl, buildData) {
+  const data = await readIndex(runtime);
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry) return null;
+  const url = new URL(sourceUrl);
+  entry.sourceType = 'url';
+  entry.sourceUrl = url.href;
+  entry.sourceLabel = url.hostname + url.pathname.slice(0, 36) + (url.pathname.length > 36 ? '…' : '');
+  entry.sourceBoundAt = new Date().toISOString();
+  if (buildData) entry.equipmentFingerprint = fingerprintEquippedItems(buildData);
+  await writeIndex(runtime, data);
+  return { entry, history: sanitizeHistoryResponse(data) };
+}
+
+export async function refreshHistoryBuild(runtime, id, { snapshotContent, snapshotExt = 'xml', buildData, previousEquipmentFingerprint } = {}) {
   const data = await readIndex(runtime);
   const entry = data.entries.find(item => item.id === id);
   if (!entry) return null;
 
   const info = buildData?.summary?.build ?? {};
   const mainGroup = buildData?.skills?.groups?.find(group => group.isMain);
+  const nextEquipmentFingerprint = fingerprintEquippedItems(buildData);
+  const currentEquipmentFingerprint = entry.equipmentFingerprint ?? previousEquipmentFingerprint ?? null;
+  const equipmentChanged = currentEquipmentFingerprint == null
+    ? null
+    : currentEquipmentFingerprint !== nextEquipmentFingerprint;
   const now = new Date().toISOString();
   if (typeof snapshotContent === 'string' && snapshotContent.trim()) {
     const ext = snapshotExt === 'xml' ? 'xml' : 'txt';
@@ -223,9 +266,10 @@ export async function refreshHistoryBuild(runtime, id, { snapshotContent, snapsh
   entry.mainSkill = mainGroup?.displayLabel ?? entry.mainSkill;
   entry.mainSkillZh = mainGroup?.displayLabelZh ?? entry.mainSkillZh;
   entry.gamePatch = buildData?.summary?.gamePatch ?? entry.gamePatch;
+  entry.equipmentFingerprint = nextEquipmentFingerprint;
   entry.dataUpdatedAt = now;
   await writeIndex(runtime, data);
-  return { entry, history: sanitizeHistoryResponse(data) };
+  return { entry, history: sanitizeHistoryResponse(data), equipmentChanged };
 }
 
 export async function updateHistoryEntry(runtime, id, { label, category } = {}) {

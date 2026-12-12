@@ -21,6 +21,7 @@ const display = value => Number.isFinite(value) ? number.format(value) : '—';
 const tooltip = $('tooltip');
 const dialog = $('import-dialog');
 const historyDialog = $('history-dialog');
+const roleRefreshDialog = $('role-refresh-dialog');
 let build;
 let reference;
 let referenceSlot;
@@ -2189,19 +2190,21 @@ async function fetchBuild(slot) {
   }
 }
 
-async function refreshImportedData({ force = false, manual = false } = {}) {
+async function refreshImportedData({ force = false, manual = false, allowNinjaRefresh = false, roles = null } = {}) {
   const button = manual ? $('refresh-role-info') : null;
   if (button) {
     button.disabled = true;
     button.textContent = '正在更新…';
-    notice('正在重新读取当前与参照角色的在线装备信息…');
+    notice(roles?.length === 1 && roles[0] === 'current'
+      ? '正在重新读取当前角色的忍者网装备信息…'
+      : '正在重新读取当前与参照角色的在线装备信息…');
   }
 
   try {
     const result = await api('/api/data/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force, after: force ? null : lastImportedDataRefresh }),
+      body: JSON.stringify({ force, after: force ? null : lastImportedDataRefresh, allowNinjaRefresh, roles }),
     });
     if (!result?.refreshedAt) {
       if (manual) notice('当前没有可刷新的角色信息，请先导入当前或参照配装。');
@@ -2221,11 +2224,22 @@ async function refreshImportedData({ force = false, manual = false } = {}) {
       const roleErrors = (result.errors ?? []).filter(item => item.role !== 'wishlist');
       const details = roleErrors[0]?.message ? ` ${roleErrors[0].message}` : '';
       if (currentCount || referenceCount) {
+        const changedCount = (result.items ?? []).filter(item => item.equipmentChanged === true).length;
+        const unchangedCount = (result.items ?? []).filter(item => item.equipmentChanged === false).length;
+        const detection = allowNinjaRefresh
+          ? changedCount
+            ? `检测到 ${changedCount} 个角色的装备发生变化。`
+            : unchangedCount === currentCount + referenceCount
+              ? '忍者网数据已重新读取，装备与上次记录一致。若刚在网页刷新，请确认忍者网更新完成后再检测。'
+              : '本次读取已完成，旧装备基准不完整，之后的刷新会继续检测变化。'
+          : '';
         const skipped = result.skippedCount ? `，跳过 ${result.skippedCount} 个无在线来源的配装` : '';
         const failed = roleErrors.length ? `，失败 ${roleErrors.length} 项。${details}` : '';
-        notice(`角色信息已更新：当前 ${currentCount} 个，参照 ${referenceCount} 个${skipped}${failed}`);
+        notice(`${detection || `角色信息已读取：当前 ${currentCount} 个，参照 ${referenceCount} 个。`}${skipped}${failed}`);
       } else if (roleErrors.length) {
         notice(`角色信息更新失败：${roleErrors.length} 项。${details}`);
+      } else if (result.needsManualRefreshCount) {
+        notice('忍者网尚未读取到装备变化。请先在打开的角色页登录并完成刷新，再回到这里检测。');
       } else if (result.skippedCount) {
         notice('没有可重读的在线角色来源。本地文件或分享码配装请重新导入以刷新装备信息。');
       } else {
@@ -2242,6 +2256,98 @@ async function refreshImportedData({ force = false, manual = false } = {}) {
       button.textContent = '刷新角色信息';
     }
   }
+}
+
+function activeCurrentHistoryEntry() {
+  const id = build?.historyId ?? historyState.activeCurrentId;
+  return historyState.entries.find(entry => entry.id === id) ?? null;
+}
+
+function isPoeNinjaBuildUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['poe.ninja', 'www.poe.ninja'].includes(url.hostname)
+      && /^\/poe2\/builds(?:\/|$)/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function prepareRoleRefreshDialog(sourceUrl = '') {
+  const hasSource = Boolean(sourceUrl);
+  $('role-refresh-error').hidden = true;
+  $('role-refresh-error').textContent = '';
+  $('role-refresh-source').value = sourceUrl;
+  $('role-refresh-source-wrap').hidden = hasSource;
+  $('role-refresh-bind-open').hidden = hasSource;
+  $('role-refresh-check').hidden = !hasSource;
+  const openLink = $('role-refresh-open-link');
+  openLink.href = sourceUrl || '#';
+  openLink.hidden = !hasSource;
+  $('role-refresh-status').textContent = hasSource
+    ? '已打开忍者网角色页。请登录账号并在网页上执行刷新，完成后回到这里点击“我已刷新，检测装备”。程序会重新读取角色页并比较装备变化。'
+    : '粘贴此角色在忍者网的构筑页面链接。之后每次刷新都会打开该页面，登录并在忍者网执行刷新，再回到这里检测装备变化。';
+  if (!roleRefreshDialog.open) roleRefreshDialog.showModal();
+}
+
+function startRoleRefresh() {
+  const entry = activeCurrentHistoryEntry();
+  if (isPoeNinjaBuildUrl(entry?.sourceUrl)) {
+    window.open(entry.sourceUrl, '_blank', 'noopener,noreferrer');
+    prepareRoleRefreshDialog(entry.sourceUrl);
+    return;
+  }
+  if (!entry?.sourceUrl) {
+    prepareRoleRefreshDialog();
+    return;
+  }
+  refreshImportedData({ force: true, manual: true });
+}
+
+async function bindNinjaSourceAndOpen() {
+  const input = $('role-refresh-source');
+  const error = $('role-refresh-error');
+  let sourceUrl;
+  try {
+    const parsed = new URL(input.value.trim());
+    if (!isPoeNinjaBuildUrl(parsed.href) || parsed.protocol !== 'https:') throw new Error();
+    sourceUrl = parsed.href;
+  } catch {
+    error.textContent = '请粘贴 https://poe.ninja/poe2/builds/ 下的角色构筑页面链接。';
+    error.hidden = false;
+    return;
+  }
+
+  const popup = window.open('about:blank', '_blank');
+  if (popup) popup.opener = null;
+  const bindButton = $('role-refresh-bind-open');
+  bindButton.disabled = true;
+  error.hidden = true;
+  $('role-refresh-status').textContent = '正在保存忍者网刷新来源…';
+  try {
+    const result = await api('/api/history/source', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'current', sourceUrl }),
+    });
+    if (result.history) setHistoryState(result.history);
+    if (build && result.historyId) build.historyId = result.historyId;
+    prepareRoleRefreshDialog(result.sourceUrl);
+    if (popup) popup.location.href = result.sourceUrl;
+    else $('role-refresh-status').textContent += ' 浏览器阻止了自动开页，请点击下方“打开忍者网角色页”。';
+  } catch (bindError) {
+    popup?.close();
+    error.textContent = bindError.message;
+    error.hidden = false;
+    $('role-refresh-status').textContent = '无法保存刷新来源。当前角色快照未被替换。';
+  } finally {
+    bindButton.disabled = false;
+  }
+}
+
+function checkRefreshedNinjaBuild() {
+  roleRefreshDialog.close();
+  refreshImportedData({ force: true, manual: true, allowNinjaRefresh: true, roles: ['current'] });
 }
 
 async function refresh() {
@@ -2279,7 +2385,11 @@ function openImport(role) {
 }
 
 $('open-import').addEventListener('click', () => openImport('current'));
-$('refresh-role-info').addEventListener('click', () => refreshImportedData({ force: true, manual: true }));
+$('refresh-role-info').addEventListener('click', startRoleRefresh);
+$('role-refresh-bind-open').addEventListener('click', bindNinjaSourceAndOpen);
+$('role-refresh-check').addEventListener('click', checkRefreshedNinjaBuild);
+$('role-refresh-close').addEventListener('click', () => roleRefreshDialog.close());
+$('role-refresh-close-icon').addEventListener('click', () => roleRefreshDialog.close());
 $('empty-import').addEventListener('click', () => openImport('current'));
 $('open-reference').addEventListener('click', () => openImport('reference'));
 $('replace-reference').addEventListener('click', () => openImport('reference'));
