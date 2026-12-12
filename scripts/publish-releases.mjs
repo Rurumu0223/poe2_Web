@@ -87,6 +87,8 @@ for (const target of targets) {
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
     ? '更新官方市集词条、赛季列表和编年史三语词库。装备关联覆盖 8,584 / 11,746 条来源记录。加入可独立更新的已复核映射基准，支持技能改名、旧 PoB2 文本导入及当前珠宝范围，更新 33 件受影响暗金的词条。\n\n通过 121 项回归、2,911 条检索编译和 1,452 条词缀导入回归，发布前实时核验实际引用的官方定义。\n\n待复核的 3,162 条来源记录继续保留。三个旧盾牌分类沿用有来源记录的词池，70 个旧树天赋的过期选项已退出查询。部分新 more 法伤仍待官方市集开放同义筛选，客户端保留独立语义。\n\nWindows 用户可下载 portable.zip 解压运行，或使用 setup.exe 安装。旧版本请先更新程序，再更新词库。发布清单采用本机私钥签名。'
+    : target.tag === 'l10n-latest'
+      ? '本次实时检查编年史 81 个分类及官方 Trade2 目录。编年史仍标记 1.0.0，词条、穿透中英文译文和暗金目录有更新，新增 33 个暗金名称记录。官方 Trade2 从 8,185 项增至 8,582 项，新增 397 项，原有 ID 均保留，另补齐 7 项官方中繁译文。国际服与台服赛季列表未变化。\n\n已按已核验基准恢复人工确认的穿透译文，重建关联、暗金与基底索引。业务验收关联 8,584 / 11,746 条，2,911 条检索编译及 1,452 条词缀导入回归通过，完整 121 项测试通过。三个旧盾牌来源仍不可用，沿用现有词池并保留来源提示。'
     : '客户端在线更新用数据包，已通过数据匹配验收、官方当前定义核验与检索编译回归。清单使用 Ed25519 签名，客户端校验签名、SHA-256 和业务关联。已复核映射采用数据修订号更新，保留尚待复核项及来源说明。';
   let release = existing || request('https://api.github.com/repos/' + repo + '/releases', { method: 'POST', body: {
     tag_name: target.tag, target_commitish: 'main', name: target.name, body, draft: true, make_latest: 'false',
