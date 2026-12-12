@@ -388,7 +388,14 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let paths = Paths::new(&app.path().resource_dir()?).map_err(io::Error::other)?;
+            let local_data = app.path().app_local_data_dir().ok();
+            let roaming_data = app.path().app_data_dir().ok();
+            let fallback_data_dirs = [local_data, roaming_data]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            let paths = Paths::new(&app.path().resource_dir()?, &fallback_data_dirs)
+                .map_err(io::Error::other)?;
             let http = LocalHttp::new().map_err(io::Error::other)?;
             let origin = Arc::new(Mutex::new(None));
             let (tx, rx) = mpsc::channel();

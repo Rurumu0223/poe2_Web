@@ -131,10 +131,17 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn new(resource_dir: &Path) -> Result<Self> {
-        let data = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("无法读取 LOCALAPPDATA")?)
-            .join("poe2_Web");
-        fs::create_dir_all(&data)?;
+    pub fn new(resource_dir: &Path, fallback_data_dirs: &[PathBuf]) -> Result<Self> {
+        let mut data_dirs = Vec::new();
+        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+            data_dirs.push(PathBuf::from(local_app_data).join("poe2_Web"));
+        }
+        data_dirs.extend(fallback_data_dirs.iter().cloned());
+        if let Some(roaming_app_data) = env::var_os("APPDATA") {
+            data_dirs.push(PathBuf::from(roaming_app_data).join("poe2_Web"));
+        }
+        data_dirs.push(env::temp_dir().join("poe2_Web"));
+        let data = writable_data_dir(data_dirs)?;
         let payload = resource_dir.join("payload");
         let mut root = payload.join("web");
         let mut node = payload.join("node.exe");
@@ -157,6 +164,33 @@ impl Paths {
             let _ = writeln!(file, "{message}");
         }
     }
+}
+
+fn writable_data_dir(candidates: impl IntoIterator<Item = PathBuf>) -> Result<PathBuf> {
+    let mut failures = Vec::new();
+    for directory in candidates {
+        let result = (|| -> io::Result<()> {
+            fs::create_dir_all(&directory)?;
+            let probe = directory.join(format!(".write-check-{}.tmp", std::process::id()));
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)?;
+            file.write_all(b"ok")?;
+            drop(file);
+            fs::remove_file(probe)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => return Ok(directory),
+            Err(error) => failures.push(format!("{} ({error})", directory.display())),
+        }
+    }
+    Err(format!(
+        "无法创建可写的本地数据目录。尝试路径：{}",
+        failures.join("；")
+    )
+    .into())
 }
 
 #[derive(Deserialize)]
@@ -345,6 +379,23 @@ fn choose_port(preferred: u16) -> io::Result<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn falls_back_when_the_primary_data_directory_is_not_a_directory() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let blocked = root.path().join("blocked");
+        File::create(&blocked)?;
+        let fallback = root.path().join("fallback");
+
+        let selected = writable_data_dir([blocked, fallback.clone()])?;
+
+        assert_eq!(selected, fallback);
+        assert!(selected.is_dir());
+        assert!(!selected
+            .join(format!(".write-check-{}.tmp", std::process::id()))
+            .exists());
+        Ok(())
+    }
 
     #[test]
     fn exit_75_reuses_the_listening_port_or_falls_back_when_taken() -> Result<()> {

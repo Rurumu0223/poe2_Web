@@ -210,6 +210,7 @@ test('one-click updates serialize, deduplicate, verify actual engine files and a
   assert.equal(loaded, true);
   assert.equal(invalidations, 2);
   assert.deepEqual(commands.find(args => args[0] === 'update'), ['update', '--force']);
+  assert.ok(commands.findIndex(args => args[0] === 'stop') < commands.findIndex(args => args[0] === 'update'));
   outdated = false;
   await writeFile(manifest, '<Version number="0.26.0"/>');
   commands.length = 0;
@@ -225,4 +226,40 @@ test('one-click updates serialize, deduplicate, verify actual engine files and a
   assert.equal((await wait(updater.start())).status, 'done');
   assert.equal(loaded, true);
   await assert.rejects(access(backup));
+});
+
+test('engine updates stop the PoB2 process and explain staging permission failures', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-permission-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  await writeFile(join(directory, 'PoE2', 'manifest.xml'), '<Version number="0.24.0"/>');
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (args[0] === '--version') return 'pob2 0.1.18 (poe2)';
+    if (args[0] === 'status') return { slots: {} };
+    if (args[0] === 'update') {
+      const error = new Error("EPERM: operation not permitted, open 'E:/pob4agents/engine/staging/.gitcode_engine/PoE2/msvcp140.dll'");
+      error.code = 'EPERM';
+      throw error;
+    }
+    return {};
+  };
+  const updater = createPobUpdater({
+    exclusive: async action => action(),
+    context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }),
+    cli,
+    invalidate: () => {},
+    check: async () => ({
+      tool: { localVersion: '0.1.18', remoteVersion: '0.1.18', state: 'clear' },
+      engine: { localVersion: '0.24.0', remoteVersion: '0.25.0', state: 'outdated' },
+    }),
+  });
+  const job = updater.start();
+  const deadline = Date.now() + 3000;
+  while (job.status === 'running' && Date.now() < deadline) await delay(5);
+
+  assert.equal(job.status, 'error');
+  assert.match(job.error, /请退出其它 PoB2 窗口/);
+  assert.ok(commands.findIndex(args => args[0] === 'stop') < commands.findIndex(args => args[0] === 'update'));
 });

@@ -12,6 +12,19 @@ const run = promisify(execFile);
 const TOOL_KEYS = ['l3DsmkCT6mnqf8EjFab6lZobva70LpYNbj7NVhXVKGI=', 'fvwea+k3NZ54EzRFCoMYgvZLy3XTkKGXxo2UPmsNZIM='];
 const TOOL_FILES = ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets', 'LICENSE', 'ATTRIBUTION.md'];
 
+async function updateEngine(cli, args) {
+  // Release files held by the PoB2 background process before replacing the engine.
+  await cli(['stop'], { timeout: 30000 }).catch(() => {});
+  try {
+    return await cli(args, { online: true, timeout: 600000 });
+  } catch (error) {
+    if (/\bEPERM\b|\bEACCES\b|operation not permitted|access denied/i.test(error.message)) {
+      throw new Error(`PoB2 引擎暂存文件无法写入。请退出其它 PoB2 窗口，确认引擎目录可写后重试。原始错误：${error.message}`);
+    }
+    throw error;
+  }
+}
+
 export function verifyPobToolArchive(sums, signature, archive, filename, keys = TOOL_KEYS) {
   const sig = Buffer.from(signature.toString().trim(), 'base64');
   const signed = keys.some(raw => {
@@ -165,13 +178,13 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
             Object.assign(current, { phase: 'engine', percent: 55, receivedBytes: 0, totalBytes: null,
               message: `正在拉取 PoB2 引擎 ${before.engine.remoteVersion}，下载和校验可能需要几分钟…` });
             // Older tools incorrectly report up_to_date with mismatched versions.
-            const update = await cli([before.engine.localVersion ? 'update' : 'bootstrap', '--force'], { online: true, timeout: 600000 });
+            const update = await updateEngine(cli, [before.engine.localVersion ? 'update' : 'bootstrap', '--force']);
             changed = true;
             if (update.networkError) throw new Error('引擎更新下载失败，请检查网络后重试。');
             const installed = await readPobVersions(ctx.engineDir, cli);
             if (!before.engine.localVersion && compareL10nPatches(installed.engine, before.engine.remoteVersion) < 0) {
               current.message = '基础引擎已安装，正在同步最新 PoB2 引擎…';
-              await cli(['update', '--force'], { online: true, timeout: 600000 });
+              await updateEngine(cli, ['update', '--force']);
             }
           }
           Object.assign(current, { phase: 'verify', percent: 92, message: '正在复验已安装版本与配装状态…' });
