@@ -106,7 +106,7 @@ test('language and asset updates require the application version declared by the
 
   const ctx = { rootDir: baseRoot, baseRoot, dataDir: directory, releasePublicKey: testReleasePublicKey };
   const checked = await checkAllUpdates(ctx);
-  assert.equal(checked.packages.app.localVersion, '0.2.16');
+  assert.equal(checked.packages.app.localVersion, '0.2.17');
   assert.equal(checked.packages.app.remoteVersion, '0.2.15');
   assert.equal(checked.packages.app.state, 'clear');
   assert.equal(checked.packages.app.canAutoUpdate, false);

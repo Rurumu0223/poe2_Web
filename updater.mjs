@@ -22,6 +22,7 @@ import { reloadTreeData } from './tree.mjs';
 import { activeAssetsDir, activateAssetsPackage } from './assets-store.mjs';
 import { verifyReleaseManifest } from './release-signatures.mjs';
 import { auditL10nFiles, assertDataAudit } from './data-audit.mjs';
+import { fetchWithGithubFallback, githubMirrorBaseUrl } from './update-sources.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
@@ -139,11 +140,14 @@ export function getLocalPackageVersions({ rootDir, baseRoot = rootDir, dataDir =
   };
 }
 
-async function fetchJsonRemote(url, { timeoutMs = 8000, headers = {} } = {}) {
-  const res = await smartFetch(url, { timeoutMs, retries: 0, headers });
+async function fetchJsonRemote(url, { timeoutMs = 8000, headers = {}, fallback = true } = {}) {
+  const options = { timeoutMs, retries: 0, headers };
+  const res = fallback
+    ? await fetchWithGithubFallback(smartFetch, url, options)
+    : await smartFetch(url, options);
   if (!res?.ok) return { ok: false, status: res?.status ?? 0, data: null };
   try {
-    return { ok: true, status: res.status, data: JSON.parse(res.body.toString('utf8')) };
+    return { ok: true, status: res.status, data: JSON.parse(res.body.toString('utf8')), source: res.source };
   } catch {
     return { ok: false, status: res.status, data: null };
   }
@@ -170,38 +174,32 @@ function blockedRelease(target, local, releaseUrl, message) {
 
 async function probeRemoteApp(localApp, publicKey) {
   const repo = updateRepo();
-  const customBase = process.env.POE2_APP_UPDATE_URL?.trim();
-  let releaseUrl = 'https://github.com/' + repo + '/releases';
-  let base = customBase && normalizeBaseUrl(customBase);
-  let release = null;
-  if (!base) {
-    const latest = await fetchJsonRemote('https://api.github.com/repos/' + repo + '/releases/latest', { headers: githubHeaders() });
-    release = latest.data;
-    const manifestAsset = release?.assets?.find(asset => asset.name === 'app-manifest.json');
-    if (manifestAsset) base = manifestAsset.browser_download_url.replace(/[^/]+$/, '');
-    if (!base) base = `https://github.com/${repo}/releases/latest/download/`;
-    releaseUrl = release?.html_url || releaseUrl;
-  }
-  const result = base && await fetchJsonRemote(base + 'app-manifest.json', { headers: githubHeaders() });
+  const customBase = process.env.POE2_APP_UPDATE_URL?.trim() || null;
+  const releaseUrl = 'https://github.com/' + repo + '/releases';
+  const base = normalizeBaseUrl(customBase || `https://github.com/${repo}/releases/latest/download/`);
+  const result = await fetchJsonRemote(base + 'app-manifest.json', { headers: customBase ? {} : githubHeaders() });
   if (result?.ok) {
     const manifest = result.data;
     const error = releaseManifestError(manifest, 'app', publicKey);
     if (error) return blockedRelease('app', localApp, releaseUrl, error);
     const remoteVer = normVer(manifest.version);
-    if (!remoteVer || (release && remoteVer !== normVer(release.tag_name))) {
-      return blockedRelease('app', localApp, releaseUrl, '发布清单版本与 Release 标签不一致，已阻止安装。');
-    }
+    if (!remoteVer) return blockedRelease('app', localApp, releaseUrl, '发布清单缺少有效的程序版本，已阻止安装。');
+    const versionComparison = compareL10nPatches(localApp.version, remoteVer);
+    const localNewer = versionComparison > 0;
     const sameVer = remoteVer === normVer(localApp.version)
       && (!manifest.commit || !localApp.commit || manifest.commit === localApp.commit);
     return {
       target: 'app', label: '程序本体', localVersion: localApp.version,
       localCommit: localApp.commit, localSource: localApp.source,
       remoteVersion: remoteVer, remoteCommit: manifest.commit || null,
-      remoteSource: customBase ? 'mirror' : 'github-release',
-      state: sameVer ? 'clear' : 'outdated', canAutoUpdate: Boolean(manifest.file || manifest.downloadUrl),
+      remoteSource: customBase ? 'custom-mirror' : result.source === 'domestic-mirror' ? 'domestic-mirror' : 'github-release',
+      state: sameVer || localNewer ? 'clear' : 'outdated',
+      localNewer,
+      canAutoUpdate: !localNewer && Boolean(manifest.file || manifest.downloadUrl),
       downloadUrl: manifest.downloadUrl || (manifest.file ? new URL(manifest.file, base).href : null),
       sha256: manifest.sha256, manifest, signatureVerified: true, releaseUrl,
-      message: sameVer ? '与远端签名版本一致' : '发现新版 v' + remoteVer,
+      message: localNewer ? '本机程序版本较新，已保留本机版本。'
+        : sameVer ? '与远端签名版本一致' : '发现新版 v' + remoteVer,
     };
   }
   return {
@@ -212,14 +210,15 @@ async function probeRemoteApp(localApp, publicKey) {
   };
 }
 
-async function probeRemoteL10n(localL10n, publicKey) {
+async function probeRemoteL10n(localL10n, publicKey, localAppVersion) {
   const repo = updateRepo();
-  const base = normalizeBaseUrl(process.env.POE2_L10N_URL?.trim() || `https://github.com/${repo}/releases/download/l10n-latest/`);
+  const configuredBase = process.env.POE2_L10N_URL?.trim() || null;
+  const base = normalizeBaseUrl(configuredBase || `https://github.com/${repo}/releases/download/l10n-latest/`);
   const releaseUrl = `https://github.com/${repo}/releases/tag/l10n-latest`;
 
-  const headers = process.env.POE2_L10N_URL?.trim() ? {} : githubHeaders();
+  const headers = configuredBase ? {} : githubHeaders();
   const res = await fetchJsonRemote(base + 'l10n-manifest.json', { headers });
-  const remoteSource = process.env.POE2_L10N_URL?.trim() ? 'mirror' : 'github-release';
+  const remoteSource = configuredBase ? 'custom-mirror' : res.source === 'domestic-mirror' ? 'domestic-mirror' : 'github-release';
 
   if (res.ok) {
     const error = releaseManifestError(res.data, 'l10n', publicKey);
@@ -250,6 +249,9 @@ async function probeRemoteL10n(localL10n, publicKey) {
 
     const remoteRevision = res.data.dataRevision || 0;
     const localRevision = localL10n.dataRevision || 0;
+    const requiresAppVersion = normVer(res.data.requiresAppVersion) || null;
+    const appComparison = requiresAppVersion ? compareL10nPatches(localAppVersion, requiresAppVersion) : 0;
+    const blockedByApp = appComparison == null || appComparison < 0;
     const isClear = samePatch && sameHash && changedCompanions.length === 0 && remoteRevision === localRevision;
     const patchComparison = compareL10nPatches(localL10n.version, res.data.patch);
     const localNewer = patchComparison > 0 || (samePatch && (remoteRevision || localRevision
@@ -277,15 +279,19 @@ async function probeRemoteL10n(localL10n, publicKey) {
       remoteSha: res.data.sha256 ? res.data.sha256.slice(0, 8) : null,
       remoteSource,
       changedCompanions,
-      state: isClear || localNewer ? 'clear' : 'outdated',
+      state: blockedByApp ? 'blocked' : isClear || localNewer ? 'clear' : 'outdated',
       localNewer,
-      canAutoUpdate: true,
+      requiresAppVersion,
+      blockedByApp,
+      canAutoUpdate: !blockedByApp,
       downloadUrl: remoteBase + fileName,
       sha256: res.data.sha256 || null,
       manifest: res.data,
       signatureVerified: true,
       releaseUrl,
-      message,
+      message: blockedByApp
+        ? `该词库需要程序本体 v${requiresAppVersion} 或更新版本，请先更新程序本体。`
+        : message,
     };
   }
 
@@ -306,18 +312,22 @@ async function probeRemoteL10n(localL10n, publicKey) {
   };
 }
 
-async function probeRemoteAssets(localAssets, publicKey) {
+async function probeRemoteAssets(localAssets, publicKey, localAppVersion) {
   const repo = updateRepo();
-  const base = normalizeBaseUrl(process.env.POE2_ASSETS_URL?.trim() || `https://github.com/${repo}/releases/download/assets-latest/`);
+  const configuredBase = process.env.POE2_ASSETS_URL?.trim() || null;
+  const base = normalizeBaseUrl(configuredBase || `https://github.com/${repo}/releases/download/assets-latest/`);
   const releaseUrl = `https://github.com/${repo}/releases/tag/assets-latest`;
 
-  const res = await fetchJsonRemote(base + 'assets-manifest.json', { headers: githubHeaders() });
-  const remoteSource = process.env.POE2_ASSETS_URL?.trim() ? 'mirror' : 'github-release';
+  const res = await fetchJsonRemote(base + 'assets-manifest.json', { headers: configuredBase ? {} : githubHeaders() });
+  const remoteSource = configuredBase ? 'custom-mirror' : res.source === 'domestic-mirror' ? 'domestic-mirror' : 'github-release';
 
   if (res.ok) {
     const error = releaseManifestError(res.data, 'assets', publicKey);
     if (error) return blockedRelease('assets', localAssets, releaseUrl, error);
     const remoteVer = normVer(res.data.patch);
+    const requiresAppVersion = normVer(res.data.requiresAppVersion) || null;
+    const appComparison = requiresAppVersion ? compareL10nPatches(localAppVersion, requiresAppVersion) : 0;
+    const blockedByApp = appComparison == null || appComparison < 0;
     const localVer = normVer(localAssets.version);
     const remoteFiles = [res.data.artIndex, ...(res.data.tree || [])].filter(Boolean);
     const localFiles = [localAssets.artIndex, ...localAssets.tree].filter(Boolean);
@@ -344,13 +354,17 @@ async function probeRemoteAssets(localAssets, publicKey) {
       remoteDetail: res.data.artCount ? `${res.data.artCount} 条图标索引` : null,
       remoteSource,
       changedFiles: changedFiles.map(file => file.file),
-      state: sameVer ? 'clear' : 'outdated',
-      canAutoUpdate: true,
+      state: blockedByApp ? 'blocked' : sameVer ? 'clear' : 'outdated',
+      requiresAppVersion,
+      blockedByApp,
+      canAutoUpdate: !blockedByApp,
       downloadUrl: base + zipFile,
       manifest: res.data,
       signatureVerified: true,
       releaseUrl,
-      message: sameVer ? '与远端静态资源包一致' : `远端资源包已更新（v${remoteVer}）`,
+      message: blockedByApp
+        ? `该资源包需要程序本体 v${requiresAppVersion} 或更新版本，请先更新程序本体。`
+        : sameVer ? '与远端静态资源包一致' : `远端资源包已更新（v${remoteVer}）`,
     };
   }
 
@@ -374,12 +388,13 @@ export async function checkAllUpdates(ctx) {
   const local = getLocalPackageVersions(ctx);
   const [app, l10n, assets] = await Promise.all([
     probeRemoteApp(local.app, ctx.releasePublicKey),
-    probeRemoteL10n(local.l10n, ctx.releasePublicKey),
-    probeRemoteAssets(local.assets, ctx.releasePublicKey),
+    probeRemoteL10n(local.l10n, ctx.releasePublicKey, local.app.version),
+    probeRemoteAssets(local.assets, ctx.releasePublicKey, local.app.version),
   ]);
   return {
     checkedAt: new Date().toISOString(),
     repo: updateRepo(),
+    updateSource: githubMirrorBaseUrl(),
     packages: { app, l10n, assets },
   };
 }
@@ -391,7 +406,7 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
     inspectTradeEngine(ctx.engineDir),
     remote ? probePoe2dbPatch({ timeoutMs: 7000, retries: 0 }).catch(() => null) : null,
     remote ? probePoe2dbSamples(inputs.mods?.payload.classes) : [],
-    remote ? probeRemoteL10n(versions.l10n, ctx.releasePublicKey) : null,
+    remote ? probeRemoteL10n(versions.l10n, ctx.releasePublicKey, versions.app.version) : null,
     remote ? probeTrade2Stats(inputs.market?.payload.stats).catch(() => null) : null,
   ]);
   const sources = inputs.links?.payload.sources;
@@ -442,7 +457,7 @@ async function readCurrentL10n(ctx) {
 
 async function downloadL10nRelease(probe, files, job) {
   const base = probe.downloadUrl.replace(/\/[^/]+$/, '/');
-  const headers = probe.remoteSource === 'mirror' ? {} : githubHeaders();
+  const headers = ['custom-mirror', 'mirror'].includes(probe.remoteSource) ? {} : githubHeaders();
   const expected = probe.manifest?.companions ?? {};
   const known = [MODS_FILE, ...L10N_COMPANION_FILES];
   job.phase = 'download';
@@ -454,7 +469,7 @@ async function downloadL10nRelease(probe, files, job) {
     const metadata = file === MODS_FILE ? { sha256: probe.sha256 } : expected[file];
     const url = file === MODS_FILE ? probe.downloadUrl : base + file;
     try {
-      const response = await smartFetch(url, { timeoutMs: 45000, retries: 0, headers });
+      const response = await fetchWithGithubFallback(smartFetch, url, { timeoutMs: 45000, retries: 0, headers });
       if (!response?.ok || !response.body?.length) throw new Error('下载失败');
       if (metadata?.sha256 && sha256Buffer(response.body) !== metadata.sha256) throw new Error('SHA-256 校验失败');
       decodeL10nFile(file, response.body);
@@ -516,8 +531,10 @@ async function updateL10nFiles(ctx, mode, job) {
     job.percent = 3;
     if (mode === 'release') {
       job.message = '正在检查远端汉化词库版本…';
-      const probe = await probeRemoteL10n(getLocalPackageVersions(ctx).l10n, ctx.releasePublicKey);
+      const localVersions = getLocalPackageVersions(ctx);
+      const probe = await probeRemoteL10n(localVersions.l10n, ctx.releasePublicKey, localVersions.app.version);
       if (probe.securityError) throw new Error(probe.securityError);
+      if (probe.blockedByApp) throw new Error(probe.message || '请先更新程序本体，再更新汉化词库。');
       if (probe.localNewer) {
         const existing = readTradeAffixInputs(ctx);
         return { updateMethod: 'unchanged', updateNote: probe.message, links: existing.links?.payload.coverage,
@@ -733,16 +750,17 @@ export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release'
         job.percent = 4;
         job.message = '正在检查远端静态资源包…';
         const local = getLocalPackageVersions(ctx);
-        const probe = await probeRemoteAssets(local.assets, ctx.releasePublicKey);
+        const probe = await probeRemoteAssets(local.assets, ctx.releasePublicKey, local.app.version);
+        if (probe.blockedByApp) throw new Error(probe.message || '请先更新程序本体，再更新静态资源。');
         if (!probe.downloadUrl) {
           throw new Error(probe.message || '当前没有可自动下载的远端资源包地址。');
         }
         job.phase = 'download';
         job.message = `正在下载静态资源包 v${probe.remoteVersion || ''}…`;
-        const res = await smartFetch(probe.downloadUrl, {
+        const res = await fetchWithGithubFallback(smartFetch, probe.downloadUrl, {
           timeoutMs: 90_000,
           retries: 1,
-          headers: githubHeaders(),
+          headers: probe.remoteSource === 'custom-mirror' ? {} : githubHeaders(),
           onProgress: ({ receivedBytes, totalBytes, percent }) => {
             job.receivedBytes = receivedBytes;
             job.totalBytes = totalBytes;
@@ -797,16 +815,17 @@ export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release'
         job.message = '正在检查远端程序本体版本…';
         const local = getLocalPackageVersions(ctx);
         const probe = await probeRemoteApp(local.app, ctx.releasePublicKey);
+        if (probe.localNewer) throw new Error(probe.message || '本机程序版本高于远端版本，已阻止降级安装。');
         if (!probe.downloadUrl) {
           throw new Error(probe.message || '当前未找到可下载的本体更新包（poe2_Web-app-*.zip）。');
         }
 
         job.phase = 'download';
         job.message = `正在下载程序本体 v${probe.remoteVersion || ''}…`;
-        const res = await smartFetch(probe.downloadUrl, {
+        const res = await fetchWithGithubFallback(smartFetch, probe.downloadUrl, {
           timeoutMs: 90_000,
           retries: 1,
-          headers: githubHeaders(),
+          headers: probe.remoteSource === 'custom-mirror' ? {} : githubHeaders(),
           onProgress: ({ receivedBytes, totalBytes, percent }) => {
             job.receivedBytes = receivedBytes;
             job.totalBytes = totalBytes;
