@@ -1,12 +1,12 @@
 import { CAMPAIGN_VERSION, campaignChapters, campaignTotals } from './campaign-rewards.js';
 
-export function renderCampaignRewardsPanel(root, make, { entry, hints = {}, onCheck }) {
-  const checks = entry?.campaignChecks?.[CAMPAIGN_VERSION] ?? {};
+export function renderCampaignRewardsPanel(root, make, { assessment }) {
+  const checks = assessment?.version === CAMPAIGN_VERSION ? assessment.checks ?? {} : {};
   const totals = campaignTotals(checks);
   const status = root.querySelector('.campaign-status');
-  status.textContent = entry
-    ? '按游戏里的领奖情况核对。配装配置只供参考，待核对表示无法从导入确认。'
-    : '从配装库载入一个角色后即可保存核对进度。';
+  status.textContent = assessment
+    ? '已按当前导入配装自动核对，刷新角色后自动重算。「未启用」表示配装未计入该奖励，可回游戏检查。武器组天赋点等未随配装导出的记录显示「数据未提供」。'
+    : '导入角色后自动核对剧情奖励。';
 
   const value = stat => `${totals.checked[stat] ? totals.confirmed[stat] : '—'} / ${totals.maximum[stat]}`;
   const metric = (label, number) => {
@@ -29,7 +29,7 @@ export function renderCampaignRewardsPanel(root, make, { entry, hints = {}, onCh
   }));
 
   const progress = root.querySelector('.campaign-progress');
-  progress.textContent = `已领取 ${totals.claimed} 项 · 未领取 ${totals.missing} 项 · 待核对 ${totals.unknown} 项`;
+  progress.textContent = `已启用 ${totals.claimed} 项 · 未启用 ${totals.missing} 项 · 数据未提供 ${totals.unknown} 项`;
   const onlyPending = root.querySelector('.campaign-pending').checked;
   const chapterList = root.querySelector('.campaign-chapters');
   const previousOpen = new Map([...chapterList.querySelectorAll('details')].map(el => [el.dataset.act, el.open]));
@@ -41,7 +41,7 @@ export function renderCampaignRewardsPanel(root, make, { entry, hints = {}, onCh
     group.dataset.act = String(act);
     group.open = previousOpen.get(group.dataset.act) ?? true;
     const heading = make('summary', '');
-    heading.append(make('strong', '', `第 ${act} 章`), make('span', '', `${rewards.length - remaining.length} / ${rewards.length} 项已领取`));
+    heading.append(make('strong', '', `第 ${act} 章`), make('span', '', `${rewards.length - remaining.length} / ${rewards.length} 项已启用`));
     group.append(heading);
     for (const reward of displayed) {
       const state = checks[reward.id] ?? '';
@@ -53,37 +53,12 @@ export function renderCampaignRewardsPanel(root, make, { entry, hints = {}, onCh
       const effect = reward.effect ?? `+${reward.amount} 武器组天赋点`;
       detail.append(title, make('span', 'campaign-task', `${reward.area} · ${reward.task}`),
         make('span', 'campaign-effect', chosen?.label ?? effect));
-      if (hints[reward.id]) {
-        detail.append(make('span', 'campaign-hint', hints[reward.id] === 'on' ? 'PoB 配装已启用' : 'PoB 配装未启用'));
-      }
-      const control = make('select', 'campaign-check');
-      control.setAttribute('aria-label', `核对${reward.name}`);
-      const options = [
-        ['', '待核对'], ['missing', '未领取'], ['claimed', reward.choices ? '已领取（选项未记录）' : '已领取'],
-        ...(reward.choices ?? []).map(choice => [choice.id, choice.label]),
-      ];
-      for (const [optionValue, label] of options) {
-        const option = make('option', '', label);
-        option.value = optionValue;
-        control.append(option);
-      }
-      control.value = state;
-      control.disabled = !entry;
-      control.addEventListener('change', async () => {
-        control.disabled = true;
-        try {
-          await onCheck(entry.id, reward.id, control.value);
-        } catch (error) {
-          control.value = state;
-          root.querySelector('.campaign-status').textContent = error.message;
-        } finally {
-          control.disabled = false;
-        }
-      });
+      const labels = { missing: '未启用', claimed: '已启用', unknown: '数据未提供' };
+      const control = make('span', 'campaign-check', labels[row.dataset.state]);
       row.append(detail, control);
       group.append(row);
     }
     return [group];
   });
-  chapterList.replaceChildren(...(chapterNodes.length ? chapterNodes : [make('p', '', '所有剧情奖励均已标记为领取。')]));
+  chapterList.replaceChildren(...(chapterNodes.length ? chapterNodes : [make('p', '', '所有剧情奖励均已在导入配装中启用。')]));
 }

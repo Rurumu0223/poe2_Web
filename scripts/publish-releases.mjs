@@ -87,7 +87,7 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '市集底材列表新增力量、敏捷和智慧需求，同时保留装备等级。在线升级时请勾选程序本体和汉化词库，底材需求随词库分发。\n\n首次安装 PoB2 时由玩家选择目录。全量安装包（full-setup.exe）内置 pob4agents2 0.2.5 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。\n\n内置工具的对应源码在 [pob4agents2 0.2.5](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.5.zip) 和 [PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
+    ? '修复忍者网角色刷新命中 CDN 旧导出的情况。每次主动同步和后台刷新均请求新的导出地址，角色等级和装备更新到同一份最新快照。\n\n剧情奖励改为根据导入配装自动核对，自动识别任务开关与奖励选项。刷新角色后重新核对。未随配装导出的武器组天赋点等记录显示「数据未提供」，明确关闭的奖励显示「未启用」。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.5 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。\n\n内置工具的对应源码在 [pob4agents2 0.2.5](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.5.zip) 和 [PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
     : target.tag === 'l10n-latest'
       ? '底材索引新增装备的力量、敏捷和智慧需求。属性需求来自 PoB2 的底材数据，已有词池和市集关联随包分发。'
       : target.tag === 'assets-latest'

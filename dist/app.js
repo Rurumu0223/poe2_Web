@@ -1721,19 +1721,8 @@ function renderModifierPanel() {
 }
 
 function renderCampaignRewards() {
-  const historyId = build?.historyId ?? (build?.slot === 'guide' ? historyState.activeCurrentId : null);
-  const entry = historyState.entries.find(row => row.id === historyId);
   renderCampaignRewardsPanel($('campaign-panel'), make, {
-    entry, hints: build?.campaignHints,
-    async onCheck(id, rewardId, state) {
-      const updated = await api('/api/history/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, campaignReward: { id: rewardId, state } }),
-      });
-      setHistoryState(updated);
-      if (statsMode === 'campaign') renderCampaignRewards();
-    },
+    assessment: build?.campaignRewards,
   });
 }
 

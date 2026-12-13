@@ -33,7 +33,7 @@ import { checkPobVersions, readPobVersions } from './pob-versions.mjs';
 import { createPobUpdater } from './pob-updater.mjs';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './dist/poe-ninja-character.js';
 import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
-import { campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
+import { CAMPAIGN_VERSION, campaignConfigChecks, campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -427,6 +427,10 @@ async function build(slot) {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
     slotGate: daemon?.slots?.[slot]?.redTextGate, statSources,
     campaignHints: campaignConfigHints(summary.build.treeVersion, config?.inputs),
+    campaignRewards: {
+      version: CAMPAIGN_VERSION,
+      checks: campaignConfigChecks(summary.build.treeVersion, config?.inputs),
+    },
   };
   const side = slot === referenceSlot || slot === analysisReferenceSlot ? 'reference' : 'current';
   const modifierLedgers = buildWeaponSetModifierLedgers(payload, { side });

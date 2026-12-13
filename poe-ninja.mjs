@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { smartFetch } from './net-fetch.mjs';
 
 export async function fetchPoeNinjaCharacterCode(character, fetchRemote = smartFetch) {
-  const response = await fetchRemote(character.exportUrl, {
+  const url = new URL(character.exportUrl);
+  // The export CDN can serve an older character even with a no-cache header.
+  url.searchParams.set('refresh', randomUUID());
+  const response = await fetchRemote(url.href, {
     timeoutMs: 10000, retries: 0, headers: { Accept: 'text/plain', 'Cache-Control': 'no-cache' },
   });
   if (!response.ok) {

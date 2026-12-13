@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { listHistory, recordBuild, refreshHistoryBuild, updateHistoryEntry } from '../build-history.mjs';
-import { CAMPAIGN_VERSION, campaignChapters, campaignConfigHints, campaignTotals, validCampaignCheck } from '../dist/campaign-rewards.js';
+import { CAMPAIGN_VERSION, campaignChapters, campaignConfigChecks, campaignConfigHints, campaignTotals, validCampaignCheck } from '../dist/campaign-rewards.js';
 
 test('the six-act campaign keeps weapon set points, spirit and optional resistances separate', () => {
   const ids = campaignChapters.flatMap(chapter => chapter.rewards.map(reward => reward.id));
@@ -39,6 +39,35 @@ test('PoB config can give a hint while synthetic tree budgets and absent flags d
   const unchecked = campaignTotals();
   assert.equal(unchecked.claimed, 0);
   assert.equal(unchecked.checked.points, 0);
+});
+
+test('campaign checks automatically follow explicit imported booleans and every supported reward option', () => {
+  for (const reward of campaignChapters.flatMap(chapter => chapter.rewards)) {
+    if (!reward.config) continue;
+    if (reward.choices) {
+      for (const choice of reward.choices) {
+        const value = choice.configValue.split('\n').map(line => '\t' + line + ' ').join('\r\n');
+        assert.deepEqual(campaignConfigChecks('1_0', { [reward.config]: value }), { [reward.id]: choice.id });
+      }
+      assert.deepEqual(campaignConfigChecks('1_0', { [reward.config]: 'None' }), { [reward.id]: 'missing' });
+      assert.deepEqual(campaignConfigChecks('1_0', { [reward.config]: 'a changed upstream reward' }), {});
+    } else {
+      assert.deepEqual(campaignConfigChecks('1_0', { [reward.config]: true }), { [reward.id]: 'claimed' });
+      assert.deepEqual(campaignConfigChecks('1_0', { [reward.config]: false }), { [reward.id]: 'missing' });
+    }
+  }
+});
+
+test('refreshing a campaign assessment replaces earlier checks and leaves unavailable data unknown', () => {
+  const key = 'questAct 1ClearfellBeira';
+  assert.deepEqual(campaignConfigChecks('1_0', { [key]: true }), { beira: 'claimed' });
+  assert.deepEqual(campaignConfigChecks('1_0', { [key]: false }), { beira: 'missing' });
+  assert.deepEqual(campaignConfigChecks('1_0', {}), {});
+  assert.deepEqual(campaignConfigChecks('0_5', { [key]: true }), {});
+  assert.deepEqual(campaignConfigChecks('1_0', null), {});
+  const assessment = campaignConfigChecks('1_0', { [key]: 'false', totalWeaponSetPoints: 24 });
+  assert.deepEqual(assessment, {});
+  assert.equal(campaignTotals(assessment).checked.points, 0);
 });
 
 test('reward checks belong to one saved character, survive equipment refresh and can be cleared', async t => {

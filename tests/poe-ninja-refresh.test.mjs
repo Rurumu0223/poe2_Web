@@ -22,12 +22,20 @@ test('public builds and personal profile links resolve to the same current PoB2 
 
 test('character refresh uses the current export without authentication and reports unavailable data', async () => {
   const character = poeNinjaCharacter(profile);
-  const code = await fetchPoeNinjaCharacterCode(character, async (url, options) => {
-    assert.equal(url, exportUrl);
+  const requests = new Set();
+  const fetchCurrent = async (url, options) => {
+    const requested = new URL(url);
+    assert.equal(requested.origin + requested.pathname, exportUrl);
+    assert.match(requested.searchParams.get('refresh'), /^[a-f0-9-]{36}$/);
+    assert(!requests.has(url));
+    requests.add(url);
     assert.deepEqual(options.headers, { Accept: 'text/plain', 'Cache-Control': 'no-cache' });
     return { ok: true, body: Buffer.from('eNExample_Code-123=\n') };
-  });
+  };
+  const code = await fetchPoeNinjaCharacterCode(character, fetchCurrent);
   assert.equal(code, 'eNExample_Code-123=');
+  await fetchPoeNinjaCharacterCode(character, fetchCurrent);
+  assert.equal(requests.size, 2);
   await assert.rejects(fetchPoeNinjaCharacterCode(character, async () => ({ ok: false, status: 403 })), /HTTP 403/);
   await assert.rejects(fetchPoeNinjaCharacterCode(character, async () => ({
     ok: true, body: Buffer.from('<html>Unavailable</html>'),
