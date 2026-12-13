@@ -31,6 +31,8 @@ import { buildTradeBatchForPlan, buildTradeDraftForPlanPosition } from './upgrad
 import { checkAllUpdates, getLocalPackageVersions, getTradeDataStatus, getUpdateJob, listUpdateJobs, startUpdateJob } from './updater.mjs';
 import { checkPobVersions, readPobVersions } from './pob-versions.mjs';
 import { createPobUpdater } from './pob-updater.mjs';
+import { isPoeNinjaUrl, poeNinjaCharacter } from './dist/poe-ninja-character.js';
+import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -149,32 +151,11 @@ const analysisCurrentSlot = 'guide-analysis-current';
 const analysisReferenceSlot = 'guide-analysis-ref';
 const supportedHosts = new Set(['poe.ninja', 'www.poe.ninja', 'pobb.in', 'poe2db.tw', 'maxroll.gg', 'solvedexile.com', 'www.wegame.com.cn', 'wegame.com.cn']);
 
-function parsePoeNinjaCharacterUrl(value) {
-  let url;
-  try {
-    url = new URL(String(value ?? '').trim());
-  } catch {
-    throw new HttpError(400, '请输入完整的忍者网角色构筑页面链接。');
-  }
-  if (url.protocol !== 'https:' || !['poe.ninja', 'www.poe.ninja'].includes(url.hostname)
-    || url.username || url.password || url.port || !/^\/poe2\/builds(?:\/|$)/i.test(url.pathname)) {
-    throw new HttpError(400, '请使用 https://poe.ninja/poe2/builds/ 下的角色构筑页面链接。');
-  }
-  url.hash = '';
-  return url;
-}
-
-function isPoeNinjaUrl(value) {
-  try {
-    return ['poe.ninja', 'www.poe.ninja'].includes(new URL(value).hostname);
-  } catch {
-    return false;
-  }
-}
 const staticFiles = new Map([
   ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['dist', 'styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['dist', 'app.js', 'text/javascript; charset=utf-8']],
+  ['/poe-ninja-character.js', ['dist', 'poe-ninja-character.js', 'text/javascript; charset=utf-8']],
   ['/skill-compare.js', ['dist', 'skill-compare.js', 'text/javascript; charset=utf-8']],
   ['/passive-data.js', ['dist', 'passive-data.js', 'text/javascript; charset=utf-8']],
   ['/passive-tree.js', ['dist', 'passive-tree.js', 'text/javascript; charset=utf-8']],
@@ -469,6 +450,30 @@ async function resolveRuntimeDir() {
   return enginePaths(info).runtime;
 }
 
+async function loadBuildSnapshot(content, extension, slot) {
+  const folder = await mkdtemp(join(tmpdir(), 'pob2-guide-'));
+  const file = join(folder, 'build.' + extension);
+  try {
+    await writeFile(file, content, 'utf8');
+    await cli(['load', '--file', file, '--target', slot]);
+  } finally {
+    await unlink(file).catch(() => {});
+    await rmdir(folder).catch(() => {});
+  }
+}
+
+async function loadOnlineSnapshot(sourceUrl, slot, character) {
+  if (character) {
+    const code = await fetchPoeNinjaCharacterCode(character);
+    await loadBuildSnapshot(code, 'txt', slot);
+    return { snapshotContent: code, snapshotExt: 'txt' };
+  }
+  await cli(['load', sourceUrl, '--target', slot], { online: true });
+  const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
+  const snapshotContent = exported && /<PathOfBuilding2(?:[>\s])/i.test(exported) ? exported : null;
+  return { snapshotContent, snapshotExt: 'xml' };
+}
+
 async function load(source, slot, { role = 'current', label, fileName } = {}) {
   if (typeof source !== 'string' || !source.trim()) throw new HttpError(400, '请粘贴分享码、角色链接或选择配装文件。');
   const input = source.replace(/^\uFEFF/, '').trim();
@@ -484,27 +489,15 @@ async function load(source, slot, { role = 'current', label, fileName } = {}) {
     if (url.protocol !== 'https:' || url.username || url.password || url.port || !supportedHosts.has(url.hostname)) {
       throw new HttpError(400, '请输入支持的 HTTPS 配装链接，例如 poe.ninja 角色页、pobb.in 或 WeGame。');
     }
-    await cli(['load', url.href, '--target', slot], { online: true });
-    const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
-    if (exported && /<PathOfBuilding2(?:[>\s])/i.test(exported)) {
-      snapshotContent = exported;
-      snapshotExt = 'xml';
-    }
+    const character = !url.search && !url.hash ? poeNinjaCharacter(url.href) : null;
+    ({ snapshotContent, snapshotExt } = await loadOnlineSnapshot(url.href, slot, character));
   } else {
     if (!/^eN[A-Za-z0-9_\-+=/\s]+$/.test(input) && !/^\s*(?:<\?xml[^>]*>\s*)?<PathOfBuilding2(?:[>\s])/i.test(input)) {
       throw new HttpError(400, '请输入 PoB2 分享码或 PoB2 XML 内容。');
     }
     snapshotContent = input;
     snapshotExt = input.startsWith('<') ? 'xml' : 'txt';
-    const folder = await mkdtemp(join(tmpdir(), 'pob2-guide-'));
-    const file = join(folder, 'build.' + snapshotExt);
-    try {
-      await writeFile(file, input, 'utf8');
-      await cli(['load', '--file', file, '--target', slot]);
-    } finally {
-      await unlink(file).catch(() => {});
-      await rmdir(folder).catch(() => {});
-    }
+    await loadBuildSnapshot(input, snapshotExt, slot);
   }
   const built = await build(slot);
   const runtime = await resolveRuntimeDir();
@@ -529,7 +522,9 @@ async function loadFromHistory(id, role) {
   if (item.snapshotPath) {
     await cli(['load', '--file', item.snapshotPath, '--target', slot]);
   } else if (item.entry.sourceUrl) {
-    await cli(['load', item.entry.sourceUrl, '--target', slot], { online: true });
+    const character = poeNinjaCharacter(item.entry.sourceUrl);
+    if (character) await loadOnlineSnapshot(item.entry.sourceUrl, slot, character);
+    else await cli(['load', item.entry.sourceUrl, '--target', slot], { online: true });
   } else {
     throw new HttpError(422, '这条历史记录缺少本地快照，请重新导入。');
   }
@@ -577,7 +572,8 @@ async function refreshActiveData({ force = false, after = null, allowNinjaRefres
         skipped++;
         continue;
       }
-      if (isPoeNinjaUrl(entry.sourceUrl) && !allowNinjaRefresh) {
+      const character = poeNinjaCharacter(entry.sourceUrl);
+      if (!character && isPoeNinjaUrl(entry.sourceUrl)) {
         needsManualRefreshCount++;
         continue;
       }
@@ -587,16 +583,14 @@ async function refreshActiveData({ force = false, after = null, allowNinjaRefres
           skipped++;
           continue;
         }
-        await cli(['load', source.entry.sourceUrl, '--target', slot], { online: true });
-        const exported = await cli(['export', '--format', 'xml', '--target', slot], { text: true }).catch(() => null);
-        const snapshotContent = exported && /<PathOfBuilding2(?:[>\s])/i.test(exported) ? exported : null;
+        const { snapshotContent, snapshotExt } = await loadOnlineSnapshot(source.entry.sourceUrl, slot, character);
         if (!snapshotContent) throw new Error('PoB2 已载入角色，但没有导出可保存的新配装快照。');
         const previousEquipmentFingerprint = source.entry.equipmentFingerprint
           ?? fingerprintEquippedItems(builtSlotCache.get(slot));
         const buildData = await build(slot);
         const saved = await refreshHistoryBuild(runtime, id, {
           snapshotContent,
-          snapshotExt: 'xml',
+          snapshotExt,
           buildData,
           previousEquipmentFingerprint,
         });
@@ -958,7 +952,9 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       const role = input?.role ?? 'current';
       if (role !== 'current' && role !== 'reference') throw new HttpError(400, '配装用途无效。');
-      const sourceUrl = parsePoeNinjaCharacterUrl(input?.sourceUrl).href;
+      const character = poeNinjaCharacter(input?.sourceUrl);
+      if (!character) throw new HttpError(400, '请粘贴忍者网个人角色详情页或公开构筑详情页的完整链接。');
+      const sourceUrl = character.profileUrl;
       return sendJson(response, 200, await serial(async () => {
         const runtime = await resolveRuntimeDir();
         const history = await listHistory(runtime);

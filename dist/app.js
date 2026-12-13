@@ -7,6 +7,7 @@ import { setupTradeWishlist } from './trade-wishlist.js';
 import { setupModifierPanel, shouldIncludeFilteredRow } from './modifier-panel.js';
 import { projectLedgerRow, canCompareLedgerRow, plannerRowValue } from './modifier-projection.js';
 import { setupUpgradePlanner } from './upgrade-planner-ui.js';
+import { isPoeNinjaUrl, poeNinjaCharacter } from './poe-ninja-character.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -2230,7 +2231,7 @@ async function refreshImportedData({ force = false, manual = false, allowNinjaRe
           ? changedCount
             ? `检测到 ${changedCount} 个角色的装备发生变化。`
             : unchangedCount === currentCount + referenceCount
-              ? '忍者网数据已重新读取，装备与上次记录一致。若刚在网页刷新，请确认忍者网更新完成后再检测。'
+              ? '已读取忍者网当前导出的配装，装备与本地记录一致。若刚换装备，请确认个人页「最后获取」时间已更新。'
               : '本次读取已完成，旧装备基准不完整，之后的刷新会继续检测变化。'
           : '';
         const skipped = result.skippedCount ? `，跳过 ${result.skippedCount} 个无在线来源的配装` : '';
@@ -2239,7 +2240,7 @@ async function refreshImportedData({ force = false, manual = false, allowNinjaRe
       } else if (roleErrors.length) {
         notice(`角色信息更新失败：${roleErrors.length} 项。${details}`);
       } else if (result.needsManualRefreshCount) {
-        notice('忍者网尚未读取到装备变化。请先在打开的角色页登录并完成刷新，再回到这里检测。');
+        notice('这份配装的来源链接缺少角色信息。请绑定忍者网个人角色详情页。');
       } else if (result.skippedCount) {
         notice('没有可重读的在线角色来源。本地文件或分享码配装请重新导入以刷新装备信息。');
       } else {
@@ -2263,41 +2264,33 @@ function activeCurrentHistoryEntry() {
   return historyState.entries.find(entry => entry.id === id) ?? null;
 }
 
-function isPoeNinjaBuildUrl(value) {
-  try {
-    const url = new URL(value);
-    return ['poe.ninja', 'www.poe.ninja'].includes(url.hostname)
-      && /^\/poe2\/builds(?:\/|$)/i.test(url.pathname);
-  } catch {
-    return false;
-  }
-}
-
-function prepareRoleRefreshDialog(sourceUrl = '') {
-  const hasSource = Boolean(sourceUrl);
+function prepareRoleRefreshDialog(character = null) {
+  const profileUrl = character?.profileUrl;
+  const hasSource = Boolean(profileUrl);
   $('role-refresh-error').hidden = true;
   $('role-refresh-error').textContent = '';
-  $('role-refresh-source').value = sourceUrl;
+  $('role-refresh-source').value = profileUrl || '';
   $('role-refresh-source-wrap').hidden = hasSource;
   $('role-refresh-bind-open').hidden = hasSource;
   $('role-refresh-check').hidden = !hasSource;
   const openLink = $('role-refresh-open-link');
-  openLink.href = sourceUrl || '#';
+  openLink.href = profileUrl || '#';
   openLink.hidden = !hasSource;
   $('role-refresh-status').textContent = hasSource
-    ? '已打开忍者网角色页。请登录账号并在网页上执行刷新，完成后回到这里点击“我已刷新，检测装备”。程序会重新读取角色页并比较装备变化。'
-    : '粘贴此角色在忍者网的构筑页面链接。之后每次刷新都会打开该页面，登录并在忍者网执行刷新，再回到这里检测装备变化。';
+    ? '请在忍者网登录拥有该角色的账号，然后到个人角色页右上角点「Refresh character」。等「Last fetched」更新后，回来点「同步装备」。'
+    : '粘贴忍者网个人角色详情页或公开构筑详情页的链接。绑定后会每 10 分钟读取忍者网已有的最新配装，也可手动同步。';
   if (!roleRefreshDialog.open) roleRefreshDialog.showModal();
 }
 
 function startRoleRefresh() {
   const entry = activeCurrentHistoryEntry();
-  if (isPoeNinjaBuildUrl(entry?.sourceUrl)) {
-    window.open(entry.sourceUrl, '_blank', 'noopener,noreferrer');
-    prepareRoleRefreshDialog(entry.sourceUrl);
+  const character = poeNinjaCharacter(entry?.sourceUrl);
+  if (character) {
+    window.open(character.profileUrl, '_blank', 'noopener,noreferrer');
+    prepareRoleRefreshDialog(character);
     return;
   }
-  if (!entry?.sourceUrl) {
+  if (!entry?.sourceUrl || isPoeNinjaUrl(entry.sourceUrl)) {
     prepareRoleRefreshDialog();
     return;
   }
@@ -2307,13 +2300,9 @@ function startRoleRefresh() {
 async function bindNinjaSourceAndOpen() {
   const input = $('role-refresh-source');
   const error = $('role-refresh-error');
-  let sourceUrl;
-  try {
-    const parsed = new URL(input.value.trim());
-    if (!isPoeNinjaBuildUrl(parsed.href) || parsed.protocol !== 'https:') throw new Error();
-    sourceUrl = parsed.href;
-  } catch {
-    error.textContent = '请粘贴 https://poe.ninja/poe2/builds/ 下的角色构筑页面链接。';
+  const character = poeNinjaCharacter(input.value.trim());
+  if (!character) {
+    error.textContent = '请粘贴忍者网个人角色详情页或公开构筑详情页的完整链接。';
     error.hidden = false;
     return;
   }
@@ -2328,13 +2317,13 @@ async function bindNinjaSourceAndOpen() {
     const result = await api('/api/history/source', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: 'current', sourceUrl }),
+      body: JSON.stringify({ role: 'current', sourceUrl: character.profileUrl }),
     });
     if (result.history) setHistoryState(result.history);
     if (build && result.historyId) build.historyId = result.historyId;
-    prepareRoleRefreshDialog(result.sourceUrl);
-    if (popup) popup.location.href = result.sourceUrl;
-    else $('role-refresh-status').textContent += ' 浏览器阻止了自动开页，请点击下方“打开忍者网角色页”。';
+    prepareRoleRefreshDialog(character);
+    if (popup) popup.location.href = character.profileUrl;
+    else $('role-refresh-status').textContent += ' 浏览器阻止了自动开页，请点击「打开忍者网个人角色页」。';
   } catch (bindError) {
     popup?.close();
     error.textContent = bindError.message;
