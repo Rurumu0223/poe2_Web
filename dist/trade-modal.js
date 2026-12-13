@@ -36,6 +36,9 @@ const TRADE_UI = {
     baseApplyPool: label => `僅按「${label}」本地校驗 T 級（官方仍搜全類）`,
     compilingBtn: '更新篩選中…',
     baseEmpty: '沒有符合條件的底材。',
+    baseRequirements: '需求',
+    baseNoAttributes: '無屬性需求',
+    baseAttributes: { str: '力量', dex: '敏捷', int: '智慧' },
     baseStats: { es: '護盾', ev: '閃避', ar: '護甲', blk: '格擋', sp: '精魂', dmg: '物傷' },
     uniqueLocked: '傳奇暗金',
     clearUniqueBtn: '切回常規裝備',
@@ -213,6 +216,9 @@ const TRADE_UI = {
     compilingBtn: '更新筛选中…',
     baseEmpty: '没有符合条件的底材。',
     baseStats: { es: '护盾', ev: '闪避', ar: '护甲', blk: '格挡', sp: '精魂', dmg: '物伤' },
+    baseRequirements: '需求',
+    baseNoAttributes: '无属性需求',
+    baseAttributes: { str: '力量', dex: '敏捷', int: '智慧' },
     uniqueLocked: '传奇暗金',
     clearUniqueBtn: '切回常规装备',
     uniquePickerLabel: '切换/检索暗金',
@@ -389,6 +395,9 @@ const TRADE_UI = {
     compilingBtn: 'Updating Query…',
     baseEmpty: 'No matching base types found.',
     baseStats: { es: 'ES', ev: 'EV', ar: 'AR', blk: 'Block', sp: 'Spirit', dmg: 'Phys' },
+    baseRequirements: 'Requires',
+    baseNoAttributes: 'No attribute requirements',
+    baseAttributes: { str: 'Str', dex: 'Dex', int: 'Int' },
     uniqueLocked: 'Unique Item',
     clearUniqueBtn: 'Switch to Rare/Normal',
     uniquePickerLabel: 'Switch / Search Unique',
@@ -2055,6 +2064,20 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
       if (primary !== b.name) {
         card.append(make('div', 'trade-base-en', b.name));
+      }
+
+      if (b.requirements) {
+        const requirements = make('div', 'trade-base-requirements');
+        const attributes = Object.entries(t.baseAttributes).filter(([key]) => b.requirements[key] > 0);
+        if (attributes.length) {
+          requirements.append(make('span', '', t.baseRequirements));
+          for (const [key, label] of attributes) {
+            requirements.append(make('span', `trade-base-requirement is-${key}`, `${label} ${b.requirements[key]}`));
+          }
+        } else {
+          requirements.textContent = t.baseNoAttributes;
+        }
+        card.append(requirements);
       }
 
       const statsRow = make('div', 'trade-base-stats');

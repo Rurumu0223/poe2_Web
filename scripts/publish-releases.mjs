@@ -14,8 +14,9 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const packages = resolve(root, '..', 'releases');
 const repo = 'Rurumu0223/poe2_Web';
 const onlyIndex = process.argv.indexOf('--only');
-const only = onlyIndex < 0 ? null : process.argv[onlyIndex + 1];
-if (onlyIndex >= 0 && !['l10n', 'assets', 'app'].includes(only)) throw new Error('--only 必须指定 l10n、assets 或 app。');
+const packageNames = ['l10n', 'assets', 'app'];
+const selected = onlyIndex < 0 ? packageNames : (process.argv[onlyIndex + 1] ?? '').split(',');
+if (selected.some(kind => !packageNames.includes(kind))) throw new Error('--only 请选择 l10n、assets、app，可用逗号分隔。');
 // Validate the actual uploaded data, then run the matching regressions before contacting GitHub.
 await auditDataDirectory(join(packages, 'l10n'), { reportPath: join(packages, 'publish-data-audit.json') });
 const officialAudit = auditOfficialTradeStats(await readAuditFiles(join(packages, 'l10n')), await fetchOfficialTrade2Stats());
@@ -67,9 +68,9 @@ function readPackage(directory, name) {
   return { folder, manifest, files: [...Object.keys(files), name] };
 }
 
-const app = !only || only === 'app' ? readPackage('app', 'app-manifest.json') : null;
-const l10n = !only || only === 'l10n' ? readPackage('l10n', 'l10n-manifest.json') : null;
-const assets = !only || only === 'assets' ? readPackage('assets', 'assets-manifest.json') : null;
+const app = selected.includes('app') ? readPackage('app', 'app-manifest.json') : null;
+const l10n = selected.includes('l10n') ? readPackage('l10n', 'l10n-manifest.json') : null;
+const assets = selected.includes('assets') ? readPackage('assets', 'assets-manifest.json') : null;
 if (l10n && assets) {
   const links = decodeDataFile('trade-affix-links.json.gz', readFileSync(join(l10n.folder, 'trade-affix-links.json.gz')));
   if (links.sources.tree?.sha256 !== assets.manifest.tree?.find(file => file.file.endsWith('/data.json.gz'))?.sha256) {
@@ -86,9 +87,9 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '角色面板增加 1.0 剧情奖励核对，按章节查看武器组天赋点、永久抗性和精魂，标记随原配装保存。\n\n首次安装 PoB2 时由玩家选择目录。全量安装包（full-setup.exe）内置 pob4agents2 0.2.5 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。已有 PoB2 的用户可在线更新程序本体。\n\n内置工具的对应源码在 [pob4agents2 0.2.5](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.5.zip) 和 [PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
+    ? '市集底材列表新增力量、敏捷和智慧需求，同时保留装备等级。在线升级时请勾选程序本体和汉化词库，底材需求随词库分发。\n\n首次安装 PoB2 时由玩家选择目录。全量安装包（full-setup.exe）内置 pob4agents2 0.2.5 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。\n\n内置工具的对应源码在 [pob4agents2 0.2.5](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.5.zip) 和 [PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
     : target.tag === 'l10n-latest'
-      ? '本次检查编年史 81 个分类，版本仍为 1.0.0；5 个分类有译文更新，三个盾牌分类上游返回 404，沿用上一版已收录词池。官方 Trade2 目录从 8,870 条更新到 8,889 条，新增 19 条，没有删除或既有英文定义变化。关联验收覆盖 8,161 / 11,323 条，2,911 条检索编译与 1,454 条词缀导入回归通过，61 项来源数值差异保留人工复核。'
+      ? '底材索引新增装备的力量、敏捷和智慧需求。属性需求来自 PoB2 的底材数据，已有词池和市集关联随包分发。'
       : target.tag === 'assets-latest'
         ? '静态图标索引更新到 4,474 项。天赋资源保留 PoB2 0_5 并新增 1_0 坐标与配套图集，资源清单已校验所有文件的 SHA-256。发布包使用 Ed25519 签名，客户端完整校验后再激活。'
         : '客户端在线更新用数据包，已通过数据匹配验收、官方当前定义核验与检索编译回归。清单使用 Ed25519 签名，客户端校验签名、SHA-256 和业务关联。已复核映射采用数据修订号更新，保留尚待复核项及来源说明。';

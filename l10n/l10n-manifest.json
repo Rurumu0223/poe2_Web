@@ -33,13 +33,13 @@
       "sha256": "17738477abd09fe35be2a303fb51beca36bbfa73b204f4290ea938d8efc942a0"
     },
     "bases-index.json.gz": {
-      "size": 30506,
-      "sha256": "a97d1fa561797c005184f5e58d2e0982dadd9b7c4305026e90db6fd0f0be98b1"
+      "size": 33615,
+      "sha256": "3bee5481be5128af9309269f466cac2915ff1d02f1327cb95af1f3aecf3f0607"
     }
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-12T17:08:45.931Z",
+    "checkedAt": "2026-12-13T10:36:29.363Z",
     "checked": {
       "records": 24145,
       "links": 1454,

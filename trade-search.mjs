@@ -187,6 +187,7 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
       subType: b.sub || 'default',
       slug: b.slug || null,
       lvl: b.lvl ?? 0,
+      requirements: b.req ?? null,
       ar: b.ar ?? null,
       ev: b.ev ?? null,
       es: b.es ?? null,

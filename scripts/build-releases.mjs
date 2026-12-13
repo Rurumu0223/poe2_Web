@@ -16,8 +16,9 @@ const privateKey = readReleasePrivateKey();
 const commit = execFileSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
 const stageBase = join(outRoot, '_stage');
 const onlyIndex = process.argv.indexOf('--only');
-const only = onlyIndex < 0 ? null : process.argv[onlyIndex + 1];
-if (onlyIndex >= 0 && !['l10n', 'assets', 'app'].includes(only)) throw new Error('--only 必须指定 l10n、assets 或 app。');
+const targets = ['l10n', 'assets', 'app'];
+const selected = onlyIndex < 0 ? targets : (process.argv[onlyIndex + 1] ?? '').split(',');
+if (selected.some(target => !targets.includes(target))) throw new Error('--only 请选择 l10n、assets、app，可用逗号分隔。');
 
 function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf8');
@@ -119,10 +120,10 @@ try {
   const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
   execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
   rmSync(stageBase, { recursive: true, force: true });
-  if (!only || only === 'l10n') buildL10n();
-  if (!only || only === 'assets') buildAssets();
-  if (!only || only === 'app') buildApp();
-  for (const directory of only ? [only] : ['l10n', 'assets', 'app']) {
+  if (selected.includes('l10n')) buildL10n();
+  if (selected.includes('assets')) buildAssets();
+  if (selected.includes('app')) buildApp();
+  for (const directory of targets.filter(target => selected.includes(target))) {
     console.log(directory + '/');
     for (const name of readdirSync(join(outRoot, directory))) {
       console.log('  ' + name + '  ' + (statSync(join(outRoot, directory, name)).size / 1024).toFixed(1) + ' KB');

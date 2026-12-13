@@ -16,7 +16,7 @@ import { mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.m
 import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
 import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
-import { buildTradeDraftFromItem, compileTradeLink } from '../trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, queryTradeBases } from '../trade-search.mjs';
 import { parseModifierLine } from '../modifier-ledger.mjs';
 import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
 
@@ -306,22 +306,36 @@ test('partial upstream sync retains failed classes and missing first-time data f
   assert.deepEqual(await readFile(join(directory, MODS_FILE)), bytes);
 });
 
-test('base indexes read display names from both legacy name keys and updated metadata keys', async t => {
+test('base indexes preserve display names and requirements while reading older records', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-engine-bases-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const bases = join(directory, 'PoE2', 'Data', 'Bases');
   await mkdir(bases, { recursive: true });
   await writeFile(join(bases, 'ring.lua'), [
     'itemBases["Metadata/Items/Rings/FourRing3"] = {',
-    ' name = "Ruby Ring",', ' type = "Ring",', ' implicit = "+(20-30)% to Fire Resistance",', '}',
-    'itemBases["Sapphire Ring"] = {', ' type = "Ring",', ' implicit = "+(20-30)% to Cold Resistance",', '}',
+    ' name = "Ruby Ring",', ' type = "Ring",', ' req = { level = 20, str = 24, int = 18 },',
+    ' implicit = "+(20-30)% to Fire Resistance",', '}',
+    'itemBases["Sapphire Ring"] = {', ' type = "Ring",', ' req = {},', ' implicit = "+(20-30)% to Cold Resistance",', '}',
+    'itemBases["Topaz Ring"] = {', ' type = "Ring",', '}',
   ].join('\n'));
   const result = decodeDataFile('bases-index.json.gz', buildBasesIndex({ engineDir: directory }).bytes);
-  assert.deepEqual(result.bases.map(base => base.n).sort(), ['Ruby Ring', 'Sapphire Ring']);
+  assert.deepEqual(result.bases.map(base => base.n).sort(), ['Ruby Ring', 'Sapphire Ring', 'Topaz Ring']);
+  const l10n = join(directory, 'l10n');
+  await mkdir(l10n);
+  await writeFile(join(l10n, 'bases-index.json.gz'), gzipSync(JSON.stringify(result)));
+  const tradeBases = queryTradeBases({ baseRoot: directory }, { category: 'accessory.ring' }).items;
+  const byName = Object.fromEntries(tradeBases.map(base => [base.name, base]));
+  assert.equal(byName['Ruby Ring'].lvl, 20);
+  assert.deepEqual(byName['Ruby Ring'].requirements, { str: 24, int: 18 });
+  assert.deepEqual(byName['Sapphire Ring'].requirements, {});
+  assert.equal(byName['Topaz Ring'].requirements, null);
   const candidate = new Map(files);
   result.bases[0].n = 'Metadata/Items/Rings/FourRing3';
+  result.bases[0].req = { str: -1 };
   candidate.set('bases-index.json.gz', gzipSync(JSON.stringify(result)));
-  assert.ok(audit(candidate).errors.some(row => row.code === 'index-display-name'));
+  const resultAudit = audit(candidate);
+  assert.ok(resultAudit.errors.some(row => row.code === 'index-display-name'));
+  assert.ok(resultAudit.errors.some(row => row.code === 'base-requirements'));
 });
 
 test('a signed but semantically corrupt release cannot replace the active generation', async t => {

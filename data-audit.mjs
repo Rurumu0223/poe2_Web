@@ -193,6 +193,11 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
         }
         if (key === 'bases') {
           report.checked.bases++;
+          if (item.req !== undefined && (!item.req || typeof item.req !== 'object' || Array.isArray(item.req)
+            || Object.entries(item.req).some(([attribute, value]) => !['str', 'dex', 'int'].includes(attribute)
+              || !Number.isSafeInteger(value) || value <= 0))) {
+            error('base-requirements', item.n, '装备底材的属性需求无效');
+          }
           if (item.slug && !mods.classes[item.slug]) warning('base-pool', item.n, `缺少 ${item.slug} 的词池`);
         } else for (const mod of [...item.imp, ...item.exp]) {
           report.checked.uniqueMods++;

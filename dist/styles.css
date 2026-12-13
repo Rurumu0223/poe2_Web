@@ -832,6 +832,11 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-base-card-top strong { color: #e8f7f1; font-weight: 650; }
 .trade-base-lvl { flex-shrink: 0; font-size: .69rem; color: #8da5a3; font-variant-numeric: tabular-nums; }
 .trade-base-en { font-size: .71rem; color: #7e9795; }
+.trade-base-requirements { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: .72rem; color: var(--muted); }
+.trade-base-requirement { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trade-base-requirement.is-str { color: #f2a4a4; }
+.trade-base-requirement.is-dex { color: #94e3b5; }
+.trade-base-requirement.is-int { color: #96c7ff; }
 .trade-base-stats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .trade-base-stat { padding: 0 5px; border-radius: 4px; font-size: .69rem; font-weight: 650; font-variant-numeric: tabular-nums; border: 1px solid #2c3e42; background: #141f22; color: #b9d2cd; }
 .trade-base-stat.is-es { border-color: #2d517a; background: #122338; color: #96c7ff; }

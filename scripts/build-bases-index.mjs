@@ -164,7 +164,7 @@ export function buildBasesIndex({ engineDir }) {
 
       const armourBlock = body.match(/armour\s*=\s*\{([^}]*)\}/)?.[1] || '';
       const weaponBlock = body.match(/weapon\s*=\s*\{([^}]*)\}/)?.[1] || '';
-      const reqBlock = body.match(/req\s*=\s*\{([^}]*)\}/)?.[1] || '';
+      const reqBlock = body.match(/^\s*req\s*=\s*\{([^}]*)\}/m)?.[1];
       const implicitRaw = body.match(/implicit\s*=\s*"([^"]+)"/)?.[1] || null;
       const implicit = implicitRaw ? implicitRaw.replace(/\\n/g, ' / ') : null;
 
@@ -176,7 +176,7 @@ export function buildBasesIndex({ engineDir }) {
       const pmax = numField(weaponBlock, 'PhysicalMax');
       const aps = numField(weaponBlock, 'AttackRateBase');
       const crit = numField(weaponBlock, 'CritChanceBase');
-      const lvl = numField(reqBlock, 'level') ?? 0;
+      const lvl = numField(reqBlock ?? '', 'level') ?? 0;
       const spirit = numField(body, 'spirit');
 
       // Refine armour subType if missing subType string in Lua
@@ -198,6 +198,13 @@ export function buildBasesIndex({ engineDir }) {
         slug,
         lvl,
       };
+      if (reqBlock != null) {
+        record.req = {};
+        for (const attribute of ['str', 'dex', 'int']) {
+          const value = numField(reqBlock, attribute);
+          if (value > 0) record.req[attribute] = value;
+        }
+      }
       if (ar) record.ar = ar;
       if (ev) record.ev = ev;
       if (es) record.es = es;
