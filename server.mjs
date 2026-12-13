@@ -139,7 +139,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -251,7 +251,10 @@ const pobUpdater = createPobUpdater({
 async function executeCli(args, { online = false, text = false, timeout = 45000 } = {}) {
   const env = { ...process.env };
   if (runtimeHint) env.POB2_RUNTIME_DIR = runtimeHint;
-  if (online) delete env.POB2_OFFLINE;
+  if (online) {
+    delete env.POB2_OFFLINE;
+    if (!env.POB2_GITHUB_MIRROR) env.POB2_GITHUB_MIRROR = process.env.POE2_POB2_GITHUB_MIRROR_URL?.trim() || 'https://gh-proxy.com';
+  }
   else env.POB2_OFFLINE = '1';
   const options = { env, cwd: root, windowsHide: true, timeout, maxBuffer: 4_000_000 };
   const command = text ? [...args] : [...args, '--json'];

@@ -37,6 +37,8 @@
 
 同步版本号后，运行 `desktop/build.ps1 -Action Build` 构建 Windows 安装包与便携包，再运行 `node scripts/build-releases.mjs` 生成签名分包，最后运行 `node scripts/publish-releases.mjs` 上传到 GitHub Releases。发布脚本通过本机 Git 凭据管理器获取授权。
 
+客户端的一键更新按程序本体、汉化、静态资源、PoB 工具与引擎的顺序执行。本体版本是数据包的兼容性前置条件，安装前仍会校验签名和 SHA-256。国内网络默认先通过 `gh-proxy.com` 请求 GitHub，再尝试官方地址。该地址是公共代理服务，项目没有自建镜像主机；可用 `POE2_GITHUB_MIRROR_BASE_URL` 指定兼容的 GitHub 代理前缀，PoB2 CLI 可通过 `POE2_POB2_GITHUB_MIRROR_URL` 指定代理主机。转发到公共代理的请求不会携带 GitHub 授权头。
+
 ## 代码入口
 
 | 文件 | 用途 |
@@ -48,7 +50,7 @@
 | `mod-affixes.mjs`、`l10n.mjs`、`l10n/` | 独立编年史 1.0 三语汉化词缀包、本地字典兜底与仅汉化包热更新 |
 | `stat-sources.mjs` | PoB2 面板来源明细及装备槽位映射 |
 | `skill-sources.mjs`、`dist/skill-compare.js` | 宝石数据读取与技能对比 |
-| `tree.mjs`、`art.mjs`、`net-fetch.mjs`、`assets/` | 独立静态资源包（PoB2 `0_5` / `1_0` 天赋布局与匹配图集、4,474 条图标直链索引）、自动接管 Windows 系统代理的图标拉取与本地缓存 |
+| `tree.mjs`、`art.mjs`、`net-fetch.mjs`、`update-sources.mjs`、`assets/` | 独立静态资源包（PoB2 `0_5` / `1_0` 天赋布局与匹配图集、4,474 条图标直链索引）、自动接管 Windows 系统代理的图标拉取与本地缓存，以及 GitHub 国内代理回退 |
 | `scripts/sync-poe2db.mjs`、`scripts/build-releases.mjs` | 编年史分包同步脚本与三包（本体 / 资源包 / 汉化包）发布构建脚本 |
 
 当前和参照配装槽保存在本机 PoB2 运行目录。仓库包含网页代码和天赋静态资源，装备与技能图标缓存在本机的 `.art-cache/`。

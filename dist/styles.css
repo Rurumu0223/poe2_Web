@@ -713,6 +713,8 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .setup-code-box { border: 1px solid #594726; border-radius: 8px; background: #1d1912; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .setup-code-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .82rem; color: #ebd08c; }
 .setup-code-actions { display: flex; gap: 8px; }
+.update-select { display: inline-flex; align-items: center; gap: 6px; color: #b7ccc6; font-size: .76rem; white-space: nowrap; cursor: pointer; }
+.update-select input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 .setup-code-box pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: #12100c; color: #d9ece4; font-size: .8rem; overflow-x: auto; }
 .setup-card-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto; }
 .setup-agent-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }

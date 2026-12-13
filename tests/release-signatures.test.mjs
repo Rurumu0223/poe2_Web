@@ -77,6 +77,54 @@ test('all update entry points reject unsigned and tampered manifests before down
   assert.equal(downloads, 0);
 });
 
+test('language and asset updates require the application version declared by their signed manifests', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-app-requirement-test-'));
+  let downloads = 0;
+  const mirror = createServer((request, response) => {
+    const kind = request.url.match(/^\/(app|l10n|assets)-manifest\.json$/)?.[1];
+    if (!kind) { downloads++; return response.writeHead(500).end(); }
+    const manifest = signTestRelease({ kind, ...(kind === 'app' ? { version: '0.2.15' } : {}),
+      patch: '9.9.9', file: kind + '.zip', sha256: 'a'.repeat(64),
+      ...(kind === 'app' ? {} : { requiresAppVersion: '99.0.0' }) });
+    response.end(JSON.stringify(manifest));
+  });
+  await new Promise(resolve => mirror.listen(0, '127.0.0.1', resolve));
+  const previous = new Map();
+  for (const name of ['POE2_APP_UPDATE_URL', 'POE2_L10N_URL', 'POE2_ASSETS_URL']) {
+    previous.set(name, process.env[name]);
+    process.env[name] = 'http://127.0.0.1:' + mirror.address().port + '/';
+  }
+  t.after(async () => {
+    mirror.closeAllConnections();
+    await new Promise(resolve => mirror.close(resolve));
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const ctx = { rootDir: baseRoot, baseRoot, dataDir: directory, releasePublicKey: testReleasePublicKey };
+  const checked = await checkAllUpdates(ctx);
+  assert.equal(checked.packages.app.localVersion, '0.2.16');
+  assert.equal(checked.packages.app.remoteVersion, '0.2.15');
+  assert.equal(checked.packages.app.state, 'clear');
+  assert.equal(checked.packages.app.canAutoUpdate, false);
+  const appJob = startUpdateJob('app', ctx);
+  for (let i = 0; i < 200 && appJob.status === 'running'; i++) await delay(10);
+  assert.equal(appJob.status, 'error');
+  assert.match(appJob.error, /本机程序版本较新/);
+  for (const target of ['l10n', 'assets']) {
+    assert.equal(checked.packages[target].state, 'blocked');
+    assert.equal(checked.packages[target].canAutoUpdate, false);
+    const job = startUpdateJob(target, ctx);
+    for (let i = 0; i < 200 && job.status === 'running'; i++) await delay(10);
+    assert.equal(job.status, 'error');
+    assert.match(job.error, /需要程序本体 v99\.0\.0/);
+  }
+  assert.equal(downloads, 0);
+});
+
 test('a signed application installs with matching version and a hash mismatch preserves the overlay', { skip: process.platform !== 'win32' }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-app-update-test-'));
   const staged = join(directory, 'source');

@@ -2589,6 +2589,8 @@ const updatePollTimers = new Map();
 let lastServerStamp = null;
 let lastAppVersion = null;
 let latestUpdateCheck = null;
+const UNIFIED_UPDATE_QUEUE_KEY = 'poe2-web-unified-update-queue';
+let unifiedUpdateStarting = false;
 
 function renderUpdateRow(pkg) {
   const t = pkg.target;
@@ -2598,6 +2600,7 @@ function renderUpdateRow(pkg) {
   const badgeId = `upd-badge-${t}`;
   if (pkg.state === 'clear') setBadge(badgeId, 'Clear · 已最新', 'is-ok');
   else if (pkg.state === 'outdated') setBadge(badgeId, '有新版本可更新', 'is-warn');
+  else if (pkg.state === 'blocked') setBadge(badgeId, '需要先更新本体', 'is-warn');
   else if (pkg.securityError) setBadge(badgeId, '签名校验失败', 'is-err');
   else setBadge(badgeId, '未获取远端版本', '');
 
@@ -2612,7 +2615,7 @@ function renderUpdateRow(pkg) {
   const localSpan = make('span', '');
   localSpan.append('当前版本：', make('b', '', `v${pkg.localVersion || '未知'}${localExtra}`));
   const remoteSpan = make('span', '');
-  const remoteVal = make('b', 'ver-remote ' + (pkg.state === 'clear' ? 'is-clear' : (pkg.state === 'outdated' ? 'is-outdated' : '')), remoteText);
+  const remoteVal = make('b', 'ver-remote ' + (pkg.state === 'clear' ? 'is-clear' : (['outdated', 'blocked'].includes(pkg.state) ? 'is-outdated' : '')), remoteText);
   remoteSpan.append('Git 远端版本：', remoteVal);
   verEl.replaceChildren(localSpan, remoteSpan);
 
@@ -2679,6 +2682,7 @@ async function pollPobUpdate() {
   if (pobUpdatePolling) return;
   pobUpdatePolling = true;
   setPobUpdateBusy(true);
+  let completed = false;
   try {
     let job;
     do {
@@ -2688,30 +2692,43 @@ async function pollPobUpdate() {
       if (job.status === 'running') await new Promise(resolve => setTimeout(resolve, 1000));
     } while (job.status === 'running');
     if (job?.status === 'done') {
+      completed = true;
       await Promise.all([reloadActiveBuildsAfterUpdate(), loadSetupOverview(), loadTradeDataStatus()]);
       notice('');
       setSetupFeedback(job.message);
     } else if (job?.status === 'error') {
+      if (readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
       await loadSetupOverview();
       setSetupFeedback(job.message);
     }
   } catch (error) {
+    if (readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
     renderUpdateProgress('pob', { status: 'error', message: `${error.message}，可重新检测并继续查看更新进度。` });
   } finally {
     pobUpdatePolling = false;
     setPobUpdateBusy(false);
     await loadPobVersions();
+    if (completed) {
+      const queue = readUnifiedUpdateQueue();
+      if (queue?.current === 'pob') {
+        queue.current = null;
+        writeUnifiedUpdateQueue(queue);
+      }
+      if (queue) setTimeout(continueUnifiedUpdateQueue, 0);
+    }
   }
 }
 
-async function updatePob() {
+async function updatePob({ startOnly = false } = {}) {
   if (pobUpdatePolling) return;
   setPobUpdateBusy(true);
   try {
     const { job } = await api('/api/pob/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     renderUpdateProgress('pob', job);
-    await pollPobUpdate();
+    if (startOnly) void pollPobUpdate();
+    else await pollPobUpdate();
   } catch (error) {
+    if (readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
     setPobUpdateBusy(false);
     setSetupFeedback(error.message);
   }
@@ -2833,6 +2850,13 @@ async function pollUpdateJob(target) {
     if (job.status === 'reloading') {
       clearInterval(updatePollTimers.get(target));
       updatePollTimers.delete(target);
+      if (target === 'app') {
+        const queue = readUnifiedUpdateQueue();
+        if (queue?.current === 'app') {
+          queue.awaitingAppRestart = true;
+          writeUnifiedUpdateQueue(queue);
+        }
+      }
       await waitForBackendReload(job.result?.version);
       return;
     }
@@ -2855,6 +2879,12 @@ async function pollUpdateJob(target) {
       const doneText = job.message || '更新完成并已自动加载新版本。';
       setSetupFeedback(doneText);
       if (!setupOpen) notice(doneText);
+      const queue = readUnifiedUpdateQueue();
+      if (queue?.current === target) {
+        queue.current = null;
+        writeUnifiedUpdateQueue(queue);
+      }
+      if (queue) await continueUnifiedUpdateQueue();
       return;
     }
 
@@ -2869,6 +2899,7 @@ async function pollUpdateJob(target) {
         topBtn.textContent = '更新词库';
         setTradeUpdateButtons(false);
       }
+      if (readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
       setSetupFeedback(job.error || '更新失败。');
       if (!setupOpen) notice(job.error || '更新失败。');
     }
@@ -2877,7 +2908,7 @@ async function pollUpdateJob(target) {
   }
 }
 
-async function startPackageUpdate(target, mode = 'release') {
+async function startPackageUpdate(target, mode = 'release', { unified = false } = {}) {
   if (updatePollTimers.has(target)) return;
   const btn = $(`upd-btn-${target}`);
   if (btn) {
@@ -2901,6 +2932,7 @@ async function startPackageUpdate(target, mode = 'release') {
     updatePollTimers.set(target, timer);
     pollUpdateJob(target);
   } catch (error) {
+    if (unified && readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
     renderUpdateProgress(target, { status: 'error', percent: 0, message: error.message });
     if (btn) { btn.disabled = false; btn.textContent = '重试更新'; }
     if (target === 'l10n') {
@@ -2940,6 +2972,158 @@ async function checkRemoteUpdatesUI({ silent = false } = {}) {
     btn.disabled = false;
     btn.textContent = '检查 Git 版本';
   }
+}
+
+function readUnifiedUpdateQueue() {
+  try {
+    const queue = JSON.parse(localStorage.getItem(UNIFIED_UPDATE_QUEUE_KEY) || 'null');
+    return queue && Array.isArray(queue.remaining) ? queue : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUnifiedUpdateQueue(queue) {
+  if (!queue) localStorage.removeItem(UNIFIED_UPDATE_QUEUE_KEY);
+  else localStorage.setItem(UNIFIED_UPDATE_QUEUE_KEY, JSON.stringify(queue));
+  const button = $('unified-update-start');
+  if (button) {
+    button.disabled = Boolean(queue) || unifiedUpdateStarting;
+    button.textContent = queue ? '正在按顺序更新…' : '一键更新所选组件';
+  }
+}
+
+function compareVersion(left, right) {
+  const a = String(left ?? '').split('.').map(part => Number.parseInt(part, 10) || 0);
+  const b = String(right ?? '').split('.').map(part => Number.parseInt(part, 10) || 0);
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    if ((a[index] || 0) !== (b[index] || 0)) return (a[index] || 0) - (b[index] || 0);
+  }
+  return 0;
+}
+
+async function continueUnifiedUpdateQueue() {
+  if (unifiedUpdateStarting) return;
+  const queue = readUnifiedUpdateQueue();
+  if (!queue) return;
+  if (queue.current) return;
+  if (!queue.remaining.length) {
+    writeUnifiedUpdateQueue(null);
+    const deferred = queue.deferred?.length ? ` 未更新：${queue.deferred.join(' ')}` : '';
+    setSetupFeedback(`所选组件已完成更新。${deferred}`);
+    await Promise.all([loadSetupOverview(), loadPobVersions(), loadTradeDataStatus(), checkRemoteUpdatesUI({ silent: true })]);
+    return;
+  }
+
+  const target = queue.remaining.shift();
+  queue.current = target;
+  queue.awaitingAppRestart = false;
+  writeUnifiedUpdateQueue(queue);
+  unifiedUpdateStarting = true;
+  $('unified-update-start').disabled = true;
+  setSetupFeedback(`正在按依赖顺序更新 ${({ app: '程序本体', l10n: '汉化词库', assets: '静态资源', pob: 'pob4agents2 与 PoB2' })[target]}…`);
+  try {
+    if (target === 'pob') await updatePob({ startOnly: true });
+    else await startPackageUpdate(target, 'release', { unified: true });
+  } finally {
+    unifiedUpdateStarting = false;
+    const activeQueue = readUnifiedUpdateQueue();
+    if (activeQueue) $('unified-update-start').disabled = true;
+    else $('unified-update-start').disabled = false;
+  }
+}
+
+async function startUnifiedUpdate() {
+  if (unifiedUpdateStarting || readUnifiedUpdateQueue()) return;
+  if (updatePollTimers.size || pobUpdatePolling) {
+    setSetupFeedback('请等待当前更新任务完成，再启动统一更新。');
+    return;
+  }
+  unifiedUpdateStarting = true;
+  const button = $('unified-update-start');
+  button.disabled = true;
+  button.textContent = '正在检测所选组件…';
+  try {
+    const checked = await checkRemoteUpdatesUI({ silent: true });
+    if (!checked) throw new Error('无法获取远端更新清单，请检查网络后重试。');
+    const selected = target => $(`update-select-${target}`).checked;
+    const packages = checked.packages ?? {};
+    const app = packages.app;
+    const appSelected = selected('app');
+    const appNeedsUpdate = app?.state === 'outdated';
+    const hasSelectedData = ['l10n', 'assets'].some(selected);
+    const shouldQueueApp = appNeedsUpdate && (appSelected || hasSelectedData);
+    const queue = [];
+    const blocked = [];
+
+    if (shouldQueueApp) queue.push('app');
+    for (const target of ['l10n', 'assets']) {
+      if (!selected(target)) continue;
+      const pkg = packages[target];
+      if (pkg?.state === 'outdated') queue.push(target);
+      else if (pkg?.state === 'blocked') {
+        if (shouldQueueApp && app?.remoteVersion && pkg.requiresAppVersion
+          && compareVersion(app.remoteVersion, pkg.requiresAppVersion) >= 0) queue.push(target);
+        else blocked.push(pkg.message || `${pkg.label}需要先更新程序本体。`);
+      }
+    }
+
+    if (selected('pob')) {
+      const pobVersions = await api('/api/pob/versions?remote=1');
+      const localPob = setupData?.pob ?? {};
+      const pobNeedsUpdate = !localPob.installed || !localPob.engine
+        || ['tool', 'engine'].some(key => pobVersions[key]?.state === 'outdated'
+          || (!pobVersions[key]?.localVersion && pobVersions[key]?.remoteVersion));
+      if (pobNeedsUpdate) queue.push('pob');
+    }
+
+    if (!queue.length) {
+      writeUnifiedUpdateQueue(null);
+      setSetupFeedback(blocked.length ? blocked.join(' ') : '所选组件均已是最新版本。');
+      return;
+    }
+    writeUnifiedUpdateQueue({ remaining: queue, deferred: blocked, current: null, awaitingAppRestart: false,
+      appVersion: app?.remoteVersion || null, appCommit: app?.remoteCommit || null, startedAt: new Date().toISOString() });
+  } catch (error) {
+    writeUnifiedUpdateQueue(null);
+    setSetupFeedback(error.message);
+  } finally {
+    unifiedUpdateStarting = false;
+    const queue = readUnifiedUpdateQueue();
+    button.disabled = Boolean(queue);
+    button.textContent = queue ? '正在按顺序更新…' : '一键更新所选组件';
+  }
+  await continueUnifiedUpdateQueue();
+}
+
+async function resumeUnifiedUpdateQueue() {
+  let queue = readUnifiedUpdateQueue();
+  if (!queue) return;
+  if (queue.current === 'app') {
+    const overview = await loadSetupOverview();
+    const localApp = overview?.packages?.app;
+    const comparison = compareVersion(localApp?.version, queue.appVersion);
+    const reachedTarget = queue.appVersion && (comparison > 0
+      || (comparison === 0 && (!queue.appCommit || localApp?.commit === queue.appCommit)));
+    if (reachedTarget) {
+      queue.current = null;
+      queue.awaitingAppRestart = false;
+      writeUnifiedUpdateQueue(queue);
+      setSetupFeedback('程序本体已更新，继续安装其余所选组件…');
+    } else if (queue.awaitingAppRestart) {
+      writeUnifiedUpdateQueue(null);
+      setSetupFeedback('本体重启后仍未达到目标版本，其余组件暂未更新。请重新检查版本后重试。');
+      return;
+    } else {
+      await startPackageUpdate('app', 'release', { unified: true });
+      return;
+    }
+  } else if (queue.current) {
+    if (queue.current === 'pob') await updatePob({ startOnly: true });
+    else await startPackageUpdate(queue.current, 'release', { unified: true });
+    return;
+  }
+  await continueUnifiedUpdateQueue();
 }
 
 function showSetupPage(open, { refreshData = true } = {}) {
@@ -3122,6 +3306,7 @@ $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('检测完成。');
 });
 $('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
+$('unified-update-start').addEventListener('click', () => startUnifiedUpdate());
 $('setup-check-pob').addEventListener('click', () => loadPobVersions());
 $('setup-update-pob').addEventListener('click', () => updatePob());
 $('trade-data-check').addEventListener('click', () => loadTradeDataStatus(true));
@@ -3204,3 +3389,4 @@ if (!state?.installed || !state?.engine) {
 
 setTimeout(refreshImportedData, 5000);
 setInterval(refreshImportedData, 10 * 60_000);
+resumeUnifiedUpdateQueue();

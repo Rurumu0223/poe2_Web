@@ -51,6 +51,7 @@ function buildL10n() {
     if (file === 'trade-rules.json') companions[file].version = JSON.parse(readFileSync(join(source, file))).rulesVersion;
   }
   writeJson(join(output, 'l10n-manifest.json'), signReleaseManifest({ ...manifest,
+    requiresAppVersion: version,
     ...fileMetadata(join(source, manifest.file)), companions }, privateKey));
 }
 
@@ -64,6 +65,7 @@ function buildAssets() {
   zipDirectory(staged, join(output, file));
   copyFileSync(join(root, 'assets', 'art-index.json.gz'), join(output, 'art-index.json.gz'));
   writeJson(join(output, 'assets-manifest.json'), signReleaseManifest({ ...manifest, file,
+    requiresAppVersion: version,
     ...fileMetadata(join(output, file)) }, privateKey));
 }
 

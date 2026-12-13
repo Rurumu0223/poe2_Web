@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareL10nPatches } from './l10n-store.mjs';
 import { smartFetch } from './net-fetch.mjs';
+import { fetchWithGithubFallback } from './update-sources.mjs';
 
 const TOOL_RELEASES = 'https://github.com/Path-of-Agents/pob4agents/releases';
 const ENGINE_RELEASES = 'https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases';
@@ -35,14 +36,14 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
     [toolUpdate, engineUpdate, engineRelease, toolChannel] = await Promise.all([
       cli(['update', '--check', '--cli'], { online: true, timeout: 15000 }).catch(() => null),
       cli(['update', '--check'], { online: true, timeout: 15000 }).catch(() => null),
-      fetchRemote('https://api.github.com/repos/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest',
+      fetchWithGithubFallback(fetchRemote, 'https://api.github.com/repos/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest',
         { timeoutMs: 8000, retries: 0, headers: { Accept: 'application/vnd.github+json' } })
         .then(result => result.ok ? JSON.parse(result.body) : null).catch(() => null),
-      fetchRemote('https://raw.githubusercontent.com/Path-of-Agents/pob4agents/main/bucket/pob2.json',
+      fetchWithGithubFallback(fetchRemote, 'https://raw.githubusercontent.com/Path-of-Agents/pob4agents/main/bucket/pob2.json',
         { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? JSON.parse(result.body) : null).catch(() => null),
     ]);
     if (!engineRelease?.tag_name) {
-      const manifest = await fetchRemote('https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/master/manifest.xml',
+      const manifest = await fetchWithGithubFallback(fetchRemote, 'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/master/manifest.xml',
         { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? result.body.toString() : '').catch(() => '');
       const version = manifest.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1];
       if (version) engineRelease = { tag_name: version, html_url: ENGINE_RELEASES };

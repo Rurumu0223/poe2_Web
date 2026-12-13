@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { compareL10nPatches } from './l10n-store.mjs';
 import { smartFetch } from './net-fetch.mjs';
+import { fetchWithGithubFallback } from './update-sources.mjs';
 import { checkPobVersions, readPobVersions } from './pob-versions.mjs';
 
 const run = promisify(execFile);
@@ -67,7 +68,7 @@ export async function installPobTool({ version, exeDir, cli, job, fetchRemote = 
   const filename = `pob4agents2-${version}-windows-x64.zip`;
   const base = `https://github.com/Path-of-Agents/pob4agents/releases/download/poe2-v${version}/`;
   const download = async (file, options = {}) => {
-    const result = await fetchRemote(base + file, { timeoutMs: 180000, retries: 1, ...options });
+    const result = await fetchWithGithubFallback(fetchRemote, base + file, { timeoutMs: 180000, retries: 1, ...options });
     if (!result.ok) throw new Error(`下载 ${file} 失败（HTTP ${result.status}）。`);
     return Buffer.from(result.body);
   };
