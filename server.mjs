@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -33,6 +33,7 @@ import { checkPobVersions, readPobVersions } from './pob-versions.mjs';
 import { createPobUpdater } from './pob-updater.mjs';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './dist/poe-ninja-character.js';
 import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
+import { campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -84,6 +85,7 @@ const isDesktopHost = Boolean(
 const siblingRoot = join(baseRoot, '..', 'pob4agents2');
 const portableExeSiblingRoot = join(baseRoot, '..', '..', 'pob4agents2');
 const portableParentSiblingRoot = join(baseRoot, '..', '..', '..', 'pob4agents2');
+const bundledPobDir = join(baseRoot, '..', 'offline-pob2');
 const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
 const launcherSettingsFile = join(dataRoot, 'launcher.json');
 const searchPath = (process.env.PATH ?? '').split(delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(isAbsolute);
@@ -155,6 +157,8 @@ const staticFiles = new Map([
   ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['dist', 'styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['dist', 'app.js', 'text/javascript; charset=utf-8']],
+  ['/campaign-rewards.js', ['dist', 'campaign-rewards.js', 'text/javascript; charset=utf-8']],
+  ['/campaign-rewards-panel.js', ['dist', 'campaign-rewards-panel.js', 'text/javascript; charset=utf-8']],
   ['/poe-ninja-character.js', ['dist', 'poe-ninja-character.js', 'text/javascript; charset=utf-8']],
   ['/skill-compare.js', ['dist', 'skill-compare.js', 'text/javascript; charset=utf-8']],
   ['/passive-data.js', ['dist', 'passive-data.js', 'text/javascript; charset=utf-8']],
@@ -211,9 +215,14 @@ const pobUpdater = createPobUpdater({
     await Promise.allSettled([...pendingCli]);
     return pobUpdateScope.run(true, operation);
   }),
-  context: async () => {
-    if (!existsSync(exe)) refreshPobPaths(configuredRoot || defaultRuntime);
-    return { ...await tradeDataContext(), exeDir };
+  context: async installDir => {
+    if (!existsSync(exe)) {
+      if (!installDir) throw new HttpError(422, '首次安装请先选择 pob4agents2 和 PoB2 的安装位置。');
+      await mkdir(join(installDir, 'runtime'), { recursive: true });
+      refreshPobPaths(installDir);
+    }
+    const offline = !existsSync(exe) && existsSync(join(bundledPobDir, 'bin', 'pob2.exe'));
+    return { ...await tradeDataContext(), exeDir, bundledDir: offline ? bundledPobDir : null };
   },
   activateTool: async ctx => {
     await saveLauncherPobDir(ctx.installRoot);
@@ -336,6 +345,7 @@ async function setupOverview() {
       engineVersion: versions.engine,
       exe: st.installed ? exe : null,
       configuredDir: configuredRoot || null,
+      offlineInstall: existsSync(join(bundledPobDir, 'bin', 'pob2.exe')),
       runtimeDir: runtime,
       installDir: configuredRoot || (st.installed ? installRoot : defaultRuntime),
       setupMessage: st.setupMessage ?? null,
@@ -353,7 +363,7 @@ async function setupOverview() {
   };
 }
 
-async function pickWindowsFolder(initialDir) {
+async function pickWindowsFolder(initialDir, install = false) {
   if (process.platform !== 'win32') {
     throw new HttpError(400, '当前系统不支持原生目录选择对话框，请直接输入路径。');
   }
@@ -367,7 +377,9 @@ async function pickWindowsFolder(initialDir) {
     '$owner.Size = New-Object System.Drawing.Size(1, 1)',
     '$owner.ShowInTaskbar = $false',
     '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
-    '$dlg.Description = "请选择 pob4agents2 安装目录（含 bin\\pob2.exe 或 pob2.exe）"',
+    install
+      ? '$dlg.Description = "选择安装位置。工具与引擎将安装到所选位置下的 pob4agents2 文件夹。"'
+      : '$dlg.Description = "请选择 pob4agents2 安装目录（含 bin\\pob2.exe 或 pob2.exe）"',
     '$dlg.ShowNewFolderButton = $false',
     safeInit ? `$dlg.SelectedPath = ${powershellString(safeInit)}` : '',
     '$owner.Show()',
@@ -388,12 +400,13 @@ async function pickWindowsFolder(initialDir) {
 
 async function build(slot) {
   const target = ['--target', slot];
-  const [summary, armour, skills, tree, daemon] = await Promise.all([
+  const [summary, armour, skills, tree, daemon, config] = await Promise.all([
     cli(['summary', ...target, '--fields', 'build,coreStats,defence,weaponSetState,gamePatch,pob2Version,warnings']),
     cli(['items', ...target, '--include-raw', '--full']),
     cli(['skills', ...target, '--full']),
     cli(['tree', 'inspect', ...target]).catch(() => null),
     cli(['status', '--no-start']).catch(() => null),
+    cli(['config', ...target, '--full', '--fields', 'inputs']).catch(() => null),
   ]);
   const { runtime, engineDir } = enginePaths(daemon);
   const graph = tree && await getTree(engineDir, tree.versionStamp?.treeVersion ?? summary.build.treeVersion, tree, {
@@ -413,6 +426,7 @@ async function build(slot) {
   const payload = {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
     slotGate: daemon?.slots?.[slot]?.redTextGate, statSources,
+    campaignHints: campaignConfigHints(summary.build.treeVersion, config?.inputs),
   };
   const side = slot === referenceSlot || slot === analysisReferenceSlot ? 'reference' : 'current';
   const modifierLedgers = buildWeaponSetModifierLedgers(payload, { side });
@@ -825,7 +839,7 @@ const server = createServer(async (request, response) => {
         throw new HttpError(403, '目录选择请求必须来自本机页面。');
       }
       const input = await readRequest(request).catch(() => ({}));
-      return sendJson(response, 200, await pickWindowsFolder(input?.initialDir || configuredRoot || ''));
+      return sendJson(response, 200, await pickWindowsFolder(input?.initialDir || configuredRoot || '', input?.install === true));
     }
     if (request.method === 'POST' && url.pathname === '/api/setup/pob-dir') {
       if (pobUpdater.getJob()?.status === 'running') throw new HttpError(409, '请等待 PoB2 更新完成后再切换目录。');
@@ -995,8 +1009,12 @@ const server = createServer(async (request, response) => {
       }
       const input = await readRequest(request);
       if (!input?.id || !/^[a-z0-9_-]{3,48}$/i.test(input.id)) throw new HttpError(400, '历史配装标识无效。');
+      const campaignReward = input.campaignReward;
+      if (campaignReward !== undefined && !validCampaignCheck(campaignReward?.id, campaignReward?.state)) {
+        throw new HttpError(400, '剧情奖励或核对状态无效。');
+      }
       const runtime = await resolveRuntimeDir();
-      const updated = await updateHistoryEntry(runtime, input.id, { label: input?.label, category: input?.category });
+      const updated = await serial(() => updateHistoryEntry(runtime, input.id, { label: input.label, category: input.category, campaignReward }));
       if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
       return sendJson(response, 200, updated);
     }
@@ -1007,7 +1025,7 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       if (!input?.id || !/^[a-z0-9_-]{3,48}$/i.test(input.id)) throw new HttpError(400, '历史配装标识无效。');
       const runtime = await resolveRuntimeDir();
-      const updated = await deleteHistoryEntry(runtime, input.id);
+      const updated = await serial(() => deleteHistoryEntry(runtime, input.id));
       if (!updated) throw new HttpError(404, '找不到这条历史配装记录。');
       return sendJson(response, 200, updated);
     }
@@ -1042,7 +1060,19 @@ const server = createServer(async (request, response) => {
       if (Object.values(listUpdateJobs()).some(job => ['running', 'applying', 'reloading'].includes(job.status))) {
         throw new HttpError(409, '请等待其他组件更新完成后再更新 PoB2。');
       }
-      return sendJson(response, 202, { job: pobUpdater.start() });
+      const running = pobUpdater.getJob();
+      if (running?.status === 'running') return sendJson(response, 202, { job: running });
+      let installDir;
+      if (!existsSync(exe)) {
+        const input = await readRequest(request);
+        const path = typeof input?.installParent === 'string' && isAbsolute(input.installParent)
+          ? await realpath(input.installParent).catch(() => null) : null;
+        if (!path || !(await stat(path).catch(() => null))?.isDirectory()) {
+          throw new HttpError(422, '首次安装请先选择存在的安装目录。');
+        }
+        installDir = basename(path).toLowerCase() === 'pob4agents2' ? path : join(path, 'pob4agents2');
+      }
+      return sendJson(response, 202, { job: pobUpdater.start(installDir) });
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/data/status') {
       const remote = url.searchParams.get('remote') === '1';

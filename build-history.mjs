@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { CAMPAIGN_VERSION, validCampaignCheck } from './dist/campaign-rewards.js';
 
 function historyDir(runtime) {
   return join(runtime, 'guide-history');
@@ -272,7 +273,7 @@ export async function refreshHistoryBuild(runtime, id, { snapshotContent, snapsh
   return { entry, history: sanitizeHistoryResponse(data), equipmentChanged };
 }
 
-export async function updateHistoryEntry(runtime, id, { label, category } = {}) {
+export async function updateHistoryEntry(runtime, id, { label, category, campaignReward } = {}) {
   const data = await readIndex(runtime);
   const entry = data.entries.find(item => item.id === id);
   if (!entry) return null;
@@ -282,6 +283,12 @@ export async function updateHistoryEntry(runtime, id, { label, category } = {}) 
   }
   if (category === 'current' || category === 'reference') {
     entry.category = category;
+  }
+  if (campaignReward && validCampaignCheck(campaignReward.id, campaignReward.state)) {
+    const checks = { ...entry.campaignChecks?.[CAMPAIGN_VERSION] };
+    if (campaignReward.state) checks[campaignReward.id] = campaignReward.state;
+    else delete checks[campaignReward.id];
+    entry.campaignChecks = { ...entry.campaignChecks, [CAMPAIGN_VERSION]: checks };
   }
   await writeIndex(runtime, data);
   return sanitizeHistoryResponse(data);

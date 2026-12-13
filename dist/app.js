@@ -8,6 +8,7 @@ import { setupModifierPanel, shouldIncludeFilteredRow } from './modifier-panel.j
 import { projectLedgerRow, canCompareLedgerRow, plannerRowValue } from './modifier-projection.js';
 import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './poe-ninja-character.js';
+import { renderCampaignRewardsPanel } from './campaign-rewards-panel.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -1293,6 +1294,7 @@ function renderComparisonStats() {
 
 function renderStats() {
   renderModifierPanel();
+  if (statsMode === 'campaign') renderCampaignRewards();
   if (comparing) return renderComparisonStats();
   $('stats').replaceChildren(...statGroups.map(([title, rows], index) => {
     const group = make('section', 'stats-section');
@@ -1718,16 +1720,38 @@ function renderModifierPanel() {
   modifierPanel.render(build, reference, comparing, weaponSet, referenceWeaponSet);
 }
 
+function renderCampaignRewards() {
+  const historyId = build?.historyId ?? (build?.slot === 'guide' ? historyState.activeCurrentId : null);
+  const entry = historyState.entries.find(row => row.id === historyId);
+  renderCampaignRewardsPanel($('campaign-panel'), make, {
+    entry, hints: build?.campaignHints,
+    async onCheck(id, rewardId, state) {
+      const updated = await api('/api/history/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, campaignReward: { id: rewardId, state } }),
+      });
+      setHistoryState(updated);
+      if (statsMode === 'campaign') renderCampaignRewards();
+    },
+  });
+}
+
 function showStatsMode(mode) {
-  statsMode = mode === 'modifiers' ? 'modifiers' : 'attributes';
+  statsMode = mode;
   hideTooltip();
   $('stats').hidden = statsMode !== 'attributes';
   $('modifier-panel').hidden = statsMode !== 'modifiers';
-  for (const [id, active] of [['stats-mode-attributes', statsMode === 'attributes'], ['stats-mode-modifiers', statsMode === 'modifiers']]) {
-    $(id).classList.toggle('active', active);
-    $(id).setAttribute('aria-pressed', String(active));
+  $('campaign-panel').hidden = statsMode !== 'campaign';
+  $('stat-context').hidden = statsMode === 'campaign';
+  for (const key of ['attributes', 'modifiers', 'campaign']) {
+    const button = $(`stats-mode-${key}`);
+    const active = statsMode === key;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
   }
   if (statsMode === 'modifiers') renderModifierPanel();
+  if (statsMode === 'campaign') renderCampaignRewards();
 }
 
 function renderTree(force = false) {
@@ -2409,6 +2433,8 @@ $('skill-view-list').addEventListener('click', () => showSkillView(false));
 $('skill-view-tiles').addEventListener('click', () => showSkillView(true));
 $('stats-mode-attributes').addEventListener('click', () => showStatsMode('attributes'));
 $('stats-mode-modifiers').addEventListener('click', () => showStatsMode('modifiers'));
+$('stats-mode-campaign').addEventListener('click', () => showStatsMode('campaign'));
+$('campaign-only-pending').addEventListener('change', renderCampaignRewards);
 $('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); if (upgradePlannerOpen) upgradePlanner.setWeaponSet(1); else renderModifierPanel(); });
 $('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); if (upgradePlannerOpen) upgradePlanner.setWeaponSet(2); else renderModifierPanel(); });
 $('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); renderModifierPanel(); });
@@ -2659,12 +2685,13 @@ let tradeDataCheckingRemote = false;
 
 let pobVersionsChecking = false;
 let pobUpdatePolling = false;
+let pobUpdateStarting = false;
 
 function setPobUpdateBusy(busy) {
-  for (const id of ['setup-update-pob', 'setup-check-pob', 'setup-save-dir', 'setup-reset-dir']) $(id).disabled = busy;
+  for (const id of ['setup-update-pob', 'setup-check-pob', 'setup-pick-dir', 'setup-save-dir', 'setup-reset-dir']) $(id).disabled = busy;
   const installed = setupData?.pob?.installed;
-  $('setup-update-pob').textContent = busy ? '正在安装 / 更新…' : installed ? '一键更新' : '一键安装';
-  $('setup-update-pob').title = installed ? '自动更新工具并补齐或更新 PoB2 引擎' : '自动下载安装工具与 PoB2 引擎';
+  $('setup-update-pob').textContent = busy ? '正在安装 / 更新…' : installed ? '一键更新' : '选择目录并安装';
+  $('setup-update-pob').title = installed ? '自动更新工具并补齐或更新 PoB2 引擎' : '选择 pob4agents2 和 PoB2 引擎的安装位置';
 }
 
 async function pollPobUpdate() {
@@ -2709,17 +2736,45 @@ async function pollPobUpdate() {
 }
 
 async function updatePob({ startOnly = false } = {}) {
-  if (pobUpdatePolling) return;
+  if (pobUpdatePolling || pobUpdateStarting || setupBusy) return;
+  pobUpdateStarting = true;
   setPobUpdateBusy(true);
   try {
-    const { job } = await api('/api/pob/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const cached = await api('/api/pob/update');
+    let job = cached.job;
+    if (job?.status !== 'running') {
+      const setup = setupData ?? await loadSetupOverview();
+      if (!setup) {
+        if (readUnifiedUpdateQueue()?.current === 'pob') writeUnifiedUpdateQueue(null);
+        return;
+      }
+      let installParent;
+      if (!setup.pob?.installed) {
+        setSetupFeedback('请选择 pob4agents2 与 PoB2 引擎的安装位置。');
+        const picked = await api('/api/setup/pick-folder', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ initialDir: setup.pob?.installDir, install: true }),
+        });
+        if (picked.cancelled || !picked.path) {
+          if (readUnifiedUpdateQueue()?.current === 'pob') writeUnifiedUpdateQueue(null);
+          setSetupFeedback('已取消 PoB2 安装。');
+          return;
+        }
+        installParent = picked.path;
+      }
+      ({ job } = await api('/api/pob/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ installParent }),
+      }));
+    }
     renderUpdateProgress('pob', job);
     if (startOnly) void pollPobUpdate();
     else await pollPobUpdate();
   } catch (error) {
     if (readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
-    setPobUpdateBusy(false);
     setSetupFeedback(error.message);
+  } finally {
+    pobUpdateStarting = false;
+    setPobUpdateBusy(pobUpdatePolling);
   }
 }
 
@@ -3024,7 +3079,7 @@ async function continueUnifiedUpdateQueue() {
 
 async function startUnifiedUpdate() {
   if (unifiedUpdateStarting || readUnifiedUpdateQueue()) return;
-  if (updatePollTimers.size || pobUpdatePolling) {
+  if (updatePollTimers.size || pobUpdatePolling || pobUpdateStarting || setupBusy) {
     setSetupFeedback('请等待当前更新任务完成，再启动统一更新。');
     return;
   }
@@ -3058,12 +3113,13 @@ async function startUnifiedUpdate() {
     }
 
     if (selected('pob')) {
-      const pobVersions = await api('/api/pob/versions?remote=1');
-      const localPob = setupData?.pob ?? {};
-      const pobNeedsUpdate = !localPob.installed || !localPob.engine
-        || ['tool', 'engine'].some(key => pobVersions[key]?.state === 'outdated'
-          || (!pobVersions[key]?.localVersion && pobVersions[key]?.remoteVersion));
-      if (pobNeedsUpdate) queue.push('pob');
+      const localPob = (setupData ?? await loadSetupOverview())?.pob ?? {};
+      if (!localPob.installed || !localPob.engine) queue.push('pob');
+      else {
+        const pobVersions = await api('/api/pob/versions?remote=1');
+        if (['tool', 'engine'].some(key => pobVersions[key]?.state === 'outdated'
+          || (!pobVersions[key]?.localVersion && pobVersions[key]?.remoteVersion))) queue.push('pob');
+      }
     }
 
     if (!queue.length) {
@@ -3140,7 +3196,7 @@ function showSetupPage(open, { refreshData = true } = {}) {
 function renderSetupOverview(data) {
   setupData = data;
   const pob = data.pob ?? {};
-  setPobUpdateBusy(pobUpdatePolling);
+  setPobUpdateBusy(pobUpdatePolling || pobUpdateStarting);
   const pkgs = data.packages ?? {};
   const ready = Boolean(pob.installed && pob.engine);
 
@@ -3151,7 +3207,9 @@ function renderSetupOverview(data) {
     ? '所有核心前置已就绪，你可以随时返回配装查看器，或在此检查 Git 版本并一键热更新。'
     : (pob.installed
       ? '已找到 pob4agents2，点击「一键更新」即可自动补齐 PoB2 引擎。'
-      : '点击「一键安装」即可自动下载工具与 PoB2 引擎，也可以选择已有的安装目录。');
+      : pob.offlineInstall
+        ? '点击「选择目录并安装」，将全量包内置的工具与 PoB2 引擎安装到所选位置。'
+        : '点击「选择目录并安装」，下载工具与 PoB2 引擎到所选位置，也可选择已有安装。');
 
   $('setup-enter-viewer').textContent = build ? '返回配装查看器' : (ready ? '进入配装查看器' : '先看查看器');
 
@@ -3165,7 +3223,7 @@ function renderSetupOverview(data) {
     kvRow('检测方式', pob.configuredDir ? '手动指定目录（与托盘同步）' : '自动探测'),
     kvRow('可执行文件', pob.exe || '未找到 pob2.exe'),
     kvRow('运行数据目录', pob.runtimeDir || '—'),
-    ...(!pob.installed ? [kvRow('自动安装目录', pob.installDir || '—')] : []),
+    ...(!pob.installed && pob.offlineInstall ? [kvRow('安装来源', '全量安装包内置文件')] : []),
   );
   if (document.activeElement !== $('setup-pob-input')) {
     $('setup-pob-input').value = pob.configuredDir || '';
@@ -3270,7 +3328,7 @@ async function savePobDirectory(dirValue) {
     } else if (data.pob?.installed) {
       setSetupFeedback('目录已保存，点击「一键更新」即可自动补齐 PoB2 引擎。');
     } else {
-      setSetupFeedback('已恢复自动查找，点击「一键安装」即可下载安装，也可以选择已有的目录。');
+      setSetupFeedback('已恢复自动查找。可以选择目录安装，或应用已有的目录。');
     }
   } catch (error) {
     setSetupFeedback(error.message);

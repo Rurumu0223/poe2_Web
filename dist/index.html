@@ -87,7 +87,7 @@
           <div class="setup-kv" id="setup-pob-versions"></div>
           <div class="setup-code-actions">
             <button class="button" id="setup-check-pob" type="button">检测工具与引擎新版</button>
-            <button class="button primary" id="setup-update-pob" type="button">一键安装 / 更新</button>
+            <button class="button primary" id="setup-update-pob" type="button">选择目录并安装</button>
             <a class="button" href="https://github.com/Path-of-Agents/pob4agents/releases" target="_blank" rel="noopener noreferrer">pob4agents2 发布页</a>
             <a class="button" href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases" target="_blank" rel="noopener noreferrer">PoB2 发布页</a>
           </div>
@@ -270,6 +270,7 @@
             <div class="segmented stats-mode-switch" role="group" aria-label="角色面板显示模式">
               <button class="active" id="stats-mode-attributes" type="button" aria-pressed="true" aria-controls="stats">角色属性</button>
               <button id="stats-mode-modifiers" type="button" aria-pressed="false" aria-controls="modifier-panel">词条总览</button>
+              <button id="stats-mode-campaign" type="button" aria-pressed="false" aria-controls="campaign-panel">剧情奖励</button>
             </div>
           </div>
           <div id="stats"></div>
@@ -307,6 +308,17 @@
             <div class="modifier-list" id="modifier-list"></div>
             <div id="planner-pool-content" class="planner-pool-content" hidden></div>
           </div>
+          <section id="campaign-panel" class="campaign-panel" aria-label="当前角色的剧情永久奖励" hidden>
+            <div class="campaign-summary"></div>
+            <div class="campaign-resistances" aria-label="已核对的固定抗性与文身加成"></div>
+            <p class="campaign-status" role="status"></p>
+            <div class="campaign-toolbar">
+              <span class="campaign-progress"></span>
+              <label><input class="campaign-pending" id="campaign-only-pending" type="checkbox"> 只看未领取和待核对</label>
+            </div>
+            <div class="campaign-chapters"></div>
+            <a class="campaign-source" href="https://poe2db.tw/cn/Quest" target="_blank" rel="noopener noreferrer">1.0 剧情奖励资料 ↗</a>
+          </section>
           <div id="model-limit" class="model-limit" hidden></div>
         </section>
 

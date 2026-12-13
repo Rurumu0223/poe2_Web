@@ -102,7 +102,9 @@ function buildApp() {
       }
     }
     for (const name of readdirSync(desktop).filter(name => name.endsWith('.zip') || name.endsWith('.exe'))) {
-      const publishedName = name.endsWith('.exe') ? 'poe2-web-desktop-' + version + '-x64-setup.exe' : name;
+      const publishedName = name.endsWith('.exe') && !name.endsWith('-full-setup.exe')
+        ? 'poe2-web-desktop-' + version + '-x64-setup.exe'
+        : name;
       copyFileSync(join(desktop, name), join(output, publishedName));
       downloads[publishedName] = fileMetadata(join(output, publishedName));
     }

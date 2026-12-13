@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Prepare', 'Dev', 'Build')]
-    [string]$Action = 'Build'
+    [string]$Action = 'Build',
+    [string]$OfflinePobDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,7 @@ $repo = Split-Path $desktop -Parent
 $tauri = Join-Path $desktop 'src-tauri'
 $toolsDir = Join-Path $desktop '.tools'
 $payload = Join-Path $tauri 'payload'
+$offlinePob = Join-Path $payload 'offline-pob2'
 $nodeVersion = '24.22.3'
 $nodePackage = "node-v$nodeVersion-win-x64"
 $nodeHash = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
@@ -31,6 +33,7 @@ function Remove-StagingDirectory([string]$Directory) {
 }
 
 New-Item -ItemType Directory -Path $toolsDir,$payload -Force | Out-Null
+Remove-StagingDirectory $offlinePob
 $zip = Join-Path $toolsDir "$nodePackage.zip"
 if (!(Test-Path -LiteralPath $zip)) {
     $download = "$zip.partial"
@@ -115,8 +118,67 @@ try {
         $installers | Copy-Item -Destination $staging
         $portableZip = Join-Path $staging "poe2-web-desktop-$version-x64-portable.zip"
         Compress-Archive -LiteralPath $portable -DestinationPath $portableZip -CompressionLevel Optimal
+        if ($OfflinePobDirectory) {
+            $pobRoot = (Resolve-Path -LiteralPath $OfflinePobDirectory).ProviderPath
+            $pobBin = Join-Path $pobRoot 'bin'
+            $pobEngine = Join-Path $pobRoot 'runtime/engine'
+            $toolFiles = @('pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets', 'LICENSE', 'ATTRIBUTION.md')
+            $engineFiles = @('PoE2', 'Data', '.pobtools_poe2_version.json')
+            $pobVersionLine = & (Join-Path $pobBin 'pob2.exe') --version
+            if ($LASTEXITCODE -ne 0 -or $pobVersionLine -notmatch '^pob2\s+v?(\d+\.\d+\.\d+)\s+\(poe2\)') {
+                throw 'The offline payload requires a working Windows pob4agents2 installation.'
+            }
+            $pobVersion = $Matches[1]
+            $manifestXml = Get-Content -LiteralPath (Join-Path $pobEngine 'PoE2/manifest.xml') -Raw
+            if ($manifestXml -notmatch '<Version\s+number="(\d+\.\d+\.\d+)"') {
+                throw 'The offline PoB2 engine is missing its version manifest.'
+            }
+            $engineVersion = $Matches[1]
+            foreach ($source in @($pobBin, $pobEngine)) {
+                if ((Get-Item -LiteralPath $source).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+                    @(Get-ChildItem -LiteralPath $source -Recurse -Force -Attributes ReparsePoint).Count -gt 0) {
+                    throw "The offline payload cannot include linked files: $source"
+                }
+            }
+            $bundleBin = Join-Path $offlinePob 'bin'
+            $bundleEngine = Join-Path $offlinePob 'engine'
+            New-Item -ItemType Directory -Path $bundleBin,$bundleEngine -Force | Out-Null
+            foreach ($file in $toolFiles) {
+                Copy-Item -LiteralPath (Join-Path $pobBin $file) -Destination $bundleBin -Recurse
+            }
+            foreach ($file in $engineFiles) {
+                Copy-Item -LiteralPath (Join-Path $pobEngine $file) -Destination $bundleEngine -Recurse
+            }
+            $licenseScript = @'
+import { writeFile } from 'node:fs/promises';
+import { smartFetch } from '../net-fetch.mjs';
+import { fetchWithGithubFallback } from '../update-sources.mjs';
+
+const [destination, version] = process.argv.slice(2);
+const url = 'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/v' + version + '/LICENSE.md';
+const result = await fetchWithGithubFallback(smartFetch, url, { timeoutMs: 12000, retries: 0 });
+if (!result.ok || !result.body.toString().includes('Path of Building Community')) {
+  throw new Error('Could not retrieve the license for the bundled PoB2 engine.');
+}
+await writeFile(destination, result.body);
+'@
+            $licenseScript | & $nodeExe --input-type=module - (Join-Path $bundleEngine 'LICENSE.md') $engineVersion
+            if ($LASTEXITCODE -ne 0) { throw 'Could not bundle PoB2 license information.' }
+            @(
+                "pob4agents2 $pobVersion (GPL-3.0-only)"
+                "https://github.com/Path-of-Agents/pob4agents/tree/poe2-v$pobVersion/poe2"
+                "https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v$pobVersion.zip"
+            ) | Set-Content -LiteralPath (Join-Path $bundleBin 'SOURCE-CODE.txt') -Encoding utf8
+            "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v$engineVersion" |
+                Set-Content -LiteralPath (Join-Path $bundleEngine 'SOURCE-CODE.txt') -Encoding utf8
+            & $nodeExe $cli bundle --ci --bundles nsis --target $target
+            if ($LASTEXITCODE -ne 0) { throw 'Offline NSIS bundling failed.' }
+            $fullSetup = Join-Path $staging "poe2-web-desktop-$version-x64-full-setup.exe"
+            Copy-Item -LiteralPath $installers[0].FullName -Destination $fullSetup
+        }
         Rename-Item -LiteralPath $staging -NewName $buildName
     } finally {
+        Remove-StagingDirectory $offlinePob
         Remove-StagingDirectory $staging
     }
     Write-Host "Windows build ready: $(Join-Path $out $buildName)"

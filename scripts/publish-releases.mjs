@@ -86,7 +86,7 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '「刷新角色信息」会打开忍者网个人角色页。登录拥有该角色的账号，在网页点击 Refresh character，等 Last fetched 更新后回查看器点击「同步装备」。已绑定的公开 Builds 角色链接会自动打开对应个人页。\n\n查看器每 10 分钟读取忍者网当前公开的 PoB 配装，并原地更新配装记录。\n\nWindows 用户可在线更新本体，也可下载安装版或便携版。'
+    ? '角色面板增加 1.0 剧情奖励核对，按章节查看武器组天赋点、永久抗性和精魂，标记随原配装保存。\n\n首次安装 PoB2 时由玩家选择目录。全量安装包（full-setup.exe）内置 pob4agents2 0.2.2 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。已有 PoB2 的用户可在线更新程序本体。\n\n内置工具的对应源码在 [pob4agents2 0.2.2](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.2.zip) 和 [PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
     : target.tag === 'l10n-latest'
       ? '本次检查编年史 81 个分类，版本仍为 1.0.0；5 个分类有译文更新，三个盾牌分类上游返回 404，沿用上一版已收录词池。官方 Trade2 目录从 8,870 条更新到 8,889 条，新增 19 条，没有删除或既有英文定义变化。关联验收覆盖 8,161 / 11,323 条，2,911 条检索编译与 1,454 条词缀导入回归通过，61 项来源数值差异保留人工复核。'
       : target.tag === 'assets-latest'

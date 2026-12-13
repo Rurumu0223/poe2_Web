@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { createPobUpdater, installPobTool, verifyPobToolArchive } from '../pob-updater.mjs';
+import { createPobUpdater, installBundledPob, installPobTool, verifyPobToolArchive } from '../pob-updater.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const keys = [publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64')];
@@ -82,7 +82,7 @@ test('the same button offers first install, initialization and updates', async (
   runInNewContext(source.slice(start, end), sandbox);
   sandbox.setPobUpdateBusy(false);
   const button = elements.get('setup-update-pob');
-  assert.equal(button.textContent, '一键安装');
+  assert.equal(button.textContent, '选择目录并安装');
   assert.equal(button.disabled, false);
   sandbox.setPobUpdateBusy(true);
   assert.equal(button.disabled, true);
@@ -94,6 +94,64 @@ test('the same button offers first install, initialization and updates', async (
   sandbox.setupData.pob.engine = true;
   sandbox.setPobUpdateBusy(false);
   assert.equal(button.textContent, '一键更新');
+});
+
+test('first install opens the folder picker and cancellation starts no install job', async () => {
+  const source = await readFile(new URL('../dist/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function updatePob(');
+  const end = source.indexOf('function renderPobVersions(', start);
+  const calls = [];
+  let picked = { cancelled: true };
+  const sandbox = {
+    pobUpdatePolling: false, pobUpdateStarting: false, setupBusy: false,
+    setupData: { pob: { installed: false } },
+    setPobUpdateBusy() {}, setSetupFeedback() {}, readUnifiedUpdateQueue() { return null; },
+    renderUpdateProgress() {}, pollPobUpdate() {},
+    async api(path, options) {
+      calls.push([path, options?.body && JSON.parse(options.body)]);
+      if (path.endsWith('/pick-folder')) return picked;
+      return { job: options ? { status: 'running' } : null };
+    },
+  };
+  runInNewContext(source.slice(start, end), sandbox);
+  await sandbox.updatePob();
+  assert.deepEqual(calls.map(([path]) => path), ['/api/pob/update', '/api/setup/pick-folder']);
+  picked = { path: 'D:/PoE Tools' };
+  await sandbox.updatePob();
+  assert.deepEqual(calls.at(-1), ['/api/pob/update', { installParent: picked.path }]);
+  sandbox.setupData.pob.installed = true;
+  calls.length = 0;
+  await sandbox.updatePob();
+  assert.deepEqual(calls, [['/api/pob/update', undefined], ['/api/pob/update', {}]]);
+});
+
+test('the bundled tool and engine install offline into the chosen directory and roll back when startup fails', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-offline-install-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bundledDir = join(directory, 'media');
+  const installRoot = join(directory, 'selected', 'pob4agents2');
+  const runtime = join(installRoot, 'runtime');
+  const exeDir = join(installRoot, 'bin');
+  const engineDir = join(runtime, 'engine');
+  await mkdir(join(bundledDir, 'bin'), { recursive: true });
+  await mkdir(join(bundledDir, 'engine', 'PoE2'), { recursive: true });
+  await writeFile(join(bundledDir, 'bin', 'pob2.exe'), 'tool');
+  await writeFile(join(bundledDir, 'engine', 'PoE2', 'manifest.xml'), '<Version number="0.25.0" />');
+  let alive = false;
+  const ctx = { bundledDir, installRoot, runtime, exeDir, engineDir, job: {},
+    cli: async args => {
+      if (args[0] === '--version') return 'pob2 0.2.2 (poe2)';
+      if (args[0] === 'status') return { engineAvailable: true, alive };
+    } };
+  await assert.rejects(installBundledPob(ctx), /启动校验/);
+  await assert.rejects(access(exeDir), { code: 'ENOENT' });
+  await assert.rejects(access(engineDir), { code: 'ENOENT' });
+  alive = true;
+  const versions = await installBundledPob(ctx);
+  assert.equal(versions.tool, '0.2.2');
+  assert.equal(versions.engine, '0.25.0');
+  await assert.rejects(installBundledPob(ctx), /已有 bin 目录/);
+  assert.equal(await readFile(join(exeDir, 'pob2.exe'), 'utf8'), 'tool');
 });
 
 test('first install persists the tool, bootstraps missing engines and resumes after initialization failure', async t => {

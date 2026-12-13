@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { compareL10nPatches } from './l10n-store.mjs';
@@ -166,11 +166,44 @@ async function restoreBuilds(checkpoint, cli) {
   await rm(checkpoint.directory, { recursive: true, force: true });
 }
 
+export async function installBundledPob({ bundledDir, installRoot, runtime, engineDir, exeDir, cli, job }) {
+  const entries = [['bin', exeDir], ['engine', engineDir]];
+  await mkdir(runtime, { recursive: true });
+  const staging = await mkdtemp(join(installRoot, '.pob2-install-'));
+  const installed = [];
+  try {
+    Object.assign(job, { installing: true, phase: 'apply', percent: 20, message: '正在复制安装包内置的 PoB2 工具和引擎…' });
+    for (const [name, destination] of entries) {
+      if (await access(destination).then(() => true, () => false)) {
+        throw new Error(`所选位置已有 ${name} 目录。请选择另一处位置，或应用已有的 pob4agents2 安装。`);
+      }
+      await cp(join(bundledDir, name), join(staging, name), { recursive: true, errorOnExist: true, force: false });
+    }
+    for (const [name, destination] of entries) {
+      await rename(join(staging, name), destination);
+      installed.push(destination);
+    }
+    Object.assign(job, { phase: 'verify', percent: 90, message: '正在启动并复验内置的 PoB2 引擎…' });
+    const versions = await readPobVersions(engineDir, cli);
+    const status = await cli(['status'], { timeout: 60000 });
+    if (!versions.tool || !versions.engine || !status.engineAvailable || !status.alive) {
+      throw new Error('内置的 pob4agents2 或 PoB2 引擎未通过启动校验。');
+    }
+    return versions;
+  } catch (error) {
+    if (installed.includes(exeDir)) await cli(['stop'], { timeout: 30000 }).catch(() => {});
+    for (const destination of installed.reverse()) await rm(destination, { recursive: true, force: true });
+    throw error;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 export function createPobUpdater({ exclusive, context, cli, invalidate, activateTool = async () => {}, check = checkPobVersions, installTool = installPobTool }) {
   let job = null;
   return {
     getJob: () => job,
-    start() {
+    start(installDir) {
       if (job?.status === 'running') return job;
       const current = { target: 'pob', status: 'running', phase: 'queued', percent: 0,
         message: '等待当前配装操作完成…', startedAt: new Date().toISOString(), finishedAt: null, result: null, error: null };
@@ -180,7 +213,13 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
         let checkpoint = null;
         let failure = null;
         try {
-          const ctx = await context();
+          const ctx = await context(installDir);
+          if (ctx.bundledDir) {
+            current.result = { after: await installBundledPob({ ...ctx, cli, job: current }) };
+            changed = true;
+            await activateTool(ctx);
+            return;
+          }
           Object.assign(current, { phase: 'check', percent: 3, message: '正在检测 PoE2 工具与引擎更新…' });
           const before = await check(ctx.engineDir, cli, { remote: true });
           current.result = { before };
