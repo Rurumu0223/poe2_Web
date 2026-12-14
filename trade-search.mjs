@@ -5,7 +5,7 @@ import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
-import { getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
+import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
   getRealmAdapter,
@@ -603,6 +603,7 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     realms: payload.realms,
     maxStatLines,
     affixLinks: links?.links ?? {},
+    affixModsSha256: links?.sources?.mods?.sha256 ?? null,
     gemLinks: links?.gems ?? {},
     passiveLinks: links?.passives ?? {},
     affixPartsByStat,
@@ -728,7 +729,7 @@ export function inferTradeCategory(item) {
   if (/\bboot/.test(combined)) return 'armour.boots';
   if (/\bbuckler/.test(combined)) return 'armour.buckler';
   if (/\bfocus|foci\b/.test(combined)) return 'armour.focus';
-  if (/\bshield/.test(combined)) return 'armour.shield';
+  if (/\bshield|\btarges?\b|_(?:shields?)\b/.test(combined)) return 'armour.shield';
   if (/\bquiver/.test(combined)) return 'armour.quiver';
   if (/\bamulet/.test(combined)) return 'accessory.amulet';
   if (/\bring\b|rings/.test(combined)) return 'accessory.ring';
@@ -1841,10 +1842,87 @@ export function searchTradeStats(ctx, {
   };
 }
 
+function loadHybridAffixCatalog(ctx, db) {
+  if (db.hybridAffixes) return db.hybridAffixes;
+  db.hybridAffixes = [];
+  if (!db.affixModsSha256) return db.hybridAffixes;
+  const { mods } = readTradeAffixInputs(ctx);
+  if (mods?.sha256 !== db.affixModsSha256) return db.hybridAffixes;
+  for (const [slug, pools] of Object.entries(mods.payload.classes)) {
+    for (const [pool, records] of Object.entries(pools)) {
+      if (!Array.isArray(records)) continue;
+      for (const record of records) {
+        const key = affixLinkKey(pool, record);
+        const link = db.affixLinks[key];
+        if (!link || link.parts.length < 2) continue;
+        const affixType = { 1: 'prefix', 2: 'suffix' }[record.g ?? record.gen_type_id];
+        if (!affixType) continue;
+        const parts = link.parts.map(part => db.byId.get(part.id));
+        if (parts.some(part => !part)) continue;
+        const texts = Object.fromEntries(['en', 'tw', 'cn'].map(lang => [lang, parts.map(part => part.texts[lang]).join(' / ')]));
+        const families = record.f ?? record.families ?? [];
+        const blob = [record.n, record.cnName, record.twName, record.en, record.tw, record.cn,
+          ...families, ...Object.values(texts), ...parts.flatMap(part => part.aliases),
+          '複合詞綴 复合词缀 hybrid'].join(' ').toLowerCase();
+        db.hybridAffixes.push({ slug, pool, key, link, affixType, families, parts, texts, blob });
+      }
+    }
+  }
+  return db.hybridAffixes;
+}
+
+export function searchTradeAffixes(ctx, {
+  query = '', domain = '', limit = 6, category = null, baseName = null,
+  limitBaseType = false, lockPoolSlug = false, slug = null, isUnique = false,
+} = {}) {
+  const tokens = String(query).trim().toLowerCase().split(/[+＋/\s]+/).filter(Boolean);
+  if (!tokens.length || isUnique || String(category ?? '').startsWith('gem')) return [];
+  const db = loadTradeMapping(ctx);
+  const rules = loadTradeRules(ctx);
+  const modCtx = { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot };
+  const target = { category, baseName, limitBaseType, lockPoolSlug, slug };
+  const slugs = resolveSlugsForTradeTarget(modCtx, target);
+  if ((category || baseName || slug) && !slugs.length) return [];
+  const pools = new Set(rules.affixRules.explicitPoolOrder ?? ['normal']);
+  const searchSlugs = slugs.length ? slugs : [...new Set(Object.values(rules.categoryToSlugs).flat())];
+  const allowedSlugs = new Set(searchSlugs);
+  const matches = new Map();
+  for (const affix of loadHybridAffixCatalog(ctx, db)) {
+    if (!allowedSlugs.has(affix.slug) || !pools.has(affix.pool) || (domain && affix.link.domain !== domain)) continue;
+    if (!tokens.every(token => affix.blob.includes(token))) continue;
+    const key = `${affix.affixType}|${affix.families.join('|')}|${affix.parts.map(part => part.id).join('|')}`;
+    if (!matches.has(key)) matches.set(key, affix);
+  }
+  const cap = Math.min(Math.max(Number(limit) || 6, 1), 20);
+  return [...matches.values()].slice(0, cap).map(({ key, link, affixType, parts, texts }) => ({
+    kind: 'affix',
+    id: key,
+    modId: link.modIds?.[0] ?? null,
+    affixLinkKey: key,
+    affixType,
+    domain: link.domain,
+    texts,
+    slotInfo: { poolChecked: true, available: true, affixType },
+    parts: parts.map(part => ({
+      id: part.id,
+      domain: part.domain,
+      texts: part.texts,
+      tierLadder: buildRowTierLadder({ statId: part.id, affixType,
+        officialTextByLang: part.texts, matchMethod: 'affix-id' }, target, ctx),
+    })),
+  }));
+}
+
 function optionalTradeNumber(value) {
   if (value == null || (typeof value === 'string' && !value.trim())) return null;
   return typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
 }
+
+const WEAPON_FILTER_LABELS = {
+  cn: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+  tw: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+  en: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS' },
+};
 
 function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
   const L = {
@@ -1946,6 +2024,11 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
         lines.push(catLine);
       }
     }
+  }
+  for (const [key, bounds] of Object.entries(spec.equipmentFilters ?? {})) {
+    const label = (WEAPON_FILTER_LABELS[lang] || WEAPON_FILTER_LABELS.cn)[key];
+    const values = [bounds.min != null ? `>= ${bounds.min}` : null, bounds.max != null ? `<= ${bounds.max}` : null].filter(Boolean);
+    if (values.length) lines.push(`${label} ${values.join(', ')}`);
   }
   if (!isGem && spec.minIlvl != null && spec.minIlvl !== '') lines.push(`${L.ilvl}：>= ${spec.minIlvl}`);
   if (spec.corrupted === 'true') lines.push(`${L.corr}：${L.corrYes}`);
@@ -2136,6 +2219,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
     appliedStats.push({
       id: entry.id,
+      hybridGroupId: row.hybridGroupId || null,
       domain: entry.domain,
       group: resolvedGroup,
       groupRole: rowRole,
@@ -2327,6 +2411,37 @@ export function compileTradeLink(spec, ctx = {}) {
   const gemQualityMax = isGemMode ? optionalTradeNumber(spec?.gemQualityMax) : null;
   const gemSocketsMin = isGemMode ? optionalTradeNumber(spec?.gemSocketsMin) : null;
 
+  const equipmentFilters = {};
+  const rawEquipment = spec?.equipmentFilters;
+  if (rawEquipment != null && (typeof rawEquipment !== 'object' || Array.isArray(rawEquipment))) {
+    groupError('武器伤害筛选', '武器伤害筛选必须包含属性名称和数值上下限。');
+  } else {
+    for (const [key, bounds] of Object.entries(rawEquipment ?? {})) {
+      const label = WEAPON_FILTER_LABELS[lang][key];
+      if (!Object.hasOwn(WEAPON_FILTER_LABELS.cn, key)) {
+        groupError('武器伤害筛选', `不支持的武器属性筛选项 ${key}。`);
+        continue;
+      }
+      if (bounds == null) continue;
+      if (typeof bounds !== 'object' || Array.isArray(bounds)) {
+        groupError(label, `${label}筛选必须包含数值上下限。`);
+        continue;
+      }
+      const min = optionalTradeNumber(bounds.min);
+      const max = optionalTradeNumber(bounds.max);
+      if ((min !== null && (!Number.isFinite(min) || min < 0)) || (max !== null && (!Number.isFinite(max) || max < 0))) {
+        groupError(label, `${label}上下限必须为非负有限数值。`);
+      } else if (min !== null && max !== null && min > max) {
+        groupError(label, `${label}下限 (${min}) 大于上限 (${max})。`);
+      } else if (min !== null || max !== null) {
+        equipmentFilters[key] = { ...(min !== null ? { min } : {}), ...(max !== null ? { max } : {}) };
+      }
+    }
+  }
+  if (Object.keys(equipmentFilters).length && (isGemMode || (spec?.category && !/^weapon(?:\.|$)/.test(spec.category)))) {
+    groupError('武器伤害筛选', '平均伤害与 DPS 筛选适用于武器，请切换到武器类别或清空这些条件。');
+  }
+
   if (isGemMode) {
     const validInt = v => Number.isSafeInteger(v) && v >= 0;
     if ((gemLevelMin !== null && !validInt(gemLevelMin)) || (gemLevelMax !== null && !validInt(gemLevelMax))) {
@@ -2361,6 +2476,10 @@ export function compileTradeLink(spec, ctx = {}) {
     filtersBlock[group] ??= { filters: {} };
     filtersBlock[group].filters[key] = val;
   };
+
+  for (const [key, bounds] of Object.entries(equipmentFilters)) {
+    setFilter('equipment_filters', key, bounds);
+  }
 
   if (isGemMode) {
     if (spec?.category && rules.categoryById.has(spec.category)) {
@@ -2454,6 +2573,7 @@ export function compileTradeLink(spec, ctx = {}) {
       gemQualityMin,
       gemQualityMax,
       gemSocketsMin,
+      equipmentFilters,
       currency: resolvedCurrency || '',
       league,
       slug: target.slug,
@@ -2495,6 +2615,7 @@ export function compileTradeLink(spec, ctx = {}) {
       gemQualityMin,
       gemQualityMax,
       gemSocketsMin,
+      equipmentFilters,
       baseType: innerQuery.type || null,
       category: spec?.category || null,
       localPoolSlug: target.lockPoolSlug ? target.slug : null,
@@ -2512,8 +2633,9 @@ export function compileTradeLink(spec, ctx = {}) {
       prefixCount: enabledPrefixCount,
       suffixCount: enabledSuffixCount,
       maxAffixPerSide,
-      stats: appliedStats.map(({ id, domain, group, groupRole, effectiveGroup, isFixedOption, texts, min, max, weight, option }) => ({
+      stats: appliedStats.map(({ id, hybridGroupId, domain, group, groupRole, effectiveGroup, isFixedOption, texts, min, max, weight, option }) => ({
         id, domain, group, groupRole, effectiveGroup,
+        ...(hybridGroupId ? { hybridGroupId } : {}),
         ...(isFixedOption ? { isFixedOption: true } : {}),
         texts, min, max, weight,
         ...(option != null ? { option } : {}),
@@ -2563,6 +2685,7 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
           || (unwrapped.isUnique === true && typeof unwrapped.uniqueName === 'string' && unwrapped.uniqueName.trim())
           || (unwrapped.isGem === true && typeof unwrapped.gemName === 'string' && unwrapped.gemName.trim())
           || (unwrapped.limitBaseType === true && typeof unwrapped.baseName === 'string' && unwrapped.baseName.trim())
+          || (unwrapped.equipmentFilters && Object.keys(unwrapped.equipmentFilters).length)
           || (Array.isArray(unwrapped.stats) && unwrapped.stats.some(row => !row || typeof row !== 'object' || Array.isArray(row) || row.enabled !== false))
           || (unwrapped.stats !== undefined && !Array.isArray(unwrapped.stats)),
         );
@@ -2605,6 +2728,7 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
           || sum.isUnique
           || sum.isGem
           || sum.baseType
+          || Object.keys(sum.equipmentFilters ?? {}).length
         ),
       );
       if (linkResult.ready && !hasEffectiveCompiledTarget) {

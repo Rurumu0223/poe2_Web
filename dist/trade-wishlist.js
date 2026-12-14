@@ -1,3 +1,5 @@
+import { groupTradeStats } from './trade-stat-groups.js';
+
 const WISHLIST_UI = {
   tw: {
     dockWishlist: '清單',
@@ -23,6 +25,8 @@ const WISHLIST_UI = {
     delTip: '移出清單',
     purchasedTip: '標記為已購買',
     noStats: '僅按類別 / 底材 / 暗金名稱搜尋',
+    weaponFilters: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    hybridGroup: { prefix: '複合前綴', suffix: '複合後綴', other: '複合詞綴' },
     gemSummary: sum => {
       const parts = [];
       if (sum.gemLevelMin != null || sum.gemLevelMax != null) parts.push(`等級 ${sum.gemLevelMin ?? 1}${sum.gemLevelMax != null ? `–${sum.gemLevelMax}` : '+'}`);
@@ -66,6 +70,8 @@ const WISHLIST_UI = {
     delTip: '移出清单',
     purchasedTip: '标记为已购买',
     noStats: '仅按类别 / 底材 / 暗金名称搜索',
+    weaponFilters: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    hybridGroup: { prefix: '复合前缀', suffix: '复合后缀', other: '复合词缀' },
     gemSummary: sum => {
       const parts = [];
       if (sum.gemLevelMin != null || sum.gemLevelMax != null) parts.push(`等级 ${sum.gemLevelMin ?? 1}${sum.gemLevelMax != null ? `–${sum.gemLevelMax}` : '+'}`);
@@ -109,6 +115,8 @@ const WISHLIST_UI = {
     delTip: 'Remove from list',
     purchasedTip: 'Mark as purchased',
     noStats: 'Category / base / unique name only',
+    weaponFilters: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS' },
+    hybridGroup: { prefix: 'Hybrid prefix', suffix: 'Hybrid suffix', other: 'Hybrid modifier' },
     gemSummary: sum => {
       const parts = [];
       if (sum.gemLevelMin != null || sum.gemLevelMax != null) parts.push(`Lv ${sum.gemLevelMin ?? 1}${sum.gemLevelMax != null ? `–${sum.gemLevelMax}` : '+'}`);
@@ -137,6 +145,15 @@ const CURRENCY_SHORT = {
   alchemy: 'A',
   mirror: 'M',
 };
+
+function weaponFilterLines(summary, labels) {
+  return Object.entries(labels).flatMap(([key, label]) => {
+    const bounds = summary.equipmentFilters?.[key];
+    if (!bounds || (bounds.min == null && bounds.max == null)) return [];
+    const values = [bounds.min != null ? `≥${bounds.min}` : '', bounds.max != null ? `≤${bounds.max}` : ''].filter(Boolean);
+    return [`${label} ${values.join(' ')}`];
+  });
+}
 
 function createCartSvg(size = 15) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -262,10 +279,10 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
       slotBtn.dataset.id = item.id;
       slotBtn.dataset.rarity = rarity;
 
-      const statPreview = (sum.stats ?? []).slice(0, 2).map(s => {
+      const statPreview = [...weaponFilterLines(sum, t.weaponFilters), ...(sum.stats ?? []).slice(0, 2).map(s => {
         const txt = s.texts?.[l] || s.texts?.en || s.id;
         return s.min != null ? `${txt} ≥${s.min}` : txt;
-      }).join(' | ');
+      })].join(' | ');
       const priceText = sum.priceMax != null ? ` · ${t.pricePrefix}${sum.priceMax} ${sum.currency || ''}` : '';
       slotBtn.title = `${item.label || '—'}${priceText}${statPreview ? `\n${statPreview}` : ''}\n${t.editTip}`;
 
@@ -354,22 +371,34 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
 
       const statsEl = make('div', 'trade-wl-stats');
       const appliedStats = sum.stats ?? [];
+      const weaponLines = weaponFilterLines(sum, t.weaponFilters);
+      for (const line of weaponLines) statsEl.append(make('span', 'trade-wl-stat-line', line));
       if (sum.isGem) {
         statsEl.append(make('span', 'trade-wl-stat-line', t.gemSummary(sum)));
       } else if (!appliedStats.length) {
-        statsEl.append(make('span', 'trade-wl-stat-empty', t.noStats));
+        if (!weaponLines.length) statsEl.append(make('span', 'trade-wl-stat-empty', t.noStats));
       } else {
-        for (const s of appliedStats.slice(0, 3)) {
-          const bounds = [];
-          if (s.weight != null) bounds.push(`×${s.weight}`);
-          if (s.min != null) bounds.push(`≥${s.min}`);
-          if (s.max != null) bounds.push(`≤${s.max}`);
-          const text = s.texts?.[l] || s.texts?.en || s.id;
-          const prefix = s.effectiveGroup === 'not' ? t.rolePrefixNot : (s.groupRole === 'and' && sum.statGroupType !== 'and' ? t.rolePrefixAnd : '');
-          statsEl.append(make('div', 'trade-wl-stat-line', `${prefix}${text}${bounds.length ? ` (${bounds.join(', ')})` : ''}`));
+        const groups = groupTradeStats(appliedStats);
+        for (const group of groups.slice(0, 3)) {
+          const container = make('div', group.hybridGroupId ? 'trade-wl-hybrid' : '');
+          if (group.hybridGroupId) {
+            const label = t.hybridGroup[group.rows[0].group] || t.hybridGroup.other;
+            container.append(make('strong', 'trade-wl-hybrid-title', label));
+          }
+          for (const s of group.rows) {
+            const bounds = [];
+            if (s.weight != null) bounds.push(`×${s.weight}`);
+            if (s.min != null) bounds.push(`≥${s.min}`);
+            if (s.max != null) bounds.push(`≤${s.max}`);
+            const text = s.texts?.[l] || s.texts?.en || s.id;
+            const prefix = s.effectiveGroup === 'not' ? t.rolePrefixNot : (s.groupRole === 'and' && sum.statGroupType !== 'and' ? t.rolePrefixAnd : '');
+            container.append(make('div', 'trade-wl-stat-line', `${prefix}${text}${bounds.length ? ` (${bounds.join(', ')})` : ''}`));
+          }
+          statsEl.append(container);
         }
-        if (appliedStats.length > 3) {
-          statsEl.append(make('span', 'trade-wl-stat-more', t.moreStats(appliedStats.length - 3)));
+        if (groups.length > 3) {
+          const hiddenCount = groups.slice(3).reduce((count, group) => count + group.rows.length, 0);
+          statsEl.append(make('span', 'trade-wl-stat-more', t.moreStats(hiddenCount)));
         }
       }
 

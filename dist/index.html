@@ -574,6 +574,45 @@
         </div>
       </div>
 
+      <section class="trade-weapon-panel" id="trade-weapon-panel" aria-labelledby="trade-weapon-heading" hidden>
+        <h3 id="trade-weapon-heading">武器伤害</h3>
+        <div class="trade-weapon-fields">
+          <div class="trade-weapon-field">
+            <span id="trade-lbl-damage">平均伤害</span>
+            <div class="trade-inline-bounds">
+              <input id="trade-damage-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="平均伤害最小值">
+              <span class="trade-dash">–</span>
+              <input id="trade-damage-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="平均伤害最大值">
+            </div>
+          </div>
+          <div class="trade-weapon-field">
+            <span id="trade-lbl-dps">总 DPS</span>
+            <div class="trade-inline-bounds">
+              <input id="trade-dps-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="总 DPS 最小值">
+              <span class="trade-dash">–</span>
+              <input id="trade-dps-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="总 DPS 最大值">
+            </div>
+          </div>
+          <div class="trade-weapon-field">
+            <span id="trade-lbl-pdps">物理 DPS</span>
+            <div class="trade-inline-bounds">
+              <input id="trade-pdps-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="物理 DPS 最小值">
+              <span class="trade-dash">–</span>
+              <input id="trade-pdps-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="物理 DPS 最大值">
+            </div>
+          </div>
+          <div class="trade-weapon-field">
+            <span id="trade-lbl-edps">元素 DPS</span>
+            <div class="trade-inline-bounds">
+              <input id="trade-edps-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="元素 DPS 最小值">
+              <span class="trade-dash">–</span>
+              <input id="trade-edps-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="元素 DPS 最大值">
+            </div>
+          </div>
+        </div>
+        <p id="trade-weapon-hint"></p>
+      </section>
+
       <div class="trade-weight-bar" id="trade-weight-bar" hidden>
         <div class="trade-weight-inputs">
           <span class="trade-weight-badge" id="trade-weight-badge">Σ 加权求和</span>
@@ -665,6 +704,13 @@
         <div class="trade-search-wrap">
           <input id="trade-stat-search" class="trade-stat-search" type="search" autocomplete="off" placeholder="搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、电抗、护盾）…">
           <div id="trade-search-results" class="trade-search-results" hidden></div>
+        </div>
+        <div class="trade-added-damage" id="trade-added-damage" hidden>
+          <div>
+            <strong id="trade-added-damage-summary"></strong>
+            <p id="trade-added-damage-hint"></p>
+          </div>
+          <button class="button" id="trade-added-damage-sum" type="button">按点伤合计筛选</button>
         </div>
         <div id="trade-stats-list" class="trade-stats-list"></div>
       </section>

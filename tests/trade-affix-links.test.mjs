@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE } from '../l10n-store.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
-import { mergeItemLanguages, mergeSlugLanguages } from '../scripts/sync-poe2db.mjs';
+import { mergeItemLanguages, mergePreviousSlugRecords, mergeSlugLanguages, poe2dbAffixPage } from '../scripts/sync-poe2db.mjs';
 import { affixLinkKey, getVerifiedTradeAffixLinks, readTradeAffixInputs } from '../trade-affix-links.mjs';
-import { buildTradeDraftFromItem, compileTradeLink, getTradeUniqueTemplate, searchTradeStats } from '../trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, getTradeUniqueTemplate, inferTradeCategory, searchTradeStats } from '../trade-search.mjs';
 import { startUpdateJob } from '../updater.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -38,6 +38,48 @@ test('PoE2DB locale records use shared IDs after reordering and reject ambiguous
   assert.equal(normal[0].localeMatch.cn, 'id');
   assert.equal(normal[1].cnName, '冰');
   assert.ok(!normal[2].cn && !normal[3].cn);
+});
+
+test('PoE2DB shield pages retain trusted identities and match locale-specific cache URLs conservatively', () => {
+  const row = (name, str, hover, family = 'Life') => ({ Name: name, str, hover, ModGenerationTypeID: 1, Level: 1, ModFamilyList: [family], DropChance: 1 });
+  const english = [row('Hale', '+(10-19) to Life', 'https://cdn.poe2db.tw/cache2/us/mod/a')];
+  const chinese = [row('健壮', '+(10-19) 生命', 'https://cdn.poe2db.tw/cache2/cn/mod/b')];
+  const pools = mergeSlugLanguages({ normal: english }, {}, { normal: chinese });
+  assert.equal(pools.normal[0].cn, '+(10-19) 生命');
+  assert.equal(pools.normal[0].localeMatch.cn, 'signature');
+  const previous = { normal: [{ ...pools.normal[0], h: '?s=stable', w: 1000 }] };
+  mergePreviousSlugRecords(pools, previous);
+  assert.equal(pools.normal[0].h, '?s=stable');
+  assert.equal(pools.normal[0].w, 1);
+  assert.equal(poe2dbAffixPage('Shields_str_int'), 'Tower_Shields_str_int');
+
+  const ambiguous = mergeSlugLanguages({ normal: [...english, row('Other', '+(10-19) to Energy', 'https://cdn.poe2db.tw/cache2/us/mod/c')] }, {}, { normal: chinese });
+  assert.equal(ambiguous.normal[0].cn, undefined);
+  const changed = mergeSlugLanguages({ normal: [row('Hale', '+(20-29) to Life', english[0].hover)] }, {}, {});
+  mergePreviousSlugRecords(changed, previous);
+  assert.equal(changed.normal[0].h, english[0].hover);
+});
+
+test('shield bases use their attribute pool and preserve the official shield and buckler categories', () => {
+  const cases = [
+    ['Vaal Tower Shield', 'Shields_str', 'armour.shield'],
+    ['Golden Targe', 'Shields_str_dex', 'armour.shield'],
+    ['Vaal Crest Shield', 'Shields_str_int', 'armour.shield'],
+    ['Pearl Buckler', 'Bucklers', 'armour.buckler'],
+  ];
+  for (const [baseName, slug, category] of cases) {
+    const item = enrichItemAffixes({ rootDir: baseRoot, dataDir }, {
+      type: 'Shield', baseName, rarity: 'RARE', raw: 'Item Level: 82\nImplicits: 0\n+180 to maximum Life',
+    });
+    assert.equal(item.affixData.slug, slug);
+    assert.equal(inferTradeCategory(item), category);
+    const affix = item.affixData.groups.prefixes[0];
+    assert.equal(affix.rangeText, '180–199');
+    const draft = buildTradeDraftFromItem(item, { ctx, league: 'Standard' });
+    assert.equal(draft.stats[0].statId, 'explicit.stat_3299347043');
+    assert.equal(draft.stats[0].min, 180);
+  }
+  assert.equal(inferTradeCategory({ slug: 'Targes' }), 'armour.shield');
 });
 
 test('PoE2DB item names and their base type names follow the same item slug', () => {

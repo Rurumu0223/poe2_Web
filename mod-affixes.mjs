@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
-import { fetchSingleSlug } from './scripts/sync-poe2db.mjs';
+import { fetchSingleSlug, mergePreviousSlugRecords, poe2dbAffixPage } from './scripts/sync-poe2db.mjs';
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, withL10nWrite } from './l10n-store.mjs';
 import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
@@ -386,12 +386,16 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
   const reviewedPath = l10nFileCandidates(rootDir, dataDir, REVIEWED_MAPPINGS_FILE).find(([path]) => existsSync(path))?.[0];
   const reviewed = reviewedPath ? decodeReviewedMappings(readFileSync(reviewedPath)) : null;
   const rawClasses = applyReviewedTranslations({ classes: { ...(payload?.classes ?? {}), ...overrides } }, reviewed).classes;
+  const baseToSlug = loadBaseToSlug(installRoot);
+  for (const base of loadBasesIndexMap({ rootDir, dataDir })) {
+    if (['armour.shield', 'armour.buckler'].includes(base.cat) && rawClasses[base.slug]) baseToSlug[base.n] = base.slug;
+  }
   const db = {
     patch: payload?.patch ?? null,
     updatedAt: payload?.updatedAt ?? null,
     source,
     overrideSlugs: Object.keys(overrides),
-    baseToSlug: loadBaseToSlug(installRoot),
+    baseToSlug,
     rawClasses,
     reviewed,
     compiledClasses: new Map(),
@@ -427,8 +431,10 @@ export async function updateL10nSlug(rootDir, installRoot, slug, dataDir = rootD
     const { pools } = await fetchSingleSlug(slug);
     if (!Object.keys(pools).length) throw new Error(`流放编年史未返回 ${slug} 的词缀数据。`);
     const cacheDir = join(dataDir, '.l10n-cache');
-    const existing = readL10nOverrides(dataDir, loadDatabase(rootDir, installRoot, dataDir).updatedAt);
-    const overrides = { updatedAt: new Date().toISOString(), classes: { ...existing?.classes, [slug]: pools } };
+    const db = loadDatabase(rootDir, installRoot, dataDir);
+    const existing = readL10nOverrides(dataDir, db.updatedAt);
+    const nextPools = mergePreviousSlugRecords(pools, db.rawClasses[slug]);
+    const overrides = { updatedAt: new Date().toISOString(), classes: { ...existing?.classes, [slug]: nextPools } };
     await mkdir(cacheDir, { recursive: true });
     await writeFile(join(cacheDir, 'overrides.json'), JSON.stringify(overrides), 'utf8');
     clearAffixCache();
@@ -686,7 +692,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   const affixType = isImplicit
     ? (rawTags.includes('rune') ? 'rune' : rawTags.includes('enchant') ? 'enchant' : rawTags.includes('corrupted') ? 'corrupted' : 'implicit')
     : (entry?.affixType ?? 'other');
-  const dbUrls = modDbUrls || (slug ? dbUrlsFor(slug, 'ModifiersCalc') : fallbackUrls);
+  const dbUrls = modDbUrls || (slug ? dbUrlsFor(poe2dbAffixPage(slug), 'ModifiersCalc') : fallbackUrls);
 
   return {
     text: texts.join(' / '),
@@ -723,7 +729,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
   const baseDbUrls = dbUrlsFor(item.baseName);
   const dbUrls = isUnique
     ? (dbUrlsFor(uniqueName) ?? baseDbUrls)
-    : (slug ? dbUrlsFor(slug, 'ModifiersCalc') : baseDbUrls);
+    : (slug ? dbUrlsFor(poe2dbAffixPage(slug), 'ModifiersCalc') : baseDbUrls);
   const { names, bases, poe2dbId } = translateItemNames(engineDir, installRoot, item, rootDir, dataDir);
 
   const groups = { implicits: [], prefixes: [], suffixes: [], others: [] };

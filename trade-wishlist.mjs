@@ -136,7 +136,7 @@ function normalizeStore(raw) {
   };
 }
 
-const COMPILED_WISHLIST_VERSION = 4;
+const COMPILED_WISHLIST_VERSION = 6;
 
 async function readStore(ctx, lang = 'cn') {
   const p = filePathFor(ctx.dataDir);

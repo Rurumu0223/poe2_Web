@@ -11,6 +11,17 @@ const l10nDir = join(root, 'l10n');
 const assetsDir = join(root, 'assets');
 const fallbackWeightsPath = join(root, '..', 'pob4agents2', 'bin', 'assets', 'ssot', 'data', 'modsview_weights.json.gz');
 
+// PoE2DB moved the attribute-specific shield pools under Tower Shields.
+const shieldAffixPages = new Map([
+  ['Shields_str', 'Tower_Shields_str'],
+  ['Shields_str_dex', 'Tower_Shields_str_dex'],
+  ['Shields_str_int', 'Tower_Shields_str_int'],
+]);
+
+export function poe2dbAffixPage(slug) {
+  return shieldAffixPages.get(slug) ?? slug;
+}
+
 const modPoolKeys = [
   'normal', 'essence', 'perfect_essence', 'desecrated',
   'breach_otherworldly', 'breach_minion', 'breach_caster',
@@ -157,6 +168,7 @@ function extractModsView(html) {
   const idx = html.indexOf(marker);
   if (idx < 0) return null;
   const start = idx + marker.length;
+  if (!/^\s*\{/.test(html.slice(start))) return null;
   let depth = 0;
   let inStr = false;
   let esc = false;
@@ -233,13 +245,13 @@ function makeLocaleIndex(list) {
   for (const mod of list) {
     const key = mod.hover;
     if (key) byId.set(key, byId.has(key) ? null : mod);
-    else {
-      const sig = parseEntrySignature(mod);
-      bySignature.set(sig, bySignature.has(sig) ? null : mod);
-    }
+    const sig = parseEntrySignature(mod);
+    bySignature.set(sig, bySignature.has(sig) ? null : mod);
   }
   return { byId, bySignature };
 }
+
+const isLocaleHoverUrl = hover => /^https:\/\/cdn\.poe2db\.tw\/cache2\/[a-z]+\//i.test(hover ?? '');
 
 export function mergeSlugLanguages(usData, twData, cnData) {
   const pools = {};
@@ -269,18 +281,51 @@ export function mergeSlugLanguages(usData, twData, cnData) {
       if (mod.hover) record.h = mod.hover;
       record.localeMatch = {};
       for (const [lang, localized] of Object.entries(locales)) {
-        const match = mod.hover
-          ? (usIndex.byId.get(mod.hover) && localized.byId.get(mod.hover))
-          : (usIndex.bySignature.get(sig) && localized.bySignature.get(sig));
+        const idMatch = mod.hover && usIndex.byId.get(mod.hover) && localized.byId.get(mod.hover);
+        const signatureMatch = usIndex.bySignature.get(sig) && localized.bySignature.get(sig);
+        const localeSpecificHover = isLocaleHoverUrl(mod.hover) || isLocaleHoverUrl(signatureMatch?.hover);
+        const match = idMatch || (localeSpecificHover || (!mod.hover && !signatureMatch?.hover) ? signatureMatch : null);
         if (!match) continue;
         const text = stripModHtml(match.str);
         if (text && text !== en) record[lang] = text;
         if (match.Name && match.Name !== mod.Name) record[`${lang}Name`] = match.Name;
-        record.localeMatch[lang] = mod.hover ? 'id' : 'signature';
+        record.localeMatch[lang] = idMatch ? 'id' : 'signature';
       }
       merged.push(record);
     }
     if (merged.length) pools[poolKey] = merged;
+  }
+  return pools;
+}
+
+export function mergePreviousSlugRecords(pools, previousPools = {}) {
+  const sourceKey = row => JSON.stringify([row.g, row.l, row.f, row.en, row.n]);
+  for (const [pool, rows] of Object.entries(pools)) {
+    const previousRows = previousPools[pool] ?? [];
+    const previousByDefinition = new Map();
+    const definitionCounts = new Map();
+    for (const row of previousRows) {
+      const key = sourceKey(row);
+      previousByDefinition.set(key, previousByDefinition.has(key) ? null : row);
+    }
+    for (const row of rows) {
+      const key = sourceKey(row);
+      definitionCounts.set(key, (definitionCounts.get(key) ?? 0) + 1);
+    }
+    for (const row of rows) {
+      const key = sourceKey(row);
+      const previous = previousByDefinition.get(key);
+      if (!previous || definitionCounts.get(key) !== 1) continue;
+      // Locale-specific CDN URLs replaced the shared hover IDs on some pages.
+      if (isLocaleHoverUrl(row.h) && previous.h) row.h = previous.h;
+      if (row.h !== previous.h) continue;
+      for (const lang of ['tw', 'cn']) {
+        if (row[lang] || !previous[lang]) continue;
+        row[lang] = previous[lang];
+        if (previous[`${lang}Name`] && !row[`${lang}Name`]) row[`${lang}Name`] = previous[`${lang}Name`];
+        if (previous.localeMatch?.[lang]) row.localeMatch[lang] = previous.localeMatch[lang];
+      }
+    }
   }
   return pools;
 }
@@ -301,7 +346,7 @@ export function mergeItemLanguages(usHtml, twHtml, cnHtml) {
 }
 
 export async function fetchSingleSlug(slug, fetchOptions) {
-  const encoded = encodeURIComponent(slug);
+  const encoded = encodeURIComponent(poe2dbAffixPage(slug));
   const [usHtml, twHtml, cnHtml] = await Promise.all([
     fetchText(`https://poe2db.tw/us/${encoded}`, fetchOptions),
     fetchText(`https://poe2db.tw/tw/${encoded}`, fetchOptions),
@@ -360,7 +405,7 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
     try {
       const { pools, art, items } = await source.fetchSingleSlug(slug);
       if (!Object.keys(pools).length) throw new Error('没有取得装备词池');
-      classes[slug] = pools;
+      classes[slug] = mergePreviousSlugRecords(pools, previousClasses[slug]);
       itemGroups[slug] = items;
       for (const [k, v] of art) if (!artMap.has(k)) artMap.set(k, v);
       done++;
@@ -487,7 +532,7 @@ export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch 
     if (log) console.log(`Collecting base art from ${slugs.length} slug pages...`);
     await runPool(slugs, 4, async slug => {
       try {
-        const html = await fetchText(`https://poe2db.tw/us/${encodeURIComponent(slug)}`);
+        const html = await fetchText(`https://poe2db.tw/us/${encodeURIComponent(poe2dbAffixPage(slug))}`);
         const og = html.match(/<meta\s+property=["']og:image["']\s+content=["']https:\/\/cdn\.poe2db\.tw\/image\/(Art\/(?:2DItems|2DArt\/SkillIcons)\/[^"']+)["']/i);
         if (og) artMap.set(slug.replace(/_/g, ' '), og[1]);
         extractArtPairs(html, artMap);

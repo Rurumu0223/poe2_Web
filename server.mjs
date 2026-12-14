@@ -21,7 +21,7 @@ import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, reloadTreeData, treeAtlases } from './tree.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeAffixes, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan, UpgradeProblemInputError } from './upgrade-planner.mjs';
 import { buildRealPositionCatalog, summarizePositionPotentials } from './upgrade-catalog-builder.mjs';
@@ -166,6 +166,7 @@ const staticFiles = new Map([
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
   ['/trade-modal.js', ['dist', 'trade-modal.js', 'text/javascript; charset=utf-8']],
   ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
+  ['/trade-stat-groups.js', ['dist', 'trade-stat-groups.js', 'text/javascript; charset=utf-8']],
   ['/modifier-projection.js', ['dist', 'modifier-projection.js', 'text/javascript; charset=utf-8']],
   ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
   ['/upgrade-planner-ui.js', ['dist', 'upgrade-planner-ui.js', 'text/javascript; charset=utf-8']],
@@ -1110,10 +1111,14 @@ const server = createServer(async (request, response) => {
       const limitBaseType = url.searchParams.get('limitBaseType') === '1' || url.searchParams.get('limitBaseType') === 'true';
       const slug = url.searchParams.get('slug') || null;
       const isUnique = url.searchParams.get('isUnique') === '1' || url.searchParams.get('isUnique') === 'true';
-      return sendJson(response, 200, searchTradeStats(
-        { baseRoot, dataDir: dataRoot, installRoot },
-        { query, domain, limit, category, baseName, limitBaseType, slug, isUnique },
-      ));
+      const ctx = { baseRoot, dataDir: dataRoot, installRoot };
+      const search = { query, domain, limit, category, baseName, limitBaseType, slug, isUnique };
+      const result = searchTradeStats(ctx, search);
+      if (url.searchParams.get('includeAffixes') === '1') {
+        result.affixes = searchTradeAffixes(ctx, { ...search, limit: 6,
+          lockPoolSlug: url.searchParams.get('lockPoolSlug') === '1' });
+      }
+      return sendJson(response, 200, result);
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/bases') {
       const category = url.searchParams.get('category') || null;

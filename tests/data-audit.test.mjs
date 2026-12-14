@@ -140,7 +140,11 @@ test('reviewed identities override engine matching and source changes require re
   ].join('\n'));
   const rebuilt = await buildTradeAffixLinks({ modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir: directory, baseRoot: root });
   const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
-  for (const [key, decision] of Object.entries(reviewed.affixes)) assert.deepEqual(rebuilt.payload.links[key], decision.link);
+  const currentMods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  const currentKeys = new Set(Object.values(currentMods.classes).flatMap(pools => Object.entries(pools).flatMap(([pool, rows]) => rows.map(row => affixLinkKey(pool, row)))));
+  for (const [key, decision] of Object.entries(reviewed.affixes)) {
+    if (currentKeys.has(key)) assert.deepEqual(rebuilt.payload.links[key] ?? null, decision.link);
+  }
   const key = Object.keys(reviewed.affixes)[0];
   const tampered = mutateLinks(data => { delete data.links[key]; });
   assert.ok(audit(tampered).errors.some(row => row.code === 'reviewed-link'));

@@ -854,6 +854,15 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-gem-search { padding: 7px 10px; font-size: .84rem; border-color: #2f6c61; background: #0a1415; }
 .trade-gem-clear-btn { flex-shrink: 0; padding: 5px 9px; font-size: .75rem; border-color: #2f655c; background: #122a27; color: #a7ebda; }
 .trade-gem-fields { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+.trade-weapon-panel { display: grid; gap: 10px; padding: 11px 12px; border: 1px solid #4d4230; border-radius: 9px; background: #17150f; }
+.trade-weapon-panel h3 { margin: 0; color: #e2ce9d; font-size: .86rem; }
+.trade-weapon-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 10px 20px; }
+.trade-weapon-field { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; color: #d0c5ab; font-size: .8rem; }
+.trade-weapon-field .trade-num-input { width: 86px; }
+.trade-weapon-panel p { margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.trade-added-damage { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid #395b55; border-radius: 8px; background: #11201e; }
+.trade-added-damage strong { color: #b9e4d8; font-size: .82rem; }
+.trade-added-damage p { margin: 4px 0 0; color: var(--muted); font-size: .74rem; line-height: 1.5; }
 .trade-gem-field-group { display: inline-flex; align-items: center; gap: 7px; font-size: .8rem; color: #b7dbd2; }
 .trade-meta-pill[data-rarity="gem"] { border-color: #2e7c6d; background: #12332d; color: #8ef2d9; }
 .compare-skill-head-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
@@ -923,6 +932,14 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-slot-counter { padding: 1px 7px; border-radius: 999px; font-size: .72rem; font-weight: 650; border: 1px solid #304548; background: #132023; color: #b5d5ce; font-variant-numeric: tabular-nums; }
 .trade-slot-counter.is-overflow { border-color: #a6414b; background: #41181e; color: #ffb3ba; }
 .trade-group-rows { display: flex; flex-direction: column; }
+.trade-hybrid-group { margin: 7px; border: 1px solid #36534e; border-radius: 7px; overflow: hidden; background: #101b1d; }
+.trade-hybrid-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; background: rgba(106, 216, 183, .06); }
+.trade-hybrid-label { display: inline-flex; align-items: center; gap: 10px; color: #b9ded2; font-size: .76rem; cursor: pointer; }
+.trade-hybrid-label .trade-stat-check { margin: 0; }
+.trade-hybrid-hint { margin: 0; padding: 4px 10px 6px; color: #91aaa4; font-size: .72rem; line-height: 1.4; border-bottom: 1px solid #263b37; }
+.trade-group-card[data-group="suffix"] .trade-hybrid-group { border-color: #56416f; }
+.trade-group-card[data-group="suffix"] .trade-hybrid-head { background: rgba(181, 139, 232, .06); }
+.trade-group-card[data-group="suffix"] .trade-hybrid-label { color: #d5b4f5; }
 .trade-stat-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 8px 11px; border-bottom: 1px solid #1b2528; background: transparent; transition: background 120ms ease; }
 .trade-stat-row:last-child { border-bottom: 0; }
 .trade-stat-row.is-disabled { opacity: .52; }
@@ -1108,6 +1125,8 @@ button.connection:hover { border-color: var(--border); background: #1a2224; }
 .trade-wl-meta-chip.is-hint { border-color: #6c572b; background: #231d11; color: #e5cb8a; }
 .trade-wl-stats { display: flex; flex-direction: column; gap: 2px; padding: 5px 7px; border-radius: 6px; background: rgba(0, 0, 0, .24); border: 1px solid #1d282b; }
 .trade-wl-stat-line { font-size: .73rem; color: #c7dfd8; line-height: 1.34; overflow-wrap: anywhere; }
+.trade-wl-hybrid { margin-block: 2px; padding-left: 7px; border-left: 2px solid #718eaa; }
+.trade-wl-hybrid-title { display: block; font-size: .68rem; color: #a8c7da; margin-bottom: 2px; }
 .trade-wl-stat-empty, .trade-wl-stat-more { font-size: .7rem; color: #839c99; }
 
 .trade-wl-side-actions { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding-left: 4px; border-left: 1px solid rgba(255, 255, 255, .06); }

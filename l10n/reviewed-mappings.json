@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 3,
-  "reviewedAt": "2026-12-12T15:33:24.279Z",
+  "revision": 4,
+  "reviewedAt": "2026-12-14T01:57:32.311Z",
   "affixes": {
     "3aa4d60d739e9690441cf71de6994dc8": {
       "pool": "normal",
@@ -56180,7 +56180,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVN",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife5",
@@ -56217,7 +56217,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVO",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife6",
@@ -56254,7 +56254,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVP",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife7",
@@ -56291,7 +56291,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVA",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife8",
@@ -56328,7 +56328,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVB",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife9",
@@ -56365,7 +56365,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVJRg%3D%3D",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife10",
@@ -56402,7 +56402,7 @@
           }
         ]
       },
-      "reason": "同一 hover 的属性定义、家族、世代、等级和官方 ID 均保持一致，编年史当前数值范围已调整。记录新旧范围对应关系，保留旧盾牌来源兼容。",
+      "reason": "同一编年史词缀标识的生命范围已更新，在线 hover 核实当前数值；PoB2 词缀身份及官方最大生命 stat ID 保持一致，本机 PoB2 档位范围仍为旧值。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ43lvvWEjjaxgs6tDvVJRw%3D%3D",
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife11",

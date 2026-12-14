@@ -2,26 +2,26 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.0",
-  "updatedAt": "2026-12-12T15:53:53.404Z",
+  "updatedAt": "2026-12-14T01:57:01.981Z",
   "slugCount": 81,
-  "gemCount": 1300,
+  "gemCount": 1351,
   "passiveCount": 1619,
   "file": "poe2db-mods.json.gz",
-  "size": 2057512,
-  "sha256": "c5f8e0f4fdec7f4ac0d669d7953b78256c63dafefdf4cd4c2224453a695b7da0",
-  "dataRevision": 3,
+  "size": 1782638,
+  "sha256": "81f49645bea949afed145d72b24631ffd0e80c523e7bc4efee3231f04ae0b8a5",
+  "dataRevision": 4,
   "companions": {
     "trade2-mapping.json.gz": {
-      "size": 305477,
-      "sha256": "0b40542fa171045187c196acd00e08a1aa57cb91d8cb701cc5e7d34db23fc942"
+      "size": 319205,
+      "sha256": "4642336bb0aedd69f66d10fb786b5c0bb949421f38d8ef7aec77cccc75f98928"
     },
     "trade-affix-links.json.gz": {
-      "size": 145641,
-      "sha256": "d449f41f2da8373ce39df448be3205841d0fc2279ecf12395e8a69791ae8e0f6"
+      "size": 147168,
+      "sha256": "554f6864b4c7d6f9364ee6e1dabea3e2569e4f06f5d78c198006b19986990740"
     },
     "reviewed-mappings.json": {
-      "size": 1978255,
-      "sha256": "6dd2c375ff5def383e2f96c362369ef6adf2ed0b3949915fd752435e9acc0afe"
+      "size": 1978262,
+      "sha256": "bd30cc303b0c85f7f6cc8b46c672872c5caff032393d484ddc22a0a18bd3ce93"
     },
     "trade-rules.json": {
       "size": 11601,
@@ -29,8 +29,8 @@
       "version": "1.0.0"
     },
     "uniques-index.json.gz": {
-      "size": 136238,
-      "sha256": "17738477abd09fe35be2a303fb51beca36bbfa73b204f4290ea938d8efc942a0"
+      "size": 136383,
+      "sha256": "4d74f1f1ef4574f1c08a3e2f42091e006d39ef08fc09aa14224581856c80be8b"
     },
     "bases-index.json.gz": {
       "size": 33615,
@@ -39,28 +39,28 @@
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-13T10:36:29.363Z",
+    "checkedAt": "2026-12-14T01:57:40.112Z",
     "checked": {
-      "records": 24145,
-      "links": 1454,
-      "parts": 1705,
+      "records": 24263,
+      "links": 1493,
+      "parts": 1755,
       "gems": 970,
       "passives": 1253,
       "bases": 991,
       "uniqueMods": 2270
     },
     "coverage": {
-      "total": 11323,
-      "linked": 8161,
-      "missing": 3162,
-      "localizedById": 8122,
-      "ratio": 0.7207453854985428,
+      "total": 11441,
+      "linked": 8212,
+      "missing": 3229,
+      "localizedById": 6012,
+      "ratio": 0.7177694257494974,
       "ambiguous": 0
     },
-    "warnings": 61,
+    "warnings": 64,
     "roundTrips": {
       "queries": 2911,
-      "imports": 1454
+      "imports": 1493
     }
   }
 }

@@ -1,3 +1,5 @@
+import { buildAddedDamageSumSpec, groupTradeStats, summarizeAddedDamage } from './trade-stat-groups.js';
+
 const TRADE_UI = {
   tw: {
     eyebrow: '官方正規市集快速篩選（不經第三方代查）',
@@ -6,6 +8,12 @@ const TRADE_UI = {
     sourceReference: '參照配裝',
     sourceManual: '手動自由篩選',
     addToWishlist: '加入預購清單',
+    hybridGroup: { prefix: '複合前綴', suffix: '複合後綴', other: '複合詞綴' },
+    hybridSearchHint: '官方按以下屬性數值搜尋，結果可由不同詞綴組合達成。',
+    hybridToggle: '選取整條複合詞綴',
+    hybridDelete: '移除整條複合詞綴',
+    hybridSourceTier: tier => `原裝備 ${tier}`,
+    hybridSearchTier: tier => `篩選 ${tier}`,
     updateWishlist: '儲存並關閉',
     discardChanges: '放棄修改',
     unsavedBadge: '● 有未儲存修改',
@@ -60,6 +68,13 @@ const TRADE_UI = {
     gemLevelLbl: '寶石等級',
     gemQualityLbl: '寶石品質 %',
     gemSocketsLbl: '輔助孔數 ≥',
+    weaponHeading: '武器傷害',
+    weaponFilters: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    weaponHint: '填寫武器面板的彙總值。DPS = 平均傷害 × 每秒攻擊次數。搜尋結果以官方標註的品質口徑為準。',
+    addedDamageSum: '按點傷合計篩選',
+    addedDamageSummary: (min, max, average) => `已選詞綴附加傷害合計 ${min}–${max} · 平均 ${average}`,
+    addedDamageUnknown: count => `已選 ${count} 條附加傷害詞綴`,
+    addedDamageHint: '點傷按權重 1 合計，其他普通詞條設為必選。在總分欄填寫目標平均點傷。',
     noGemResults: '找不到相符的技能寶石。',
     gemPill: '技能寶石',
     matchMode: '詞條匹配方式',
@@ -122,7 +137,7 @@ const TRADE_UI = {
     copied: '已複製篩選清單',
     openOfficial: '在官方市集搜尋 ↗',
     openPortal: '開啟官方市集入口 ↗',
-    emptyStatsHint: '目前未勾選任何詞條，將僅按底材 / 類別 / 暗金名稱搜尋。',
+    emptyStatsHint: '目前未勾選任何詞條，將按上方裝備屬性 / 底材 / 類別等條件搜尋。',
     mappingMeta: (v, p, n, rv) => `映射 v${v}${rv ? ` · 規則 v${rv}` : ''} · 遊戲資料 ${p} · 收錄 ${n} 條官方詞條`,
     noResults: '找不到符合的官方詞條，可嘗試改用英文或縮短關鍵字。',
     ambiguousPick: '請選擇確切官方詞條：',
@@ -185,6 +200,12 @@ const TRADE_UI = {
     sourceReference: '参照配装',
     sourceManual: '手动自由筛选',
     addToWishlist: '加入预购清单',
+    hybridGroup: { prefix: '复合前缀', suffix: '复合后缀', other: '复合词缀' },
+    hybridSearchHint: '官方按以下属性数值搜索，结果可由不同词缀组合达成。',
+    hybridToggle: '选取整条复合词缀',
+    hybridDelete: '移除整条复合词缀',
+    hybridSourceTier: tier => `原装备 ${tier}`,
+    hybridSearchTier: tier => `筛选 ${tier}`,
     updateWishlist: '保存并关闭',
     discardChanges: '放弃修改',
     unsavedBadge: '● 有未保存修改',
@@ -239,6 +260,13 @@ const TRADE_UI = {
     gemLevelLbl: '宝石等级',
     gemQualityLbl: '宝石品质 %',
     gemSocketsLbl: '辅助孔数 ≥',
+    weaponHeading: '武器伤害',
+    weaponFilters: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    weaponHint: '填写武器面板的汇总值。DPS = 平均伤害 × 每秒攻击次数。搜索结果以官方标注的品质口径为准。',
+    addedDamageSum: '按点伤合计筛选',
+    addedDamageSummary: (min, max, average) => `已选词缀附加伤害合计 ${min}–${max} · 平均 ${average}`,
+    addedDamageUnknown: count => `已选 ${count} 条附加伤害词缀`,
+    addedDamageHint: '点伤按权重 1 合计，其他普通词条设为必选。在总分栏填写目标平均点伤。',
     noGemResults: '找不到匹配的技能宝石。',
     gemPill: '技能宝石',
     matchMode: '词条匹配方式',
@@ -301,7 +329,7 @@ const TRADE_UI = {
     copied: '已复制筛选清单',
     openOfficial: '在官方市集搜索 ↗',
     openPortal: '打开官方市集入口 ↗',
-    emptyStatsHint: '当前未勾选任何词条，将仅按底材 / 类别 / 暗金名称搜索。',
+    emptyStatsHint: '当前未勾选任何词条，将按上方装备属性 / 底材 / 类别等条件搜索。',
     mappingMeta: (v, p, n, rv) => `映射 v${v}${rv ? ` · 规则 v${rv}` : ''} · 游戏数据 ${p} · 收录 ${n} 条官方词条`,
     noResults: '找不到匹配的官方词条，可尝试输入英文或缩短关键词。',
     ambiguousPick: '请选择确切官方词条：',
@@ -364,6 +392,12 @@ const TRADE_UI = {
     sourceReference: 'Reference Build',
     sourceManual: 'Manual Filter',
     addToWishlist: 'Add to Shopping List',
+    hybridGroup: { prefix: 'Hybrid prefix', suffix: 'Hybrid suffix', other: 'Hybrid modifier' },
+    hybridSearchHint: 'Official search filters these attribute values. Results can achieve them through different modifier combinations.',
+    hybridToggle: 'Select the complete hybrid modifier',
+    hybridDelete: 'Remove the complete hybrid modifier',
+    hybridSourceTier: tier => `Equipped ${tier}`,
+    hybridSearchTier: tier => `Filter ${tier}`,
     updateWishlist: 'Save & Close',
     discardChanges: 'Discard',
     unsavedBadge: '● Unsaved Changes',
@@ -418,6 +452,13 @@ const TRADE_UI = {
     gemLevelLbl: 'Gem Level',
     gemQualityLbl: 'Gem Quality %',
     gemSocketsLbl: 'Gem Sockets ≥',
+    weaponHeading: 'Weapon Damage',
+    weaponFilters: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS' },
+    weaponHint: 'Use weapon property totals. DPS = average damage × attacks per second. Follow the quality basis shown on official results.',
+    addedDamageSum: 'Filter by Added Damage Sum',
+    addedDamageSummary: (min, max, average) => `Selected affixes add ${min}–${max} damage · average ${average}`,
+    addedDamageUnknown: count => `${count} added damage affixes selected`,
+    addedDamageHint: 'Sum flat damage with weight 1 and require other regular stats. Enter the desired average added damage in the total score field.',
     noGemResults: 'No matching skill gem found.',
     gemPill: 'Skill Gem',
     matchMode: 'Stat Group',
@@ -480,7 +521,7 @@ const TRADE_UI = {
     copied: 'Checklist Copied',
     openOfficial: 'Search on Official Trade2 ↗',
     openPortal: 'Open Official Trade2 ↗',
-    emptyStatsHint: 'No affix filters selected; searching by base type / category / unique name only.',
+    emptyStatsHint: 'No affix filters selected. Searching by the equipment properties, base type and category above.',
     mappingMeta: (v, p, n, rv) => `Mapping v${v}${rv ? ` · Rules v${rv}` : ''} · Patch ${p} · ${n} stats`,
     noResults: 'No matching official stats found.',
     ambiguousPick: 'Select exact official stat:',
@@ -604,17 +645,23 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   let pendingTarget = null;
   let compileTimer = null;
   let searchTimer = null;
+  let statSearchSeq = 0;
   let uniqueSearchTimer = null;
   let gemSearchTimer = null;
   const isGemDraft = () => Boolean(draft && (draft.isGem || String(draft.category || '').startsWith('gem')));
+  const isWeaponDraft = () => Boolean(draft && !isGemDraft() && (!draft.category || /^weapon(?:\.|$)/.test(draft.category)));
+
+  function clearIncompatibleWeaponFilters() {
+    if (!isWeaponDraft()) delete draft.equipmentFilters;
+  }
   let baseBrowserOpen = false;
   let activeBaseSubType = '';
   let baseCatalogData = null;
-  let customRowCounter = 1;
   let editingWishlistId = null;
   let isDirty = false;
   let isSavingWishlist = false;
   const groupHeaderCounters = new Map();
+  const hybridGroupChecks = [];
 
   function syncDirtyUI() {
     const t = ui();
@@ -720,7 +767,12 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   }
 
   function updateGroupCounters() {
+    renderAddedDamageSummary();
     if (!draft) return;
+    for (const { check, rows } of hybridGroupChecks) {
+      check.checked = rows.every(row => row.enabled);
+      check.indeterminate = !check.checked && rows.some(row => row.enabled);
+    }
     const t = ui();
     const maxPerSide = draft.maxAffixPerSide || (draft.category === 'jewel' ? 2 : 3);
     for (const side of ['prefix', 'suffix']) {
@@ -983,6 +1035,20 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     renderItemPills();
 
+    $('trade-weapon-panel').hidden = !isWeaponDraft();
+    $('trade-weapon-heading').textContent = t.weaponHeading;
+    $('trade-weapon-hint').textContent = t.weaponHint;
+    for (const [key, label] of Object.entries(t.weaponFilters)) {
+      $(`trade-lbl-${key}`).textContent = label;
+      for (const bound of ['min', 'max']) {
+        const input = $(`trade-${key}-${bound}`);
+        const boundLabel = bound === 'min' ? t.minPlaceholder : t.maxPlaceholder;
+        input.value = draft.equipmentFilters?.[key]?.[bound] ?? '';
+        input.placeholder = boundLabel;
+        input.setAttribute('aria-label', `${label} ${boundLabel}`);
+      }
+    }
+
     // Toggle gem-specific vs gear-specific UI panels cleanly
     const gemPanel = $('trade-gem-panel');
     if (gemPanel) gemPanel.hidden = !gemMode;
@@ -1064,6 +1130,12 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (!draft) return 0;
     const mode = draft.statGroupType || 'and';
     if (mode !== 'weight' && mode !== 'weight2') return 0;
+    const damageTotals = new Map();
+    for (const row of summarizeAddedDamage(draft).rows) {
+      if (row.actualValues?.length !== 2 || !row.actualValues.every(Number.isFinite)) continue;
+      const average = (row.actualValues[0] + row.actualValues[1]) / 2;
+      damageTotals.set(row.statId, (damageTotals.get(row.statId) || 0) + average);
+    }
     let sum = 0;
     for (const row of draft.stats) {
       if (!row || row.enabled === false || !row.statId || row.matchStatus === 'unmatched'
@@ -1073,7 +1145,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       if (!Number.isFinite(w)) continue;
       const baseVal = (row.min !== null && row.min !== undefined && row.min !== '' && Number.isFinite(Number(row.min)))
         ? Number(row.min)
-        : (row.actualValues?.length === 1 ? Number(row.actualValues[0]) : 0);
+        : (damageTotals.get(row.statId) ?? (row.actualValues?.length === 1 ? Number(row.actualValues[0]) : 0));
       if (Number.isFinite(baseVal)) sum += baseVal * w;
     }
     return Math.round(sum * 100) / 100;
@@ -1172,7 +1244,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
 
     if (res.status === 'tier') {
-      const tierBadge = make('span', 'affix-tier trade-live-tier-pill', `T${res.tier}`);
+      const tierText = row.hybridGroupId ? t.hybridSearchTier(`T${res.tier}`) : `T${res.tier}`;
+      const tierBadge = make('span', 'affix-tier trade-live-tier-pill', tierText);
       tierBadge.dataset.tierTone = tierTone(res.tier);
       refs.badgeSlot.append(tierBadge);
       refs.ladderHintEl.textContent = t.tierHint(res.tierObj, res.maxRoll, res.hybridMax);
@@ -1186,7 +1259,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
 
     if (res.status === 'blank' && res.t1) {
-      if (row.tierLabel) {
+      if (row.tierLabel && !row.hybridGroupId) {
         const staticTier = make('span', 'affix-tier is-muted-tier', row.tierLabel);
         staticTier.dataset.tierTone = 'mid';
         refs.badgeSlot.append(staticTier);
@@ -1196,7 +1269,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       return;
     }
 
-    if (row.tierLabel) {
+    if (row.tierLabel && !row.hybridGroupId) {
       const staticTier = make('span', 'affix-tier', row.tierLabel);
       staticTier.dataset.tierTone = row.tier ? tierTone(row.tier) : 'mid';
       refs.badgeSlot.append(staticTier);
@@ -1451,11 +1524,59 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     return el;
   }
 
+  function buildHybridGroup({ hybridGroupId, rows }) {
+    const t = ui();
+    const group = make('div', 'trade-hybrid-group');
+    group.dataset.hybridGroupId = hybridGroupId;
+    const head = make('div', 'trade-hybrid-head');
+    const label = make('label', 'trade-hybrid-label');
+    const check = make('input', 'trade-stat-check');
+    check.type = 'checkbox';
+    check.setAttribute('aria-label', t.hybridToggle);
+    hybridGroupChecks.push({ check, rows });
+    check.addEventListener('change', () => {
+      for (const row of rows) row.enabled = check.checked;
+      renderStatsList();
+      updateWeightBarEstimate();
+      scheduleCompile();
+    });
+    const title = t.hybridGroup[getRowGroup(rows[0])] || t.hybridGroup.other;
+    label.append(check, make('strong', '', title));
+    if (rows[0].tierLabel) label.append(make('span', 'affix-tier', t.hybridSourceTier(rows[0].tierLabel)));
+    const remove = make('button', 'button icon-button trade-del-btn', '×');
+    remove.type = 'button';
+    remove.title = t.hybridDelete;
+    remove.setAttribute('aria-label', t.hybridDelete);
+    remove.addEventListener('click', () => {
+      draft.stats = draft.stats.filter(row => !rows.includes(row));
+      renderStatsList();
+      updateWeightBarEstimate();
+      scheduleCompile();
+    });
+    head.append(label, remove);
+    group.append(head, make('p', 'trade-hybrid-hint', t.hybridSearchHint), ...rows.map(buildStatRowElement));
+    return group;
+  }
+
+  function renderAddedDamageSummary() {
+    const panel = $('trade-added-damage');
+    const summary = summarizeAddedDamage(draft || {});
+    panel.hidden = !summary.rows.length || isGemDraft();
+    const t = ui();
+    const fmt = value => Number(value.toFixed(6)).toLocaleString(lang() === 'en' ? 'en-US' : 'zh-CN', { maximumFractionDigits: 6 });
+    $('trade-added-damage-summary').textContent = summary.average == null
+      ? t.addedDamageUnknown(summary.rows.length)
+      : t.addedDamageSummary(fmt(summary.min), fmt(summary.max), fmt(summary.average));
+    $('trade-added-damage-hint').textContent = t.addedDamageHint;
+    $('trade-added-damage-sum').textContent = t.addedDamageSum;
+  }
+
   function renderStatsList() {
     const listEl = $('trade-stats-list');
     if (!draft) return;
     const t = ui();
     groupHeaderCounters.clear();
+    hybridGroupChecks.length = 0;
 
     if (!draft.stats.length) {
       listEl.replaceChildren(make('p', 'trade-empty-stats', t.emptyStatsHint));
@@ -1491,7 +1612,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       }
 
       const body = make('div', 'trade-group-rows');
-      body.replaceChildren(...rows.map(buildStatRowElement));
+      body.replaceChildren(...groupTradeStats(rows).map(group => group.hybridGroupId
+        ? buildHybridGroup(group) : buildStatRowElement(group.rows[0])));
       sec.append(head, body);
       sections.push(sec);
     }
@@ -1778,6 +1900,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       draft.uniqueName = detail.name;
       draft.baseName = detail.baseName;
       draft.category = detail.category || draft.category;
+      clearIncompatibleWeaponFilters();
       draft.limitBaseType = true;
       draft.lockPoolSlug = false;
       draft.slug = null;
@@ -1866,28 +1989,35 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const box = $('trade-search-results');
     const l = lang();
     const t = ui();
+    const requestedDraft = draft;
+    const seq = ++statSearchSeq;
     try {
-      const params = new URLSearchParams({ q, limit: '20' });
+      const params = new URLSearchParams({ q, limit: '20', includeAffixes: '1' });
       if (draft?.category) params.set('category', draft.category);
       if (draft?.baseName) params.set('baseName', draft.baseName);
       if (draft?.limitBaseType) params.set('limitBaseType', '1');
+      if (draft?.lockPoolSlug) params.set('lockPoolSlug', '1');
       if (draft?.source?.slug) params.set('slug', draft.source.slug);
       if (draft?.isUnique) params.set('isUnique', '1');
 
       const res = await api('/api/trade/stats/search?' + params.toString());
-      if (!res.items?.length) {
+      if (seq !== statSearchSeq || requestedDraft !== draft || $('trade-stat-search').value !== q) return;
+      const options = [...(res.affixes ?? []), ...(res.items ?? [])].slice(0, 20);
+      if (!options.length) {
         box.replaceChildren(make('div', 'trade-search-empty', t.noResults));
         box.hidden = false;
         return;
       }
       const domLabels = meta?.domainLabels ?? {};
-      box.replaceChildren(...res.items.map(item => {
+      box.replaceChildren(...options.map(item => {
         const btn = make('button', 'trade-search-option');
         btn.type = 'button';
         const info = item.slotInfo;
         if (info?.poolChecked && !info.available) btn.classList.add('is-slot-unavailable');
 
-        const dom = domLabels[item.domain]?.[l] || item.domain;
+        const dom = item.kind === 'affix'
+          ? (t.hybridGroup[item.affixType] || t.hybridGroup.other)
+          : (domLabels[item.domain]?.[l] || item.domain);
         const primary = item.texts?.[l] || item.texts?.en;
         const secondary = primary !== item.texts?.en ? item.texts?.en : '';
         const top = make('div', 'trade-search-opt-top');
@@ -1919,37 +2049,46 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         if (secondary) btn.append(make('small', '', secondary));
 
         btn.addEventListener('click', () => {
-          const ladder = item.tierLadder || null;
-          let targetGroup = 'other';
-          if (ladder?.foreignUnique) targetGroup = 'other';
-          else if (draft.isUnique) targetGroup = 'unique';
-          else if (item.domain === 'rune' || item.domain === 'augment') targetGroup = 'rune';
-          else if (item.domain === 'implicit' || item.domain === 'enchant') targetGroup = 'implicit';
-          else if (ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
-            targetGroup = ladder.affixType;
+          const hybridGroupId = item.parts?.length > 1 ? `hyb_${crypto.randomUUID()}` : null;
+          for (const part of (item.parts ?? [item])) {
+            const ladder = part.tierLadder || null;
+            let targetGroup = 'other';
+            if (item.kind === 'affix') targetGroup = item.affixType;
+            else if (ladder?.foreignUnique) targetGroup = 'other';
+            else if (draft.isUnique) targetGroup = 'unique';
+            else if (part.domain === 'rune' || part.domain === 'augment') targetGroup = 'rune';
+            else if (part.domain === 'implicit' || part.domain === 'enchant') targetGroup = 'implicit';
+            else if (ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
+              targetGroup = ladder.affixType;
+            }
+            draft.stats.push({
+              rowId: `custom_${crypto.randomUUID()}`,
+              enabled: !ladder?.foreignUnique,
+              group: targetGroup,
+              affixType: item.affixType || ladder?.affixType || part.domain,
+              isHybridPart: Boolean(hybridGroupId),
+              hybridGroupId,
+              modId: item.modId ?? null,
+              affixLinkKey: item.affixLinkKey ?? null,
+              matchMethod: item.kind === 'affix' ? 'affix-id' : null,
+              tagKeys: [],
+              tier: null,
+              tierLabel: null,
+              statId: part.id,
+              domain: part.domain,
+              matchStatus: 'matched',
+              reason: null,
+              candidates: [],
+              actualValues: [],
+              min: null,
+              max: null,
+              weight: 1,
+              groupRole: 'main',
+              textByLang: part.texts,
+              officialTextByLang: part.texts,
+              tierLadder: ladder,
+            });
           }
-          draft.stats.push({
-            rowId: `custom_${customRowCounter++}`,
-            enabled: !ladder?.foreignUnique,
-            group: targetGroup,
-            affixType: ladder?.affixType || item.domain,
-            tagKeys: [],
-            tier: null,
-            tierLabel: null,
-            statId: item.id,
-            domain: item.domain,
-            matchStatus: 'matched',
-            reason: null,
-            candidates: [],
-            actualValues: [],
-            min: null,
-            max: null,
-            weight: 1,
-            groupRole: 'main',
-            textByLang: item.texts,
-            officialTextByLang: item.texts,
-            tierLadder: ladder,
-          });
           $('trade-stat-search').value = '';
           box.hidden = true;
           renderStatsList();
@@ -1959,6 +2098,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       }));
       box.hidden = false;
     } catch {
+      if (seq !== statSearchSeq || requestedDraft !== draft) return;
       box.hidden = true;
     }
   }
@@ -1968,6 +2108,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.isUnique = false;
     draft.uniqueName = null;
     draft.category = base.category || draft.category;
+    clearIncompatibleWeaponFilters();
     draft.baseName = base.name;
     draft.limitBaseType = true;
     draft.lockPoolSlug = false;
@@ -2325,6 +2466,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.category = $('trade-category').value || null;
     const enteringGem = String(draft.category || '').startsWith('gem');
     draft.isGem = enteringGem;
+    clearIncompatibleWeaponFilters();
     const gemSearchEl = $('trade-gem-search');
     const gemResultsEl = $('trade-gem-results');
     if (!enteringGem) {
@@ -2444,6 +2586,18 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       scheduleCompile();
     });
   }
+  for (const key of ['damage', 'dps', 'pdps', 'edps']) {
+    for (const bound of ['min', 'max']) {
+      const input = $(`trade-${key}-${bound}`);
+      input.addEventListener('input', () => {
+        if (!isWeaponDraft()) return;
+        draft.equipmentFilters ??= {};
+        draft.equipmentFilters[key] ??= {};
+        draft.equipmentFilters[key][bound] = readNumericInput(input);
+        scheduleCompile();
+      });
+    }
+  }
   $('trade-open-base-browser').addEventListener('click', () => setBaseBrowserOpen(!baseBrowserOpen));
   $('trade-close-base-browser').addEventListener('click', () => setBaseBrowserOpen(false));
   $('trade-base-filter').addEventListener('input', () => {
@@ -2548,6 +2702,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   });
 
   $('trade-relax-100').addEventListener('click', () => applyRelax(100));
+  $('trade-added-damage-sum').addEventListener('click', () => {
+    if (!draft) return;
+    draft = buildAddedDamageSumSpec(draft);
+    renderItemBanner();
+    renderStatsList();
+    scheduleCompile();
+    $('trade-weight-min').focus();
+  });
   $('trade-relax-90').addEventListener('click', () => applyRelax(90));
   $('trade-relax-80').addEventListener('click', () => applyRelax(80));
   $('trade-clear-foreign').addEventListener('click', () => {
