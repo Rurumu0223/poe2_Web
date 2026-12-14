@@ -87,7 +87,7 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '更新流放编年史词池、官方市集目录及三方关联，修复盾牌属性词池的来源地址，并同步生命词缀的新档位。\n\n市集支持复合词缀分量编辑与搜索，装备附加伤害可按总值筛选，武器可筛选平均伤害及 DPS。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.6 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。\n\n内置工具源码：[pob4agents2 0.2.6](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.6.zip)，[PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
+    ? '- 新增左侧菜单，默认展开。点击左上角箭头收起，再点一次展开。\n- 从左侧切换角色配装、配装库、版本更新和环境配置。\n- 顶部保留语言切换，进入角色配装后，右上角显示「导入配装」。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.6 与 PoB2 0.25.0。在「环境配置」选择目录即可离线安装。\n\n[pob4agents2 0.2.6 源码](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.6.zip) · [PoB2 0.25.0 源码](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)'
     : target.tag === 'l10n-latest'
       ? '更新编年史三语词池、盾牌属性分类和生命档位，并同步官方市集词条及已核验关联。词库需要 v0.2.24 或更新的程序。'
       : target.tag === 'assets-latest'

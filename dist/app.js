@@ -45,7 +45,7 @@ let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
 let highlightedSource;
-let setupOpen = false;
+let activePage = 'build';
 let upgradePlannerOpen = false;
 let setupData = null;
 let setupBusy = false;
@@ -896,7 +896,7 @@ function showTooltip(details, x, y) {
         btn.disabled = true;
         btn.textContent = ui.refreshingSlug;
         try {
-          await refreshL10n({ mode: 'slug', slug: details.affixData.slug });
+          await refreshL10nSlug(details.affixData.slug);
         } catch (error) {
           notice(error.message);
           btn.disabled = false;
@@ -1626,13 +1626,9 @@ const upgradePlanner = setupUpgradePlanner({
 function showUpgradePlannerView(open, opts = {}) {
   upgradePlannerOpen = Boolean(open);
   const inPlace = upgradePlannerOpen && Boolean(build) && opts.mode !== 'manual';
-  if (upgradePlannerOpen) {
-    setupOpen = false;
-    $('setup-page').hidden = true;
-    $('open-setup').classList.remove('primary');
-  }
+  if (upgradePlannerOpen) showPage('build');
   hideTooltip();
-  document.querySelector('.overview').hidden = (upgradePlannerOpen && !inPlace) || setupOpen;
+  document.querySelector('.overview').hidden = (upgradePlannerOpen && !inPlace) || activePage !== 'build';
   document.body.classList.toggle('is-upgrade-planning', inPlace);
   $('dashboard').classList.toggle('is-upgrade-planning', inPlace);
   $('planner-gear-extra').hidden = !inPlace;
@@ -1678,7 +1674,7 @@ function showUpgradePlannerView(open, opts = {}) {
       $('modifier-search').dispatchEvent(new Event('input', { bubbles: true }));
       renderModifierPanel();
     }
-    if (!setupOpen) {
+    if (activePage === 'build') {
       $('empty').hidden = Boolean(build);
       $('viewer').hidden = !build;
     }
@@ -1801,13 +1797,8 @@ function render(data) {
   }
   if (data.summary.gamePatch) noteParts.push(document.createTextNode('游戏数据 ' + data.summary.gamePatch));
   noteEl.replaceChildren(...noteParts.flatMap((part, idx) => idx ? [document.createTextNode(' · '), part] : [part]));
-  const headerCtx = $('header-scroll-context');
-  if (headerCtx) {
-    headerCtx.textContent = [titleText, info.level ? info.level + ' 级' : ''].filter(Boolean).join(' · ');
-    headerCtx.hidden = false;
-  }
   $('empty').hidden = true;
-  $('viewer').hidden = setupOpen || (upgradePlannerOpen && !document.body.classList.contains('is-upgrade-planning'));
+  $('viewer').hidden = activePage !== 'build' || (upgradePlannerOpen && !document.body.classList.contains('is-upgrade-planning'));
   $('view-switch').hidden = false;
   renderEquipment();
   renderStats();
@@ -1899,7 +1890,8 @@ function populateSelectWithHistory(select, { role, includeSlots = [] }) {
 
 function syncHistoryControls() {
   const entries = historyState.entries ?? [];
-  $('open-history').textContent = entries.length ? `配装库 (${entries.length})` : '配装库';
+  $('nav-history-count').textContent = entries.length;
+  $('nav-history-count').hidden = entries.length === 0;
   $('pick-reference-history').hidden = entries.length === 0;
 
   const currentSelect = $('slot-select');
@@ -2352,19 +2344,29 @@ function checkRefreshedNinjaBuild() {
   refreshImportedData({ force: true, manual: true, allowNinjaRefresh: true, roles: ['current'] });
 }
 
+function renderConnectionStatus(state) {
+  const ready = Boolean(state?.installed && state.engine);
+  let text = '本地服务不可用';
+  if (state) text = ready ? '本地引擎就绪' : (state.installed ? '引擎待初始化' : '未找到 pob4agents2');
+  const button = $('connection');
+  button.classList.toggle('ready', ready);
+  button.title = text;
+  button.setAttribute('aria-label', `${text} · 环境配置`);
+  $('connection-text').textContent = text;
+}
+
 async function refresh() {
   try {
     const state = await api('/api/status');
     referenceSlot = state.reference?.id;
     lastEngineSlots = state.slots ?? [];
     if (state.history) historyState = state.history;
-    $('connection').classList.toggle('ready', state.installed && state.engine);
-    $('connection').textContent = state.engine ? '本地引擎就绪' : (state.installed ? '引擎待初始化' : '未找到 pob4agents2');
+    renderConnectionStatus(state);
     syncHistoryControls();
     if (!state.engine) notice(state.setupMessage ?? 'PoB2 引擎未就绪。请在本机检查安装。');
     return state;
   } catch {
-    $('connection').textContent = '本地服务不可用';
+    renderConnectionStatus(null);
     notice('无法连接本机服务，请重新启动配装查看器。');
     return null;
   }
@@ -2395,7 +2397,6 @@ $('role-refresh-close-icon').addEventListener('click', () => roleRefreshDialog.c
 $('empty-import').addEventListener('click', () => openImport('current'));
 $('open-reference').addEventListener('click', () => openImport('reference'));
 $('replace-reference').addEventListener('click', () => openImport('reference'));
-$('open-history').addEventListener('click', () => openHistoryDialog());
 $('pick-reference-history').addEventListener('click', () => openHistoryDialog('reference'));
 $('close-history').addEventListener('click', () => historyDialog.close());
 $('history-import-current').addEventListener('click', () => { historyDialog.close(); openImport('current'); });
@@ -2517,53 +2518,21 @@ function applyItemLang(lang, rerender = true) {
   upgradePlanner?.rerenderLang();
 }
 
-async function refreshL10nStatus() {
-  const btn = $('update-l10n');
-  try {
-    const info = await api('/api/l10n/status');
-    const sourceLabel = info.source === 'cache' ? '本地热更新' : info.source === 'builtin' ? '内置汉化包' : '引擎回退';
-    const patch = info.patch ? `v${info.patch}` : '未知版本';
-    btn.title = `编年史汉化词缀包 ${patch}（${sourceLabel} · ${info.slugCount} 类），点击仅更新汉化包`;
-  } catch { /* ignore */ }
-}
-
-async function refreshL10n(payload = { mode: 'bundle' }) {
-  const btn = $('update-l10n');
-  btn.disabled = true;
-  btn.textContent = payload.mode === 'slug' ? '刷新中…' : '更新中…';
-  notice(payload.mode === 'slug'
-    ? `正在从流放编年史刷新 ${payload.slug} 词缀…`
-    : '正在仅拉取最新汉化词缀包（若未开放远端 Release 将自动直连编年史同步，约需 20 秒）…');
-  try {
-    const info = await api('/api/l10n/update', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    hideTooltip();
-    await refreshL10nStatus();
-    if (build?.slot) await fetchBuild(build.slot);
-    if (reference?.slot) {
-      const freshRef = await api('/api/build?slot=' + encodeURIComponent(reference.slot));
-      renderReference(freshRef);
-    }
-    notice(payload.mode === 'slug'
-      ? `已从流放编年史刷新 ${payload.slug} 词缀库（${info.patch ?? ''}）。`
-      : `已更新汉化词缀包（${info.patch ?? ''} · ${info.slugCount} 类 · ${info.updateMethod === 'l10n-release' ? '远端 Release' : '编年史直连'}）。`);
-  } catch (error) {
-    notice(error.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '更新词库';
-  }
+async function refreshL10nSlug(slug) {
+  notice(`正在从流放编年史刷新 ${slug} 词缀…`);
+  const info = await api('/api/l10n/update', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'slug', slug }),
+  });
+  await reloadActiveBuildsAfterUpdate();
+  notice(`已从流放编年史刷新 ${slug} 词缀库（${info.patch ?? ''}）。`);
 }
 
 for (const button of $('lang-switch').querySelectorAll('button[data-lang]')) {
   button.addEventListener('click', () => applyItemLang(button.dataset.lang, true));
 }
-$('update-l10n').addEventListener('click', () => startPackageUpdate('l10n'));
 applyItemLang(itemLang, false);
-refreshL10nStatus();
 
 function setSetupFeedback(text = '') {
   const el = $('setup-feedback');
@@ -2657,7 +2626,6 @@ function renderUpdateProgress(target, job) {
 
 async function reloadActiveBuildsAfterUpdate() {
   hideTooltip();
-  await refreshL10nStatus();
   if (build?.slot) await fetchBuild(build.slot);
   if (reference?.slot) {
     const freshRef = await api('/api/build?slot=' + encodeURIComponent(reference.slot));
@@ -2876,7 +2844,7 @@ async function pollUpdateJob(target) {
     if (!job || !updatePollTimers.has(target)) return;
     renderUpdateProgress(target, job);
 
-    if (target === 'l10n' && !setupOpen) {
+    if (target === 'l10n' && activePage === 'build') {
       notice(`汉化词库更新进度 ${job.percent ?? 0}%：${job.message || ''}`);
     }
 
@@ -2900,9 +2868,6 @@ async function pollUpdateJob(target) {
       const btn = $(`upd-btn-${target}`);
       if (btn) { btn.disabled = false; btn.textContent = '再次更新'; }
       if (target === 'l10n') {
-        const topBtn = $('update-l10n');
-        topBtn.disabled = false;
-        topBtn.textContent = '更新词库';
         setTradeUpdateButtons(false);
         tradeModal.invalidateMeta();
         await Promise.all([loadTradeDataStatus(), tradeWishlist.load()]);
@@ -2911,7 +2876,7 @@ async function pollUpdateJob(target) {
       await checkRemoteUpdatesUI({ silent: true });
       const doneText = job.message || '更新完成并已自动加载新版本。';
       setSetupFeedback(doneText);
-      if (!setupOpen) notice(doneText);
+      if (activePage === 'build') notice(doneText);
       const queue = readUnifiedUpdateQueue();
       if (queue?.current === target) {
         queue.current = null;
@@ -2926,15 +2891,10 @@ async function pollUpdateJob(target) {
       updatePollTimers.delete(target);
       const btn = $(`upd-btn-${target}`);
       if (btn) { btn.disabled = false; btn.textContent = '重试更新'; }
-      if (target === 'l10n') {
-        const topBtn = $('update-l10n');
-        topBtn.disabled = false;
-        topBtn.textContent = '更新词库';
-        setTradeUpdateButtons(false);
-      }
+      if (target === 'l10n') setTradeUpdateButtons(false);
       if (readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
       setSetupFeedback(job.error || '更新失败。');
-      if (!setupOpen) notice(job.error || '更新失败。');
+      if (activePage === 'build') notice(job.error || '更新失败。');
     }
   } catch {
     // Transient network error while server restarts
@@ -2948,11 +2908,7 @@ async function startPackageUpdate(target, mode = 'release', { unified = false } 
     btn.disabled = true;
     btn.textContent = '更新中…';
   }
-  if (target === 'l10n') {
-    setTradeUpdateButtons(true);
-    $('update-l10n').disabled = true;
-    $('update-l10n').textContent = '更新中…';
-  }
+  if (target === 'l10n') setTradeUpdateButtons(true);
   renderUpdateProgress(target, { status: 'running', percent: 2, message: '正在发起更新任务…' });
   try {
     const { job } = await api('/api/updates/start', {
@@ -2968,13 +2924,9 @@ async function startPackageUpdate(target, mode = 'release', { unified = false } 
     if (unified && readUnifiedUpdateQueue()) writeUnifiedUpdateQueue(null);
     renderUpdateProgress(target, { status: 'error', percent: 0, message: error.message });
     if (btn) { btn.disabled = false; btn.textContent = '重试更新'; }
-    if (target === 'l10n') {
-      setTradeUpdateButtons(false);
-      $('update-l10n').disabled = false;
-      $('update-l10n').textContent = '更新词库';
-    }
+    if (target === 'l10n') setTradeUpdateButtons(false);
     setSetupFeedback(error.message);
-    if (!setupOpen) notice(error.message);
+    if (activePage === 'build') notice(error.message);
   }
 }
 
@@ -3044,7 +2996,7 @@ async function continueUnifiedUpdateQueue() {
     writeUnifiedUpdateQueue(null);
     const deferred = queue.deferred?.length ? ` 未更新：${queue.deferred.join(' ')}` : '';
     setSetupFeedback(`所选组件已完成更新。${deferred}`);
-    await Promise.all([loadSetupOverview(), loadPobVersions(), loadTradeDataStatus(), checkRemoteUpdatesUI({ silent: true })]);
+    await Promise.all([loadSetupOverview({ clearFeedback: false }), loadPobVersions(), loadTradeDataStatus(), checkRemoteUpdatesUI({ silent: true })]);
     return;
   }
 
@@ -3134,7 +3086,7 @@ async function resumeUnifiedUpdateQueue() {
   let queue = readUnifiedUpdateQueue();
   if (!queue) return;
   if (queue.current === 'app') {
-    const overview = await loadSetupOverview();
+    const overview = await loadSetupOverview({ clearFeedback: false });
     const localApp = overview?.packages?.app;
     const comparison = compareVersion(localApp?.version, queue.appVersion);
     const reachedTarget = queue.appVersion && (comparison > 0
@@ -3160,25 +3112,33 @@ async function resumeUnifiedUpdateQueue() {
   await continueUnifiedUpdateQueue();
 }
 
-function showSetupPage(open, { refreshData = true } = {}) {
-  setupOpen = Boolean(open);
-  if (setupOpen && upgradePlannerOpen) upgradePlanner.close();
+function showPage(page) {
+  if (page === activePage) return;
+  activePage = page;
+  const isBuild = page === 'build';
+  if (!isBuild && upgradePlannerOpen) upgradePlanner.close();
   hideTooltip();
-  $('setup-page').hidden = !setupOpen;
-  document.querySelector('.overview').hidden = setupOpen || upgradePlannerOpen;
-  if (setupOpen) {
-    $('empty').hidden = true;
-    $('viewer').hidden = true;
-  } else if (!upgradePlannerOpen) {
-    $('empty').hidden = Boolean(build);
-    $('viewer').hidden = !build;
+  for (const button of $('app-nav').querySelectorAll('[data-page]')) {
+    if (button.dataset.page === page) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   }
-  $('open-setup').classList.toggle('primary', setupOpen);
-  if (setupOpen && refreshData) {
-    loadSetupOverview();
-    loadPobVersions();
+  $('open-import').hidden = !isBuild;
+  $('setup-page').hidden = isBuild;
+  document.querySelector('.overview').hidden = !isBuild || upgradePlannerOpen;
+  $('empty').hidden = !isBuild || Boolean(build) || upgradePlannerOpen;
+  $('viewer').hidden = !isBuild || !build || upgradePlannerOpen;
+  window.scrollTo(0, 0);
+  if (isBuild) return;
+
+  $('setup-heading').textContent = page === 'updates' ? '版本更新' : '环境配置';
+  for (const section of $('setup-page').querySelectorAll('[data-show-on-page]')) {
+    section.hidden = section.dataset.showOnPage !== page;
+  }
+  loadSetupOverview({ clearFeedback: false });
+  loadPobVersions();
+  if (page === 'updates') {
     loadTradeDataStatus();
-    checkRemoteUpdatesUI({ silent: true });
+    if (!$('setup-check-updates').disabled) checkRemoteUpdatesUI({ silent: true });
   }
 }
 
@@ -3193,14 +3153,12 @@ function renderSetupOverview(data) {
   if (data.status?.appVersion) lastAppVersion = data.status.appVersion;
 
   $('setup-summary').textContent = ready
-    ? '所有核心前置已就绪，你可以随时返回配装查看器，或在此检查 Git 版本并一键热更新。'
+    ? '本地引擎已就绪，可在此更改 pob4agents2 安装目录。'
     : (pob.installed
-      ? '已找到 pob4agents2，点击「一键更新」即可自动补齐 PoB2 引擎。'
+      ? '已找到 pob4agents2，可使用下方的安装按钮补齐 PoB2 引擎。'
       : pob.offlineInstall
         ? '点击「选择目录并安装」，将全量包内置的工具与 PoB2 引擎安装到所选位置。'
         : '点击「选择目录并安装」，下载工具与 PoB2 引擎到所选位置，也可选择已有安装。');
-
-  $('setup-enter-viewer').textContent = build ? '返回配装查看器' : (ready ? '进入配装查看器' : '先看查看器');
 
   if (ready) setBadge('setup-pob-badge', '引擎已就绪', 'is-ok');
   else if (pob.installed) setBadge('setup-pob-badge', '引擎待初始化', 'is-warn');
@@ -3258,8 +3216,8 @@ function renderSetupOverview(data) {
   }));
 }
 
-async function loadSetupOverview() {
-  setSetupFeedback('');
+async function loadSetupOverview({ clearFeedback = true } = {}) {
+  if (clearFeedback) setSetupFeedback('');
   try {
     const data = await api('/api/setup');
     renderSetupOverview(data);
@@ -3267,8 +3225,7 @@ async function loadSetupOverview() {
       referenceSlot = data.status.reference?.id;
       lastEngineSlots = data.status.slots ?? [];
       if (data.status.history) historyState = data.status.history;
-      $('connection').classList.toggle('ready', data.status.installed && data.status.engine);
-      $('connection').textContent = data.status.engine ? '本地引擎就绪' : (data.status.installed ? '引擎待初始化' : '未找到 pob4agents2');
+      renderConnectionStatus(data.status);
       syncHistoryControls();
     }
     return data;
@@ -3295,8 +3252,7 @@ async function savePobDirectory(dirValue) {
       referenceSlot = st.reference?.id;
       lastEngineSlots = st.slots ?? [];
       if (st.history) historyState = st.history;
-      $('connection').classList.toggle('ready', st.installed && st.engine);
-      $('connection').textContent = st.engine ? '本地引擎就绪' : (st.installed ? '引擎待初始化' : '未找到 pob4agents2');
+      renderConnectionStatus(st);
       syncHistoryControls();
     }
     if (data.pob?.installed && data.pob?.engine) {
@@ -3313,7 +3269,7 @@ async function savePobDirectory(dirValue) {
           await loadHistoryBuild(resumeId, 'current');
         }
       }
-      setSetupFeedback(`配置已保存并与桌面托盘同步（${data.pob.exe}）。点击右上角「返回配装查看器」即可开始使用。`);
+      setSetupFeedback(`配置已保存并与桌面托盘同步（${data.pob.exe}）。点击左侧「角色配装」即可开始使用。`);
     } else if (data.pob?.installed) {
       setSetupFeedback('目录已保存，点击「一键更新」即可自动补齐 PoB2 引擎。');
     } else {
@@ -3327,19 +3283,64 @@ async function savePobDirectory(dirValue) {
   }
 }
 
-$('open-setup').addEventListener('click', () => showSetupPage(!setupOpen));
-$('connection').addEventListener('click', () => showSetupPage(true));
-$('empty-setup').addEventListener('click', () => showSetupPage(true));
+const navRail = $('nav-rail');
+const navToggle = $('nav-toggle');
+const navBackdrop = $('nav-backdrop');
+let hasSelectedPage = false;
+
+function isNavOverlay() {
+  return navBackdrop.getClientRects().length > 0;
+}
+
+function setNavOpen(open) {
+  document.body.classList.toggle('nav-expanded', open);
+  if (open) {
+    if (isNavOverlay()) tradeWishlist?.setOpen(false);
+    hideTooltip();
+  }
+  navToggle.setAttribute('aria-expanded', String(open));
+  const label = open ? '收起菜单' : '展开菜单';
+  navToggle.setAttribute('aria-label', label);
+  navToggle.title = label;
+}
+
+navToggle.addEventListener('click', () => setNavOpen(!document.body.classList.contains('nav-expanded')));
+navBackdrop.addEventListener('click', () => {
+  setNavOpen(false);
+  navToggle.focus();
+});
+document.addEventListener('focusin', event => {
+  if (isNavOverlay() && !navRail.contains(event.target)) setNavOpen(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || !isNavOverlay()) return;
+  event.preventDefault();
+  setNavOpen(false);
+  navToggle.focus();
+});
+function selectPage(page) {
+  hasSelectedPage = true;
+  if (isNavOverlay()) setNavOpen(false);
+  showPage(page);
+}
+
+for (const button of $('app-nav').querySelectorAll('[data-page]')) {
+  button.addEventListener('click', () => selectPage(button.dataset.page));
+}
+$('connection').addEventListener('click', () => selectPage('setup'));
+$('open-history').addEventListener('click', () => {
+  selectPage('build');
+  openHistoryDialog();
+});
 $('empty-planner')?.addEventListener('click', () => openUpgradePlanner({ mode: 'manual' }));
 $('open-upgrade-planner')?.addEventListener('click', () => {
   if (upgradePlannerOpen) upgradePlanner.close();
   else openUpgradePlanner({ mode: build ? 'build' : 'manual', entry: 'toolbar' });
 });
-$('setup-enter-viewer').addEventListener('click', () => showSetupPage(false));
 $('setup-refresh').addEventListener('click', async () => {
-  setSetupFeedback('正在重新检测本机环境与 Git 远端版本…');
-  await Promise.all([loadSetupOverview(), loadTradeDataStatus(), loadPobVersions(), checkRemoteUpdatesUI({ silent: true })]);
-  setSetupFeedback('检测完成。');
+  setSetupFeedback('正在重新检测本机环境…');
+  const [overview] = await Promise.all([loadSetupOverview({ clearFeedback: false }), loadPobVersions()]);
+  if (overview) setSetupFeedback('检测完成。');
 });
 $('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
 $('unified-update-start').addEventListener('click', () => startUnifiedUpdate());
@@ -3387,9 +3388,6 @@ $('setup-copy-bootstrap').addEventListener('click', async () => {
     setSetupFeedback('无法自动复制，请手动选中上方命令复制。');
   }
 });
-$('setup-open-history').addEventListener('click', () => { showSetupPage(false); openHistoryDialog(); });
-$('setup-open-import').addEventListener('click', () => { showSetupPage(false); openImport('current'); });
-
 const siteHeaderEl = $('site-header');
 let headerScrolled = false;
 function syncScrolledHeader() {
@@ -3402,16 +3400,14 @@ function syncScrolledHeader() {
 }
 window.addEventListener('scroll', syncScrolledHeader, { passive: true });
 syncScrolledHeader();
-$('scroll-top-btn')?.addEventListener('click', () => {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-});
-
 const state = await refresh();
 if (state?.serverStamp) lastServerStamp = state.serverStamp;
 if (state?.appVersion) lastAppVersion = state.appVersion;
-if (!state?.installed || !state?.engine) {
-  showSetupPage(true);
-} else {
+if (!hasSelectedPage) {
+  if (readUnifiedUpdateQueue()) showPage('updates');
+  else if (!state?.installed || !state?.engine) showPage('setup');
+}
+if (state?.installed && state?.engine) {
   const activeSlot = state?.slots.find(slot => slot.id === 'guide') ?? state?.slots.find(slot => slot.id === 'main') ?? state?.slots[0];
   if (activeSlot) {
     await fetchBuild(activeSlot.id);
