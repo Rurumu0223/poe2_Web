@@ -87,9 +87,9 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '修复忍者网角色刷新命中 CDN 旧导出的情况。每次主动同步和后台刷新均请求新的导出地址，角色等级和装备更新到同一份最新快照。\n\n剧情奖励改为根据导入配装自动核对，自动识别任务开关与奖励选项。刷新角色后重新核对。未随配装导出的武器组天赋点等记录显示「数据未提供」，明确关闭的奖励显示「未启用」。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.5 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。\n\n内置工具的对应源码在 [pob4agents2 0.2.5](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.5.zip) 和 [PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
+    ? '更新流放编年史词池、官方市集目录及三方关联，修复盾牌属性词池的来源地址，并同步生命词缀的新档位。\n\n市集支持复合词缀分量编辑与搜索，装备附加伤害可按总值筛选，武器可筛选平均伤害及 DPS。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.6 与 PoB2 0.25.0，在环境配置选择目录后可离线安装。\n\n内置工具源码：[pob4agents2 0.2.6](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.6.zip)，[PoB2 0.25.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)。'
     : target.tag === 'l10n-latest'
-      ? '底材索引新增装备的力量、敏捷和智慧需求。属性需求来自 PoB2 的底材数据，已有词池和市集关联随包分发。'
+      ? '更新编年史三语词池、盾牌属性分类和生命档位，并同步官方市集词条及已核验关联。词库需要 v0.2.24 或更新的程序。'
       : target.tag === 'assets-latest'
         ? '静态图标索引更新到 4,474 项。天赋资源保留 PoB2 0_5 并新增 1_0 坐标与配套图集，资源清单已校验所有文件的 SHA-256。发布包使用 Ed25519 签名，客户端完整校验后再激活。'
         : '客户端在线更新用数据包，已通过数据匹配验收、官方当前定义核验与检索编译回归。清单使用 Ed25519 签名，客户端校验签名、SHA-256 和业务关联。已复核映射采用数据修订号更新，保留尚待复核项及来源说明。';
