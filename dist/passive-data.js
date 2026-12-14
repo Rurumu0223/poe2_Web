@@ -41,6 +41,7 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
     stats: stats.map(passiveText).filter(Boolean),
     translated: translated.map(passiveText),
     weaponMode: Number(tree?.weaponSetState?.nodeModes?.[id]) || 0,
+    ascendancy: Boolean(graphNode?.ascendancy || tree?.ascendancyNotables?.some(node => node.nodeId === id)),
     isRenamedOverride,
     dbUrls: isRenamedOverride ? (override?.dbUrls ?? null) : (override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null),
     poe2dbSlug: isRenamedOverride ? (override?.poe2dbSlug ?? null) : (override?.poe2dbSlug ?? named?.poe2dbSlug ?? graphNode?.poe2dbSlug ?? null),
@@ -52,7 +53,7 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
 const numberPattern = /(?<![\w.])[+-]?\d+(?:\.\d+)?%?(?![\w.])/g;
 const additive = /\b(?:increased|reduced|chance to|to maximum|faster|slower)\b|^[+-]\d|^Gain additional\b/i;
 const complex = /\b(?:more|less|at most|at least|up to|instead|doubled|tripled|maximum of|(?:passives|passive skills) in (?:(?:its|the) )?radius)\b/i;
-const textGroups = ['属性与防御', '伤害与速度', '召唤生物', '功能与其他'];
+const textGroups = ['异常状态', '升华天赋', '属性', '伤害', '防御', '速度与暴击', '召唤生物', '功能与其他'];
 const attributeOrder = new Map([['to strength', 0], ['to dexterity', 1], ['to intelligence', 2]]);
 const translations = new Map(Object.entries({
   'to strength': '力量', 'to dexterity': '敏捷', 'to intelligence': '智慧',
@@ -100,10 +101,13 @@ const textTranslations = new Map([
 ]);
 
 function effectGroup(text) {
-  if (/\bminions?\b/i.test(text)) return textGroups[2];
-  if (/\b(?:strength|dexterity|intelligence|life|mana|spirit|shield|armou?r|evasion|resistances?|threshold|block)\b/i.test(text)) return textGroups[0];
-  if (/\b(?:damage|speed|critical|attack|cast|cooldown)\b/i.test(text)) return textGroups[1];
-  return textGroups[3];
+  if (/\bminions?\b/i.test(text)) return '召唤生物';
+  if (/\b(?:ailments?|shock|freeze|chill|ignite|ignited|bleed|bleeding|poison|flammability|electrocute)\b/i.test(text)) return '异常状态';
+  if (/\b(?:strength|dexterity|intelligence|attributes)\b/i.test(text)) return '属性';
+  if (/\b(?:life|mana|spirit|shield|armou?r|evasion|resistances?|threshold|block|deflection|recovery|regeneration)\b/i.test(text)) return '防御';
+  if (/\b(?:damage|penetrat|exposure)\b/i.test(text)) return '伤害';
+  if (/\b(?:speed|critical|attack|cast|cooldown)\b/i.test(text)) return '速度与暴击';
+  return '功能与其他';
 }
 
 function labelFromTranslated(translated) {
@@ -116,14 +120,15 @@ function labelFromTranslated(translated) {
     .trim();
 }
 
-function effectLine(text, translated, mode, lang = 'tw') {
+function effectLine(text, translated, mode, lang = 'tw', ascendancy = false) {
   const numbers = [...text.matchAll(numberPattern)];
-  const group = effectGroup(text);
-  const scope = mode === 1 ? ' · 武器组 I' : mode === 2 ? ' · 武器组 II' : '';
+  const group = ascendancy ? '升华天赋' : effectGroup(text);
+  const scope = mode === 1 ? ' · 武器组 1' : mode === 2 ? ' · 武器组 2' : '';
+  const sourceScope = ascendancy ? 'ascendancy' : `mode-${mode}`;
   const hasLocalized = lang !== 'en' && translated && translated !== text;
   if (numbers.length !== 1 || /[<>=]|(?:every|per) \d/i.test(text) || !/[%+-]/.test(numbers[0][0])) {
     const shownText = lang === 'en' ? text : (translated || textTranslations.get(text) || text);
-    return { key: 'text:' + text.toLowerCase() + scope, name: shownText + scope, group, kind: 'text' };
+    return { key: 'text:' + text.toLowerCase() + ':' + sourceScope, name: shownText + scope, group, kind: 'text', weaponMode: mode, ascendancy };
   }
   const [{ 0: token, index }] = numbers;
   const unit = token.endsWith('%') ? '%' : '';
@@ -144,19 +149,41 @@ function effectLine(text, translated, mode, lang = 'tw') {
     displayName = translations.get(normalized) ?? (prefix ? normalize(prefix + ' … ' + tail.trim()).trimEnd() : description);
   }
   return {
-    key: [kind, unit, normalized, scope].join(':'),
+    key: [kind, unit, normalized, sourceScope].join(':'),
     name: displayName + scope,
-    group, kind, unit, value, priority: attributeOrder.get(normalized),
+    group, kind, unit, value, weaponMode: mode, ascendancy, priority: attributeOrder.get(normalized),
   };
+}
+
+export function allocatedPassiveIds(tree) {
+  return [...new Set([...(tree?.allocatedNodes ?? []), ...Object.keys(tree?.weaponSetState?.nodeModes ?? {})]
+    .map(Number).filter(Number.isFinite))];
 }
 
 export function collectTreeNodes(tree, lang = 'tw') {
   const byId = new Map((tree?.nodes ?? []).map(node => [node.id, node]));
-  return new Map((tree?.allocatedNodes ?? []).map(id => [id, nodeDetails(tree, byId.get(id), id, lang)]));
+  return new Map(allocatedPassiveIds(tree).map(id => [id, nodeDetails(tree, byId.get(id), id, lang)]));
+}
+
+export function passivePointCounts(tree, nodes = collectTreeNodes(tree)) {
+  const counts = { common: 0, weapon1: 0, weapon2: 0, ascendancy: 0 };
+  for (const node of nodes.values()) {
+    if (node.id === tree?.classStart || node.id === tree?.ascendancyStart) continue;
+    if (node.ascendancy) counts.ascendancy++;
+    else if (node.weaponMode === 1) counts.weapon1++;
+    else if (node.weaponMode === 2) counts.weapon2++;
+    else counts.common++;
+  }
+  return {
+    common: tree?.points?.used ?? counts.common,
+    weapon1: tree?.points?.weaponSets?.[0]?.used ?? tree?.weaponSetState?.weaponSet1Used ?? counts.weapon1,
+    weapon2: tree?.points?.weaponSets?.[1]?.used ?? tree?.weaponSetState?.weaponSet2Used ?? counts.weapon2,
+    ascendancy: tree?.points?.ascUsed ?? tree?.points?.ascendancyUsed ?? counts.ascendancy,
+  };
 }
 
 function sameBenefit(node, other) {
-  if (!other || node.weaponMode !== other.weaponMode || node.stats.length !== other.stats.length) return false;
+  if (!other || node.weaponMode !== other.weaponMode || node.ascendancy !== other.ascendancy || node.stats.length !== other.stats.length) return false;
   const otherStats = [...other.stats].sort();
   return [...node.stats].sort().every((line, index) => line === otherStats[index]);
 }
@@ -169,7 +196,7 @@ export function passiveBenefitRows(current, reference, { differences = false, co
       if (differences && comparable && sameBenefit(node, sides[1 - side].get(node.id))) continue;
       for (const [index, text] of node.stats.entries()) {
         const translated = node.translated[index];
-        const effect = effectLine(text, translated, node.weaponMode, lang);
+        const effect = effectLine(text, translated, node.weaponMode, lang, node.ascendancy);
         if (!rows.has(effect.key)) rows.set(effect.key, { ...effect, sources: [[], []] });
         rows.get(effect.key).sources[side].push({ node, text: (lang === 'en' ? text : (translated || text)), value: effect.value });
       }

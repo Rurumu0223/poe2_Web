@@ -1,8 +1,14 @@
-import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, treeVersion } from './passive-data.js';
+import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, passivePointCounts, treeVersion } from './passive-data.js';
 import { jewelIconNames, jewelMods, jewelName } from './jewel-compare.js';
 
-const routeColors = ['#e4bb69', '#d88bff'];
-const highlightColors = ['#ffe18d', '#f3beff'];
+const routeColors = [
+  ['#e4bb69', '#ef6475', '#46d895'],
+  ['#fff0b4', '#ffc3ce', '#bcffd3'],
+];
+const highlightColors = [
+  ['#ffe18d', '#ff929f', '#78ffb6'],
+  ['#fff8de', '#ffe5ea', '#e1ffec'],
+];
 const jewelColors = { UNIQUE: '#f29c68', RARE: '#e9d089', MAGIC: '#a9b8fc' };
 const sideLabels = ['当前', '参照'];
 const cap = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -112,6 +118,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   let comparing = false;
   let comparable = false;
   let differentOnly = false;
+  let benefitScope = 'all';
   let pinnedBenefit;
   let shownRow;
   let selectedNode;
@@ -142,9 +149,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function drawEdges(width, height, quietAlpha) {
     const inactive = new Path2D();
-    const routes = [new Path2D(), new Path2D()];
-    const accents = [new Path2D(), new Path2D()];
-    const shared = new Path2D();
+    const routes = routeColors.map(colors => colors.map(() => new Path2D()));
+    const accents = routeColors.map(colors => colors.map(() => new Path2D()));
     const routeNodes = new Set();
     for (const edge of graph.edges) {
       const [x, y] = transform(edge.start);
@@ -160,28 +166,33 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
         routeNodes.add(edge.end.id);
       }
       if (!left && !right) appendEdge(inactive, edge, x, y, tx, ty);
-      if (left) appendEdge(routes[0], edge, x, y, tx, ty);
-      if (highlightedCurrent) appendEdge(accents[0], edge, x, y, tx, ty);
-      if (highlightedReference) appendEdge(accents[1], edge, x, y, tx, ty);
-      else if (right) appendEdge(left ? shared : routes[1], edge, x, y, tx, ty);
+      for (const side of [0, 1]) {
+        const mask = edge.modes[side];
+        if (!mask) continue;
+        const mode = mask === 3 ? 0 : mask;
+        appendEdge(routes[side][mode], edge, x, y, tx, ty);
+        if (highlightedEdges[side].has(edge.key)) appendEdge(accents[side][mode], edge, x, y, tx, ty);
+      }
     }
     const widthCurrent = comparing ? cap(camera.zoom * 37, 4.2, 6) : cap(camera.zoom * 24, 1.6, 3.5);
     const widthReference = widthCurrent / 2;
     const widths = [widthCurrent, widthReference];
     const accentWidths = [widthCurrent + 1.2, widthReference + .6];
-    const sharedDash = [widthCurrent * 1.25, widthCurrent * .9];
+    const referenceDash = [widthCurrent * 1.25, widthCurrent * .9];
     context.save();
     context.globalAlpha = quietAlpha;
     stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
-    routes.forEach((path, side) => {
-      stroke(path, routeColors[side], widths[side]);
-      if (side === 1) stroke(shared, routeColors[side], widths[side], sharedDash);
-      context.save();
-      context.globalAlpha = 1;
-      context.shadowBlur = side === 0 ? 8 : 3;
-      context.shadowColor = highlightColors[side];
-      stroke(accents[side], highlightColors[side], accentWidths[side]);
-      context.restore();
+    routes.forEach((paths, side) => {
+      paths.forEach((path, mode) => {
+        const dash = side === 1 ? referenceDash : undefined;
+        stroke(path, routeColors[side][mode], widths[side], dash);
+        context.save();
+        context.globalAlpha = 1;
+        context.shadowBlur = side === 0 ? 8 : 3;
+        context.shadowColor = highlightColors[side][mode];
+        stroke(accents[side][mode], highlightColors[side][mode], accentWidths[side], dash);
+        context.restore();
+      });
     });
     context.restore();
     return routeNodes;
@@ -189,6 +200,11 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function nodeSides(id) {
     return membership.get(id);
+  }
+
+  function nodeColor(id, side, highlighted = false) {
+    const mode = allocations[side].get(id)?.weaponMode ?? 0;
+    return (highlighted ? highlightColors : routeColors)[side][mode] ?? routeColors[side][0];
   }
 
   function nodeRadius(node, active) {
@@ -202,7 +218,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const [atlas, sx, sy, sw, sh] = node.icon ?? [];
     const image = images[atlas];
     const showIcon = radius >= 2.35 && image?.complete && image.naturalWidth;
-    const color = left ? routeColors[0] : right ? routeColors[1] : '#617376';
+    const color = left ? nodeColor(node.id, 0) : right ? nodeColor(node.id, 1) : '#617376';
     context.beginPath();
     context.arc(x, y, radius, 0, Math.PI * 2);
     context.fillStyle = showIcon ? '#111a1c' : color;
@@ -214,8 +230,9 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       context.drawImage(image, sx, sy, sw, sh, x - radius, y - radius, radius * 2, radius * 2);
       context.restore();
     }
-    if (showIcon || left && right) stroke(contextPath(x, y, radius), lit ? color : '#84909390', lit ? 1.35 : .65);
-    if (left && right) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), routeColors[1], 1.35);
+    if (showIcon || lit) stroke(contextPath(x, y, radius), lit ? color : '#84909390', lit ? 1.5 : .65,
+      right && !left ? [3, 2] : undefined);
+    if (left && right) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), nodeColor(node.id, 1), 1.8, [3, 2]);
   }
 
   function contextPath(x, y, radius, from = 0, to = Math.PI * 2) {
@@ -235,7 +252,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     return jewelImages.get(key);
   }
 
-  function drawJewelSocket(entries, x, y, radius) {
+  function drawJewelSocket(entries, x, y, radius, id) {
     const shared = Boolean(entries[0] && entries[1]);
     const frame = contextPath(x, y, radius);
     context.fillStyle = '#111a1c';
@@ -265,8 +282,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       }
     }
     context.restore();
-    stroke(frame, routeColors[entries[0] ? 0 : 1], 1.7);
-    if (shared) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), routeColors[1], 1.7);
+    stroke(frame, nodeColor(id, entries[0] ? 0 : 1), 1.7, entries[0] ? undefined : [3, 2]);
+    if (shared) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), nodeColor(id, 1), 1.7, [3, 2]);
   }
 
   function draw(time) {
@@ -298,16 +315,16 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       const emphasized = flashingNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id));
       const opacity = emphasized || routeNodes.has(node.id) ? 1 : quietAlpha;
       const socket = jewelSockets.get(node.id);
-      if (socket) sockets.push({ socket, x, y, radius, opacity });
+      if (socket) sockets.push({ socket, x, y, radius, opacity, id: node.id });
       else {
         context.globalAlpha = opacity;
         drawNode(node, x, y, radius, sides);
       }
       if (emphasized) highlighted.push({ node, x, y, radius });
     }
-    for (const { socket, x, y, radius, opacity } of sockets) {
+    for (const { socket, x, y, radius, opacity, id } of sockets) {
       context.globalAlpha = opacity;
-      drawJewelSocket(socket, x, y, radius);
+      drawJewelSocket(socket, x, y, radius, id);
     }
     context.globalAlpha = 1;
     for (const { node, x, y, radius } of highlighted) {
@@ -316,11 +333,12 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       context.shadowBlur = 10;
       sides.forEach((on, side) => {
         if (!on) return;
-        context.shadowColor = highlightColors[side];
-        stroke(contextPath(x, y, radius + 4 + (sides.every(Boolean) ? side * 3 : 0)), highlightColors[side], 2);
+        const color = nodeColor(node.id, side, true);
+        context.shadowColor = color;
+        stroke(contextPath(x, y, radius + 4 + (sides.every(Boolean) ? side * 3 : 0)), color, 2, side === 1 ? [4, 3] : undefined);
       });
       if (flashingNode?.id === node.id) {
-        const color = highlightColors[flashingNode.side];
+        const color = nodeColor(node.id, flashingNode.side, true);
         context.globalAlpha = flashAlpha;
         context.shadowColor = color;
         stroke(contextPath(x, y, radius + (sides.some(Boolean) ? 10 : 6)), color, 2.8);
@@ -433,6 +451,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const button = make('button', 'tree-source-button', name);
     button.type = 'button';
     button.dataset.nodeId = String(source.node.id);
+    button.dataset.weaponMode = String(source.node.weaponMode);
     if (source.node.rawName && source.node.rawName !== name) {
       button.dataset.enOriginal = source.node.rawName;
     }
@@ -543,16 +562,53 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   }
 
   let renderedLang;
+  function renderPointSummary() {
+    const table = make('table', 'tree-point-table');
+    const head = table.createTHead().insertRow();
+    const reset = make('button', 'tree-scope-button', '全部分类');
+    reset.type = 'button';
+    reset.setAttribute('aria-pressed', String(benefitScope === 'all'));
+    reset.addEventListener('click', () => { benefitScope = 'all'; renderBenefits(); });
+    const title = make('th', '');
+    title.append(reset);
+    head.append(title);
+    for (const label of comparing ? sideLabels : ['点数']) head.append(make('th', '', label));
+    const counts = trees.map((tree, side) => passivePointCounts(tree, allocations[side]));
+    const body = table.createTBody();
+    for (const [scope, label] of [['common', '共用天赋'], ['weapon1', '武器组 1'], ['weapon2', '武器组 2'], ['ascendancy', '升华']]) {
+      const row = body.insertRow();
+      row.dataset.scope = scope;
+      const cell = make('th', '');
+      cell.scope = 'row';
+      const button = make('button', 'tree-scope-button', label);
+      button.type = 'button';
+      button.dataset.scope = scope;
+      button.setAttribute('aria-pressed', String(benefitScope === scope));
+      button.title = '点击筛选此类收益，再次点击显示全部分类';
+      button.addEventListener('click', () => { benefitScope = benefitScope === scope ? 'all' : scope; renderBenefits(); });
+      cell.append(button);
+      row.append(cell);
+      for (const [side, tree] of trees.slice(0, comparing ? 2 : 1).entries()) {
+        row.insertCell().textContent = tree ? counts[side][scope] : '—';
+      }
+    }
+    $('tree-point-summary').replaceChildren(table);
+  }
+
   function renderBenefits() {
     const lang = getLang?.() ?? 'tw';
     pinnedBenefit = null;
     shownRow = undefined;
     showSources(null);
     highlight();
-    const rows = passiveBenefitRows(...allocations, { differences: comparing && differentOnly, comparable, lang });
+    renderPointSummary();
+    const rows = passiveBenefitRows(...allocations, { differences: comparing && differentOnly, comparable, lang })
+      .filter(row => benefitScope === 'all' || (row.ascendancy ? benefitScope === 'ascendancy'
+        : benefitScope === (row.weaponMode ? `weapon${row.weaponMode}` : 'common')));
     const panel = $('tree-benefits');
     if (!rows.length) {
-      panel.replaceChildren(make('p', 'tree-muted tree-benefit-empty', differentOnly ? '双方加点没有不同的收益词条。' : '当前配装没有可汇总的天赋词条。'));
+      panel.replaceChildren(make('p', 'tree-muted tree-benefit-empty', benefitScope !== 'all' ? '此分类没有可汇总的天赋词条。'
+        : differentOnly ? '双方加点没有不同的收益词条。' : '当前配装没有可汇总的天赋词条。'));
       return;
     }
     const table = make('table', 'tree-benefit-table');
@@ -574,6 +630,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
         body.insertRow().append(label);
       }
       const line = body.insertRow();
+      line.dataset.weaponMode = String(row.weaponMode);
       const name = make('th', 'tree-stat-name');
       name.scope = 'row';
       name.append(tableButton(row.name, row, { side: comparing ? null : 0 }));
@@ -596,7 +653,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       $(id).setAttribute('aria-pressed', String(pressed));
     }
     $('tree-benefit-note').textContent = value ? '只汇总双方加点或配置不同的节点。'
-      : '按已分配天赋词条汇总。差值为当前减参照。';
+      : '按分类汇总天赋词条，武器组收益分别列出。差值为当前减参照。';
     renderBenefits();
   }
 
@@ -604,6 +661,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const lang = getLang?.() ?? 'tw';
     const next = [current, compare ? reference : null];
     if (!force && trees[0] === next[0] && trees[1] === next[1] && comparing === compare && renderedLang === lang) return;
+    if (trees[0] !== next[0] || trees[1] !== next[1]) benefitScope = 'all';
     renderedLang = lang;
     trees = next;
     comparing = compare;
@@ -637,7 +695,11 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     $('tree-empty').hidden = graph.nodes.length > 0;
     $('tree-reference-key').hidden = !graphTrees[1];
     $('tree-shared-key').hidden = !graph.edges.some(({ modes }) => modes[0] && modes[1]);
-    $('tree-key').firstElementChild.hidden = !graphTrees[0];
+    $('tree-current-key').hidden = !compare || !graphTrees[0];
+    $('tree-common-key').hidden = !graphTrees.some(Boolean);
+    for (const mode of [1, 2]) {
+      $('tree-weapon' + mode + '-key').hidden = !allocations.some(nodes => [...nodes.values()].some(node => node.weaponMode === mode));
+    }
     $('tree-reset').textContent = compare ? '聚焦加点' : '聚焦职业';
     $('tree-modes').hidden = !(compare && current && next[1]);
     const pointCount = tree => (tree.points?.used ?? '—') + ' 天赋点 · ' + (tree.points?.ascUsed ?? '—') + ' 升华点';
@@ -647,7 +709,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
         next[1] && !graphTrees[1] ? '参照路线无法叠加（坐标或版本不兼容）' : ''].filter(Boolean).join(' ｜ ')
       : current ? pointCount(current) + ' · 可拖动查看' : '未读取到天赋数据';
     changeMode(compare && current && next[1] ? differentOnly : false);
-    if (!compare) $('tree-benefit-note').textContent = '按已分配天赋词条汇总。';
+    if (!compare) $('tree-benefit-note').textContent = '武器组 1 为红色、武器组 2 为绿色，共用天赋为金色。点击分类筛选收益。';
     reset();
   }
 
@@ -710,7 +772,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const lang = getLang?.() ?? 'tw';
     const main = nodeDetails(trees[side], node, node.id, lang);
     const other = left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
-    const changes = other && String(main.stats) !== String(other.stats);
+    const changes = other && (String(main.stats) !== String(other.stats) || main.weaponMode !== other.weaponMode);
+    const scopeName = details => details.ascendancy ? '升华' : ['共用天赋', '武器组 1', '武器组 2'][details.weaponMode];
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
     const tradePassive = main.tradeOptionIds?.length ? {
       id: node.id,
@@ -724,12 +787,13 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       title: main.name,
       titleEn: main.rawName,
       copyEnText: main.rawName,
-      subtitle: left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点',
+      subtitle: (left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点')
+        + (left || right ? ' · ' + scopeName(main) : ''),
       dbUrls: main.dbUrls,
       tradePassive,
       tradeSide: side === 0 ? 'current' : 'reference',
-      mods: changes ? ['当前 · ' + displayStats(main).join(' / '),
-        '参照 · ' + displayStats(other).join(' / ')]
+      mods: changes ? ['当前 · ' + scopeName(main) + ' · ' + displayStats(main).join(' / '),
+        '参照 · ' + scopeName(other) + ' · ' + displayStats(other).join(' / ')]
         : displayStats(main),
       modsEn: changes ? undefined : main.stats,
     }, event.clientX, event.clientY);

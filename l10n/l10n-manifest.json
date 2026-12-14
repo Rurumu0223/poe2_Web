@@ -2,7 +2,7 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.0",
-  "updatedAt": "2026-12-14T01:57:01.981Z",
+  "updatedAt": "2026-12-14T09:53:18.588Z",
   "slugCount": 81,
   "gemCount": 1351,
   "passiveCount": 1619,
@@ -16,8 +16,8 @@
       "sha256": "4642336bb0aedd69f66d10fb786b5c0bb949421f38d8ef7aec77cccc75f98928"
     },
     "trade-affix-links.json.gz": {
-      "size": 147168,
-      "sha256": "554f6864b4c7d6f9364ee6e1dabea3e2569e4f06f5d78c198006b19986990740"
+      "size": 167639,
+      "sha256": "5400ce4a5b4a676d32cff217f7aa7a5a437daefbeb303ba7c3aafa05949f68a1"
     },
     "reviewed-mappings.json": {
       "size": 1978262,
@@ -29,38 +29,38 @@
       "version": "1.0.0"
     },
     "uniques-index.json.gz": {
-      "size": 136383,
-      "sha256": "4d74f1f1ef4574f1c08a3e2f42091e006d39ef08fc09aa14224581856c80be8b"
+      "size": 134186,
+      "sha256": "de05b9923c14053fcdae0a7e1b2709ab04f033145e91ab0aa5576cb119837f9e"
     },
     "bases-index.json.gz": {
-      "size": 33615,
-      "sha256": "3bee5481be5128af9309269f466cac2915ff1d02f1327cb95af1f3aecf3f0607"
+      "size": 37375,
+      "sha256": "a6e00a15cdeb057bfca6c511fabcbecff9b6c30eaa74ed276708c218068ba747"
     }
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-14T01:57:40.112Z",
+    "checkedAt": "2026-12-14T09:47:28.808Z",
     "checked": {
       "records": 24263,
-      "links": 1493,
-      "parts": 1755,
-      "gems": 970,
+      "links": 1701,
+      "parts": 1963,
+      "gems": 1243,
       "passives": 1253,
-      "bases": 991,
-      "uniqueMods": 2270
+      "bases": 1046,
+      "uniqueMods": 2283
     },
     "coverage": {
       "total": 11441,
-      "linked": 8212,
-      "missing": 3229,
-      "localizedById": 6012,
-      "ratio": 0.7177694257494974,
+      "linked": 8585,
+      "missing": 2856,
+      "localizedById": 6342,
+      "ratio": 0.75037147102526,
       "ambiguous": 0
     },
-    "warnings": 64,
+    "warnings": 96,
     "roundTrips": {
-      "queries": 2911,
-      "imports": 1493
+      "queries": 3031,
+      "imports": 1701
     }
   }
 }

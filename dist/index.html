@@ -436,9 +436,12 @@
           <div class="canvas-wrap">
             <canvas id="tree-canvas" aria-label="天赋图，拖动平移、滚轮缩放，亮色节点为已分配天赋"></canvas>
             <span id="tree-key" class="tree-key">
-              <span><i></i>当前路线</span>
-              <span id="tree-reference-key" hidden><i></i>参照路线</span>
-              <span id="tree-shared-key" hidden><i></i>共同路线</span>
+              <span id="tree-current-key"><i></i>当前实线</span>
+              <span id="tree-reference-key" hidden><i></i>参照虚线</span>
+              <span id="tree-shared-key" hidden><i></i>重叠路线</span>
+              <span id="tree-common-key"><i></i>共用天赋</span>
+              <span id="tree-weapon1-key" hidden><i></i>武器组 1</span>
+              <span id="tree-weapon2-key" hidden><i></i>武器组 2</span>
             </span>
             <p id="tree-empty" class="tree-empty" hidden>当前引擎版本缺少图形坐标，仍可查看右侧节点。</p>
           </div>
@@ -450,6 +453,7 @@
                 <button id="tree-different" type="button" aria-pressed="false">仅不同天赋</button>
               </div>
             </div>
+            <div id="tree-point-summary" class="tree-point-summary" aria-label="天赋点分类与收益筛选"></div>
             <p id="tree-benefit-note" class="tree-benefit-note">按天赋词条汇总</p>
             <div id="tree-benefits" class="tree-benefits"></div>
           </aside>

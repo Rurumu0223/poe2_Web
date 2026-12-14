@@ -95,10 +95,11 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     if (folded && !byName.has(folded)) byName.set(folded, e);
   }
   if (gemLinks && typeof gemLinks === 'object') {
+    const aliases = new Map();
     for (const [gemId, meta] of Object.entries(gemLinks)) {
       const matched = byName.get(meta.name.toLowerCase()) || byName.get(foldAccentKey(meta.name)) || null;
       const canonicalName = matched?.name || meta.name;
-      byGemId.set(gemId, {
+      const entry = {
         gemId,
         name: canonicalName,
         slug: meta.poe2dbSlug || matched?.slug || null,
@@ -106,8 +107,16 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
         tradeCategory: meta.tradeCategory || null,
         tradeOptionIds: meta.tradeOptionIds || null,
         names: matched?.names ?? { en: canonicalName, tw: canonicalName, cn: canonicalName },
-      });
+      };
+      byGemId.set(gemId, entry);
+      // PoB 0.26 uses renamed gem keys and singular Items/Gem game IDs.
+      // Preserve exact game identities from earlier imported builds as aliases.
+      for (const id of new Set([meta.gameId, meta.gameId?.replace('/Items/Gem/', '/Items/Gems/')].filter(Boolean))) {
+        if (!aliases.has(id)) aliases.set(id, []);
+        aliases.get(id).push(entry);
+      }
     }
+    for (const [id, entries] of aliases) if (entries.length === 1 && !byGemId.has(id)) byGemId.set(id, entries[0]);
   }
   const result = { entries, byName, byGemId };
   gemsCatalogCache.set(key, result);

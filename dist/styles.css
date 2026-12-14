@@ -562,9 +562,29 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .tree-key span { display: inline-flex; align-items: center; gap: 6px; }
 .tree-key i { width: 16px; height: 3px; background: #e4bb69; border-radius: 5px; }
 .tree-key:has(#tree-reference-key:not([hidden])) > span:first-child i { height: 4.2px; }
-#tree-reference-key i { height: 2.1px; background: #d88bff; }
+#tree-current-key i { height: 4.2px; background: #c9d9dd; }
+#tree-reference-key i { height: 2.1px; background: repeating-linear-gradient(to right, #f4f8fa 0 5px, transparent 5px 8px); }
 #tree-shared-key i { position: relative; height: 4.2px; }
-#tree-shared-key i::after { content: ""; position: absolute; inset: 1px 0; background: repeating-linear-gradient(to right, #d88bff 0 5px, transparent 5px 8px); }
+#tree-shared-key i::after { content: ""; position: absolute; inset: 1px 0; background: repeating-linear-gradient(to right, #fff0b4 0 5px, transparent 5px 8px); }
+#tree-weapon1-key i { background: #ef6475; }
+#tree-weapon2-key i { background: #46d895; }
+.tree-point-summary { flex: 0 0 auto; margin-top: 9px; }
+.tree-point-table { width: 100%; border-collapse: collapse; font-size: .76rem; font-variant-numeric: tabular-nums; }
+.tree-point-table th, .tree-point-table td { padding: 2px 5px; text-align: right; }
+.tree-point-table th:first-child { text-align: left; font-weight: 500; }
+.tree-point-table thead { color: var(--muted); }
+.tree-point-table tr[data-scope="common"], .tree-point-table tr[data-scope="ascendancy"] { color: #e4bb69; }
+.tree-point-table tr[data-scope="weapon1"] { color: #ff8a96; }
+.tree-point-table tr[data-scope="weapon2"] { color: #70edb0; }
+.tree-scope-button { padding: 3px 5px; border: 1px solid transparent; border-radius: 4px; color: inherit; background: transparent; text-align: left; }
+.tree-scope-button:hover, .tree-scope-button:focus-visible { background: #293d41; }
+.tree-scope-button[aria-pressed="true"] { border-color: currentColor; background: #293d41; }
+.tree-benefit-table tr[data-weapon-mode="1"] .tree-stat-name .tree-stat-button, .tree-source-button[data-weapon-mode="1"] { color: #ff8a96; }
+.tree-benefit-table tr[data-weapon-mode="2"] .tree-stat-name .tree-stat-button, .tree-source-button[data-weapon-mode="2"] { color: #70edb0; }
+.tree-benefit-table tr[data-weapon-mode="1"] .tree-current-value { color: #ff8a96; }
+.tree-benefit-table tr[data-weapon-mode="1"] .tree-reference-value, .tree-source-side[data-side="1"] .tree-source-button[data-weapon-mode="1"] { color: #ffc3ce; }
+.tree-benefit-table tr[data-weapon-mode="2"] .tree-current-value { color: #70edb0; }
+.tree-benefit-table tr[data-weapon-mode="2"] .tree-reference-value, .tree-source-side[data-side="1"] .tree-source-button[data-weapon-mode="2"] { color: #bcffd3; }
 .tree-empty { position: absolute; inset: 12% 7%; pointer-events: none; color: var(--muted); font-size: .85rem; line-height: 1.5; }
 .tree-details, .tree-sources { min-width: 0; height: var(--tree-pane-height, var(--tree-height)); border-left: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 14px; }
 .tree-detail-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }
@@ -585,12 +605,12 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 .tree-stat-selected { background: #233237; }
 .tree-stat-button[aria-pressed="true"] { background: #324a4d; box-shadow: inset 0 0 0 1px #527172; }
 .tree-current-value { color: #f0cf8a; }
-.tree-reference-value { color: #e3a6ff; }
+.tree-reference-value { color: #fff0b4; }
 .tree-delta-value { color: #d7ecdf; }
 .tree-sources h4 { margin: 9px 0 8px; font-size: .81rem; line-height: 1.4; overflow-wrap: anywhere; }
 .tree-source-list { flex: 1 1 auto; min-height: 0; display: flex; align-items: start; gap: 8px; overflow: auto; scrollbar-gutter: stable; }
 .tree-source-side { flex: 1; min-width: 0; color: #f0cf8a; font-size: .75rem; }
-.tree-source-side[data-side="1"] { color: #e3a6ff; }
+.tree-source-side[data-side="1"] { color: #fff0b4; }
 .tree-source-side strong { display: block; margin-bottom: 4px; }
 .tree-source-row { display: flex; align-items: stretch; gap: 4px; margin: 0 0 4px; }
 .tree-source-row .tree-source-button { flex: 1 1 auto; margin: 0; }

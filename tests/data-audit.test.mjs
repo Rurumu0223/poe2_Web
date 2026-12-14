@@ -16,7 +16,7 @@ import { mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.m
 import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
 import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
-import { buildTradeDraftFromItem, compileTradeLink, queryTradeBases } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeLink, getSnapshotHydrationContext, queryTradeBases } from '../trade-search.mjs';
 import { parseModifierLine } from '../modifier-ledger.mjs';
 import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
 
@@ -73,15 +73,18 @@ test('reviewed current IDs preserve historical PoB2 wording and use the latest j
 
 test('stable gem identities follow renamed official options and reused passive IDs stay distinct', () => {
   const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+  const { gemsById } = getSnapshotHydrationContext({ baseRoot: root });
   for (const [id, name, option] of [
     ['SkillGemGalvanicShards', 'Shockburst Shards', '117'],
     ['SkillGemShockburstRounds', 'Galvanic Rounds', '41'],
     ['SkillGemMirageArcher', 'Projected Mirage', '213'],
   ]) {
-    const gem = links.gems['Metadata/Items/Gems/' + id];
+    const gemId = 'Metadata/Items/Gems/' + id;
+    const gem = gemsById.get(gemId);
     assert.equal(gem.name, name);
-    assert.ok(gem.engineName);
     assert.deepEqual(gem.tradeOptionIds, ['explicit.stat_448592698|' + option]);
+    const draft = buildTradeDraftFromGem({ gemId, name: id }, { ctx: { baseRoot: root } });
+    assert.equal(draft.gemName, name);
   }
   assert.equal(links.passives['44765'].name, 'Distracting Presence');
   assert.equal(links.passives['44765'].tradeOptionIds, undefined);

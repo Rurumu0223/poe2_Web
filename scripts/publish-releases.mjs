@@ -87,9 +87,9 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '- 左侧新增「编年史」，支持天赋、技能和辅助宝石的简繁英名称混合搜索与三语对照。\n- 修复职业起点和升华天赋布局兼容，检查全部内置职业与升华。\n- 修复引擎更新后仍低于目标版本的问题，按照官方发布标签安装并复验实际版本。\n- 剧情奖励明确显示「配装已计入」「配装未计入」与「无法自动确认」，逐项注明缺少记录的原因。游戏内领取状态需要来源提供任务记录。\n- 打包流程支持接入 Windows 代码签名证书，当前发布安装包仍为未签名构建。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.7 与 PoB2 0.26.0。在「环境配置」选择目录即可离线安装。\n\n[pob4agents2 0.2.7 源码](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.7.zip) · [PoB2 0.26.0 源码](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.26.0)'
+    ? '- 左侧新增「编年史」，支持天赋、技能和辅助宝石的简繁英名称混合搜索与三语对照。\n- 双武器组天赋同时显示，共用金色、武器组 1 红色、武器组 2 绿色。角色对比使用当前粗实线和参照浅色细虚线，右侧新增点数分类与收益筛选。\n- 修复职业起点和升华天赋布局兼容，检查全部内置职业与升华。\n- 修复引擎更新后仍低于目标版本的问题，按照官方发布标签安装并复验实际版本。\n- 剧情奖励明确显示「配装已计入」「配装未计入」与「无法自动确认」，逐项注明缺少记录的原因。游戏内领取状态需要来源提供任务记录。\n- 打包流程支持接入 Windows 代码签名证书，当前发布安装包仍为未签名构建。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.7 与 PoB2 0.26.0。在「环境配置」选择目录即可离线安装。\n\n[pob4agents2 0.2.7 源码](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.7.zip) · [PoB2 0.26.0 源码](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.26.0)'
     : target.tag === 'l10n-latest'
-      ? '更新编年史三语词池、盾牌属性分类和生命档位，并同步官方市集词条及已核验关联。词库需要 v0.2.24 或更新的程序。'
+      ? '基于 PoB2 0.26.0 重建宝石、底材、暗金与市集关联索引，兼容旧配装的宝石身份，更新浮华等当前物品区间。已通过官方词条定义核验与导入/检索回归，保留待复核记录。词库需要 v0.2.26 或更新的程序。'
       : target.tag === 'assets-latest'
         ? '静态图标索引更新到 4,474 项。天赋资源保留 PoB2 0_5 并新增 1_0 坐标与配套图集，资源清单已校验所有文件的 SHA-256。发布包使用 Ed25519 签名，客户端完整校验后再激活。'
         : '客户端在线更新用数据包，已通过数据匹配验收、官方当前定义核验与检索编译回归。清单使用 Ed25519 签名，客户端校验签名、SHA-256 和业务关联。已复核映射采用数据修订号更新，保留尚待复核项及来源说明。';

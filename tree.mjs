@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import { translatePassiveNode } from './l10n.mjs';
 import { getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 import { activeAssetsDir } from './assets-store.mjs';
+import { allocatedPassiveIds } from './dist/passive-data.js';
 
 const cache = new Map();
 const translatedNodeCache = new Map();
@@ -103,7 +104,7 @@ function treeIdentity(classes, nodes, tree) {
 
 function buildOfficialTree(source, tree, version, { includeLocked = false } = {}) {
   const { data } = source;
-  const allocated = new Set((tree.allocatedNodes ?? []).map(Number));
+  const allocated = new Set(allocatedPassiveIds(tree));
   const rawNodes = Object.values(data.nodes);
   const { classId, classEntry, ascendancy } = treeIdentity(data.classes, rawNodes, tree);
   if (tree.ascendClassName && !/^(none|无|無)$/i.test(tree.ascendClassName.trim()) && !ascendancy) return;
@@ -182,7 +183,7 @@ function buildOfficialTree(source, tree, version, { includeLocked = false } = {}
       };
     });
   const visible = new Set(nodes.map(node => node.id));
-  if ((tree.allocatedNodes ?? []).some(id => !visible.has(Number(id)))) return;
+  if ([...allocated].some(id => !visible.has(id))) return;
 
   const edges = [];
   for (const edge of officialTreeEdges(data, rawNodes)) {

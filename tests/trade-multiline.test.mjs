@@ -18,7 +18,8 @@ const uniqueCases = [
   ['Reverie', '1580426064', null],
   ['Sire of Shards', '1013492127', '4'],
   ['Surge of the Tide', '2224139044', null],
-  ['The Adorned', '461663422', '0–150'],
+  // The 1.0 modifier range is 13–127. Legacy imported 0–150 rolls stay searchable below.
+  ['The Adorned', '461663422', '13–127'],
   ['The Black Doubt', '2894895028', '10'],
   ['The Flesh Poppet', '885925163', '30'],
   ['The Unleashed', '3492740640', null],
