@@ -2,7 +2,9 @@
 param(
     [ValidateSet('Prepare', 'Dev', 'Build')]
     [string]$Action = 'Build',
-    [string]$OfflinePobDirectory
+    [string]$OfflinePobDirectory,
+    [string]$WindowsCertificateThumbprint = $env:POE2_WINDOWS_CERT_THUMBPRINT,
+    [string]$WindowsTimestampUrl = 'http://timestamp.digicert.com'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +19,33 @@ $nodePackage = "node-v$nodeVersion-win-x64"
 $nodeHash = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
 $nodeDir = Join-Path $toolsDir $nodePackage
 $nodeExe = Join-Path $nodeDir 'node.exe'
+$signingArguments = @()
+$signingThumbprint = $WindowsCertificateThumbprint.Replace(' ', '').Trim()
+if ($signingThumbprint) {
+    if ($signingThumbprint -notmatch '^[A-Fa-f0-9]{40}$') { throw 'The Windows code-signing certificate thumbprint must contain 40 hexadecimal characters.' }
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$signingThumbprint" -ErrorAction Stop
+    if (!$certificate.HasPrivateKey -or $certificate.NotAfter -le (Get-Date) -or $certificate.NotBefore -gt (Get-Date) -or
+        !($certificate.EnhancedKeyUsageList.ObjectId.Value -contains '1.3.6.1.5.5.7.3.3')) {
+        throw 'The selected Windows certificate must have a private key, be within its validity period and support code signing.'
+    }
+    if ($WindowsTimestampUrl -notmatch '^https?://') { throw 'The Windows timestamp URL must use HTTP or HTTPS.' }
+    $signingConfiguration = @{ bundle = @{ windows = @{
+        certificateThumbprint = $signingThumbprint
+        digestAlgorithm = 'sha256'
+        timestampUrl = $WindowsTimestampUrl
+        tsp = $true
+    } } } | ConvertTo-Json -Depth 5 -Compress
+    $signingArguments = @('--config', $signingConfiguration)
+}
+
+function Test-WindowsBuildSignature([string]$File) {
+    if (!$signingThumbprint) { return }
+    $signature = Get-AuthenticodeSignature -LiteralPath $File
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $signingThumbprint -or
+        !$signature.TimeStamperCertificate) {
+        throw "The Windows signature or timestamp failed verification: $File ($($signature.Status))"
+    }
+}
 
 & node (Join-Path $repo 'scripts/audit-data.mjs') --prepare
 if ($LASTEXITCODE -ne 0) { throw 'Data matching validation failed before desktop packaging.' }
@@ -99,7 +128,7 @@ try {
     }
 
     $target = 'x86_64-pc-windows-msvc'
-    & $nodeExe $cli build --ci --target $target -- --locked
+    & $nodeExe $cli build --ci --target $target @signingArguments -- --locked
     if ($LASTEXITCODE -ne 0) { throw 'tauri build failed.' }
 
     $release = Join-Path $tauri "target/$target/release"
@@ -107,6 +136,8 @@ try {
     $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json).version
     $installers = @(Get-ChildItem -LiteralPath (Join-Path $release 'bundle/nsis') -Filter "*_${version}_x64-setup.exe" -File)
     if ($installers.Count -eq 0) { throw 'Tauri did not emit an NSIS installer.' }
+    Test-WindowsBuildSignature (Join-Path $release 'poe2-web-desktop.exe')
+    foreach ($installer in $installers) { Test-WindowsBuildSignature $installer.FullName }
     # Each build gets its own directory so a running portable copy keeps its payload.
     $buildName = 'build-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0, 8))
     $staging = Join-Path $out ".$buildName.tmp"
@@ -171,8 +202,9 @@ await writeFile(destination, result.body);
             ) | Set-Content -LiteralPath (Join-Path $bundleBin 'SOURCE-CODE.txt') -Encoding utf8
             "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v$engineVersion" |
                 Set-Content -LiteralPath (Join-Path $bundleEngine 'SOURCE-CODE.txt') -Encoding utf8
-            & $nodeExe $cli bundle --ci --bundles nsis --target $target
+            & $nodeExe $cli bundle --ci --bundles nsis --target $target @signingArguments
             if ($LASTEXITCODE -ne 0) { throw 'Offline NSIS bundling failed.' }
+            foreach ($installer in $installers) { Test-WindowsBuildSignature $installer.FullName }
             $fullSetup = Join-Path $staging "poe2-web-desktop-$version-x64-full-setup.exe"
             Copy-Item -LiteralPath $installers[0].FullName -Destination $fullSetup
         }

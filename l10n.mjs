@@ -165,6 +165,8 @@ function loadStatsById(engineDir) {
 }
 
 export function clearGemPackCache() {
+  dictCache.clear();
+  sbiCache.clear();
   gemPackCache.clear();
   passivePackCache.clear();
   itemPackCache.clear();

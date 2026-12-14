@@ -80,16 +80,33 @@ function officialTreeEdges(data, rawNodes) {
   return [...edgeByKey.values()];
 }
 
-function buildOfficialTree(source, tree, version) {
+function identityKey(value) {
+  return String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function treeIdentity(classes, nodes, tree) {
+  const classId = tree.classId == null ? null : Number(tree.classId);
+  const requestedClass = identityKey(tree.className);
+  const requestedAscendancy = identityKey(tree.ascendClassName);
+  const namedClass = classes.find(entry => requestedClass && identityKey(entry?.name) === requestedClass);
+  const owner = classes.find(entry => entry?.ascendancies?.some(asc => requestedAscendancy
+    && [asc.name, asc.id, asc.internalId].some(value => identityKey(value) === requestedAscendancy)));
+  const classEntry = namedClass ?? owner ?? (Number.isInteger(classId) ? classes[classId] : null);
+  const resolvedClassId = classEntry ? classes.indexOf(classEntry) : classId;
+  const ascendancies = classEntry?.ascendancies ?? [];
+  const ascendancy = ascendancies.find(asc => requestedAscendancy
+    && [asc.name, asc.id, asc.internalId].some(value => identityKey(value) === requestedAscendancy))
+    ?? ascendancies.find(asc => requestedAscendancy && nodes.some(node => node.isAscendancyStart
+      && identityKey(node.name) === requestedAscendancy && node.ascendancyId === asc.id));
+  return { classEntry, classId: resolvedClassId, ascendancy };
+}
+
+function buildOfficialTree(source, tree, version, { includeLocked = false } = {}) {
   const { data } = source;
   const allocated = new Set((tree.allocatedNodes ?? []).map(Number));
-  const classId = tree.classId == null ? null : Number(tree.classId);
-  const classEntry = (Number.isInteger(classId) ? data.classes?.[classId] : null)
-    ?? data.classes.find(entry => entry?.name && entry.name === tree.className)
-    ?? null;
-  const ascendancy = data.classes.flatMap(entry => entry?.ascendancies ?? [])
-    .find(entry => entry?.name && entry.name === tree.ascendClassName);
   const rawNodes = Object.values(data.nodes);
+  const { classId, classEntry, ascendancy } = treeIdentity(data.classes, rawNodes, tree);
+  if (tree.ascendClassName && !/^(none|无|無)$/i.test(tree.ascendClassName.trim()) && !ascendancy) return;
   const ascOverrideEntries = ascendancy?.overridePairs && typeof ascendancy.overridePairs === 'object' && !Array.isArray(ascendancy.overridePairs)
     ? Object.entries(ascendancy.overridePairs)
     : [];
@@ -107,8 +124,8 @@ function buildOfficialTree(source, tree, version) {
     ? rawNodes.filter(node => node.ascendancyId === layoutAscendancyId && node.isAscendancyStart)
     : [];
   const ascendancyStart = starts.find(node => allocated.has(node.skill)) ?? starts[0];
-  const classStart = data.nodes[ascendancyStart?.in?.[0]]
-    ?? rawNodes.find(node => node.classStartIndex?.includes(classId));
+  const classStart = rawNodes.find(node => node.classStartIndex?.includes(classId))
+    ?? data.nodes[ascendancyStart?.in?.[0]];
   const showAscendancy = Boolean(ascendancyStart && classStart);
   let dx = 0;
   let dy = 0;
@@ -126,6 +143,7 @@ function buildOfficialTree(source, tree, version) {
     if (!uc) return true;
     if (allocated.has(node.skill)) return true;
     if (uc.ascendancy && uc.ascendancy !== ascendancy?.id && uc.ascendancy !== layoutAscendancyId) return false;
+    if (includeLocked) return true;
     if (Array.isArray(uc.nodes) && uc.nodes.length) {
       return uc.nodes.every(reqId => allocated.has(Number(reqId)));
     }
@@ -160,6 +178,7 @@ function buildOfficialTree(source, tree, version) {
         ...(effectiveNode.isNotable ? { isNotable: true } : {}),
         ...(effectiveNode.isJewelSocket ? { isJewelSocket: true } : {}),
         ...(Array.isArray(effectiveNode.recipe) && effectiveNode.recipe.length ? { recipe: effectiveNode.recipe } : {}),
+        ...(effectiveNode.unlockConstraint ? { unlockConstraint: effectiveNode.unlockConstraint } : {}),
       };
     });
   const visible = new Set(nodes.map(node => node.id));
@@ -231,6 +250,18 @@ async function parseTree(engineDir, version) {
   const groups = new Map([...records(section(text, 'groups', 1), 2)]
     .map(([, id, body]) => [Number(id), [numberField(body, 'x', 3), numberField(body, 'y', 3)]]));
   const nodes = [];
+  const classes = [];
+  for (const [, id, body] of records(section(text, 'classes', 1), 2)) {
+    classes[Number(id)] = {
+      name: stringField(body, 'name', 3),
+      ascendancies: [...records(section(body, 'ascendancies', 3), 4)].map(([, , asc]) => ({
+        name: stringField(asc, 'name', 5),
+        id: stringField(asc, 'id', 5),
+        internalId: stringField(asc, 'internalId', 5),
+        replace: stringField(asc, 'replace', 5),
+      })),
+    };
+  }
 
   for (const [, id, body] of records(section(text, 'nodes', 1), 2)) {
     const group = groups.get(numberField(body, 'group', 3));
@@ -243,6 +274,8 @@ async function parseTree(engineDir, version) {
       y: Math.round(group[1] - Math.cos(angle) * radii[orbit]),
       name: stringField(body, 'name', 3),
       ascendancy: stringField(body, 'ascendancyName', 3),
+      isAscendancyStart: /^\t{3}isAscendancyStart=true/m.test(body),
+      classesStart: [...section(body, 'classesStart', 3).matchAll(/\[\d+\]="([^"]+)"/g)].map(match => match[1]),
       notable: /^\t{3}(?:isNotable|isKeystone|isJewelSocket)=true/m.test(body),
       stats: [...section(body, 'stats', 3).matchAll(/\[\d+\]="((?:[^"\\]|\\.)*)"/g)]
         .map(match => match[1].replace(/\\(["\\])/g, '$1').replace(/\\n/g, '\n')),
@@ -251,7 +284,37 @@ async function parseTree(engineDir, version) {
   }
 
   if (!nodes.length) throw new Error('无法读取此版本的天赋图坐标。');
-  return nodes;
+  return { nodes, classes };
+}
+
+function buildEngineTree(source, tree, version) {
+  const { classEntry, ascendancy } = treeIdentity(source.classes, [], tree);
+  const classStart = source.nodes.find(node => node.classesStart.some(name =>
+    identityKey(name) === identityKey(classEntry?.name || tree.className)));
+  const selectedAscendancy = ascendancy?.name || tree.ascendClassName;
+  const hasSelectedLayout = source.nodes.some(node => node.isAscendancyStart
+    && identityKey(node.ascendancy) === identityKey(selectedAscendancy));
+  const ascendancyName = hasSelectedLayout ? selectedAscendancy : ascendancy?.replace || selectedAscendancy;
+  const ascendancyStart = source.nodes.find(node => node.isAscendancyStart
+    && identityKey(node.ascendancy) === identityKey(ascendancyName));
+  const dx = ascendancyStart && classStart ? classStart.x * .9 - ascendancyStart.x : 0;
+  const dy = ascendancyStart && classStart ? classStart.y * .9 - ascendancyStart.y : 0;
+  const nodes = source.nodes.filter(node => !node.ascendancy
+    || identityKey(node.ascendancy) === identityKey(ascendancyName))
+    .map(node => ({ ...node, x: node.x + (node.ascendancy ? dx : 0), y: node.y + (node.ascendancy ? dy : 0) }));
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const edges = new Map();
+  for (const node of nodes) {
+    for (const id of node.connections) {
+      if (!byId.has(id) || byId.get(id).ascendancy !== node.ascendancy) continue;
+      const from = Math.min(node.id, id);
+      const to = Math.max(node.id, id);
+      edges.set(from + '/' + to, [from, to]);
+    }
+  }
+  if (classStart && ascendancyStart) edges.set('entrance', [classStart.id, ascendancyStart.id]);
+  return { nodes, edges: [...edges.values()], atlases: treeAtlasesFor(version),
+    classStart: classStart?.id, ascendancyStart: ascendancyStart?.id };
 }
 
 function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion } = {}) {
@@ -331,9 +394,7 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, t
   };
 }
 
-export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
-  if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
-  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version });
+async function officialTreeSource(version, { baseRoot, dataDir } = {}) {
   const cachedDataPath = dataDir ? join(activeAssetsDir(dataDir), 'tree', version, 'data.json.gz') : null;
   const baseDataPath = baseRoot ? join(baseRoot, 'assets', 'tree', version, 'data.json.gz') : null;
   const chosenSource = (cachedDataPath && existsSync(cachedDataPath))
@@ -352,7 +413,39 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
       loader.then(bytes => bytes ? JSON.parse(gunzipSync(bytes)) : null).catch(() => null),
     );
   }
-  const source = await officialExportCache.get(exportKey);
+  return officialExportCache.get(exportKey);
+}
+
+export async function getPassiveCatalog(version, { engineDir, installRoot, baseRoot, dataDir } = {}) {
+  if (!treeAssetVersions.includes(version)) throw new Error('天赋树版本无效。');
+  const source = await officialTreeSource(version, { baseRoot, dataDir });
+  if (!source) throw new Error('尚未安装此版本的天赋数据。');
+  const variants = new Map();
+  const classes = source.data.classes.map((entry, classId) => ({
+    id: classId, name: entry.name,
+    ascendancies: (entry.ascendancies ?? []).filter(asc => asc.name).map(asc => ({ id: asc.id, name: asc.name })),
+  }));
+  for (const entry of classes) {
+    for (const ascendancy of [null, ...entry.ascendancies]) {
+      const graph = buildOfficialTree(source, { classId: entry.id, className: entry.name,
+        ascendClassName: ascendancy?.name, allocatedNodes: [] }, version, { includeLocked: true });
+      for (const node of graph?.nodes ?? []) {
+        if (!node.stats?.length) continue;
+        const key = JSON.stringify([node.id, node.name, node.stats, node.ascendancy]);
+        if (!variants.has(key)) variants.set(key, { ...node, classes: [], ascendancyName: ascendancy?.name });
+        const variant = variants.get(key);
+        if (!variant.classes.includes(entry.id)) variant.classes.push(entry.id);
+      }
+    }
+  }
+  return { version, classes, nodes: enrichTreeNodes([...variants.values()], engineDir, installRoot,
+    { baseRoot, dataDir, treeVersion: version }) };
+}
+
+export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
+  if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
+  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version });
+  const source = await officialTreeSource(version, { baseRoot, dataDir });
   const graph = source && buildOfficialTree(source, tree, version);
   if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }) };
   const key = join(engineDir, version);
@@ -362,21 +455,10 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
       throw error;
     }));
   }
-  const nodes = (await cache.get(key)).filter(node => !node.ascendancy || node.ascendancy === tree.ascendClassName);
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const edges = new Map();
-  for (const node of nodes) {
-    for (const id of node.connections) {
-      if (!byId.has(id) || byId.get(id).ascendancy !== node.ascendancy) continue;
-      const from = Math.min(node.id, id);
-      const to = Math.max(node.id, id);
-      edges.set(from + '/' + to, [from, to]);
-    }
-  }
+  const fallback = buildEngineTree(await cache.get(key), tree, version);
   return {
-    nodes: enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }),
-    edges: [...edges.values()],
-    atlases: treeAtlasesFor(version),
+    ...fallback,
+    nodes: enrichTreeNodes(fallback.nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }),
     ...metaExtra,
   };
 }

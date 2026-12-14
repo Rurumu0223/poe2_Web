@@ -25,6 +25,9 @@
       <button class="nav-item" id="open-history" type="button" aria-label="配装库" aria-haspopup="dialog" title="配装库">
         <span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">配装库</span><span class="nav-label nav-count" id="nav-history-count" aria-hidden="true" hidden></span>
       </button>
+      <button class="nav-item" data-page="encyclopedia" type="button" aria-label="编年史" title="编年史">
+        <span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">编年史</span>
+      </button>
       <button class="nav-item" data-page="updates" type="button" aria-label="版本更新" title="版本更新">
         <span class="nav-icon" aria-hidden="true">⟳</span><span class="nav-label">版本更新</span>
       </button>
@@ -70,6 +73,36 @@
     </section>
 
     <p class="notice" id="notice" role="status" hidden></p>
+
+    <section id="encyclopedia-page" class="encyclopedia-page" hidden aria-labelledby="encyclopedia-heading">
+      <div class="encyclopedia-heading">
+        <h1 id="encyclopedia-heading">编年史</h1>
+        <label>天赋版本<select id="encyclopedia-version"><option value="1_0">1.0</option><option value="0_5">0.5</option></select></label>
+      </div>
+      <div class="segmented encyclopedia-tabs" id="encyclopedia-types" role="group" aria-label="查询类型">
+        <button data-type="passive" type="button" class="active" aria-pressed="true">天赋</button>
+        <button data-type="skill" type="button" aria-pressed="false">技能宝石</button>
+        <button data-type="support" type="button" aria-pressed="false">辅助宝石</button>
+      </div>
+      <form id="encyclopedia-search" class="encyclopedia-search" role="search">
+        <label class="encyclopedia-query">名称 · 简 / 繁 / EN<input id="encyclopedia-query" type="search" placeholder="简体、繁体、English 名称均可搜索与混合输入" autocomplete="off" maxlength="160"></label>
+        <label id="encyclopedia-class-field">职业<select id="encyclopedia-class"><option value="">全部职业</option></select></label>
+        <label id="encyclopedia-ascendancy-field">升华<select id="encyclopedia-ascendancy"><option value="">全部升华</option></select></label>
+        <button class="button" type="submit">查询</button>
+      </form>
+      <p id="encyclopedia-status" class="encyclopedia-status" role="status"></p>
+      <div class="encyclopedia-layout">
+        <div class="panel encyclopedia-results-panel">
+          <div id="encyclopedia-results" class="encyclopedia-results" aria-label="查询结果"></div>
+          <div class="encyclopedia-pagination">
+            <button id="encyclopedia-prev" class="button" type="button" disabled>上一页</button>
+            <span id="encyclopedia-range"></span>
+            <button id="encyclopedia-next" class="button" type="button" disabled>下一页</button>
+          </div>
+        </div>
+        <article id="encyclopedia-detail" class="panel encyclopedia-detail" aria-label="条目详情"><p class="encyclopedia-hint">选择天赋或宝石，查看简繁英名称与效果。</p></article>
+      </div>
+    </section>
 
     <section id="setup-page" class="setup-page" hidden aria-labelledby="setup-heading">
       <div class="setup-hero">
@@ -325,7 +358,7 @@
             <p class="campaign-status" role="status"></p>
             <div class="campaign-toolbar">
               <span class="campaign-progress"></span>
-              <label><input class="campaign-pending" id="campaign-only-pending" type="checkbox"> 只看未启用和数据未提供</label>
+              <label><input class="campaign-pending" id="campaign-only-pending" type="checkbox"> 只看未计入和无法确认</label>
             </div>
             <div class="campaign-chapters"></div>
             <a class="campaign-source" href="https://poe2db.tw/cn/Quest" target="_blank" rel="noopener noreferrer">1.0 剧情奖励资料 ↗</a>

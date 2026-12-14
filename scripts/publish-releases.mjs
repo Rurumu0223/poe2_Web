@@ -87,7 +87,7 @@ for (const target of targets) {
   const existing = releases.find(release => release.tag_name === target.tag);
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
-    ? '- 新增左侧菜单，默认展开。点击左上角箭头收起，再点一次展开。\n- 从左侧切换角色配装、配装库、版本更新和环境配置。\n- 顶部保留语言切换，进入角色配装后，右上角显示「导入配装」。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.6 与 PoB2 0.25.0。在「环境配置」选择目录即可离线安装。\n\n[pob4agents2 0.2.6 源码](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.6.zip) · [PoB2 0.25.0 源码](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.25.0)'
+    ? '- 左侧新增「编年史」，支持天赋、技能和辅助宝石的简繁英名称混合搜索与三语对照。\n- 修复职业起点和升华天赋布局兼容，检查全部内置职业与升华。\n- 修复引擎更新后仍低于目标版本的问题，按照官方发布标签安装并复验实际版本。\n- 剧情奖励明确显示「配装已计入」「配装未计入」与「无法自动确认」，逐项注明缺少记录的原因。游戏内领取状态需要来源提供任务记录。\n- 打包流程支持接入 Windows 代码签名证书，当前发布安装包仍为未签名构建。\n\n全量安装包（full-setup.exe）内置 pob4agents2 0.2.7 与 PoB2 0.26.0。在「环境配置」选择目录即可离线安装。\n\n[pob4agents2 0.2.7 源码](https://github.com/Path-of-Agents/pob4agents/archive/refs/tags/poe2-v0.2.7.zip) · [PoB2 0.26.0 源码](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.26.0)'
     : target.tag === 'l10n-latest'
       ? '更新编年史三语词池、盾牌属性分类和生命档位，并同步官方市集词条及已核验关联。词库需要 v0.2.24 或更新的程序。'
       : target.tag === 'assets-latest'

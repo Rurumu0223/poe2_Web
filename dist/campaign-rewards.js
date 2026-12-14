@@ -136,3 +136,19 @@ export function campaignConfigChecks(treeVersion, inputs) {
   }
   return checks;
 }
+
+export function assessCampaignRewards(treeVersion, inputs) {
+  const checks = campaignConfigChecks(treeVersion, inputs);
+  const unavailable = {};
+  for (const reward of rewards.values()) {
+    if (Object.hasOwn(checks, reward.id)) continue;
+    let reason;
+    if (!/^1_0(?:_|$)/.test(treeVersion ?? '')) reason = 'unsupported-tree';
+    else if (!inputs) reason = 'config-unavailable';
+    else if (!reward.config) reason = 'not-modeled';
+    else if (!Object.hasOwn(inputs, reward.config)) reason = 'not-exported';
+    else reason = 'unknown-value';
+    unavailable[reward.id] = reason;
+  }
+  return { version: CAMPAIGN_VERSION, treeVersion: treeVersion ?? null, checks, unavailable };
+}

@@ -9,6 +9,7 @@ import { projectLedgerRow, canCompareLedgerRow, plannerRowValue } from './modifi
 import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './poe-ninja-character.js';
 import { renderCampaignRewardsPanel } from './campaign-rewards-panel.js';
+import { setupEncyclopedia } from './encyclopedia.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -17,6 +18,7 @@ const make = (tag, className, content) => {
   if (content != null) node.textContent = content;
   return node;
 };
+const encyclopedia = setupEncyclopedia({ $, make, api, getLang: () => itemLang });
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 const signedNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const display = value => Number.isFinite(value) ? number.format(value) : '—';
@@ -2516,6 +2518,7 @@ function applyItemLang(lang, rerender = true) {
   tradeModal.rerenderLang();
   tradeWishlist?.rerenderLang();
   upgradePlanner?.rerenderLang();
+  encyclopedia.rerenderLang();
 }
 
 async function refreshL10nSlug(slug) {
@@ -3123,12 +3126,14 @@ function showPage(page) {
     else button.removeAttribute('aria-current');
   }
   $('open-import').hidden = !isBuild;
-  $('setup-page').hidden = isBuild;
+  $('setup-page').hidden = !['setup', 'updates'].includes(page);
+  $('encyclopedia-page').hidden = page !== 'encyclopedia';
+  encyclopedia.setVisible(page === 'encyclopedia');
   document.querySelector('.overview').hidden = !isBuild || upgradePlannerOpen;
   $('empty').hidden = !isBuild || Boolean(build) || upgradePlannerOpen;
   $('viewer').hidden = !isBuild || !build || upgradePlannerOpen;
   window.scrollTo(0, 0);
-  if (isBuild) return;
+  if (isBuild || page === 'encyclopedia') return;
 
   $('setup-heading').textContent = page === 'updates' ? '版本更新' : '环境配置';
   for (const section of $('setup-page').querySelectorAll('[data-show-on-page]')) {

@@ -1,6 +1,6 @@
 # POE2 配装查看器
 
-本地网页配装查看器。通过 [pob4agents2](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.2/poe2) 导入、计算和读取配装，由网页展示结果。
+本地网页配装查看器。通过 [pob4agents2](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.7/poe2) 导入、计算和读取配装，由网页展示结果。
 
 ## 已归档的功能
 
@@ -8,9 +8,10 @@
 - 查看装备图标、词条、武器组、技能石和可缩放的天赋盘。装备与宝珠接入内置 1.0 编年史三语词缀包与本地字典兜底，支持「繁中（默认）/ 简中 / EN」即时切换、前后缀拆分、T 级与区间展示、对应语言编年史快捷入口与免改代码热更新，同时内置图标直链索引加速首次加载。[装备与宝珠词缀及三语热更新说明](docs/gemini/item-affix-tiers.md)
 - 分别加载当前角色与参照配装，左右并排显示装备，中间显示属性和差值。在线来源会每 10 分钟自动重读并更新原有配装记录。「刷新角色信息」支持绑定忍者网的个人角色页或公开构筑详情页，查看器直接读取忍者网为该角色提供的公开 PoB 配装。需要让忍者网立即获取游戏数据时，在个人角色页登录后点击「刷新角色」，然后回查看器点「同步装备」。
 - 从 PoB2 读取属性来源，按穿戴装备、天赋宝珠、药剂与护符、技能与光环、机制转化、天赋树与基础配置分块着色展示。悬停查看明细，点击属性数值固定提示，悬停固定提示中的装备会高亮对应装备格。[面板属性来源分类说明](docs/gemini/stat-source-categories.md)
-- 「角色面板 → 剧情奖励」列出 1.0 六章的永久奖励，以及已确认领取的武器组天赋点、元素抗性和精魂。核对进度随配装记录保存。PoB 配装启用状态单独标注，游戏里的实际领取情况由玩家核对。[编年史剧情奖励](https://poe2db.tw/cn/Quest)
+- 「角色面板 → 剧情奖励」列出 1.0 六章的永久奖励，自动读取 PoB 任务配置，显示配装已计入与未计入的奖励。武器组天赋点等缺少独立记录的项目显示无法自动确认，并说明原因。汇总注明配置覆盖数量，角色刷新后重新核对，游戏内领取情况需要来源提供任务记录。[编年史剧情奖励](https://poe2db.tw/cn/Quest)
 - 在配装对比中对齐共同的技能和辅助宝石，查看双方的等级、品质、腐化状态、武器组和辅助词条。悬停参数可查看技能或宝石来源。
 - 在一张天赋盘上查看双方加点、词条收益和节点来源。[天赋对比交互规则](docs/passive-tree-comparison.md)
+- 左侧「编年史」提供天赋、技能和辅助宝石查询，支持简繁英混合名称搜索、职业与升华筛选，以及三语名称和效果对照。
 - 桌面托盘壳协作规范与宿主契约见 [Tauri 2 桌面托盘壳构建方案与宿主契约规范](docs/gemini/tauri-shell-contract.md)，Windows 托盘壳实现与构建说明见 [Windows 托盘壳](docs/gpt/tauri-shell.md)。
 - 业务与智能体双层解耦架构（规范快照、独立分析工区与 Codex / DeepSeek Harness / Antigravity 适配器预留）见 [双层解耦架构与智能体适配预留方案](docs/gemini/agent-decoupling-architecture.md)。
 - 装备/宝珠官方市集快速筛选器（随语言切换、中英双搜、单件与批量开放 Schema）见 [官方市集快速筛选器实现说明](docs/gemini/trade-search-implementation.md)。
@@ -18,7 +19,7 @@
 
 ## 在 Windows 上启动
 
-需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.2.2` 验证。
+需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.2.7` 和 PoB2 `0.26.0` 验证。
 
 双击 `start.cmd`，或在仓库目录运行 `node server.mjs`，然后打开[本机页面](http://127.0.0.1:4387/)。
 
@@ -37,6 +38,10 @@
 维护者的私钥保存在仓库外的 `%LOCALAPPDATA%\poe2_Web\release-signing\private-key.pem`，也可用 `POE2_RELEASE_PRIVATE_KEY` 指定私钥文件路径。私钥文件应仅当前用户可读写，并单独备份。克隆源码可用于开发构建，官方发布还需要匹配内置公钥的私钥和 GitHub 仓库写权限。
 
 同步版本号后，运行 `desktop/build.ps1 -Action Build` 构建 Windows 安装包与便携包，再运行 `node scripts/build-releases.mjs` 生成签名分包，最后运行 `node scripts/publish-releases.mjs` 上传到 GitHub Releases。发布脚本通过本机 Git 凭据管理器获取授权。
+
+Windows 安装程序的发布者身份使用 Authenticode 代码签名。维护者取得受 Windows 信任的代码签名证书后，将证书及私钥通过证书提供方工具接入当前用户的 `My` 证书库，并设置 `POE2_WINDOWS_CERT_THUMBPRINT` 或传入 `-WindowsCertificateThumbprint`。构建脚本为桌面程序、标准安装包和全量安装包启用 SHA-256 签名与 RFC 3161 时间戳，并验证生成文件的签名、证书指纹和时间戳。时间戳服务可通过 `-WindowsTimestampUrl` 指定。证书私钥由本机证书提供方保管。
+
+SmartScreen 还会评估下载信誉，安全软件也有独立的检测规则。首次签名的版本仍可能出现信誉提示。360 误报可携带具体安装包、SHA-256 和拦截记录提交到其软件开放平台，记录应包含命中的文件路径、检测名称和时间。pob4agents2 等第三方组件的签名状态需分别核对。[Windows 签名说明](https://v2.tauri.app/distribute/sign/windows/) · [360 软件开放平台](https://open.soft.360.cn/)
 
 构建全量安装包时给 `desktop/build.ps1 -Action Build` 加上 `-OfflinePobDirectory 'C:\POE2\pob4agents2'`，其中工具和引擎须已初始化。全量包首次打开后，在环境配置中选择目录，内置的 pob4agents2 和 PoB2 引擎会安装到该位置。
 

@@ -4,7 +4,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { listHistory, recordBuild, refreshHistoryBuild, updateHistoryEntry } from '../build-history.mjs';
-import { CAMPAIGN_VERSION, campaignChapters, campaignConfigChecks, campaignConfigHints, campaignTotals, validCampaignCheck } from '../dist/campaign-rewards.js';
+import { assessCampaignRewards, CAMPAIGN_VERSION, campaignChapters, campaignConfigChecks, campaignConfigHints, campaignTotals, validCampaignCheck } from '../dist/campaign-rewards.js';
+
+test('campaign assessment explains unavailable records and preserves explicit disabled config', () => {
+  const result = assessCampaignRewards('1_0', {
+    'questAct 1ClearfellBeira': false,
+    'questAct 3Azak BogIgnagduk': true,
+    'questAct 3Venom CryptsVenom Draught': 'upstream changed option',
+  });
+  assert.deepEqual(result.checks, { beira: 'missing', ignagduk: 'claimed' });
+  assert.equal(result.unavailable.beira, undefined);
+  assert.equal(result.unavailable.crowbell, 'not-modeled');
+  assert.equal(result.unavailable['king-in-the-mists'], 'not-exported');
+  assert.equal(result.unavailable.venom, 'unknown-value');
+  assert.equal(assessCampaignRewards('0_5', {}).unavailable.beira, 'unsupported-tree');
+  assert.equal(assessCampaignRewards('1_0', null).unavailable.beira, 'config-unavailable');
+  assert.equal(campaignTotals(result.checks).checked.points, 0);
+});
 
 test('the six-act campaign keeps weapon set points, spirit and optional resistances separate', () => {
   const ids = campaignChapters.flatMap(chapter => chapter.rewards.map(reward => reward.id));

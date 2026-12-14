@@ -15,14 +15,15 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
   const override = tree?.overrides?.[id];
   const named = [...(tree?.ascendancyNotables ?? []), ...(tree?.keystones ?? [])]
     .find(node => node.nodeId === id);
-  const startName = id === tree?.classStart ? tree?.classNameZh || tree?.className
-    : id === tree?.ascendancyStart ? tree?.ascendClassNameZh || tree?.ascendClassName : null;
+  const startName = id === tree?.classStart ? (lang === 'en' ? tree?.className : tree?.classNameZh || tree?.className)
+    : id === tree?.ascendancyStart ? (lang === 'en' ? tree?.ascendClassName : tree?.ascendClassNameZh || tree?.ascendClassName) : null;
   const stats = override?.stats ?? named?.stats ?? graphNode?.stats ?? override?.statsZh ?? [];
   const translatedByLang = override?.statsByLang?.[lang] ?? named?.statsByLang?.[lang] ?? graphNode?.statsByLang?.[lang];
   const translated = lang === 'en'
     ? stats
     : (translatedByLang?.length ? translatedByLang : (override?.statsZh ?? named?.statsZh ?? []));
   const pickNodeName = () => {
+    if (startName) return startName;
     if (lang === 'en') return override?.name || named?.name || graphNode?.name || startName;
     return override?.names?.[lang] || named?.names?.[lang] || graphNode?.names?.[lang]
       || startName || override?.nameZh || override?.name || named?.nameZh || graphNode?.name || named?.name;

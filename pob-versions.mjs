@@ -19,8 +19,19 @@ export async function readPobVersions(engineDir, cli) {
   };
 }
 
-function versionStatus(localVersion, remoteVersion) {
-  const comparison = compareL10nPatches(localVersion, remoteVersion);
+export function comparePobEngineVersions(left, right) {
+  const parse = value => /^v?(\d+\.\d+\.\d+[a-z]?)(?:([-+])([\w.-]+))?$/i.exec(String(value ?? '').trim());
+  const a = parse(left);
+  const b = parse(right);
+  if (!a || !b) return null;
+  const comparison = compareL10nPatches(a[1], b[1]);
+  if (comparison) return comparison;
+  const isPreview = match => match[2] === '-' || /(?:^|[.-])(?:dev|alpha|beta|rc|preview)(?:[.-]|\d|$)/i.test(match[3] || '');
+  return Number(isPreview(b)) - Number(isPreview(a));
+}
+
+function versionStatus(localVersion, remoteVersion, compare = compareL10nPatches) {
+  const comparison = compare(localVersion, remoteVersion);
   if (comparison == null) return 'unknown';
   if (comparison < 0) return 'outdated';
   return comparison > 0 ? 'newer' : 'clear';
@@ -46,11 +57,14 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
       const manifest = await fetchWithGithubFallback(fetchRemote, 'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/master/manifest.xml',
         { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? result.body.toString() : '').catch(() => '');
       const version = manifest.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1];
-      if (version) engineRelease = { tag_name: version, html_url: ENGINE_RELEASES };
+      if (version) engineRelease = { tag_name: version, html_url: ENGINE_RELEASES, ref: 'master' };
     }
   }
   const toolRemoteVersion = toolChannel?.version || toolUpdate?.cli?.latest || null;
-  const engineRemoteVersion = engineRelease?.tag_name?.replace(/^v/, '') || engineUpdate?.remotePobVersion || null;
+  const officialVersion = engineRelease?.tag_name?.match(/^v?(\d+\.\d+\.\d+[a-z]?)$/i)?.[1] || null;
+  const cliEngineVersion = /^\d+\.\d+\.\d+[a-z]?$/i.test(engineUpdate?.remotePobVersion || '')
+    ? engineUpdate.remotePobVersion : null;
+  const engineRemoteVersion = officialVersion || cliEngineVersion;
   const toolLocalVersion = local.tool || toolUpdate?.cli?.current || null;
   const engineLocalVersion = local.engine || engineUpdate?.localPobVersion || null;
   return {
@@ -59,10 +73,11 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
     tool: { localVersion: toolLocalVersion, remoteVersion: toolRemoteVersion,
       state: versionStatus(toolLocalVersion, toolRemoteVersion), releaseUrl: TOOL_RELEASES },
     engine: { localVersion: engineLocalVersion, remoteVersion: engineRemoteVersion,
-      state: versionStatus(engineLocalVersion, engineRemoteVersion),
+      state: versionStatus(engineLocalVersion, engineRemoteVersion, comparePobEngineVersions),
       releaseUrl: engineRelease?.html_url || ENGINE_RELEASES,
+      ref: officialVersion ? engineRelease.ref || engineRelease.tag_name : null,
       dataVersion: engineUpdate?.dataVersion || null,
-      source: engineRelease ? 'official' : engineRemoteVersion ? 'pob4agents2' : null },
+      source: officialVersion ? 'official' : engineRemoteVersion ? 'pob4agents2' : null },
     version: local.version,
     cliUpdate: toolUpdate,
     engineUpdate,

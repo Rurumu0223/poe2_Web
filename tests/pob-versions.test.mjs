@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { checkPobVersions } from '../pob-versions.mjs';
+import { checkPobVersions, comparePobEngineVersions } from '../pob-versions.mjs';
 
 test('tool and engine versions are independent and compare actual versions despite contradictory upstream flags', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-versions-'));
@@ -30,6 +30,7 @@ test('tool and engine versions are independent and compare actual versions despi
   assert.equal(remote.engine.localVersion, '0.24.0');
   assert.equal(remote.engine.remoteVersion, '0.25.0');
   assert.equal(remote.engine.source, 'official');
+  assert.equal(remote.engine.ref, 'v0.25.0');
   const unavailable = await checkPobVersions(join(directory, 'missing'), async () => { throw new Error('offline'); },
     { remote: true, fetchRemote: async () => { throw new Error('offline'); } });
   assert.equal(unavailable.tool.state, 'unknown');
@@ -48,4 +49,24 @@ test('a fresh machine can discover PoE2 versions when the GitHub API is rate lim
   assert.equal(result.engine.localVersion, null);
   assert.equal(result.engine.remoteVersion, '0.25.0');
   assert.equal(result.engine.source, 'official');
+  assert.equal(result.engine.ref, 'master');
+});
+
+test('engine version comparison handles development suffixes without accepting tool release tags', () => {
+  assert.equal(comparePobEngineVersions('0.25.0+dev.868135ae474e', '0.26.0'), -1);
+  assert.equal(comparePobEngineVersions('0.26.0+dev.1234567', '0.26.0'), -1);
+  assert.equal(comparePobEngineVersions('0.26.0+build.123', 'v0.26.0'), 0);
+  assert.equal(comparePobEngineVersions('0.27.0+dev.123', '0.26.0'), 1);
+  assert.equal(comparePobEngineVersions('poe2-v0.2.6', '0.26.0'), null);
+});
+
+test('offline official metadata never turns a CLI release tag into the engine target', async () => {
+  const result = await checkPobVersions(join(tmpdir(), 'poe2-no-engine-tag'), async args => {
+    if (args[0] === '--version') return 'pob2 0.2.6 (poe2)';
+    if (args.includes('--cli')) return { cli: { current: '0.2.6', latest: '0.2.7' } };
+    return { localPobVersion: '0.25.0+dev.868135ae474e', remotePobVersion: 'poe2-v0.2.6' };
+  }, { remote: true, fetchRemote: async () => { throw new Error('offline'); } });
+  assert.equal(result.tool.remoteVersion, '0.2.7');
+  assert.equal(result.engine.remoteVersion, null);
+  assert.equal(result.engine.state, 'unknown');
 });

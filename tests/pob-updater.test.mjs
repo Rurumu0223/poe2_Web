@@ -436,3 +436,35 @@ test('engine updates retry GitHub after a structured network failure from the de
   assert.ok(commands.some(args => args[0] === 'update' && !args.includes('--source')));
   assert.ok(commands.some(args => args[0] === 'update' && args.includes('--source') && args.includes('github')));
 });
+
+test('official engine updates pin the detected release instead of reinstalling the tool channel development build', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-pinned-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'PoE2'));
+  const manifest = join(directory, 'PoE2', 'manifest.xml');
+  await writeFile(manifest, '<Version number="0.25.0+dev.868135ae474e"/>');
+  const commands = [];
+  const cli = async args => {
+    commands.push(args);
+    if (args[0] === '--version') return 'pob2 0.2.6 (poe2)';
+    if (args[0] === 'status') return { slots: {} };
+    if (args[0] === 'update') {
+      assert.deepEqual(args, ['update', '--force', '--source', 'github', '--engine-ref', 'v0.26.0']);
+      await writeFile(manifest, '<Version number="0.26.0"/>');
+    }
+    return {};
+  };
+  const updater = createPobUpdater({ exclusive: async action => action(),
+    context: async () => ({ engineDir: directory, runtime: directory, exeDir: join(directory, 'bin') }),
+    cli, invalidate() {}, check: async () => ({
+      tool: { localVersion: '0.2.6', remoteVersion: '0.2.6' },
+      engine: { localVersion: '0.25.0+dev.868135ae474e', remoteVersion: '0.26.0', ref: 'v0.26.0', source: 'official' },
+    }),
+  });
+  const job = updater.start();
+  const deadline = Date.now() + 3000;
+  while (job.status === 'running' && Date.now() < deadline) await delay(5);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.result.after.engine, '0.26.0');
+  assert.equal(commands.filter(args => args[0] === 'update').length, 1);
+});

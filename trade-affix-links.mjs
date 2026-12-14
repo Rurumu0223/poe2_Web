@@ -154,7 +154,7 @@ function foldAccentKey(text) {
     .toLowerCase();
 }
 
-function parseEngineGems(engineDir) {
+export function parseEngineGems(engineDir) {
   const gemsPath = engineDir && join(engineDir, 'PoE2', 'Data', 'Gems.lua');
   if (!gemsPath || !existsSync(gemsPath)) return [];
   const raw = readFileSync(gemsPath, 'utf8');
