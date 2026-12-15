@@ -12,6 +12,52 @@ import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mj
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
 const spec = { realm: 'intl', league: 'Standard', category: 'weapon.twosword', stats: [] };
 
+test('base selection and rarity compile independently into the official search and saved wishlist', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-rarity-'));
+  t.after(async () => { await unlink(join(dataDir, '.trade-wishlist.json')); await rmdir(dataDir); });
+  const localCtx = { ...ctx, dataDir };
+  for (const rarity of ['normal', 'magic', 'rare', 'unique', 'nonunique']) {
+    const input = { ...spec, category: 'armour.gloves', baseName: 'Linen Wraps', limitBaseType: true, rarity };
+    const compiled = compileTradeLink(input, localCtx);
+    assert.equal(compiled.ready, true);
+    assert.equal(compiled.queryPayload.query.type, 'Linen Wraps');
+    assert.deepEqual(compiled.queryPayload.query.filters.type_filters.filters, {
+      category: { option: 'armour.gloves' }, rarity: { option: rarity },
+    });
+    assert.equal(compiled.appliedSummary.rarity, rarity);
+    assert.deepEqual(JSON.parse(new URL(compiled.tradeUrl).searchParams.get('q')), compiled.queryPayload);
+    const saved = await upsertTradeWishlistItem(localCtx, { spec: input });
+    const restored = (await listTradeWishlist(localCtx)).items.find(item => item.id === saved.item.id);
+    assert.equal(restored.spec.rarity, rarity);
+    assert.equal(restored.compiled.appliedSummary.rarity, rarity);
+    assert.equal(JSON.parse(new URL(restored.compiled.tradeUrl).searchParams.get('q')).query.filters.type_filters.filters.rarity.option, rarity);
+  }
+});
+
+test('legacy drafts retain open rarity while invalid or conflicting rarity filters are blocked', () => {
+  const legacy = compileTradeLink({ ...spec, source: { rarity: 'RARE' } }, ctx);
+  assert.equal(legacy.ready, true);
+  assert.equal(legacy.queryPayload.query.filters.type_filters.filters.rarity, undefined);
+  assert.equal(compileTradeLink({ ...spec, isUnique: true, uniqueName: 'Hiltless' }, ctx)
+    .queryPayload.query.filters.type_filters.filters.rarity.option, 'unique');
+  for (const input of [
+    { ...spec, rarity: 'invalid' },
+    { ...spec, rarity: false },
+    { ...spec, rarity: 0 },
+    { ...spec, rarity: ['rare'] },
+    { ...spec, rarity: 'rare', isUnique: true, uniqueName: 'Hiltless' },
+    { ...spec, category: 'gem.activegem', rarity: 'rare' },
+  ]) {
+    const result = compileTradeLink({ ...input, allowDropUnresolved: true }, ctx);
+    assert.equal(result.ready, false);
+    assert.equal(result.tradeUrl, null);
+    assert.ok(result.unresolvedFilters.some(filter => filter.blocking && filter.text === '装备品阶'));
+  }
+  const batch = compileTradeBatch({ items: [{ schemaVersion: 'poe2-trade-filter/1.0', rarity: 'rare', stats: [] }] }, ctx);
+  assert.equal(batch.items[0].ok, true);
+  assert.equal(batch.items[0].linkResult.appliedSummary.rarity, 'rare');
+});
+
 test('weapon damage uses native equipment filters and preserves decimals, zero and max-only ranges', () => {
   const equipmentFilters = {
     damage: { min: '776.5', max: '' }, dps: { min: 1211.34, max: 1500.125 },

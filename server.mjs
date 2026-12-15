@@ -22,7 +22,7 @@ import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, reloadTreeData, treeAtlases } from './tree.mjs';
 import { encyclopediaEntry, searchEncyclopedia } from './encyclopedia.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeAffixes, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan, UpgradeProblemInputError } from './upgrade-planner.mjs';
 import { buildRealPositionCatalog, summarizePositionPotentials } from './upgrade-catalog-builder.mjs';
@@ -35,6 +35,7 @@ import { createPobUpdater } from './pob-updater.mjs';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './dist/poe-ninja-character.js';
 import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
 import { assessCampaignRewards, campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
+import { cmpSemver } from './semver.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -53,21 +54,13 @@ function readVerFrom(dir) {
   }
 }
 
-function cmpSemver(a, b) {
-  const pa = String(a ?? '0.0.0').replace(/^v/i, '').split('.').map(n => Number(n) || 0);
-  const pb = String(b ?? '0.0.0').replace(/^v/i, '').split('.').map(n => Number(n) || 0);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
-  }
-  return 0;
-}
-
 let delegatedToOverlay = false;
 if (!runningFromOverlay && process.env.POE2_SKIP_APP_OVERLAY !== '1' && existsSync(overlayEntry)) {
   const overlayMan = readVerFrom(overlayRoot);
   const bundledMan = readVerFrom(root);
+  const overlayComparison = cmpSemver(overlayMan?.version, bundledMan?.version);
   const overlayIsEligible = !bundledMan?.version || !overlayMan?.version
-    || cmpSemver(overlayMan.version, bundledMan.version) >= 0;
+    || (Number.isFinite(overlayComparison) && overlayComparison >= 0);
   if (overlayIsEligible) {
     process.env.POE2_BASE_ROOT = baseRoot;
     try {
@@ -144,7 +137,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -158,6 +151,7 @@ const staticFiles = new Map([
   ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['dist', 'styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['dist', 'app.js', 'text/javascript; charset=utf-8']],
+  ['/update-indicator.js', ['dist', 'update-indicator.js', 'text/javascript; charset=utf-8']],
   ['/campaign-rewards.js', ['dist', 'campaign-rewards.js', 'text/javascript; charset=utf-8']],
   ['/campaign-rewards-panel.js', ['dist', 'campaign-rewards-panel.js', 'text/javascript; charset=utf-8']],
   ['/poe-ninja-character.js', ['dist', 'poe-ninja-character.js', 'text/javascript; charset=utf-8']],
@@ -1123,12 +1117,16 @@ const server = createServer(async (request, response) => {
       const slug = url.searchParams.get('slug') || null;
       const isUnique = url.searchParams.get('isUnique') === '1' || url.searchParams.get('isUnique') === 'true';
       const ctx = { baseRoot, dataDir: dataRoot, installRoot };
-      const search = { query, domain, limit, category, baseName, limitBaseType, slug, isUnique };
+      const search = { query, domain, limit, category, baseName, limitBaseType, slug, isUnique,
+        offset: Number(url.searchParams.get('offset') || 0),
+        statCategory: url.searchParams.get('statCategory') || '',
+        affixType: url.searchParams.get('affixType') || '',
+        availableOnly: url.searchParams.get('availableOnly') === '1',
+        includeAffixes: url.searchParams.get('includeAffixes') === '1',
+        lockPoolSlug: url.searchParams.get('lockPoolSlug') === '1',
+        uniqueName: url.searchParams.get('uniqueName') || null,
+      };
       const result = searchTradeStats(ctx, search);
-      if (url.searchParams.get('includeAffixes') === '1') {
-        result.affixes = searchTradeAffixes(ctx, { ...search, limit: 6,
-          lockPoolSlug: url.searchParams.get('lockPoolSlug') === '1' });
-      }
       return sendJson(response, 200, result);
     }
     if (request.method === 'GET' && url.pathname === '/api/trade/bases') {

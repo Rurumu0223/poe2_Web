@@ -49,7 +49,22 @@ test('a fresh machine can discover PoE2 versions when the GitHub API is rate lim
   assert.equal(result.engine.localVersion, null);
   assert.equal(result.engine.remoteVersion, '0.25.0');
   assert.equal(result.engine.source, 'official');
-  assert.equal(result.engine.ref, 'master');
+  assert.equal(result.engine.ref, 'v0.25.0');
+});
+
+test('development manifest versions are not treated as installable PoB2 targets', async () => {
+  const result = await checkPobVersions(join(tmpdir(), 'poe2-development-engine'), async args => {
+    if (args[0] === '--version') return 'pob2 0.2.6 (poe2)';
+    if (args.includes('--cli')) return { cli: { current: '0.2.6', latest: '0.2.6' } };
+    return { localPobVersion: '0.25.0+dev.868135ae474e', remotePobVersion: '0.26.0+dev.1234567' };
+  }, { remote: true, fetchRemote: async url => {
+    if (url.includes('api.github.com')) return { ok: false, status: 403 };
+    if (url.endsWith('/pob2.json')) return { ok: true, body: JSON.stringify({ version: '0.2.6' }) };
+    return { ok: true, body: Buffer.from('<PoBVersion><Version number="0.26.0+dev.1234567" /></PoBVersion>') };
+  } });
+  assert.equal(result.engine.remoteVersion, null);
+  assert.equal(result.engine.ref, null);
+  assert.equal(result.engine.state, 'unknown');
 });
 
 test('engine version comparison handles development suffixes without accepting tool release tags', () => {
@@ -69,4 +84,19 @@ test('offline official metadata never turns a CLI release tag into the engine ta
   assert.equal(result.tool.remoteVersion, '0.2.7');
   assert.equal(result.engine.remoteVersion, null);
   assert.equal(result.engine.state, 'unknown');
+});
+
+test('a stable CLI engine target is pinned to its matching release tag', async () => {
+  const result = await checkPobVersions(join(tmpdir(), 'poe2-stable-cli-engine'), async args => {
+    if (args[0] === '--version') return 'pob2 0.2.6 (poe2)';
+    if (args.includes('--cli')) return { cli: { current: '0.2.6', latest: '0.2.6' } };
+    return { localPobVersion: '0.25.0+dev.868135ae474e', remotePobVersion: '0.26.0' };
+  }, { remote: true, fetchRemote: async url => {
+    if (url.includes('api.github.com')) return { ok: false, status: 403 };
+    if (url.endsWith('/pob2.json')) return { ok: true, body: JSON.stringify({ version: '0.2.6' }) };
+    return { ok: true, body: Buffer.from('<PoBVersion><Version number="0.26.0+dev.1234567" /></PoBVersion>') };
+  } });
+  assert.equal(result.engine.remoteVersion, '0.26.0');
+  assert.equal(result.engine.ref, 'v0.26.0');
+  assert.equal(result.engine.source, 'pob4agents2');
 });

@@ -28,8 +28,8 @@
       <button class="nav-item" data-page="encyclopedia" type="button" aria-label="编年史" title="编年史">
         <span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">编年史</span>
       </button>
-      <button class="nav-item" data-page="updates" type="button" aria-label="版本更新" title="版本更新">
-        <span class="nav-icon" aria-hidden="true">⟳</span><span class="nav-label">版本更新</span>
+      <button class="nav-item" id="nav-updates" data-page="updates" type="button" aria-label="版本更新" title="版本更新">
+        <span class="nav-icon" aria-hidden="true">⟳</span><span class="nav-label">版本更新</span><span class="nav-update-badge" id="nav-update-badge" aria-hidden="true" hidden>有更新</span>
       </button>
       <button class="nav-item" data-page="setup" type="button" aria-label="环境配置" title="环境配置">
         <span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">环境配置</span>
@@ -551,6 +551,10 @@
           <span id="trade-lbl-category">装备类别</span>
           <select id="trade-category"></select>
         </label>
+        <label class="trade-field" id="trade-rarity-field">
+          <span id="trade-lbl-rarity">装备品阶</span>
+          <select id="trade-rarity"></select>
+        </label>
         <label class="trade-field">
           <span id="trade-lbl-status">挂单类型</span>
           <select id="trade-status-opt">
@@ -749,10 +753,35 @@
             <button class="button" id="trade-clear-stats" type="button">清空词条</button>
           </div>
         </div>
-        <div class="trade-search-wrap">
-          <input id="trade-stat-search" class="trade-stat-search" type="search" autocomplete="off" placeholder="搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、电抗、护盾）…">
-          <div id="trade-search-results" class="trade-search-results" hidden></div>
+        <div class="trade-stat-tools">
+          <div class="trade-search-wrap">
+            <input id="trade-stat-search" class="trade-stat-search" type="search" autocomplete="off" placeholder="搜索并添加词条（支持简中 / 繁中 / English / 别名如 跑速、电抗、护盾）…">
+            <div id="trade-search-results" class="trade-search-results" hidden></div>
+          </div>
+          <button class="button trade-base-browser-toggle" id="trade-open-stat-browser" type="button" aria-expanded="false" aria-controls="trade-stat-browser">按分类添加词条 ▾</button>
         </div>
+        <section class="trade-stat-browser" id="trade-stat-browser" hidden>
+          <div class="trade-base-browser-head">
+            <div class="trade-base-browser-title-wrap">
+              <strong id="trade-stat-browser-title">词条分类</strong>
+              <span class="trade-base-browser-count" id="trade-stat-browser-count" aria-live="polite"></span>
+            </div>
+            <div class="trade-base-browser-tools">
+              <label class="trade-checkbox">
+                <input id="trade-stat-available-only" type="checkbox">
+                <span id="trade-stat-available-label">仅匹配当前词池</span>
+              </label>
+              <button class="button icon-button trade-del-btn" id="trade-close-stat-browser" type="button" aria-label="收起">×</button>
+            </div>
+          </div>
+          <div class="trade-base-subtypes" id="trade-stat-categories"></div>
+          <div class="trade-stat-affix-filter">
+            <span class="trade-stat-affix-filter-label" id="trade-stat-affix-label"></span>
+            <div class="trade-base-subtypes" id="trade-stat-affix-types"></div>
+          </div>
+          <div class="trade-stat-grid" id="trade-stat-grid"></div>
+          <button class="button trade-stat-more" id="trade-stat-more" type="button" hidden>加载更多词条</button>
+        </section>
         <div class="trade-added-damage" id="trade-added-damage" hidden>
           <div>
             <strong id="trade-added-damage-summary"></strong>

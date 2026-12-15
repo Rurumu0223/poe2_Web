@@ -69,7 +69,7 @@ export function resolveWishlistIcons(spec) {
     : (catFallback !== primary ? catFallback : 'Sapphire');
   const rarity = spec?.isUnique
     ? 'unique'
-    : String(spec?.source?.rarity || 'rare').toLowerCase();
+    : (['normal', 'magic', 'rare', 'unique'].includes(spec?.rarity) ? spec.rarity : String(spec?.source?.rarity || 'rare').toLowerCase());
   return { iconName: primary, fallbackIconName: secondary, rarity };
 }
 
@@ -136,7 +136,7 @@ function normalizeStore(raw) {
   };
 }
 
-const COMPILED_WISHLIST_VERSION = 6;
+const COMPILED_WISHLIST_VERSION = 7;
 
 async function readStore(ctx, lang = 'cn') {
   const p = filePathFor(ctx.dataDir);

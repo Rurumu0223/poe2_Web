@@ -34,6 +34,21 @@ const TRADE_UI = {
     verifiedBadge: '已核驗預填',
     unverifiedBadge: '預留 · 入口+清單',
     category: '裝備類別',
+    rarity: '裝備品階',
+    rarityAny: '不限品階',
+    rarityNonunique: '非傳奇',
+    statBrowserOpen: '按分類添加詞條 ▾',
+    statBrowserClose: '收起詞條分類 ▴',
+    statBrowserTitle: '詞條分類',
+    statAvailableOnly: '僅匹配目前詞池',
+    statAffixTypeLabel: '詞綴位置',
+    statAffixAll: '全部',
+    statPrefix: '前綴',
+    statSuffix: '後綴',
+    statBrowserCount: (shown, total, matched) => `已載入 ${shown} / ${total} 條 · 詞池匹配 ${matched} 條`,
+    statMore: '載入更多詞條',
+    statLoading: '正在載入詞條…',
+    statSearchError: '詞條載入失敗，請重試。',
     limitBase: '限定此底材',
     baseBrowserOpen: '按基底分類選底材 ▾',
     baseBrowserClose: '收起底材清單 ▴',
@@ -226,6 +241,21 @@ const TRADE_UI = {
     verifiedBadge: '已核验预填',
     unverifiedBadge: '预留 · 入口+清单',
     category: '装备类别',
+    rarity: '装备品阶',
+    rarityAny: '不限品阶',
+    rarityNonunique: '非传奇',
+    statBrowserOpen: '按分类添加词条 ▾',
+    statBrowserClose: '收起词条分类 ▴',
+    statBrowserTitle: '词条分类',
+    statAvailableOnly: '仅匹配当前词池',
+    statAffixTypeLabel: '词缀位置',
+    statAffixAll: '全部',
+    statPrefix: '前缀',
+    statSuffix: '后缀',
+    statBrowserCount: (shown, total, matched) => `已加载 ${shown} / ${total} 条 · 词池匹配 ${matched} 条`,
+    statMore: '加载更多词条',
+    statLoading: '正在加载词条…',
+    statSearchError: '词条加载失败，请重试。',
     limitBase: '限定此底材',
     baseBrowserOpen: '按基底分类选底材 ▾',
     baseBrowserClose: '收起底材清单 ▴',
@@ -418,6 +448,21 @@ const TRADE_UI = {
     verifiedBadge: 'Prefill Verified',
     unverifiedBadge: 'Portal + Checklist',
     category: 'Category',
+    rarity: 'Item rarity',
+    rarityAny: 'Any rarity',
+    rarityNonunique: 'Non-unique',
+    statBrowserOpen: 'Browse stat categories ▾',
+    statBrowserClose: 'Hide stat categories ▴',
+    statBrowserTitle: 'Stat categories',
+    statAvailableOnly: 'Matched to current pool',
+    statAffixTypeLabel: 'Affix side',
+    statAffixAll: 'All',
+    statPrefix: 'Prefixes',
+    statSuffix: 'Suffixes',
+    statBrowserCount: (shown, total, matched) => `${shown} / ${total} loaded · ${matched} pool matches`,
+    statMore: 'Load more stats',
+    statLoading: 'Loading stats…',
+    statSearchError: 'Could not load stats. Please retry.',
     limitBase: 'Restrict to this Base Type',
     baseBrowserOpen: 'Browse Bases by Type ▾',
     baseBrowserClose: 'Hide Base Browser ▴',
@@ -646,6 +691,12 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   let compileTimer = null;
   let searchTimer = null;
   let statSearchSeq = 0;
+  let statSearchData = null;
+  let statSearchPending = false;
+  let statBrowserOpen = false;
+  let activeStatCategory = '';
+  let activeStatAffixType = '';
+  let baseBrowserSeq = 0;
   let uniqueSearchTimer = null;
   let gemSearchTimer = null;
   const isGemDraft = () => Boolean(draft && (draft.isGem || String(draft.category || '').startsWith('gem')));
@@ -807,6 +858,17 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     $('trade-lbl-realm').textContent = t.realm;
     $('trade-lbl-league').textContent = t.league;
     $('trade-lbl-category').textContent = t.category;
+    $('trade-lbl-rarity').textContent = t.rarity;
+    const raritySelect = $('trade-rarity');
+    raritySelect.replaceChildren(...[
+      ['', t.rarityAny], ...Object.entries(t.rarityLabels).map(([value, label]) => [value.toLowerCase(), label]),
+      ['nonunique', t.rarityNonunique],
+    ].map(([value, label]) => {
+      const option = make('option', '', label);
+      option.value = value;
+      return option;
+    }));
+    raritySelect.value = draft?.isUnique ? 'unique' : (draft?.rarity || '');
     $('trade-lbl-ilvl').textContent = t.ilvlMin;
     $('trade-lbl-corrupted').textContent = t.corrupted;
     $('trade-lbl-price').textContent = t.priceMax;
@@ -824,6 +886,11 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     $('trade-unique-picker-label').textContent = t.uniquePickerLabel;
     $('trade-unique-search').placeholder = t.uniqueSearchPlaceholder;
     $('trade-stat-search').placeholder = t.searchPlaceholder;
+    $('trade-open-stat-browser').textContent = statBrowserOpen ? t.statBrowserClose : t.statBrowserOpen;
+    $('trade-stat-browser-title').textContent = t.statBrowserTitle;
+    $('trade-stat-available-label').textContent = t.statAvailableOnly;
+    renderStatAffixFilters();
+    $('trade-close-stat-browser').setAttribute('aria-label', t.statBrowserClose);
     $('trade-preview-heading').textContent = t.previewHeading;
     $('trade-copy-btn').textContent = t.copyBtn;
     const wlLabelIn = $('trade-wishlist-label');
@@ -945,7 +1012,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     const rarity = draft.isGem || String(draft.category || '').startsWith('gem')
       ? 'GEM'
-      : (draft.isUnique ? 'UNIQUE' : (src.rarity === 'UNIQUE' ? 'RARE' : src.rarity));
+      : (draft.isUnique ? 'UNIQUE' : (draft.rarity?.toUpperCase() || (src.rarity === 'UNIQUE' ? 'RARE' : src.rarity)));
     if (rarity === 'GEM') {
       const p = make('span', 'trade-meta-pill', t.gemPill);
       p.dataset.rarity = 'gem';
@@ -1054,6 +1121,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (gemPanel) gemPanel.hidden = !gemMode;
     const ilvlField = $('trade-ilvl-field');
     if (ilvlField) ilvlField.hidden = gemMode;
+    $('trade-rarity-field').hidden = gemMode;
+    $('trade-rarity').value = draft.isUnique ? 'unique' : (draft.rarity || '');
     const subbar = $('trade-subbar');
     if (subbar) subbar.hidden = gemMode;
     const uniqueWrap = $('trade-unique-picker-wrap');
@@ -1062,6 +1131,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (affixSec) affixSec.hidden = gemMode;
     if (gemMode) {
       if (baseBrowserOpen) setBaseBrowserOpen(false);
+      if (statBrowserOpen) setStatBrowserOpen(false);
       const gemSearchIn = $('trade-gem-search');
       if (gemSearchIn && document.activeElement !== gemSearchIn) {
         gemSearchIn.value = draft.gemName
@@ -1837,6 +1907,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   }
 
   function reevaluateDraftStats(autoDisableForeign = true, edited = true) {
+    refreshStatCandidates();
     pendingTarget = refreshDraftStats(autoDisableForeign, edited);
     return pendingTarget;
   }
@@ -1854,6 +1925,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           isUnique: draft.isUnique,
+          rarity: draft.rarity || '',
           uniqueName: draft.uniqueName || null,
           category: draft.category,
           baseName: draft.baseName,
@@ -1897,6 +1969,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       const detail = await api('/api/trade/uniques/detail?name=' + encodeURIComponent(uniqueName));
       if (seq !== evaluateSeq || !dialog.open) return;
       draft.isUnique = true;
+      draft.rarity = 'unique';
       draft.uniqueName = detail.name;
       draft.baseName = detail.baseName;
       draft.category = detail.category || draft.category;
@@ -1985,126 +2058,246 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
   }
 
-  async function runStatSearch(q) {
-    const box = $('trade-search-results');
+  function addStatOption(item) {
+    if (!draft) return;
+    const hybridGroupId = item.parts?.length > 1 ? `hyb_${crypto.randomUUID()}` : null;
+    for (const part of (item.parts ?? [item])) {
+      const ladder = part.tierLadder || null;
+      let targetGroup = 'other';
+      if (item.kind === 'affix') targetGroup = item.affixType;
+      else if (ladder?.foreignUnique) targetGroup = 'other';
+      else if (draft.isUnique || draft.rarity === 'unique') targetGroup = 'unique';
+      else if (part.domain === 'rune' || part.domain === 'augment') targetGroup = 'rune';
+      else if (part.domain === 'implicit' || part.domain === 'enchant') targetGroup = 'implicit';
+      else if (ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
+        targetGroup = ladder.affixType;
+      }
+      draft.stats.push({
+        rowId: `custom_${crypto.randomUUID()}`,
+        enabled: !ladder?.foreignUnique,
+        group: targetGroup,
+        affixType: item.affixType || ladder?.affixType || part.domain,
+        isHybridPart: Boolean(hybridGroupId),
+        hybridGroupId,
+        modId: item.modId ?? null,
+        affixLinkKey: item.affixLinkKey ?? null,
+        matchMethod: item.kind === 'affix' ? 'affix-id' : null,
+        tagKeys: [],
+        tier: null,
+        tierLabel: null,
+        statId: part.id,
+        domain: part.domain,
+        matchStatus: 'matched',
+        reason: null,
+        candidates: [],
+        actualValues: [],
+        min: null,
+        max: null,
+        weight: 1,
+        groupRole: 'main',
+        textByLang: part.texts,
+        officialTextByLang: part.texts,
+        tierLadder: ladder,
+      });
+    }
+    if (!statBrowserOpen) {
+      $('trade-stat-search').value = '';
+      invalidateStatCandidates();
+    }
+    renderStatsList();
+    scheduleCompile();
+  }
+
+  function makeStatOption(item) {
     const l = lang();
     const t = ui();
+    const btn = make('button', 'trade-search-option');
+    btn.type = 'button';
+    btn.dataset.statId = item.id;
+    const info = item.slotInfo;
+    if (info?.poolChecked) btn.classList.add(info.available ? 'is-slot-available' : 'is-slot-unavailable');
+    const dom = item.kind === 'affix'
+      ? (t.hybridGroup[item.affixType] || t.hybridGroup.other)
+      : (meta?.domainLabels?.[item.domain]?.[l] || item.domain);
+    const primary = item.texts?.[l] || item.texts?.en;
+    const secondary = primary !== item.texts?.en ? item.texts?.en : '';
+    const top = make('div', 'trade-search-opt-top');
+    const left = make('div', 'trade-search-opt-left');
+    left.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
+    top.append(left);
+    if (info?.foreignUnique && info.exclusiveOwners?.length) {
+      top.append(make('span', 'trade-search-slot-pill is-foreign-unique', t.searchUniqueExcl(formatOwnerList(info.exclusiveOwners))));
+    } else if (info?.poolChecked) {
+      let pillText = t.searchUnavailable;
+      let pillCls = 'trade-search-slot-pill is-unavailable';
+      if (info.available) {
+        pillCls = 'trade-search-slot-pill is-ok';
+        pillText = t.searchAvail(info.maxRoll);
+        if (info.affixType === 'prefix') {
+          pillText = info.maxRoll != null ? t.searchPrefix(info.maxRoll) : t.groups.prefix;
+          pillCls = 'trade-search-slot-pill is-prefix';
+        } else if (info.affixType === 'suffix') {
+          pillText = info.maxRoll != null ? t.searchSuffix(info.maxRoll) : t.groups.suffix;
+          pillCls = 'trade-search-slot-pill is-suffix';
+        }
+      }
+      top.append(make('span', pillCls, pillText));
+    }
+    btn.append(top);
+    if (secondary) btn.append(make('small', '', secondary));
+    btn.addEventListener('click', () => addStatOption(item));
+    return btn;
+  }
+
+  function renderStatCandidates() {
+    const t = ui();
+    const data = statSearchData;
+    const box = statBrowserOpen ? $('trade-stat-grid') : $('trade-search-results');
+    const scrollTop = box.scrollTop;
+    box.replaceChildren(...(data?.options ?? []).map(makeStatOption));
+    if (!data?.options?.length) box.append(make('div', 'trade-search-empty', statSearchPending ? t.statLoading : t.noResults));
+    const more = $('trade-stat-more');
+    more.hidden = !statBrowserOpen || data?.nextOffset == null;
+    more.disabled = statSearchPending;
+    more.textContent = statSearchPending ? t.statLoading : t.statMore;
+    if (!statBrowserOpen && data?.nextOffset != null) {
+      const btn = make('button', 'button trade-stat-more', statSearchPending ? t.statLoading : t.statMore);
+      btn.type = 'button';
+      btn.disabled = statSearchPending;
+      btn.addEventListener('click', () => runStatSearch($('trade-stat-search').value, true));
+      box.append(btn);
+    }
+    box.scrollTop = scrollTop;
+    if (!statBrowserOpen) return;
+    const matchedCount = activeStatCategory
+      ? data?.categories.find(category => category.id === activeStatCategory)?.availableCount : data?.availableTotal;
+    $('trade-stat-browser-count').textContent = data
+      ? t.statBrowserCount(data.options.length, data.total, matchedCount ?? 0) : t.statLoading;
+    renderStatAffixFilters();
+    if (!data) return;
+    const only = $('trade-stat-available-only');
+    only.disabled = !data?.poolScoped;
+    const allCount = only.checked ? data?.availableTotal : data?.allCount;
+    const categories = [{ id: '', labels: { [lang()]: t.baseAllSub(allCount ?? 0) } }, ...(data?.categories ?? [])];
+    $('trade-stat-categories').replaceChildren(...categories.map(category => {
+      const count = only.checked ? category.availableCount : category.count;
+      const label = category.labels?.[lang()] || category.labels?.en || category.id;
+      const text = category.id ? `${label} · ${count}` : label;
+      const btn = make('button', 'trade-base-sub-pill' + (activeStatCategory === category.id ? ' is-active' : ''), text);
+      btn.type = 'button';
+      btn.dataset.statCategory = category.id;
+      btn.setAttribute('aria-pressed', String(activeStatCategory === category.id));
+      btn.disabled = Boolean(category.id && !count);
+      btn.addEventListener('click', () => {
+        activeStatCategory = category.id;
+        runStatSearch($('trade-stat-search').value);
+      });
+      return btn;
+    }));
+  }
+
+  function renderStatAffixFilters() {
+    const label = $('trade-stat-affix-label');
+    const container = $('trade-stat-affix-types');
+    if (!label || !container) return;
+    const t = ui();
+    label.textContent = t.statAffixTypeLabel;
+    const options = [
+      { id: '', text: t.statAffixAll },
+      { id: 'prefix', text: t.statPrefix },
+      { id: 'suffix', text: t.statSuffix },
+    ];
+    container.replaceChildren(...options.map(option => {
+      const button = make('button', 'trade-base-sub-pill trade-stat-affix-type', option.text);
+      button.type = 'button';
+      button.dataset.affixType = option.id || 'all';
+      button.setAttribute('aria-pressed', String(activeStatAffixType === option.id));
+      button.classList.toggle('is-active', activeStatAffixType === option.id);
+      button.addEventListener('click', () => {
+        activeStatAffixType = option.id;
+        runStatSearch($('trade-stat-search').value);
+      });
+      return button;
+    }));
+  }
+
+  function invalidateStatCandidates() {
+    ++statSearchSeq;
+    clearTimeout(searchTimer);
+    statSearchData = null;
+    statSearchPending = false;
+    $('trade-search-results').hidden = true;
+    $('trade-stat-grid').replaceChildren();
+    $('trade-stat-more').hidden = true;
+  }
+
+  function refreshStatCandidates() {
+    const wasVisible = !$('trade-search-results').hidden || document.activeElement === $('trade-stat-search');
+    invalidateStatCandidates();
+    if (isGemDraft()) return;
+    if (statBrowserOpen || wasVisible) runStatSearch($('trade-stat-search').value);
+  }
+
+  function setStatBrowserOpen(open) {
+    statBrowserOpen = Boolean(open);
+    $('trade-stat-browser').hidden = !statBrowserOpen;
+    $('trade-open-stat-browser').setAttribute('aria-expanded', String(statBrowserOpen));
+    $('trade-open-stat-browser').textContent = statBrowserOpen ? ui().statBrowserClose : ui().statBrowserOpen;
+    invalidateStatCandidates();
+    if (statBrowserOpen) runStatSearch($('trade-stat-search').value);
+  }
+
+  async function runStatSearch(q, append = false) {
+    if (!draft || isGemDraft()) return;
+    if (append && (statSearchPending || statSearchData?.nextOffset == null)) return;
+    clearTimeout(searchTimer);
     const requestedDraft = draft;
     const seq = ++statSearchSeq;
+    const previous = append ? statSearchData : null;
+    const box = statBrowserOpen ? $('trade-stat-grid') : $('trade-search-results');
+    statSearchPending = true;
+    if (!append) {
+      statSearchData = null;
+      box.scrollTop = 0;
+    }
+    renderStatCandidates();
+    if (!statBrowserOpen) box.hidden = false;
     try {
-      const params = new URLSearchParams({ q, limit: '20', includeAffixes: '1' });
+      const params = new URLSearchParams({ q, limit: '30', offset: String(previous?.nextOffset ?? 0), includeAffixes: '1' });
+      if (statBrowserOpen && activeStatCategory) params.set('statCategory', activeStatCategory);
+      if (statBrowserOpen && activeStatAffixType) params.set('affixType', activeStatAffixType);
+      if (statBrowserOpen && $('trade-stat-available-only').checked) params.set('availableOnly', '1');
       if (draft?.category) params.set('category', draft.category);
       if (draft?.baseName) params.set('baseName', draft.baseName);
       if (draft?.limitBaseType) params.set('limitBaseType', '1');
       if (draft?.lockPoolSlug) params.set('lockPoolSlug', '1');
       if (draft?.source?.slug) params.set('slug', draft.source.slug);
-      if (draft?.isUnique) params.set('isUnique', '1');
+      if (draft?.isUnique || draft?.rarity === 'unique') params.set('isUnique', '1');
+      if (draft?.uniqueName) params.set('uniqueName', draft.uniqueName);
 
       const res = await api('/api/trade/stats/search?' + params.toString());
       if (seq !== statSearchSeq || requestedDraft !== draft || $('trade-stat-search').value !== q) return;
-      const options = [...(res.affixes ?? []), ...(res.items ?? [])].slice(0, 20);
-      if (!options.length) {
-        box.replaceChildren(make('div', 'trade-search-empty', t.noResults));
-        box.hidden = false;
-        return;
+      if (statBrowserOpen && !res.poolScoped && $('trade-stat-available-only').checked) {
+        $('trade-stat-available-only').checked = false;
+        return runStatSearch(q);
       }
-      const domLabels = meta?.domainLabels ?? {};
-      box.replaceChildren(...options.map(item => {
-        const btn = make('button', 'trade-search-option');
-        btn.type = 'button';
-        const info = item.slotInfo;
-        if (info?.poolChecked && !info.available) btn.classList.add('is-slot-unavailable');
-
-        const dom = item.kind === 'affix'
-          ? (t.hybridGroup[item.affixType] || t.hybridGroup.other)
-          : (domLabels[item.domain]?.[l] || item.domain);
-        const primary = item.texts?.[l] || item.texts?.en;
-        const secondary = primary !== item.texts?.en ? item.texts?.en : '';
-        const top = make('div', 'trade-search-opt-top');
-        const left = make('div', 'trade-search-opt-left');
-        left.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
-        top.append(left);
-
-        if (info?.foreignUnique && info.exclusiveOwners?.length) {
-          top.append(make('span', 'trade-search-slot-pill is-foreign-unique', t.searchUniqueExcl(formatOwnerList(info.exclusiveOwners))));
-        } else if (info?.poolChecked) {
-          let pillText = '';
-          let pillCls = 'trade-search-slot-pill';
-          if (!info.available) {
-            pillText = t.searchUnavailable;
-            pillCls += ' is-unavailable';
-          } else if (info.affixType === 'prefix') {
-            pillText = info.maxRoll != null ? t.searchPrefix(info.maxRoll) : t.groups.prefix;
-            pillCls += ' is-prefix';
-          } else if (info.affixType === 'suffix') {
-            pillText = info.maxRoll != null ? t.searchSuffix(info.maxRoll) : t.groups.suffix;
-            pillCls += ' is-suffix';
-          } else {
-            pillText = t.searchAvail(info.maxRoll);
-            pillCls += ' is-ok';
-          }
-          top.append(make('span', pillCls, pillText));
-        }
-        btn.append(top);
-        if (secondary) btn.append(make('small', '', secondary));
-
-        btn.addEventListener('click', () => {
-          const hybridGroupId = item.parts?.length > 1 ? `hyb_${crypto.randomUUID()}` : null;
-          for (const part of (item.parts ?? [item])) {
-            const ladder = part.tierLadder || null;
-            let targetGroup = 'other';
-            if (item.kind === 'affix') targetGroup = item.affixType;
-            else if (ladder?.foreignUnique) targetGroup = 'other';
-            else if (draft.isUnique) targetGroup = 'unique';
-            else if (part.domain === 'rune' || part.domain === 'augment') targetGroup = 'rune';
-            else if (part.domain === 'implicit' || part.domain === 'enchant') targetGroup = 'implicit';
-            else if (ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
-              targetGroup = ladder.affixType;
-            }
-            draft.stats.push({
-              rowId: `custom_${crypto.randomUUID()}`,
-              enabled: !ladder?.foreignUnique,
-              group: targetGroup,
-              affixType: item.affixType || ladder?.affixType || part.domain,
-              isHybridPart: Boolean(hybridGroupId),
-              hybridGroupId,
-              modId: item.modId ?? null,
-              affixLinkKey: item.affixLinkKey ?? null,
-              matchMethod: item.kind === 'affix' ? 'affix-id' : null,
-              tagKeys: [],
-              tier: null,
-              tierLabel: null,
-              statId: part.id,
-              domain: part.domain,
-              matchStatus: 'matched',
-              reason: null,
-              candidates: [],
-              actualValues: [],
-              min: null,
-              max: null,
-              weight: 1,
-              groupRole: 'main',
-              textByLang: part.texts,
-              officialTextByLang: part.texts,
-              tierLadder: ladder,
-            });
-          }
-          $('trade-stat-search').value = '';
-          box.hidden = true;
-          renderStatsList();
-          scheduleCompile();
-        });
-        return btn;
-      }));
-      box.hidden = false;
+      statSearchPending = false;
+      statSearchData = { ...res, options: [...(previous?.options ?? []), ...res.options] };
+      renderStatCandidates();
     } catch {
       if (seq !== statSearchSeq || requestedDraft !== draft) return;
-      box.hidden = true;
+      statSearchPending = false;
+      if (previous) {
+        statSearchData = previous;
+        renderStatCandidates();
+      } else box.replaceChildren(make('div', 'trade-search-empty', ui().statSearchError));
+      onNotice?.(ui().statSearchError);
     }
   }
 
   function selectBaseItem(base) {
     if (!draft || !base) return;
+    if (draft.isUnique) draft.rarity = '';
     draft.isUnique = false;
     draft.uniqueName = null;
     draft.category = base.category || draft.category;
@@ -2112,6 +2305,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.baseName = base.name;
     draft.limitBaseType = true;
     draft.lockPoolSlug = false;
+    draft.slug = null;
     draft.source = {
       ...(draft.source ?? {}),
       slug: base.slug || null,
@@ -2165,11 +2359,13 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       applyPoolBtn.textContent = t.baseApplyPool(activeSubObj.labels?.[l] || activeSubObj.id);
       applyPoolBtn.onclick = () => {
         if (!draft) return;
+        if (draft.isUnique) draft.rarity = '';
         draft.isUnique = false;
         draft.uniqueName = null;
         draft.baseName = null;
         draft.limitBaseType = false;
         draft.lockPoolSlug = true;
+        draft.slug = null;
         draft.source = { ...(draft.source ?? {}), slug: activeSubObj.slug };
         $('trade-limit-base').checked = false;
         reevaluateDraftStats(true);
@@ -2241,19 +2437,24 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   async function loadBaseBrowser() {
     if (!draft) return;
+    const requestedDraft = draft;
+    const seq = ++baseBrowserSeq;
     try {
       const params = new URLSearchParams();
       if (draft.category) params.set('category', draft.category);
       if (activeBaseSubType) params.set('subType', activeBaseSubType);
       const q = $('trade-base-filter')?.value?.trim() || '';
       if (q) params.set('q', q);
-      baseCatalogData = await api('/api/trade/bases?' + params.toString());
+      const result = await api('/api/trade/bases?' + params.toString());
+      if (seq !== baseBrowserSeq || requestedDraft !== draft || !baseBrowserOpen) return;
+      baseCatalogData = result;
       renderBaseBrowserGrid();
     } catch { /* ignore */ }
   }
 
   function setBaseBrowserOpen(open) {
     baseBrowserOpen = Boolean(open);
+    if (!baseBrowserOpen) ++baseBrowserSeq;
     const panel = $('trade-base-browser');
     const toggle = $('trade-open-base-browser');
     panel.hidden = !baseBrowserOpen;
@@ -2430,6 +2631,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
   });
   dialog.addEventListener('close', () => {
+    invalidateStatCandidates();
     if (dialog.open) return;
     hideCloseConfirm();
     backdropPointerDown = false;
@@ -2480,6 +2682,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       draft.gemQualityMax = null;
       draft.gemSocketsMin = null;
     } else {
+      draft.rarity = '';
       if (draft.gemName && draft.category !== 'gem' && draft.category !== prevCategory) {
         draft.gemName = null;
         if (draft.source) draft.source.names = {};
@@ -2493,16 +2696,19 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       draft.lockPoolSlug = false;
       draft.stats = [];
       $('trade-limit-base').checked = false;
+      invalidateStatCandidates();
       renderItemBanner();
       renderStatsList();
       scheduleCompile();
       return;
     }
     draft.lockPoolSlug = false;
+    draft.slug = null;
     activeBaseSubType = '';
     if (draft.isUnique) {
       // Switching category exits unique mode and auto-dims exclusive unique mods
       draft.isUnique = false;
+      draft.rarity = '';
       draft.uniqueName = null;
       draft.limitBaseType = false;
       $('trade-limit-base').checked = false;
@@ -2512,6 +2718,15 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
     reevaluateDraftStats(true);
     if (baseBrowserOpen) loadBaseBrowser();
+  });
+  $('trade-rarity').addEventListener('change', () => {
+    if (!draft || isGemDraft()) return;
+    draft.rarity = $('trade-rarity').value;
+    if (draft.isUnique && draft.rarity !== 'unique') {
+      draft.isUnique = false;
+      draft.uniqueName = null;
+    }
+    reevaluateDraftStats(true);
   });
 
   async function runGemSearch(queryText) {
@@ -2603,9 +2818,22 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   $('trade-base-filter').addEventListener('input', () => {
     if (baseBrowserOpen) loadBaseBrowser();
   });
+  $('trade-open-stat-browser').addEventListener('click', () => setStatBrowserOpen(!statBrowserOpen));
+  $('trade-close-stat-browser').addEventListener('click', () => setStatBrowserOpen(false));
+  $('trade-stat-available-only').addEventListener('change', () => runStatSearch($('trade-stat-search').value));
+  $('trade-stat-more').addEventListener('click', () => runStatSearch($('trade-stat-search').value, true));
+  for (const id of ['trade-search-results', 'trade-stat-grid']) {
+    $(id).addEventListener('scroll', () => {
+      const box = $(id);
+      if (box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 48) {
+        runStatSearch($('trade-stat-search').value, true);
+      }
+    });
+  }
   $('trade-clear-unique').addEventListener('click', () => {
     if (!draft) return;
     draft.isUnique = false;
+    draft.rarity = '';
     draft.uniqueName = null;
     draft.limitBaseType = false;
     draft.lockPoolSlug = false;
@@ -2767,10 +2995,10 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   const searchInput = $('trade-stat-search');
   searchInput.addEventListener('focus', () => {
-    if (!searchInput.value.trim()) runStatSearch('');
+    if (!statBrowserOpen) runStatSearch(searchInput.value);
   });
   searchInput.addEventListener('input', () => {
-    clearTimeout(searchTimer);
+    invalidateStatCandidates();
     searchTimer = setTimeout(() => runStatSearch(searchInput.value), 160);
   });
 
@@ -2825,6 +3053,16 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     isDirty = false;
     isSavingWishlist = false;
     compiled = null;
+    statBrowserOpen = false;
+    activeStatCategory = '';
+    activeStatAffixType = '';
+    $('trade-stat-browser').hidden = true;
+    $('trade-open-stat-browser').setAttribute('aria-expanded', 'false');
+    $('trade-stat-available-only').checked = false;
+    $('trade-stat-available-only').disabled = true;
+    $('trade-stat-categories').replaceChildren();
+    $('trade-stat-browser-count').textContent = '';
+    invalidateStatCandidates();
     activeBaseSubType = '';
     baseCatalogData = null;
     $('trade-base-filter').value = '';
@@ -2932,6 +3170,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         realm: realmCfg.id || realm || 'intl',
         league,
         category: category || '',
+        rarity: '',
         poolSlugs: [],
         maxAffixPerSide: 3,
         isUnique: false,
@@ -2994,6 +3233,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     renderItemBanner();
     renderStatsList();
     if (baseBrowserOpen) renderBaseBrowserGrid();
+    refreshStatCandidates();
     runCompile();
   }
 

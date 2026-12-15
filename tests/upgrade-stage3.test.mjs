@@ -679,6 +679,11 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
     });
   });
 
+  const updateIndicatorResponse = await fetch(`${origin}/update-indicator.js`);
+  assert.equal(updateIndicatorResponse.status, 200);
+  assert.match(updateIndicatorResponse.headers.get('content-type') || '', /javascript/);
+  assert.match(await updateIndicatorResponse.text(), /hasAvailableUpdates/);
+
   const postJson = async (path, body) => {
     const r = await fetch(origin + path, {
       method: 'POST',

@@ -57,7 +57,11 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
       const manifest = await fetchWithGithubFallback(fetchRemote, 'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/master/manifest.xml',
         { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? result.body.toString() : '').catch(() => '');
       const version = manifest.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1];
-      if (version) engineRelease = { tag_name: version, html_url: ENGINE_RELEASES, ref: 'master' };
+      const stableVersion = version?.match(/^v?(\d+\.\d+\.\d+[a-z]?)$/i)?.[1] || null;
+      if (stableVersion) {
+        const releaseRef = `v${stableVersion}`;
+        engineRelease = { tag_name: releaseRef, html_url: ENGINE_RELEASES, ref: releaseRef };
+      }
     }
   }
   const toolRemoteVersion = toolChannel?.version || toolUpdate?.cli?.latest || null;
@@ -65,6 +69,9 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
   const cliEngineVersion = /^\d+\.\d+\.\d+[a-z]?$/i.test(engineUpdate?.remotePobVersion || '')
     ? engineUpdate.remotePobVersion : null;
   const engineRemoteVersion = officialVersion || cliEngineVersion;
+  const engineRef = officialVersion
+    ? engineRelease.ref || engineRelease.tag_name
+    : cliEngineVersion ? `v${cliEngineVersion}` : null;
   const toolLocalVersion = local.tool || toolUpdate?.cli?.current || null;
   const engineLocalVersion = local.engine || engineUpdate?.localPobVersion || null;
   return {
@@ -75,7 +82,7 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
     engine: { localVersion: engineLocalVersion, remoteVersion: engineRemoteVersion,
       state: versionStatus(engineLocalVersion, engineRemoteVersion, comparePobEngineVersions),
       releaseUrl: engineRelease?.html_url || ENGINE_RELEASES,
-      ref: officialVersion ? engineRelease.ref || engineRelease.tag_name : null,
+      ref: engineRemoteVersion ? engineRef : null,
       dataVersion: engineUpdate?.dataVersion || null,
       source: officialVersion ? 'official' : engineRemoteVersion ? 'pob4agents2' : null },
     version: local.version,

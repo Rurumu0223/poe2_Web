@@ -10,6 +10,7 @@ import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './poe-ninja-character.js';
 import { renderCampaignRewardsPanel } from './campaign-rewards-panel.js';
 import { setupEncyclopedia } from './encyclopedia.js';
+import { hasAvailableUpdates } from './update-indicator.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, className, content) => {
@@ -2565,6 +2566,8 @@ const updatePollTimers = new Map();
 let lastServerStamp = null;
 let lastAppVersion = null;
 let latestUpdateCheck = null;
+let latestPobUpdateCheck = null;
+let updateCheckPromise = null;
 const UNIFIED_UPDATE_QUEUE_KEY = 'poe2-web-unified-update-queue';
 let unifiedUpdateStarting = false;
 
@@ -2760,7 +2763,9 @@ async function loadPobVersions() {
       pollPobUpdate();
       return;
     }
-    renderPobVersions(await api('/api/pob/versions?remote=1'));
+    latestPobUpdateCheck = await api('/api/pob/versions?remote=1');
+    renderPobVersions(latestPobUpdateCheck);
+    updateNavigationBadge();
   } catch (error) {
     $('setup-pob-versions').replaceChildren(kvRow('版本检测', error.message));
   } finally {
@@ -2933,25 +2938,42 @@ async function startPackageUpdate(target, mode = 'release', { unified = false } 
   }
 }
 
-async function checkRemoteUpdatesUI({ silent = false } = {}) {
+function checkRemoteUpdatesUI(options = {}) {
+  if (updateCheckPromise) return updateCheckPromise;
+  updateCheckPromise = runRemoteUpdatesCheck(options).finally(() => {
+    updateCheckPromise = null;
+  });
+  return updateCheckPromise;
+}
+
+async function runRemoteUpdatesCheck({ silent = false } = {}) {
   const btn = $('setup-check-updates');
   btn.disabled = true;
   btn.textContent = '检测中…';
   if (!silent) setBadge('setup-updates-badge', '正在连接 Git…', '');
   try {
-    const data = await api('/api/updates/check');
+    const [data, pobVersions] = await Promise.all([
+      api('/api/updates/check'),
+      api('/api/pob/versions?remote=1').catch(() => null),
+    ]);
     latestUpdateCheck = data;
+    if (pobVersions) {
+      latestPobUpdateCheck = pobVersions;
+      renderPobVersions(pobVersions);
+    }
     const pkgs = data.packages ?? {};
     for (const key of ['app', 'l10n', 'assets']) {
       if (pkgs[key]) renderUpdateRow(pkgs[key]);
     }
     const list = [pkgs.app, pkgs.l10n, pkgs.assets].filter(Boolean);
-    const hasOutdated = list.some(p => p.state === 'outdated');
+    const hasOutdated = list.some(p => p.state === 'outdated' || p.state === 'blocked')
+      || hasAvailableUpdates(null, latestPobUpdateCheck);
     const allClear = list.length > 0 && list.every(p => p.state === 'clear');
     if (hasOutdated) setBadge('setup-updates-badge', '发现可更新组件', 'is-warn');
     else if (allClear) setBadge('setup-updates-badge', '全部 Clear · 已最新', 'is-ok');
     else setBadge('setup-updates-badge', '已核验本地版本', '');
-    return data;
+    updateNavigationBadge();
+    return { ...data, pob2: pobVersions };
   } catch (error) {
     setBadge('setup-updates-badge', '检测失败', 'is-err');
     if (!silent) setSetupFeedback(error.message);
@@ -2960,6 +2982,15 @@ async function checkRemoteUpdatesUI({ silent = false } = {}) {
     btn.disabled = false;
     btn.textContent = '检查 Git 版本';
   }
+}
+
+function updateNavigationBadge() {
+  const hasUpdate = hasAvailableUpdates(latestUpdateCheck, latestPobUpdateCheck);
+  const badge = $('nav-update-badge');
+  const button = $('nav-updates');
+  badge.hidden = !hasUpdate;
+  button.setAttribute('aria-label', hasUpdate ? '版本更新，有可用更新' : '版本更新');
+  button.title = hasUpdate ? '版本更新：检测到可用更新' : '版本更新';
 }
 
 function readUnifiedUpdateQueue() {
@@ -3060,7 +3091,7 @@ async function startUnifiedUpdate() {
       const localPob = (setupData ?? await loadSetupOverview())?.pob ?? {};
       if (!localPob.installed || !localPob.engine) queue.push('pob');
       else {
-        const pobVersions = await api('/api/pob/versions?remote=1');
+        const pobVersions = checked.pob2 ?? await api('/api/pob/versions?remote=1');
         if (['tool', 'engine'].some(key => pobVersions[key]?.state === 'outdated'
           || (!pobVersions[key]?.localVersion && pobVersions[key]?.remoteVersion))) queue.push('pob');
       }
@@ -3140,10 +3171,11 @@ function showPage(page) {
     section.hidden = section.dataset.showOnPage !== page;
   }
   loadSetupOverview({ clearFeedback: false });
-  loadPobVersions();
   if (page === 'updates') {
     loadTradeDataStatus();
     if (!$('setup-check-updates').disabled) checkRemoteUpdatesUI({ silent: true });
+  } else {
+    loadPobVersions();
   }
 }
 
@@ -3426,4 +3458,6 @@ if (state?.installed && state?.engine) {
 
 setTimeout(refreshImportedData, 5000);
 setInterval(refreshImportedData, 10 * 60_000);
+setTimeout(() => checkRemoteUpdatesUI({ silent: true }), 1200);
+setInterval(() => checkRemoteUpdatesUI({ silent: true }), 30 * 60_000);
 resumeUnifiedUpdateQueue();

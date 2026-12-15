@@ -1,6 +1,6 @@
 [package]
 name = "poe2-web-desktop"
-version = "0.2.26"
+version = "0.2.27-test.3"
 edition = "2021"
 
 [build-dependencies]

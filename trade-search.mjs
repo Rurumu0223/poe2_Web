@@ -21,6 +21,12 @@ export { registerFeasibilityRule };
 export const TRADE_FILTER_SCHEMA_VERSION = 'poe2-trade-filter/1.0';
 export const TRADE_BATCH_SCHEMA_VERSION = 'poe2-trade-batch/1.0';
 
+const RARITY_LABELS = {
+  cn: { normal: '普通', magic: '魔法', rare: '稀有', unique: '传奇', nonunique: '非传奇' },
+  tw: { normal: '普通', magic: '魔法', rare: '稀有', unique: '傳奇', nonunique: '非傳奇' },
+  en: { normal: 'Normal', magic: 'Magic', rare: 'Rare', unique: 'Unique', nonunique: 'Non-unique' },
+};
+
 const mappingCache = new Map();
 const uniquesIndexCache = new Map();
 const basesIndexCache = new Map();
@@ -1025,7 +1031,7 @@ function buildRowTierLadder(row, target, ctx = {}) {
     }
 
     const targetEnLower = (uRec?.name || target.uniqueName || '').toLowerCase();
-    const isForeignByExcl = exclusiveOwners.length > 0 && !exclusiveOwners.some(o => o.en.toLowerCase() === targetEnLower);
+    const isForeignByExcl = Boolean(targetEnLower && exclusiveOwners.length > 0 && !exclusiveOwners.some(o => o.en.toLowerCase() === targetEnLower));
     const isForeignByOrigin = Boolean(originUnique && targetEnLower && originUnique.toLowerCase() !== targetEnLower);
     if (isForeignByExcl || isForeignByOrigin) {
       const owners = isForeignByExcl
@@ -1109,7 +1115,7 @@ function buildRowTierLadder(row, target, ctx = {}) {
 }
 
 export function evaluateTradeStats(spec, ctx = {}) {
-  const isUnique = Boolean(spec?.isUnique);
+  const isUnique = Boolean(spec?.isUnique || spec?.rarity === 'unique');
   const uniqueName = isUnique ? (spec?.uniqueName || null) : null;
   const category = spec?.category || null;
   const baseName = spec?.baseName || null;
@@ -1737,117 +1743,139 @@ export function buildTradeDraftFromPassive(node, {
   };
 }
 
+const STAT_CATEGORIES = [
+  { id: 'added_damage', labels: { cn: '点伤', tw: '點傷', en: 'Added damage' }, pattern: /\b(?:adds? .+? damage|added .+? damage)\b/i },
+  { id: 'speed', labels: { cn: '速度', tw: '速度', en: 'Speed' }, pattern: /\b(?:speed|action time|cooldown recovery|reload time)\b/i },
+  { id: 'level', labels: { cn: '技能等级', tw: '技能等級', en: 'Skill levels' }, pattern: /\b(?:level of .*(?:skills?|gems?)|(?:skills?|gems?) (?:have |has )?.*level)\b/i },
+  { id: 'damage', labels: { cn: '伤害', tw: '傷害', en: 'Damage' }, pattern: /\b(?:damage|penetrat|exposure|impale)\w*\b/i },
+  { id: 'defence', labels: { cn: '防御', tw: '防禦', en: 'Defence' }, pattern: /\b(?:armour|armor|evasion|energy shield|ward|block|defen[cs]e|damage (?:taken|reduction)|avoid|suppress|stun threshold)\w*\b/i },
+  { id: 'resistance', labels: { cn: '抗性', tw: '抗性', en: 'Resistances' }, pattern: /\bresistan\w*\b/i },
+  { id: 'resources', labels: { cn: '生命／魔力／回复', tw: '生命／魔力／回復', en: 'Life / mana / recovery' }, pattern: /\b(?:life|mana|spirit|regenerat|recover|recoup|leech)\w*\b/i },
+  { id: 'attributes', labels: { cn: '属性', tw: '屬性', en: 'Attributes' }, pattern: /\b(?:strength|dexterity|intelligence|attributes?|requirements?)\b/i },
+  { id: 'critical', labels: { cn: '暴击／命中', tw: '暴擊／命中', en: 'Critical / accuracy' }, pattern: /\b(?:critical|accuracy|hit chance)\b/i },
+  { id: 'minion', labels: { cn: '召唤', tw: '召喚', en: 'Minions' }, pattern: /\b(?:minions?|companions?|skeletons?|spectres?)\b/i },
+  { id: 'other', labels: { cn: '其他', tw: '其他', en: 'Other' } },
+  { id: 'hybrid', labels: { cn: '复合词缀', tw: '複合詞綴', en: 'Hybrid affixes' } },
+];
+
+function statCategoryIds(text) {
+  const ids = STAT_CATEGORIES.filter(category => category.pattern?.test(text)).map(category => category.id);
+  return ids.length ? ids : ['other'];
+}
+
 export function searchTradeStats(ctx, {
   query = '',
   domain = '',
   limit = 30,
+  offset = 0,
+  statCategory = '',
+  affixType = '',
+  availableOnly = false,
+  includeAffixes = false,
   category = null,
   baseName = null,
   limitBaseType = false,
+  lockPoolSlug = false,
   slug = null,
   isUnique = false,
+  uniqueName = null,
 } = {}) {
   const db = loadTradeMapping(ctx);
-  const uIdx = loadUniquesIndex(ctx);
   const raw = String(query ?? '').trim().toLowerCase();
   const cap = Math.min(Math.max(Number(limit) || 30, 1), 80);
-  const checkSlot = Boolean(!isUnique && (category || baseName || slug));
-  const enrichItem = entry => {
-    const exclusiveOwners = resolveExclusiveOwners(uIdx, { statId: entry.id, officialTextByLang: entry.texts });
-    const ladder = checkSlot
-      ? lookupStatTierLadder(
-          { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot },
-          { slug, baseName, limitBaseType: Boolean(limitBaseType), category, enText: entry.texts.en, domain: entry.domain,
-            linkedParts: db.affixPartsByStat.get(entry.id), knownAffixes: db.affixLinks },
-        )
-      : null;
-    const finalLadder = ladder
-      ? {
-          ...ladder,
-          exclusiveOwners,
-          foreignUnique: Boolean(exclusiveOwners.length && (!ladder.poolChecked || !ladder.available)),
-          foreignOwners: (exclusiveOwners.length && (!ladder.poolChecked || !ladder.available)) ? exclusiveOwners : [],
-        }
-      : (exclusiveOwners.length
-          ? { poolChecked: false, available: true, exclusiveOwners, foreignUnique: false, foreignOwners: [] }
-          : null);
-    return {
-      id: entry.id,
-      domain: entry.domain,
-      isLocal: entry.isLocal,
-      texts: entry.texts,
-      aliases: entry.aliases,
-      tierLadder: finalLadder,
-      slotInfo: finalLadder
-        ? {
-            poolChecked: Boolean(finalLadder.poolChecked || finalLadder.foreignUnique),
-            available: finalLadder.foreignUnique ? false : Boolean(finalLadder.available),
-            affixType: finalLadder.affixType ?? null,
-            maxRoll: finalLadder.maxRoll ?? null,
-            combinedMaxRoll: finalLadder.combinedMaxRoll ?? null,
-            tierCount: finalLadder.tierCount ?? 0,
-            exclusiveOwners,
-            foreignUnique: Boolean(finalLadder.foreignUnique),
-          }
-        : null,
-    };
-  };
-
-  if (!raw) {
-    const popular = db.searchable.filter(e => e.popular && (!domain || e.domain === domain));
-    const enriched = popular.slice(0, Math.min(popular.length, cap * 2)).map(enrichItem);
-    if (checkSlot) {
-      enriched.sort((a, b) => Number(Boolean(b.slotInfo?.available)) - Number(Boolean(a.slotInfo?.available)));
-    }
-    return {
-      mappingVersion: db.mappingVersion,
-      total: popular.length,
-      items: enriched.slice(0, cap),
-    };
+  const start = Math.max(0, Math.floor(Number(offset) || 0));
+  const target = { category, baseName, limitBaseType, lockPoolSlug, slug, isUnique, uniqueName };
+  const modCtx = { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot };
+  const checkSlot = isUnique ? Boolean(uniqueName) : resolveSlugsForTradeTarget(modCtx, target).length > 0;
+  const ladderFor = entry => checkSlot ? buildRowTierLadder({ statId: entry.id, domain: entry.domain,
+    officialTextByLang: entry.texts }, target, ctx) : null;
+  // Cache compact pool assessments so typing and paging reuse the same target evaluation.
+  db.searchSlots ??= new Map();
+  const targetKey = JSON.stringify(target);
+  if (!db.searchSlots.has(targetKey)) {
+    if (db.searchSlots.size >= 8) db.searchSlots.delete(db.searchSlots.keys().next().value);
+    db.searchSlots.set(targetKey, new Map());
   }
-
+  const slotCache = db.searchSlots.get(targetKey);
+  const slotFor = entry => {
+    if (slotCache.has(entry.id)) return slotCache.get(entry.id);
+    const ladder = ladderFor(entry);
+    const info = ladder ? {
+      poolChecked: Boolean(ladder.poolChecked || ladder.isUniqueRoll),
+      available: Boolean(ladder.available && !ladder.foreignUnique),
+      affixType: ladder.affixType ?? null,
+      maxRoll: ladder.maxRoll ?? null,
+      combinedMaxRoll: ladder.combinedMaxRoll ?? null,
+      tierCount: ladder.tierCount ?? 0,
+      exclusiveOwners: ladder.exclusiveOwners ?? [],
+      foreignUnique: Boolean(ladder.foreignUnique),
+    } : null;
+    slotCache.set(entry.id, info);
+    return info;
+  };
   const tokens = raw.split(/\s+/).filter(Boolean);
   const scored = [];
   for (const entry of db.searchable) {
     if (domain && entry.domain !== domain) continue;
-    let ok = true;
-    for (const tok of tokens) {
-      if (!entry.searchBlob.includes(tok)) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
+    if (!tokens.every(token => entry.searchBlob.includes(token))) continue;
 
-    let score = 0;
-    if (entry.aliases.some(a => a.toLowerCase() === raw)) score += 120;
-    else if (entry.aliases.some(a => a.toLowerCase().includes(raw))) score += 70;
-    if (entry.texts.en.toLowerCase() === raw || entry.texts.tw.toLowerCase() === raw || entry.texts.cn.toLowerCase() === raw) score += 100;
-    else if (entry.texts.en.toLowerCase().includes(raw) || entry.texts.tw.toLowerCase().includes(raw) || entry.texts.cn.toLowerCase().includes(raw)) score += 45;
+    let score = !raw && entry.popular ? 120 : 0;
+    if (raw && entry.aliases.some(a => a.toLowerCase() === raw)) score += 120;
+    else if (raw && entry.aliases.some(a => a.toLowerCase().includes(raw))) score += 70;
+    if (raw && Object.values(entry.texts).some(text => text.toLowerCase() === raw)) score += 100;
+    else if (raw && Object.values(entry.texts).some(text => text.toLowerCase().includes(raw))) score += 45;
     if (entry.domain === 'explicit') score += 20;
     else if (entry.domain === 'pseudo') score += 15;
     else if (entry.domain === 'implicit' || entry.domain === 'fractured' || entry.domain === 'desecrated') score += 10;
     if (!entry.options) score += 5;
     score -= Math.min(35, Math.floor(entry.texts.en.length / 4));
-    scored.push({ entry, score });
+    const slotInfo = slotFor(entry);
+    scored.push({ entry, score, slotInfo, available: Boolean(slotInfo?.poolChecked && slotInfo.available),
+      categoryIds: statCategoryIds(entry.texts.en) });
+  }
+  if (includeAffixes) {
+    for (const affix of findTradeAffixes(ctx, { ...target, query: raw, domain, allowEmpty: true })) {
+      scored.push({ affix, score: 150, available: checkSlot,
+        categoryIds: [...new Set(['hybrid', ...statCategoryIds(affix.texts.en)])] });
+    }
   }
 
-  scored.sort((a, b) => b.score - a.score);
-  const preSlice = scored.slice(0, Math.min(scored.length, Math.max(cap * 2, 40)));
-  const enriched = preSlice.map(({ entry, score }) => {
-    const item = enrichItem(entry);
-    let finalScore = score;
-    if (item.slotInfo?.poolChecked) {
-      finalScore += item.slotInfo.available ? 18 : -12;
+  const requestedAffixType = ['prefix', 'suffix'].includes(affixType) ? affixType : '';
+  const typeFiltered = requestedAffixType
+    ? scored.filter(item => (item.affix?.affixType ?? item.slotInfo?.affixType) === requestedAffixType)
+    : scored;
+  const categories = STAT_CATEGORIES.map(({ id, labels }) => ({ id, labels, count: 0, availableCount: 0 }));
+  const categoryCounts = new Map(categories.map(item => [item.id, item]));
+  for (const item of typeFiltered) for (const id of item.categoryIds) {
+    const count = categoryCounts.get(id);
+    count.count++;
+    if (item.available) count.availableCount++;
+  }
+  const availableTotal = typeFiltered.filter(item => item.available).length;
+  const filtered = typeFiltered.filter(item => (!statCategory || item.categoryIds.includes(statCategory))
+    && (!availableOnly || item.available));
+  filtered.sort((a, b) => Number(b.available) - Number(a.available) || b.score - a.score
+    || (a.entry?.id || a.affix.key).localeCompare(b.entry?.id || b.affix.key));
+  const options = filtered.slice(start, start + cap).map(({ entry, affix, slotInfo, categoryIds }) => {
+    if (affix) {
+      const item = enrichTradeAffix(affix, target, ctx);
+      return { ...item, slotInfo: { ...item.slotInfo, poolChecked: checkSlot }, categoryIds };
     }
-    return { item, finalScore };
+    return { id: entry.id, domain: entry.domain, isLocal: entry.isLocal, texts: entry.texts,
+      aliases: entry.aliases, tierLadder: ladderFor(entry), slotInfo, categoryIds };
   });
-  enriched.sort((a, b) => b.finalScore - a.finalScore);
-
   return {
     mappingVersion: db.mappingVersion,
-    total: scored.length,
-    items: enriched.slice(0, cap).map(x => x.item),
+    total: filtered.length,
+    allCount: typeFiltered.length,
+    availableTotal,
+    poolScoped: checkSlot,
+    categories,
+    offset: start,
+    nextOffset: start + options.length < filtered.length ? start + options.length : null,
+    options,
+    items: options.filter(item => item.kind !== 'affix'),
+    ...(includeAffixes ? { affixes: options.filter(item => item.kind === 'affix') } : {}),
   };
 }
 
@@ -1880,12 +1908,12 @@ function loadHybridAffixCatalog(ctx, db) {
   return db.hybridAffixes;
 }
 
-export function searchTradeAffixes(ctx, {
-  query = '', domain = '', limit = 6, category = null, baseName = null,
+function findTradeAffixes(ctx, {
+  query = '', domain = '', category = null, baseName = null, allowEmpty = false,
   limitBaseType = false, lockPoolSlug = false, slug = null, isUnique = false,
 } = {}) {
   const tokens = String(query).trim().toLowerCase().split(/[+＋/\s]+/).filter(Boolean);
-  if (!tokens.length || isUnique || String(category ?? '').startsWith('gem')) return [];
+  if ((!tokens.length && !allowEmpty) || isUnique || String(category ?? '').startsWith('gem')) return [];
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
   const modCtx = { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot };
@@ -1902,8 +1930,11 @@ export function searchTradeAffixes(ctx, {
     const key = `${affix.affixType}|${affix.families.join('|')}|${affix.parts.map(part => part.id).join('|')}`;
     if (!matches.has(key)) matches.set(key, affix);
   }
-  const cap = Math.min(Math.max(Number(limit) || 6, 1), 20);
-  return [...matches.values()].slice(0, cap).map(({ key, link, affixType, parts, texts }) => ({
+  return [...matches.values()];
+}
+
+function enrichTradeAffix({ key, link, affixType, parts, texts }, target, ctx) {
+  return {
     kind: 'affix',
     id: key,
     modId: link.modIds?.[0] ?? null,
@@ -1919,7 +1950,12 @@ export function searchTradeAffixes(ctx, {
       tierLadder: buildRowTierLadder({ statId: part.id, affixType,
         officialTextByLang: part.texts, matchMethod: 'affix-id' }, target, ctx),
     })),
-  }));
+  };
+}
+
+export function searchTradeAffixes(ctx, options = {}) {
+  const cap = Math.min(Math.max(Number(options.limit) || 6, 1), 20);
+  return findTradeAffixes(ctx, options).slice(0, cap).map(affix => enrichTradeAffix(affix, options, ctx));
 }
 
 function optionalTradeNumber(value) {
@@ -2034,6 +2070,10 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
       }
     }
   }
+  if (!isGem && spec.rarity) {
+    const label = { en: 'Rarity', cn: '品阶', tw: '品階' }[lang];
+    lines.push(`${label} ${RARITY_LABELS[lang]?.[spec.rarity] || spec.rarity}`);
+  }
   for (const [key, bounds] of Object.entries(spec.equipmentFilters ?? {})) {
     const label = (WEAPON_FILTER_LABELS[lang] || WEAPON_FILTER_LABELS.cn)[key];
     const values = [bounds.min != null ? `>= ${bounds.min}` : null, bounds.max != null ? `<= ${bounds.max}` : null].filter(Boolean);
@@ -2100,7 +2140,7 @@ export function compileTradeLink(spec, ctx = {}) {
   const evaluatedRows = [];
   const lang = ['tw', 'cn', 'en'].includes(spec?.lang) ? spec.lang : 'cn';
   const target = {
-    isUnique: Boolean(spec?.isUnique),
+    isUnique: Boolean(spec?.isUnique || spec?.rarity === 'unique'),
     uniqueName: spec?.uniqueName || null,
     category: spec?.category || null,
     baseName: spec?.baseName || null,
@@ -2126,6 +2166,13 @@ export function compileTradeLink(spec, ctx = {}) {
   }
   if (spec?.isUnique === true && !String(spec?.uniqueName ?? '').trim()) {
     groupError('暗金装备', '暗金检索模式下缺少 uniqueName。');
+  }
+  const rarity = spec?.isUnique ? 'unique' : (spec?.rarity ?? '');
+  if (spec?.rarity != null && (typeof spec.rarity !== 'string' || (spec.rarity && !Object.hasOwn(RARITY_LABELS.en, spec.rarity)))) {
+    groupError('装备品阶', `不支持的装备品阶 ${spec.rarity}。`);
+  }
+  if (spec?.isUnique && spec?.rarity && spec.rarity !== 'unique') {
+    groupError('装备品阶', '指定传奇名称时，装备品阶必须为传奇。');
   }
   const hasGemCategory = typeof spec?.category === 'string' && spec.category.startsWith('gem') && rules.categoryById.has(spec.category);
   if (spec?.isGem === true && !String(spec?.gemName ?? '').trim() && !hasGemCategory) {
@@ -2414,6 +2461,7 @@ export function compileTradeLink(spec, ctx = {}) {
   });
 
   const isGemMode = Boolean(spec?.isGem || String(spec?.category || '').startsWith('gem'));
+  if (isGemMode && spec?.rarity) groupError('装备品阶', '技能宝石不适用装备品阶筛选。');
   const gemLevelMin = isGemMode ? optionalTradeNumber(spec?.gemLevelMin) : null;
   const gemLevelMax = isGemMode ? optionalTradeNumber(spec?.gemLevelMax) : null;
   const gemQualityMin = isGemMode ? optionalTradeNumber(spec?.gemQualityMin) : null;
@@ -2516,6 +2564,7 @@ export function compileTradeLink(spec, ctx = {}) {
   } else if (spec?.category && rules.categoryById.has(spec.category)) {
     setFilter('type_filters', 'category', { option: spec.category });
   }
+  if (!isGemMode && rarity) setFilter('type_filters', 'rarity', { option: rarity });
 
   const minIlvl = !isGemMode && spec?.minIlvl !== null && spec?.minIlvl !== undefined && spec?.minIlvl !== '' ? Number(spec.minIlvl) : null;
   if (Number.isFinite(minIlvl) && minIlvl > 0) {
@@ -2576,6 +2625,7 @@ export function compileTradeLink(spec, ctx = {}) {
   const copyChecklist = buildCopyChecklist(
     {
       ...spec,
+      rarity,
       isGem: isGemMode,
       gemLevelMin,
       gemLevelMax,
@@ -2627,6 +2677,7 @@ export function compileTradeLink(spec, ctx = {}) {
       equipmentFilters,
       baseType: innerQuery.type || null,
       category: spec?.category || null,
+      rarity: !isGemMode ? (rarity || null) : null,
       localPoolSlug: target.lockPoolSlug ? target.slug : null,
       minIlvl: Number.isFinite(minIlvl) ? Math.floor(minIlvl) : null,
       corrupted: spec?.corrupted ?? 'any',
@@ -2691,6 +2742,7 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
       if (isFilterSpec) {
         const hasEffectiveTarget = Boolean(
           (typeof unwrapped.category === 'string' && unwrapped.category.trim())
+          || (typeof unwrapped.rarity === 'string' && unwrapped.rarity.trim())
           || (unwrapped.isUnique === true && typeof unwrapped.uniqueName === 'string' && unwrapped.uniqueName.trim())
           || (unwrapped.isGem === true && typeof unwrapped.gemName === 'string' && unwrapped.gemName.trim())
           || (unwrapped.limitBaseType === true && typeof unwrapped.baseName === 'string' && unwrapped.baseName.trim())
@@ -2734,6 +2786,7 @@ export function compileTradeBatch(batchSpec, ctx = {}) {
         sum && (
           (Array.isArray(sum.stats) && sum.stats.length > 0)
           || sum.category
+          || sum.rarity
           || sum.isUnique
           || sum.isGem
           || sum.baseType

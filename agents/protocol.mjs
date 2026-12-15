@@ -98,6 +98,7 @@ export const ANALYSIS_RESULT_JSON_SCHEMA = {
                 label: { type: 'string' },
                 realm: { type: 'string', enum: ['intl', 'tw', 'cn'] },
                 category: { type: ['string', 'null'] },
+                rarity: { type: ['string', 'null'], enum: ['', 'normal', 'magic', 'rare', 'unique', 'nonunique', null] },
                 isUnique: { type: 'boolean' },
                 uniqueName: { type: ['string', 'null'] },
                 isGem: { type: 'boolean' },
@@ -156,6 +157,9 @@ function validateTradeSpec(spec, prefix, errors) {
   if (spec.sort !== undefined && !VALID_TRADE_SORTS.has(spec.sort)) {
     errors.push(`${prefix}.sort 无效。`);
   }
+  if (spec.rarity != null && !['', 'normal', 'magic', 'rare', 'unique', 'nonunique'].includes(spec.rarity)) {
+    errors.push(`${prefix}.rarity 无效。`);
+  }
   if (spec.isUnique === true && (typeof spec.uniqueName !== 'string' || !spec.uniqueName.trim())) {
     errors.push(`${prefix}.uniqueName 在 isUnique 为 true 时不能为空。`);
   }
@@ -194,6 +198,7 @@ function validateTradeSpec(spec, prefix, errors) {
   });
   const hasTarget = Boolean(
     (typeof spec.category === 'string' && spec.category.trim())
+    || (typeof spec.rarity === 'string' && spec.rarity.trim())
     || (spec.isUnique === true && typeof spec.uniqueName === 'string' && spec.uniqueName.trim())
     || (spec.isGem === true && typeof spec.gemName === 'string' && spec.gemName.trim())
     || (spec.limitBaseType === true && typeof spec.baseName === 'string' && spec.baseName.trim())

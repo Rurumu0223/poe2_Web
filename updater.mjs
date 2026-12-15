@@ -23,6 +23,7 @@ import { activeAssetsDir, activateAssetsPackage } from './assets-store.mjs';
 import { verifyReleaseManifest } from './release-signatures.mjs';
 import { auditL10nFiles, assertDataAudit } from './data-audit.mjs';
 import { fetchWithGithubFallback, githubMirrorBaseUrl } from './update-sources.mjs';
+import { cmpSemver } from './semver.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
@@ -184,7 +185,7 @@ async function probeRemoteApp(localApp, publicKey) {
     if (error) return blockedRelease('app', localApp, releaseUrl, error);
     const remoteVer = normVer(manifest.version);
     if (!remoteVer) return blockedRelease('app', localApp, releaseUrl, '发布清单缺少有效的程序版本，已阻止安装。');
-    const versionComparison = compareL10nPatches(localApp.version, remoteVer);
+    const versionComparison = cmpSemver(localApp.version, remoteVer);
     const localNewer = versionComparison > 0;
     const sameVer = remoteVer === normVer(localApp.version)
       && (!manifest.commit || !localApp.commit || manifest.commit === localApp.commit);
