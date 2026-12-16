@@ -8,6 +8,7 @@ import { fetchSingleSlug, mergePreviousSlugRecords, poe2dbAffixPage } from './sc
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, withL10nWrite } from './l10n-store.mjs';
 import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
+import { resolveItemEffects, sourceNames, sourceSlug } from './item-effects.mjs';
 
 const poe2dbOrigins = {
   tw: 'https://poe2db.tw/tw/',
@@ -23,6 +24,7 @@ const tagI18n = {
   implicit: { tw: '基底', cn: '基底', en: 'Implicit' },
   rune: { tw: '符文', cn: '符文', en: 'Rune' },
   bonded: { tw: '羈絆', cn: '羁绊', en: 'Bonded' },
+  alloy: { tw: '合金', cn: '合金', en: 'Alloy' },
   enchant: { tw: '附魔', cn: '附魔', en: 'Enchant' },
   anoint: { tw: '塗油', cn: '涂灌', en: 'Anoint' },
   fractured: { tw: '破裂', cn: '破裂', en: 'Fractured' },
@@ -270,6 +272,8 @@ function compileClassPools(poolsObj, reviewed) {
         syntheticModId: mod.syntheticModId,
         affixLinkKey: affixLinkKey(poolName, raw),
         name: mod.name,
+        sourceNames: poolName === 'normal' ? null : sourceNames(raw),
+        sourceSlug: poolName === 'normal' ? null : sourceSlug(raw),
         level: mod.level,
         weight: mod.weight,
         pool: poolName,
@@ -388,7 +392,9 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
   const rawClasses = applyReviewedTranslations({ classes: { ...(payload?.classes ?? {}), ...overrides } }, reviewed).classes;
   const baseToSlug = loadBaseToSlug(installRoot);
   for (const base of loadBasesIndexMap({ rootDir, dataDir })) {
-    if (['armour.shield', 'armour.buckler'].includes(base.cat) && rawClasses[base.slug]) baseToSlug[base.n] = base.slug;
+    if (rawClasses[base.slug] && (!baseToSlug[base.n] || ['armour.shield', 'armour.buckler'].includes(base.cat))) {
+      baseToSlug[base.n] = base.slug;
+    }
   }
   const db = {
     patch: payload?.patch ?? null,
@@ -488,6 +494,7 @@ function parseRawItem(item) {
   let sanctified = false;
   let implicitCount = 0;
   let implicitIndex = -1;
+  const variants = new Map();
 
   for (const [index, line] of rawLines.entries()) {
     if (!line || line.startsWith('<')) continue;
@@ -495,6 +502,8 @@ function parseRawItem(item) {
     if (ilvlMatch) itemLevel = Number(ilvlMatch[1]);
     const runeMatch = line.match(/^Rune:\s*(.+)$/i);
     if (runeMatch) runes.push(normalizeText(runeMatch[1]));
+    const selected = line.match(/^Selected (Alt )?Variant(\d*):\s*(\d+)/i);
+    if (selected) variants.set((selected[1] ? 'alt' : '') + selected[2], Number(selected[3]));
     const impMatch = line.match(/^Implicits:\s*(\d+)/i);
     if (impMatch && implicitIndex < 0) {
       implicitCount = Number(impMatch[1]);
@@ -502,13 +511,21 @@ function parseRawItem(item) {
       continue;
     }
     if (implicitIndex < 0 && propertyPattern.test(line)) {
-      properties.push(line);
+      if (!/^Rune:\s*(?:None|Empty)$/i.test(line)) properties.push(line);
     }
   }
 
   const implicitEntries = [];
   const explicitEntries = [];
-  const allMods = [];
+  // Count implicit lines before filtering, otherwise a removed effect can
+  // turn the first explicit affix into an implicit.
+  const selectedVariant = line => {
+    for (const [, alt, index, ids] of line.matchAll(/\{(alt)?variant(\d*):([\d, ]+)\}/gi)) {
+      const selected = variants.get((alt ? 'alt' : '') + index);
+      if (selected != null && !ids.split(',').map(Number).includes(selected)) return false;
+    }
+    return true;
+  };
 
   if (implicitIndex >= 0) {
     let remainingImplicits = implicitCount;
@@ -523,15 +540,14 @@ function parseRawItem(item) {
       if (!text) continue;
       if (remainingImplicits > 0) {
         remainingImplicits--;
-        implicitEntries.push({ raw: rawLine, tags, text });
-        allMods.push(rawLine);
+        if (selectedVariant(rawLine)) implicitEntries.push({ raw: rawLine, tags, text });
+      } else if (!selectedVariant(rawLine)) {
+        continue;
       } else if (explicitEntries.length && /^without being connected to your tree\b/i.test(text)) {
         explicitEntries[explicitEntries.length - 1].text += ' ' + text;
         explicitEntries[explicitEntries.length - 1].raw += ' ' + rawLine;
-        allMods[allMods.length - 1] += ' ' + rawLine;
       } else {
         explicitEntries.push({ raw: rawLine, tags, text });
-        allMods.push(rawLine);
       }
     }
   } else {
@@ -539,7 +555,7 @@ function parseRawItem(item) {
     for (let i = firstMod < 0 ? 2 : firstMod + 1; i < rawLines.length; i++) {
       const rawLine = rawLines[i];
       if (!rawLine || rawLine.startsWith('<') || metaSkipPattern.test(rawLine)) continue;
-      if (rawLine === item.baseName || rawLine === item.title) continue;
+      if (rawLine === item.baseName || rawLine === item.title || !selectedVariant(rawLine)) continue;
       if (statusLines.has(rawLine.toLowerCase())) {
         if (rawLine.toLowerCase() === 'sanctified') sanctified = true;
         continue;
@@ -547,11 +563,10 @@ function parseRawItem(item) {
       const { tags, text } = stripTags(rawLine);
       if (!text) continue;
       explicitEntries.push({ raw: rawLine, tags, text });
-      allMods.push(rawLine);
     }
   }
 
-  return { properties, mods: allMods, implicitEntries, explicitEntries, runes, itemLevel, sanctified };
+  return { properties, implicitEntries, explicitEntries, runes, itemLevel, sanctified };
 }
 
 function matchEntryValues(entry, texts) {
@@ -604,7 +619,9 @@ function pickBestCandidate(candidates, texts, itemLevel, allowOutOfRange = false
 
 function findModMatch(compiledClass, texts, rawTags, itemLevel) {
   if (!compiledClass) return null;
-  const order = rawTags.includes('desecrated') ? poolPriority.desecrated
+  const taggedPool = rawTags.find(tag => tag === 'essence' || tag === 'perfect_essence');
+  const order = taggedPool ? [taggedPool]
+    : rawTags.includes('desecrated') ? poolPriority.desecrated
     : rawTags.includes('corrupted') ? poolPriority.corrupted
     : poolPriority.default;
   const key = texts.map(lineSkeleton).join('\n');
@@ -616,27 +633,48 @@ function findModMatch(compiledClass, texts, rawTags, itemLevel) {
       const candidates = pool.bySkeleton.get(key);
       if (!candidates?.length) continue;
       const hit = pickBestCandidate(candidates, texts, itemLevel, allowOut);
-      if (hit) return hit;
+      if (!hit) continue;
+      if (!hit.outOfRange && hit.entry.sourceNames) {
+        // Several currencies can give the same roll. A tier match alone
+        // cannot identify which currency the player actually used.
+        hit.ambiguousSource = candidates.some(entry => {
+          if (entry.sourceNames?.en === hit.entry.sourceNames.en) return false;
+          const values = matchEntryValues(entry, texts);
+          return values && valuesInRange(values, entry.ranges);
+        });
+      }
+      return hit;
     }
   }
   return null;
 }
 
-function buildTagKeys(rawTags, texts, match, isImplicit) {
+function craftOrigin(rawTags, match) {
+  const tagged = rawTags.find(key => ['desecrated', 'essence', 'perfect_essence', 'corrupted', 'crafted'].includes(key));
+  const entry = match?.entry;
+  const pool = entry?.pool;
+  const special = pool && pool !== 'normal' && !match.outOfRange;
+  const alloy = special && /\bAlloy$/i.test(entry.sourceNames?.en);
+  const kind = alloy ? 'alloy' : pool;
+  const compatible = !tagged || tagged === kind || (tagged === 'crafted' && alloy);
+  if (special && compatible && tagI18n[kind]) {
+    const names = !match.ambiguousSource && entry.sourceNames?.en ? entry.sourceNames : null;
+    return { kind, evidence: tagged === kind ? 'pob' : 'inferred', ...(names ? { names, slug: entry.sourceSlug } : {}) };
+  }
+  return tagged ? { kind: tagged, evidence: 'pob' } : null;
+}
+
+function buildTagKeys(rawTags, texts, match, isImplicit, origin) {
   const keys = [];
   const push = key => { if (key && tagI18n[key] && !keys.includes(key)) keys.push(key); };
-  if (rawTags.includes('rune')) push('rune');
-  if (rawTags.includes('rune') && /^Bonded:/i.test(texts[0])) push('bonded');
+  if (rawTags.includes('rune')) push(rawTags.includes('bonded') ? 'bonded' : 'rune');
   if (rawTags.includes('enchant') && !rawTags.includes('rune')) {
     push(/^Allocates\s+/i.test(texts[0]) ? 'anoint' : 'enchant');
   }
   if (rawTags.includes('fractured')) push('fractured');
-  if (rawTags.includes('desecrated')) push('desecrated');
-  if (rawTags.includes('crafted')) push('crafted');
-  if (rawTags.includes('corrupted')) push('corrupted');
+  if (!rawTags.includes('rune')) push(origin?.kind);
   if (rawTags.includes('custom')) push('custom');
   if (isImplicit && !keys.length) push('implicit');
-  if (match?.entry?.pool && match.entry.pool !== 'normal') push(match.entry.pool);
   if (match?.outOfRange === 'above') push('above_t1');
   if (match?.outOfRange === 'below') push('below_min');
   return keys;
@@ -670,9 +708,9 @@ function extractLineNumbers(lines) {
   return nums;
 }
 
-function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot }) {
+function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot, origin = craftOrigin(rawTags, match) }) {
   const entry = match?.entry;
-  const tagKeys = buildTagKeys(rawTags, texts, match, isImplicit);
+  const tagKeys = buildTagKeys(rawTags, texts, match, isImplicit, origin);
   const tagsByLang = {
     tw: tagKeys.map(k => tagI18n[k].tw),
     cn: tagKeys.map(k => tagI18n[k].cn),
@@ -692,7 +730,9 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   const affixType = isImplicit
     ? (rawTags.includes('rune') ? 'rune' : rawTags.includes('enchant') ? 'enchant' : rawTags.includes('corrupted') ? 'corrupted' : 'implicit')
     : (entry?.affixType ?? 'other');
-  const dbUrls = modDbUrls || (slug ? dbUrlsFor(poe2dbAffixPage(slug), 'ModifiersCalc') : fallbackUrls);
+  const namedSource = ['rune', 'bonded', 'essence', 'perfect_essence', 'alloy'].includes(origin?.kind);
+  const sourceUrls = namedSource && dbUrlsFor(origin.slug || origin.names?.en);
+  const dbUrls = sourceUrls || modDbUrls || (slug ? dbUrlsFor(poe2dbAffixPage(slug), 'ModifiersCalc') : fallbackUrls);
 
   return {
     text: texts.join(' / '),
@@ -701,6 +741,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     values,
     affixType,
     pool: entry?.pool ?? null,
+    ...(origin ? { origin } : {}),
     tagKeys,
     tags: tagsByLang.tw,
     tagsByLang,
@@ -718,10 +759,11 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   };
 }
 
-export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir }, item) {
-  const parsed = parseRawItem(item);
+export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir, bonded = false }, item) {
+  const raw = parseRawItem(item);
   const db = loadDatabase(rootDir, installRoot, dataDir);
-  const slug = resolveSlug(db, item, parsed.properties);
+  const slug = resolveSlug(db, item, raw.properties);
+  const parsed = resolveItemEffects(raw, { db, slug, type: item.type, installRoot, bonded });
   const isJewel = item.type === 'Jewel' || jewelSlugPattern.test(slug ?? '');
   const isUnique = item.rarity === 'UNIQUE';
   const compiledClass = !isUnique ? getCompiledClass(db, slug) : null;
@@ -733,13 +775,11 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
   const { names, bases, poe2dbId } = translateItemNames(engineDir, installRoot, item, rootDir, dataDir);
 
   const groups = { implicits: [], prefixes: [], suffixes: [], others: [] };
-  const primaryRune = parsed.runes[0] ?? null;
 
   for (const imp of parsed.implicitEntries) {
     const impMatch = !isUnique && imp.tags.includes('corrupted')
       ? findModMatch(compiledClass, [imp.text], ['corrupted'], parsed.itemLevel)
       : null;
-    const runeUrls = imp.tags.includes('rune') && primaryRune ? dbUrlsFor(primaryRune) : null;
     groups.implicits.push(formatModRecord({
       texts: [imp.text],
       rawTags: imp.tags,
@@ -747,7 +787,8 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       isJewel,
       isImplicit: true,
       slug: isUnique ? null : slug,
-      modDbUrls: runeUrls || (isUnique ? dbUrls : null),
+      origin: imp.origin,
+      modDbUrls: isUnique ? dbUrls : null,
       fallbackUrls: dbUrls,
       engineDir,
       installRoot,
@@ -775,7 +816,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     while (i < list.length) {
       let consumed = 1;
       let match = null;
-      if (i + 1 < list.length) {
+      if (i + 1 < list.length && list[i].tags.join('|') === list[i + 1].tags.join('|')) {
         const pairTags = [...new Set([...list[i].tags, ...list[i + 1].tags])];
         const pairMatch = findModMatch(compiledClass, [list[i].text, list[i + 1].text], pairTags, parsed.itemLevel);
         if (pairMatch && !pairMatch.outOfRange) {
@@ -808,14 +849,14 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
 
   const runeNames = {};
   for (const runeEn of parsed.runes) {
-    if (!runeEn || runeNames[runeEn]) continue;
+    if (!runeEn || /^(?:None|Empty)$/i.test(runeEn) || runeNames[runeEn]) continue;
     const translated = translateRuneName(engineDir, installRoot, runeEn, rootDir, dataDir);
     if (translated) runeNames[runeEn] = translated;
   }
 
   return {
     properties: parsed.properties,
-    mods: parsed.mods,
+    mods: [...parsed.implicitEntries, ...parsed.explicitEntries].map(entry => entry.raw),
     names,
     bases,
     ...(Object.keys(runeNames).length ? { runeNames } : {}),

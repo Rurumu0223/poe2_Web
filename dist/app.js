@@ -1,4 +1,5 @@
 import { passiveText } from './passive-data.js';
+import { affixTagLabel } from './affix-origin.js';
 import { setupPassiveTree } from './passive-tree.js';
 import { setupJewelComparison, socketedJewels } from './jewel-compare.js';
 import { gemIconNames, groupActiveGems, groupWeaponPresentation, renderSkillComparison } from './skill-compare.js';
@@ -618,7 +619,7 @@ function renderAffixRow(entry) {
   const tagKeys = entry.tagKeys ?? [];
   const tags = pickLang(entry.tagsByLang, entry.tags) ?? [];
   for (const [index, tag] of tags.entries()) {
-    const chip = make('span', 'affix-tag', tag);
+    const chip = make('span', 'affix-tag', affixTagLabel(tag, tagKeys[index], entry.origin, itemLang));
     chip.dataset.tagKey = tagKeys[index] ?? '';
     chip.dataset.tag = tag;
     badges.push(chip);
@@ -652,6 +653,7 @@ function renderAffixRow(entry) {
   row.append(body);
   const url = pickDbUrl(entry.dbUrls, entry.dbUrl);
   const labelParts = [ui.viewOnDb];
+  if (entry.origin?.names) labelParts.push(pickLang(entry.origin.names));
   if (entry.tierNote || entry.tier) labelParts.push(entry.tierNote ?? ('T' + entry.tier));
   if (entry.ilvlReq > 1) labelParts.push('iLvl ' + entry.ilvlReq);
   if (entry.modId) labelParts.push(entry.modId);
@@ -666,7 +668,7 @@ function renderAffixGroups(affixData) {
   const ui = currentUi();
   const sections = [];
   const implicitKeys = new Set((groups.implicits ?? []).flatMap(item => item.tagKeys ?? []));
-  const implicitTitle = implicitKeys.has('rune')
+  const implicitTitle = implicitKeys.has('rune') || implicitKeys.has('bonded')
     ? (implicitKeys.has('implicit') ? ui.implicitsRune : ui.runesOnly)
     : implicitKeys.has('anoint') ? ui.anointImplicits
     : ui.implicits;

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { nodeDetails, passiveText } from './dist/passive-data.js';
+import { isEffectiveAffix, unresolvedBondedLine } from './item-effects.mjs';
 
 export const MODIFIER_LEDGER_SCHEMA_VERSION = 'poe2-modifier-ledger/1.0';
 
@@ -300,7 +301,7 @@ function buildItemLabelByLang(item) {
 
 export function parseModifierLine(rawEn, translatedByLang = {}, context = {}) {
   const en = cleanLine(rawEn);
-  if (!en) return null;
+  if (!en || unresolvedBondedLine(en)) return null;
   if (/^(?:corrupted|mirrored|split|unidentified|sanctified|已腐化|已复制|已複製)$/i.test(en)) return null;
 
   const locality = detectLocality(en, context.slot, context.item);
@@ -558,6 +559,7 @@ export function extractItemAffixLines(item) {
       if (!Array.isArray(list)) continue;
       for (let idx = 0; idx < list.length; idx++) {
         const entry = list[idx];
+        if (!isEffectiveAffix(entry)) continue;
         const enLines = Array.isArray(entry.lines) && entry.lines.length
           ? entry.lines
           : (entry.text ? [entry.text] : []);
@@ -585,6 +587,7 @@ export function extractItemAffixLines(item) {
               rollPct: typeof entry.rollPct === 'number' ? entry.rollPct : null,
               tagKeys: Array.isArray(entry.tagKeys) ? entry.tagKeys : [],
               tagsByLang: entry.tagsByLang ?? null,
+              origin: entry.origin ?? null,
               modId: entry.modId ?? null,
               affixLinkKey: entry.affixLinkKey ?? null,
               tradeStatIds: Array.isArray(entry.tradeStatIds) ? entry.tradeStatIds : null,
@@ -596,12 +599,13 @@ export function extractItemAffixLines(item) {
         }
       }
     }
-    if (out.length) return out;
+    return out;
   }
 
   // Fallback for raw/synthetic items without affixData.groups
   const mods = Array.isArray(item?.mods) ? item.mods : [];
   for (let i = 0; i < mods.length; i++) {
+    if (unresolvedBondedLine(mods[i])) continue;
     out.push({
       affixInstanceKey: `raw:${i}`,
       lineIndex: 0,
@@ -1032,6 +1036,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
           rollPct: line.affixMeta.rollPct,
           tagKeys: line.affixMeta.tagKeys,
           tagsByLang: line.affixMeta.tagsByLang,
+          origin: line.affixMeta.origin,
           modId: line.affixMeta.modId,
           affixLinkKey: line.affixMeta.affixLinkKey,
           tradeStatIds: line.affixMeta.tradeStatIds,
@@ -1093,6 +1098,7 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
           rollPct: line.affixMeta.rollPct,
           tagKeys: line.affixMeta.tagKeys,
           tagsByLang: line.affixMeta.tagsByLang,
+          origin: line.affixMeta.origin,
           modId: line.affixMeta.modId,
           affixLinkKey: line.affixMeta.affixLinkKey,
           tradeStatIds: line.affixMeta.tradeStatIds,

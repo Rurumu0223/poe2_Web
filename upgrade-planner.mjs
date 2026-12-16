@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isEffectiveAffix } from './item-effects.mjs';
 import {
   fromScaledInt,
   getLedgerTreeCompleteness,
@@ -905,6 +906,7 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
       const list = groups[groupKey];
       if (!Array.isArray(list)) continue;
       for (const entry of list) {
+        if (!isEffectiveAffix(entry)) continue;
         const lines = Array.isArray(entry.lines) && entry.lines.length
           ? entry.lines
           : (entry.text ? [entry.text] : []);
@@ -919,7 +921,7 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
           }
         }
         const affixType = entry.affixType ?? (groupKey === 'implicits' ? 'implicit' : groupKey === 'prefixes' ? 'prefix' : groupKey === 'suffixes' ? 'suffix' : 'other');
-        const isRune = Array.isArray(entry.tagKeys) && entry.tagKeys.includes('rune');
+        const isRune = affixType === 'rune' || entry.tagKeys?.includes('rune');
         lines.forEach((enLine, lineIdx) => {
           const cleaned = String(enLine || '').replace(/^(?:\{[^{}]+\}\s*)+/, '').trim();
           if (!cleaned || /^(?:corrupted|mirrored|split|unidentified|sanctified|已腐化|已复制|已複製)$/i.test(cleaned)) return;
@@ -941,7 +943,8 @@ function extractStructuredItemMeta(item, slot, buildData, slotName, isJewel, unm
         });
         affixes.push({
           affixType,
-          pool: isRune ? 'rune' : (groupKey === 'implicits' ? 'base_implicit' : (item?.rarity === 'UNIQUE' ? 'unique' : 'normal')),
+          pool: isRune ? 'rune' : (groupKey === 'implicits' ? 'base_implicit' : (item?.rarity === 'UNIQUE' ? 'unique' : entry.pool ?? 'normal')),
+          origin: entry.origin ?? null,
           modId: entry.modId ?? null,
           affixLinkKey: entry.affixLinkKey ?? null,
           families: Array.isArray(entry.families) ? entry.families : (entry.family ? [entry.family] : []),

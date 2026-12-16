@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isEffectiveAffix } from './item-effects.mjs';
 
 export const BUILD_SNAPSHOT_SCHEMA_VERSION = 'poe2-build-snapshot/1.0';
 export const ANALYSIS_BUNDLE_SCHEMA_VERSION = 'poe2-analysis-bundle/1.0';
@@ -30,7 +31,7 @@ function classifySlotCategory(slot) {
 }
 
 function normalizeAffixRecord(record, lang = 'all') {
-  if (!record || typeof record !== 'object') return null;
+  if (!record || typeof record !== 'object' || !isEffectiveAffix(record)) return null;
   const lines = Array.isArray(record.lines)
     ? record.lines
     : (Array.isArray(record.texts) ? record.texts : (record.text ? [record.text] : []));
@@ -40,6 +41,7 @@ function normalizeAffixRecord(record, lang = 'all') {
   return {
     affixType: record.affixType ?? 'other',
     pool: record.pool ?? null,
+    ...(record.origin ? { origin: { ...record.origin, names: pickLangMap(record.origin.names, lang) } } : {}),
     tier: record.tier ?? null,
     tierCount: record.tierCount ?? null,
     tierLabel: record.tierNote || (record.tier ? `T${record.tier}` : null),
@@ -129,6 +131,7 @@ function normalizeModifierLedgerSource(src, lang = 'all') {
   if (src.itemNameByLang) out.itemNameByLang = pickLangMap(src.itemNameByLang, lang);
   if (src.nodeNameByLang) out.nodeNameByLang = pickLangMap(src.nodeNameByLang, lang);
   if (src.tagsByLang) out.tagsByLang = pickLangMap(src.tagsByLang, lang);
+  if (src.origin?.names) out.origin = { ...src.origin, names: pickLangMap(src.origin.names, lang) };
   if (src.lineByLang) out.lineByLang = pickLangMap(src.lineByLang, lang);
   if (src.dbUrls) out.dbUrls = pickLangMap(src.dbUrls, lang);
   return out;

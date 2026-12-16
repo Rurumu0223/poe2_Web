@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
+import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
 import {
@@ -1296,7 +1297,7 @@ export function buildTradeDraftFromItem(item, {
     ...(groups.prefixes ?? []).map(a => ({ ...a, _group: 'prefix' })),
     ...(groups.suffixes ?? []).map(a => ({ ...a, _group: 'suffix' })),
     ...(groups.others ?? []).map(a => ({ ...a, _group: isUnique ? 'unique' : 'other' })),
-  ];
+  ].filter(isEffectiveAffix);
   const orderedAffixes = mergeTradeStatRows(
     affixes,
     db,
@@ -1376,6 +1377,7 @@ export function buildTradeDraftFromItem(item, {
       originUnique: isUnique ? uniqueName : null,
       defaultOnUnique: isUnique,
       tagKeys: Array.isArray(affix.tagKeys) ? affix.tagKeys : [],
+      origin: affix.origin ?? null,
       tier: affix.tier ?? null,
       tierCount: affix.tierCount ?? null,
       tierLabel: affix.tierNote || affix.tierLabel || (affix.tier ? `T${affix.tier}` : null),

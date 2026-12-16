@@ -16,6 +16,7 @@ import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } 
 import { createAnalysisWorkspace, getAnalysisWorkspace, listAnalysisWorkspaces, saveWorkspaceResult, updateWorkspaceManifest } from './analysis-workspace.mjs';
 import { bindHistorySource, deleteHistoryEntry, fingerprintEquippedItems, getHistorySnapshot, listHistory, markHistoryActive, recordBuild, refreshHistoryBuild, updateHistoryEntry } from './build-history.mjs';
 import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
+import { hasBondedModifiers } from './item-effects.mjs';
 import { buildWeaponSetModifierLedgers, resolveCoreStatsWeaponSet } from './modifier-ledger.mjs';
 import { detectSystemProxy } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
@@ -137,7 +138,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-search.mjs', 'trade-wishlist.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -160,6 +161,7 @@ const staticFiles = new Map([
   ['/encyclopedia.js', ['dist', 'encyclopedia.js', 'text/javascript; charset=utf-8']],
   ['/passive-tree.js', ['dist', 'passive-tree.js', 'text/javascript; charset=utf-8']],
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
+  ['/affix-origin.js', ['dist', 'affix-origin.js', 'text/javascript; charset=utf-8']],
   ['/trade-modal.js', ['dist', 'trade-modal.js', 'text/javascript; charset=utf-8']],
   ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
   ['/trade-stat-groups.js', ['dist', 'trade-stat-groups.js', 'text/javascript; charset=utf-8']],
@@ -414,9 +416,11 @@ async function build(slot) {
     baseRoot,
     dataDir: dataRoot,
   }).catch(() => ({}));
+  const activeTree = tree ? { ...tree, ...graph } : null;
+  const affixContext = { rootDir: baseRoot, dataDir: dataRoot, installRoot, engineDir, bonded: hasBondedModifiers(activeTree) };
   const items = armour.items.map(item => {
     const { raw, ...metadata } = item;
-    return { ...metadata, ...enrichItemAffixes({ rootDir: baseRoot, dataDir: dataRoot, installRoot, engineDir }, item) };
+    return { ...metadata, ...enrichItemAffixes(affixContext, item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
   const [statSources, enrichedSkills] = await Promise.all([
@@ -424,7 +428,7 @@ async function build(slot) {
     getSkillSources(runtime, slot, skills, cli, { rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => skills),
   ]);
   const payload = {
-    slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: tree ? { ...tree, ...graph } : null,
+    slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: activeTree,
     slotGate: daemon?.slots?.[slot]?.redTextGate, statSources,
     campaignHints: campaignConfigHints(summary.build.treeVersion, config?.inputs),
     campaignRewards: assessCampaignRewards(summary.build.treeVersion, config?.inputs),

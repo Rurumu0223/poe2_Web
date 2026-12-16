@@ -779,7 +779,8 @@ h1 .inline-copy-btn svg { width: 13px; height: 13px; }
 .affix-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 8px; padding: 3px 0; font-size: .83rem; line-height: 1.42; color: #bedbcf; }
 .affix-row + .affix-row { border-top: 1px solid #232a2a; }
 .affix-body { display: block; min-width: 0; }
-.affix-badges { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 6px; vertical-align: 1px; }
+.affix-badges { display: inline-flex; align-items: center; flex-wrap: wrap; max-width: 100%; gap: 4px; margin-inline-end: 6px; vertical-align: 1px; }
+.mod-drawer-main .mod-scope-pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .affix-tier, .affix-tag { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: .7rem; font-weight: 700; line-height: 1.5; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 .affix-tier[data-tier-tone="top"] { background: #4c3b19; color: #f6d57a; border: 1px solid #8a6c2a; }
 .affix-tier[data-tier-tone="high"] { background: #1e3b36; color: #98e6cc; border: 1px solid #3c7368; }

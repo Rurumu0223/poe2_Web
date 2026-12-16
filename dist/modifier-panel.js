@@ -1,3 +1,4 @@
+import { affixTagLabel } from './affix-origin.js';
 import {
   canCompareCombinedDps,
   canCompareLedgerRow,
@@ -471,7 +472,7 @@ export function setupModifierPanel({
         value: formatSourceValue(row, src),
         tierLabel: src.tierLabel || (src.isUniqueItem ? (lang === 'en' ? 'Unique' : lang === 'tw' ? '傳奇' : '传奇') : null),
         tierTone: src.tier === 1 || src.tierNote ? 'top' : src.tier && src.tier <= 3 ? 'high' : src.isUniqueItem ? 'unique' : 'mid',
-        tags: localTags.slice(0, 2),
+        tags: localTags.slice(0, 2).map((tag, i) => affixTagLabel(tag, src.tagKeys?.[i], src.origin, lang)),
         tagKeys: (src.tagKeys ?? []).slice(0, 2),
         basisTag,
         note: [lineText, pobDiffNote].filter(Boolean).join(' · '),
@@ -504,7 +505,7 @@ export function setupModifierPanel({
         value: formatSourceValue(row, src),
         tierLabel: src.tierLabel || (src.isUniqueItem ? (lang === 'en' ? 'Unique' : lang === 'tw' ? '傳奇' : '传奇') : null),
         tierTone: src.tier === 1 || src.tierNote ? 'top' : src.tier && src.tier <= 3 ? 'high' : src.isUniqueItem ? 'unique' : 'mid',
-        tags: localTags.slice(0, 2),
+        tags: localTags.slice(0, 2).map((tag, i) => affixTagLabel(tag, src.tagKeys?.[i], src.origin, lang)),
         tagKeys: (src.tagKeys ?? []).slice(0, 2),
         basisTag,
         note: [lineText, pobDiffNote].filter(Boolean).join(' · '),
@@ -827,12 +828,14 @@ export function setupModifierPanel({
 
   function appendEntryMetaTags(infoWrap, entry, t) {
     if (entry.badge) infoWrap.append(make('span', 'tooltip-badge', entry.badge));
-    const affTag = affixTypeLabel(entry.affixType, t);
-    if (affTag) infoWrap.append(make('span', `mod-scope-pill ${affTag.cls}`, affTag.text));
     const tagKeys = entry.tagKeys ?? [];
+    const affTag = affixTypeLabel(entry.affixType, t);
+    if (affTag && !tagKeys.includes(entry.affixType) && !(entry.affixType === 'rune' && tagKeys.includes('bonded'))) {
+      infoWrap.append(make('span', `mod-scope-pill ${affTag.cls}`, affTag.text));
+    }
     for (const [ti, tk] of tagKeys.entries()) {
       const tagLabel = affixTypeLabel(tk, t);
-      if (tagLabel) infoWrap.append(make('span', `mod-scope-pill ${tagLabel.cls}`, tagLabel.text));
+      if (tagLabel) infoWrap.append(make('span', `mod-scope-pill ${tagLabel.cls}`, entry.tags?.[ti] || tagLabel.text));
       else if (entry.tags?.[ti]) infoWrap.append(make('span', 'mod-scope-pill', entry.tags[ti]));
     }
     if (entry.tierLabel) infoWrap.append(make('span', `tier-badge is-${entry.tierTone || 'mid'}`, entry.tierLabel));

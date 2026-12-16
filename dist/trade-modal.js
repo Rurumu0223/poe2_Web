@@ -1,4 +1,5 @@
 import { buildAddedDamageSumSpec, groupTradeStats, summarizeAddedDamage } from './trade-stat-groups.js';
+import { affixTagLabel } from './affix-origin.js';
 
 const TRADE_UI = {
   tw: {
@@ -201,7 +202,7 @@ const TRADE_UI = {
     searchUnavailable: '此部位無常規詞池',
     searchUniqueExcl: owners => `暗金專屬：${owners}`,
     tagLabels: {
-      implicit: '基底', anoint: '塗油', enchant: '附魔', rune: '符文', bonded: '羈絆',
+      implicit: '基底', anoint: '塗油', enchant: '附魔', rune: '符文', bonded: '羈絆', alloy: '合金',
       fractured: '破裂', desecrated: '褻瀆', essence: '精髓', perfect_essence: '完美精髓',
       corrupted: '腐化', corruption_upgrade: '腐化強化', crafted: '工藝', above_t1: '超T1',
       chronomancy: '時空', breach_minion: '起源·召喚', breach_caster: '起源·施法', breach_otherworldly: '異界',
@@ -408,7 +409,7 @@ const TRADE_UI = {
     searchUnavailable: '此部位无常规词池',
     searchUniqueExcl: owners => `暗金专属：${owners}`,
     tagLabels: {
-      implicit: '基底', anoint: '涂油', enchant: '附魔', rune: '符文', bonded: '羁绊',
+      implicit: '基底', anoint: '涂油', enchant: '附魔', rune: '符文', bonded: '羁绊', alloy: '合金',
       fractured: '破裂', desecrated: '亵渎', essence: '精髓', perfect_essence: '完美精髓',
       corrupted: '腐化', corruption_upgrade: '腐化强化', crafted: '工艺', above_t1: '超T1',
       chronomancy: '时空', breach_minion: '起源·召唤', breach_caster: '起源·施法', breach_otherworldly: '异界',
@@ -615,7 +616,7 @@ const TRADE_UI = {
     searchUnavailable: 'Not in slot pool',
     searchUniqueExcl: owners => `Unique-only: ${owners}`,
     tagLabels: {
-      implicit: 'Implicit', anoint: 'Anoint', enchant: 'Enchant', rune: 'Rune', bonded: 'Bonded',
+      implicit: 'Implicit', anoint: 'Anoint', enchant: 'Enchant', rune: 'Rune', bonded: 'Bonded', alloy: 'Alloy',
       fractured: 'Fractured', desecrated: 'Desecrated', essence: 'Essence', perfect_essence: 'Perfect Essence',
       corrupted: 'Corrupted', corruption_upgrade: 'Corrupted', crafted: 'Crafted', above_t1: 'T1+',
       chronomancy: 'Chronomancy', breach_minion: 'Genesis Minion', breach_caster: 'Genesis Caster', breach_otherworldly: 'Otherworldly',
@@ -1377,7 +1378,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       if (tk === 'implicit' && groupKey === 'implicit') continue;
       if (t.tagLabels[tk] && !shownTags.has(tk)) {
         shownTags.add(tk);
-        const tagEl = make('span', 'affix-tag', t.tagLabels[tk]);
+        const tagEl = make('span', 'affix-tag', affixTagLabel(t.tagLabels[tk], tk, row.origin, l));
         tagEl.dataset.tagKey = tk;
         lineTop.append(tagEl);
       }

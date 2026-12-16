@@ -1,6 +1,6 @@
 # POE2 配装查看器
 
-本地网页配装查看器。通过 [pob4agents2](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.7/poe2) 导入、计算和读取配装，由网页展示结果。
+本地网页配装查看器。通过 [pob4agents2](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.13/poe2) 导入、计算和读取配装，由网页展示结果。v0.2.28 已使用 pob4agents2 0.2.13 和 PoB2 0.26.0 验证。
 
 ## 已归档的功能
 
