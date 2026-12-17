@@ -15,7 +15,7 @@ import { buildTrade2Mapping, probeTrade2Stats } from './scripts/sync-trade2-mapp
 import { buildUniquesIndex } from './scripts/build-uniques-index.mjs';
 import { buildBasesIndex } from './scripts/build-bases-index.mjs';
 import { activeL10nDir, activateL10nFiles, compareL10nPatches, l10nFileCandidates, L10N_FILES, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
-import { applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, inspectTradeEngine, inspectTreeData, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, inspectTradeEngine, inspectPassiveTrees, passiveTreeIndexes, readTradeAffixInputs, validateTradeAffixLinks } from './trade-affix-links.mjs';
 import { reloadTradeMapping, validateMappingPayload } from './trade-search.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
 import { reloadTreeData } from './tree.mjs';
@@ -411,15 +411,17 @@ export async function getTradeDataStatus(ctx, { remote = false } = {}) {
     remote ? probeTrade2Stats(inputs.market?.payload.stats).catch(() => null) : null,
   ]);
   const sources = inputs.links?.payload.sources;
-  const hasPassives = Boolean(inputs.links?.payload?.passives && Object.keys(inputs.links.payload.passives).length);
-  const treeMatches = sources?.tree?.sha256
-    ? Boolean(inputs.tree && sources.tree.sha256 === inputs.tree.sha256)
-    : !hasPassives;
+  const indexes = passiveTreeIndexes(inputs.links?.payload);
+  const trees = Object.fromEntries(Object.entries(inputs.trees).map(([version, tree]) => [version, {
+    sha256: tree?.sha256 ?? null, usedByLinks: Boolean(tree && indexes[version]?.treeSha256 === tree.sha256),
+    coverage: indexes[version]?.coverage ?? null,
+  }]));
+  const treeMatches = Object.values(trees).every(tree => tree.usedByLinks);
   const reviewedMatches = !sources?.reviewed || sources.reviewed.sha256 === inputs.reviewed?.sha256;
   const compatible = Boolean(sources && sources.mods?.sha256 === inputs.mods?.sha256 && sources.market?.sha256 === inputs.market?.sha256 && treeMatches && reviewedMatches);
   return {
     engine: engine && { ...engine, usedByLinks: engine.sha256 === sources?.engine?.sha256 },
-    tree: inputs.tree && { sha256: inputs.tree.sha256, usedByLinks: treeMatches },
+    tree: inputs.tree && { sha256: inputs.tree.sha256, usedByLinks: treeMatches }, trees,
     poe2db: inputs.mods && { source: inputs.mods.source, patch: inputs.mods.payload.patch, updatedAt: inputs.mods.payload.updatedAt, upstreamPatch, samples,
       retainedClasses: Object.keys(inputs.mods.payload.syncStatus?.retained ?? {}) },
     market: inputs.market && { source: inputs.market.payload.source, version: inputs.market.payload.mappingVersion, updatedAt: inputs.market.payload.updatedAt, count: inputs.market.payload.stats.length, remote: marketRemote },
@@ -565,7 +567,7 @@ async function updateL10nFiles(ctx, mode, job) {
     }
     const modsBytes = files.get(MODS_FILE);
     const marketBytes = files.get(TRADE_MAPPING_FILE);
-    const currentTree = inspectTreeData({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
+    const treeBytesByVersion = Object.fromEntries(Object.entries(inspectPassiveTrees(ctx)).map(([version, tree]) => [version, tree?.bytes]));
     let linkData = files.has(TRADE_LINKS_FILE) ? decodeL10nFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)) : null;
     const modsAndMarketCompatible = Boolean(
       linkData
@@ -579,10 +581,10 @@ async function updateL10nFiles(ctx, mode, job) {
       job.phase = 'build';
       job.percent = 91;
       job.message = '正在用 PoB2 交易哈希重建词缀、中文别名与官方市集的关联…';
-      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir: ctx.engineDir, baseRoot: ctx.baseRoot, dataDir: ctx.dataDir });
+      const rebuilt = await buildTradeAffixLinks({ modsBytes, marketBytes, reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir: ctx.engineDir, treeBytesByVersion });
       if (rebuilt.payload.sources.engine.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
       files.set('uniques-index.json.gz', buildUniquesIndex({ engineDir: ctx.engineDir, modsBytes, marketBytes, reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE) }).bytes);
-      files.set('bases-index.json.gz', buildBasesIndex({ engineDir: ctx.engineDir }).bytes);
+      files.set('bases-index.json.gz', buildBasesIndex({ engineDir: ctx.engineDir, modsBytes }).bytes);
       const verified = await inspectTradeEngine(ctx.engineDir);
       if (verified?.sha256 !== engine.sha256) throw new Error('重建期间 PoB2 数据发生变化，请完成引擎更新后重试。');
       files.set(TRADE_LINKS_FILE, rebuilt.bytes);
@@ -595,7 +597,7 @@ async function updateL10nFiles(ctx, mode, job) {
     job.phase = 'audit';
     job.percent = 95;
     job.message = '正在核验词条 ID、词条域、数值范围、汉化关联与匹配覆盖变化…';
-    const audit = assertDataAudit(auditL10nFiles(files, { treeBytes: currentTree?.bytes, previousFiles,
+    const audit = assertDataAudit(auditL10nFiles(files, { treeBytesByVersion, previousFiles,
       requireLinks: Boolean(linkData), requireTreeMatch: mode !== 'release' && Boolean(engine) }));
     const auditSummary = { schema: audit.schema, checkedAt: audit.checkedAt, checked: audit.checked, coverage: audit.coverage, warnings: audit.warnings.length,
       changes: audit.changes && { added: audit.changes.added.length, removed: audit.changes.removed.length, changed: audit.changes.changed.length } };

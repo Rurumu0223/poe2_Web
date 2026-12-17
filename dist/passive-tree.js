@@ -473,6 +473,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     if (tradeOptionIds?.length && makePassiveTradeButton) {
       const tBtn = makePassiveTradeButton({
         id: source.node.id,
+        treeVersion: source.node.treeVersion,
+        isRenamedOverride: source.node.isRenamedOverride,
         name: source.node.rawName || source.node.name,
         names: source.node.names ?? null,
         poe2dbSlug: source.node.poe2dbSlug ?? null,
@@ -777,6 +779,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
     const tradePassive = main.tradeOptionIds?.length ? {
       id: node.id,
+      treeVersion: main.treeVersion,
+      isRenamedOverride: main.isRenamedOverride,
       name: main.rawName,
       names: main.names,
       poe2dbSlug: main.poe2dbSlug,

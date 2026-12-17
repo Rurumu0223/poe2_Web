@@ -16,7 +16,7 @@ import { mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.m
 import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
 import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeLink, getSnapshotHydrationContext, queryTradeBases } from '../trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeLink, getSnapshotHydrationContext, getTradeUniqueTemplate, queryTradeBases, searchTradeUniques } from '../trade-search.mjs';
 import { parseModifierLine } from '../modifier-ledger.mjs';
 import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
 
@@ -94,15 +94,86 @@ test('stable gem identities follow renamed official options and reused passive I
 test('unique review uses current mechanisms, signed rolls and variable slots without fixed constants', () => {
   const index = decodeDataFile('uniques-index.json.gz', files.get('uniques-index.json.gz'));
   const mods = name => index.uniques.find(item => item.n === name).exp;
-  const recovery = mods('Igniferis').find(mod => mod.statId === 'explicit.stat_175767143');
-  assert.equal(recovery.min, 0.2);
-  assert.equal(recovery.max, 0.2);
-  assert.match(recovery.en, /Recover 4 Life/);
+  const recovery = mods('Igniferis').find(mod => mod.statId === 'explicit.stat_2262081212');
+  assert.equal(recovery.min, null);
+  assert.equal(recovery.max, null);
+  assert.equal(recovery.fixed, true);
+  assert.match(recovery.en, /Recover 4 Life for every 0\.5/);
+  assert.ok(!mods('Igniferis').some(mod => mod.statId === 'explicit.stat_175767143'));
+  assert.ok(mods("Atsak's Sight").some(mod => mod.statId === 'explicit.stat_2540310085' && mod.en === 'Ambushing Hits inflict Poison'));
   const ignite = mods('Blackflame').find(mod => /reduced Ignite Duration/.test(mod.en));
   assert.equal(ignite.min, -75);
   assert.equal(ignite.max, -60);
   assert.ok(mods('Splinter of Lorrata').some(mod => /Necrotic/.test(mod.en)));
   assert.ok(mods('Dreadfist').some(mod => mod.statId === 'explicit.stat_3571024603'));
+});
+
+test('official item identities migrate only the matching unique and preserve bow bases and old snapshots', () => {
+  const ctx = { baseRoot: root, dataDir: root };
+  const catalog = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE)).itemCatalog;
+  for (const { name, base, cat } of Object.values(catalog.uniques)) {
+    const template = getTradeUniqueTemplate(ctx, { name });
+    assert.equal(template.baseName, base, name);
+    const compiled = compileTradeLink({ isUnique: true, uniqueName: name, baseName: base, category: cat, stats: [] }, ctx);
+    assert.equal(compiled.ready, true, name);
+    assert.equal(compiled.queryPayload.query.name, name);
+    assert.equal(compiled.queryPayload.query.type, base);
+  }
+  for (const [query, name, base] of [['裂風', 'Windripper', 'Greatbow'], ['囚籠猛獸', 'Caged Mammoth', 'Titan Mitts'],
+    ['妄想症', 'Megalomaniac', 'Diamond'], ['智行之手', 'Hand of Wisdom and Action', 'Spiral Wraps']]) {
+    const first = searchTradeUniques(ctx, { query }).items[0];
+    assert.equal(first.name, name);
+    assert.equal(first.baseName, base);
+  }
+  assert.equal(getTradeUniqueTemplate(ctx, { name: 'Echo of Kalandra' }), null);
+  const bows = queryTradeBases(ctx, { category: 'weapon.bow' }).items;
+  const great = bows.find(b => b.name === 'Greatbow');
+  const limb = bows.find(b => b.name === 'Double Limb Bow');
+  assert.deepEqual([great.names.tw, great.names.cn, great.lvl, great.requirements], ['雙肢弓', '巨弓', 58, { str: 66, dex: 66 }]);
+  assert.deepEqual([limb.names.tw, limb.names.cn, limb.lvl, limb.requirements], ['巨弓', '双臂弓', 54, { dex: 96 }]);
+  assert.match(limb.imp, /Repeatable Attacks/);
+  assert.match(great.imp, /Projectile Range/);
+  const input = { rarity: 'UNIQUE', title: 'Windripper', baseName: 'Double Limb Bow', type: 'Bow',
+    affixes: { implicits: [{ lines: ['Repeatable Attacks have 22% chance to Repeat an additional time'] }] } };
+  const draft = buildTradeDraftFromItem(input, { ctx });
+  assert.equal(draft.baseName, 'Greatbow');
+  assert.equal(draft.stats.length, 0);
+  assert.equal(input.baseName, 'Double Limb Bow');
+  const historical = { ...draft, baseName: input.baseName };
+  assert.equal(compileTradeLink(historical, ctx).queryPayload.query.type, 'Greatbow');
+  assert.equal(historical.baseName, 'Double Limb Bow');
+  const rare = buildTradeDraftFromItem({ ...input, rarity: 'RARE', affixes: {} }, { ctx });
+  assert.equal(compileTradeLink(rare, ctx).queryPayload.query.type, 'Double Limb Bow');
+});
+
+test('catalog overrides require patch, slug and English identity and fail audit on index drift', () => {
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  const entry = reviewed.itemCatalog.uniques.Windripper;
+  const source = { patch: reviewed.itemCatalog.patch, classes: {}, items: { Windripper: { en: { name: entry.name, base: entry.base } } } };
+  assert.equal(applyReviewedTranslations(source, reviewed).items.Windripper.cn.name, '裂风');
+  assert.equal(applyReviewedTranslations({ ...source, patch: 'later' }, reviewed).items.Windripper.cn, undefined);
+  source.items.Windripper.en.base = 'Other';
+  assert.equal(applyReviewedTranslations(source, reviewed).items.Windripper.cn, undefined);
+  const bad = new Map(files);
+  const idx = decodeDataFile('uniques-index.json.gz', files.get('uniques-index.json.gz'));
+  idx.uniques.find(item => item.n === 'Windripper').b = 'Double Limb Bow';
+  bad.set('uniques-index.json.gz', gzipSync(JSON.stringify(idx)));
+  assert.ok(audit(bad).errors.some(error => error.code === 'item-catalog-unique'));
+});
+
+test('reduced Readied penalty on desecrated swords stays out of positive Trade2 searches', () => {
+  const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  const { links } = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+  for (const slug of ['One_Hand_Swords', 'Two_Hand_Swords']) {
+    const record = mods.classes[slug].desecrated.find(row => row.f.includes('ReadyStanceMovementPenalty'));
+    const key = affixLinkKey('desecrated', record);
+    assert.match(record.cn, /降低/);
+    assert.equal(links[key], undefined);
+    const affix = { affixLinkKey: key, tagKeys: ['desecrated'], lines: ['20% reduced Movement Speed Penalty while Readied'] };
+    const draft = buildTradeDraftFromItem({ rarity: 'RARE', slug, affixes: { suffixes: [affix] } }, { ctx: { baseRoot: root } });
+    assert.equal(draft.stats[0].enabled, false);
+    assert.equal(draft.stats[0].statId, null);
+  }
 });
 
 test('current more spell damage stays separate from increased damage while the official filter is unavailable', () => {

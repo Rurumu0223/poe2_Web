@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { auditL10nFiles, assertDataAudit, decodeDataFile } from '../data-audit.mjs';
-import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, hashData, inspectTradeEngine } from '../trade-affix-links.mjs';
+import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, hashData, inspectTradeEngine, passiveTreeIndexes, PASSIVE_TREE_VERSIONS } from '../trade-affix-links.mjs';
 import { L10N_FILES, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from '../l10n-store.mjs';
 import { buildUniquesIndex } from './build-uniques-index.mjs';
 import { buildBasesIndex } from './build-bases-index.mjs';
@@ -35,9 +35,11 @@ export async function auditTradeRoundTrips(files, treeBytes) {
   try {
     await mkdir(join(isolated, 'l10n'));
     for (const [file, bytes] of files) await writeFile(join(isolated, 'l10n', file), bytes);
-    if (treeBytes) {
-      await mkdir(join(isolated, 'assets', 'tree', '0_5'), { recursive: true });
-      await writeFile(join(isolated, 'assets', 'tree', '0_5', 'data.json.gz'), treeBytes);
+    const trees = Buffer.isBuffer(treeBytes) ? { '0_5': treeBytes } : treeBytes;
+    for (const version of PASSIVE_TREE_VERSIONS) {
+      if (!trees?.[version]) continue;
+      await mkdir(join(isolated, 'assets', 'tree', version), { recursive: true });
+      await writeFile(join(isolated, 'assets', 'tree', version, 'data.json.gz'), trees[version]);
     }
     const ctx = { baseRoot: isolated, dataDir: isolated };
     const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
@@ -48,7 +50,7 @@ export async function auditTradeRoundTrips(files, treeBytes) {
     let queries = 0;
     for (const id of new Set([...Object.values(links.links).flatMap(link => link.parts.map(part => part.id)),
       ...Object.values(links.gems ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
-      ...Object.values(links.passives ?? {}).flatMap(entry => entry.tradeOptionIds ?? [])])) {
+      ...Object.values(passiveTreeIndexes(links)).flatMap(tree => Object.values(tree.passives).flatMap(entry => entry.tradeOptionIds ?? []))])) {
       const stat = byId.get(id);
       if (!stat) continue; // Detailed ID error is emitted by the structural audit.
       const fixed = id.includes('|') && !stat.en.includes('#');
@@ -95,38 +97,36 @@ export async function auditDataDirectory(directory, { prepare = false, engineDir
     const translated = applyReviewedTranslations(mods, reviewed);
     if (JSON.stringify(mods) !== JSON.stringify(translated)) files.set(MODS_FILE, gzipSync(JSON.stringify(translated)));
   }
-  const treePath = join(treeDirectory, 'tree', '0_5', 'data.json.gz');
-  const treeBytes = existsSync(treePath) ? await readFile(treePath) : null;
+  const treeBytesByVersion = {};
+  for (const version of PASSIVE_TREE_VERSIONS) {
+    treeBytesByVersion[version] = await readFile(join(treeDirectory, 'tree', version, 'data.json.gz'));
+  }
   let expected;
   if (engineDir) {
     const before = await inspectTradeEngine(engineDir);
     if (!before) throw new Error('指定的 PoB2 引擎不可用，无法验证发布关联。');
     // Tree and localization bytes must come from the package being checked.
-    const treeRoot = await mkdtemp(join(tmpdir(), 'poe2-audit-source-'));
-    try {
-      await cp(treeDirectory, join(treeRoot, 'assets'), { recursive: true });
-      expected = await buildTradeAffixLinks({ modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir, baseRoot: treeRoot, dataDir: treeRoot });
-      if (prepare) {
-        const derived = new Map([
-          [TRADE_LINKS_FILE, expected.bytes],
-          ['uniques-index.json.gz', buildUniquesIndex({ engineDir, modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE) }).bytes],
-          ['bases-index.json.gz', buildBasesIndex({ engineDir }).bytes],
-        ]);
-        for (const [name, bytes] of derived) if (!sameDerivedData(files.get(name), bytes)) files.set(name, bytes);
-      }
-      if ((await inspectTradeEngine(engineDir))?.sha256 !== before.sha256) throw new Error('验收期间引擎数据发生变化，请稍后重试。');
-    } finally { await rm(treeRoot, { recursive: true, force: true }); }
+    expected = await buildTradeAffixLinks({ modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE), engineDir, treeBytesByVersion });
+    if (prepare) {
+      const derived = new Map([
+        [TRADE_LINKS_FILE, expected.bytes],
+        ['uniques-index.json.gz', buildUniquesIndex({ engineDir, modsBytes: files.get(MODS_FILE), marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE) }).bytes],
+        ['bases-index.json.gz', buildBasesIndex({ engineDir, modsBytes: files.get(MODS_FILE) }).bytes],
+      ]);
+      for (const [name, bytes] of derived) if (!sameDerivedData(files.get(name), bytes)) files.set(name, bytes);
+    }
+    if ((await inspectTradeEngine(engineDir))?.sha256 !== before.sha256) throw new Error('验收期间引擎数据发生变化，请稍后重试。');
   } else if (prepare) throw new Error('准备发布数据需要可用的 PoB2 引擎。');
-  const report = auditL10nFiles(files, { treeBytes, previousFiles });
+  const report = auditL10nFiles(files, { treeBytesByVersion, previousFiles });
   if (expected && !prepare) {
     const actual = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
-    for (const key of ['links', 'aliases', 'gems', 'passives', 'sources', 'coverage']) {
+    for (const key of ['links', 'aliases', 'gems', 'passives', 'passiveTrees', 'sources', 'coverage']) {
       if (JSON.stringify(actual[key]) !== JSON.stringify(expected.payload[key])) report.errors.push({ code: 'engine-rebuild', location: key, message: '发布关联与当前引擎重建结果不一致' });
     }
   }
   report.ok = report.errors.length === 0;
   if (report.ok && roundTrips) {
-    report.roundTrips = await auditTradeRoundTrips(files, treeBytes);
+    report.roundTrips = await auditTradeRoundTrips(files, treeBytesByVersion);
     report.errors.push(...report.roundTrips.errors);
   }
   report.ok = report.errors.length === 0;

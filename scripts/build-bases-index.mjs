@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
@@ -133,7 +133,9 @@ function resolveSlug(category, subType, name) {
   return SIMPLE_CAT_SLUG[category] || null;
 }
 
-export function buildBasesIndex({ engineDir }) {
+export function buildBasesIndex({ engineDir, modsBytes }) {
+  const mods = modsBytes && JSON.parse(gunzipSync(modsBytes));
+  const labels = mods?.reviewedBaseNames?.patch === mods?.patch ? mods?.reviewedBaseNames?.names : null;
   const basesDir = join(engineDir, 'PoE2', 'Data', 'Bases');
   if (!existsSync(basesDir)) {
     throw new Error(`找不到 PoB2 底材目录：${basesDir}`);
@@ -191,8 +193,8 @@ export function buildBasesIndex({ engineDir }) {
       const slug = resolveSlug(category, subType, name);
       const record = {
         n: name,
-        tw: twItems[name] || name,
-        cn: cnItems[name] || twItems[name] || name,
+        tw: labels?.[name]?.tw || twItems[name] || name,
+        cn: labels?.[name]?.cn || cnItems[name] || twItems[name] || name,
         cat: category,
         sub: subType,
         slug,
@@ -247,7 +249,8 @@ export function buildBasesIndex({ engineDir }) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const engineDir = process.env.POB2_ENGINE_DIR || join(pobRoot, 'runtime', 'engine');
-  const { bytes, count } = buildBasesIndex({ engineDir });
+  const mods = join(rootDir, 'l10n', 'poe2db-mods.json.gz');
+  const { bytes, count } = buildBasesIndex({ engineDir, modsBytes: existsSync(mods) ? readFileSync(mods) : null });
   writeFileSync(outPath, bytes);
   console.log('Generated:', outPath, `(${count} bases, ${(bytes.length / 1024).toFixed(1)} KB)`);
 }

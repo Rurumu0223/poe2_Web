@@ -234,13 +234,14 @@ test('official 1_0 tree uses the matching sprite atlases and connection-based ed
   assert.ok(tree.edges.length > 5500);
   assert.ok(tree.nodes.every(node => Array.isArray(node.icon) && node.icon.length === 5));
   assert.ok(tree.nodes.some(node => node.id === 4 && node.icon[1] === 884 && node.icon[2] === 68));
-  assert.ok(tree.nodes.every(node => !node.tradeOptionIds?.length), '0_5 Trade2 passive IDs must not be reused for the changed 1_0 node identities');
-  assert.throws(() => buildTradeDraftFromPassive({
-    id: 56265,
-    name: 'Throatseeker',
-    rawName: 'Throatseeker',
-    treeVersion: '1_0',
-  }, { ctx }), /没有已核验|没有对应/);
+  for (const id of [44765, 56265]) {
+    const node = nodeDetails(tree, tree.nodes.find(n => n.id === id), id, 'en');
+    assert.equal(node.treeVersion, '1_0');
+    assert.ok(node.tradeOptionIds.includes('enchant.stat_2954116742|' + id));
+    assert.equal(buildTradeDraftFromPassive(node, { ctx }).stats[0].statId, 'enchant.stat_2954116742|' + id);
+  }
+  assert.throws(() => buildTradeDraftFromPassive({ id: 44765, name: 'Distracting Presence', treeVersion: '1_0' }, { ctx }), /不一致/);
+  assert.throws(() => buildTradeDraftFromPassive({ id: 63579, name: 'Momentum', treeVersion: '1_0' }, { ctx }), /没有已核验|没有对应/);
 });
 
 test('class overrides keep translations, trade links and comparison details bound to the effective node', async () => {

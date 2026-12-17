@@ -1,5 +1,5 @@
 import { gunzipSync } from 'node:zlib';
-import { affixLinkKey, buildGemLinks, buildPassiveLinks, decodeReviewedMappings, hashData, reviewedSourceChanged, tradePartRolls, tradeRolls, tradeSkeleton, validateTradeAffixLinks } from './trade-affix-links.mjs';
+import { affixLinkKey, buildGemLinks, buildPassiveLinks, decodeReviewedMappings, hashData, reviewedSourceChanged, tradePartRolls, tradeRolls, tradeSkeleton, validateTradeAffixLinks, passiveTreeIndexes, reviewedItemCatalog, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
 import { MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
 import { validateMappingPayload } from './trade-search.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
@@ -18,7 +18,7 @@ function numericSignature(text) {
 }
 
 // All inputs are the candidate generation's bytes. Never consult active caches or fall back to bundled data.
-export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks = true, requireTreeMatch = true } = {}) {
+export function auditL10nFiles(files, { treeBytes, treeBytesByVersion, previousFiles, requireLinks = true, requireTreeMatch = true } = {}) {
   const report = { schema: DATA_AUDIT_SCHEMA, checkedAt: new Date().toISOString(), ok: false,
     files: Object.fromEntries([...files].filter(([name]) => name !== 'l10n-manifest.json').map(([name, bytes]) => [name, hashData(bytes)])),
     errors: [], warnings: [], unmatched: [], coverage: null, changes: null,
@@ -71,9 +71,6 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
       || (!reviewed && links.sources.reviewed)) error('reviewed-source', REVIEWED_MAPPINGS_FILE, '关联表与已核验基准的指纹不一致');
     for (const [source, file] of [['mods', MODS_FILE], ['market', TRADE_MAPPING_FILE]]) {
       if (links.sources[source].sha256 !== hashData(files.get(file))) error('source-hash', file, '关联表来源指纹不一致');
-    }
-    if (links.sources.tree && (!treeBytes || links.sources.tree.sha256 !== hashData(treeBytes))) {
-      (requireTreeMatch ? error : warning)('tree-source', TRADE_LINKS_FILE, '天赋关联与当前天赋树不一致');
     }
   }
   const seenLinks = new Set();
@@ -140,36 +137,60 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
   const sourceKeys = new Set(Object.values(mods.classes).flatMap(pools => Object.entries(pools).flatMap(([pool, rows]) => rows.map(record => affixLinkKey(pool, record)))));
   for (const key of Object.keys(reviewed?.affixes ?? {})) if (!sourceKeys.has(key)) warning('reviewed-source-missing', key, '已核验来源在本次词池中消失，需要复核版本或分类迁移');
   for (const id of Object.keys(links?.aliases ?? {})) if (!coveredIds.has(id)) error('orphan-alias', id, '汉化别名没有对应的已核验词条');
-  let treeNodes = {};
-  if (treeBytes) {
-    try { treeNodes = decodeDataFile('tree.gz', treeBytes)?.data?.nodes ?? {}; }
-    catch (e) { error('tree-structure', 'tree', e.message); }
-  }
-  for (const [kind, catalog] of [['gems', mods.gems], ['passives', mods.passives]]) {
-    const slugs = new Set(Object.values(catalog ?? {}).map(row => row.s));
-    const nodeIds = new Set(Object.values(treeNodes).map(node => Number(node.skill)));
-    for (const [id, entry] of Object.entries(links?.[kind] ?? {})) {
-      report.checked[kind]++;
-      if (entry.poe2dbSlug && !slugs.has(entry.poe2dbSlug)) error('catalog-slug', `${kind}/${id}`, '关联的编年史条目不存在');
-      if (kind === 'gems' && !categories.has(entry.tradeCategory)) error('gem-category', id, '宝石市集类别不存在');
-      if (kind === 'passives' && (Number(id) !== entry.id || (requireTreeMatch && !nodeIds.has(entry.id)))) error('passive-id', id, '天赋 ID 与天赋树不一致');
-      for (const statId of entry.tradeOptionIds ?? []) if (!stats.has(statId) || !statId.includes('|')) error('catalog-option', `${kind}/${id}`, `官方固定选项不存在 ${statId}`);
+  const checkCatalog = (entry, slugs, location) => {
+    if (entry.poe2dbSlug && !slugs.has(entry.poe2dbSlug)) error('catalog-slug', location, '关联的编年史条目不存在');
+    for (const statId of entry.tradeOptionIds ?? []) {
+      if (!stats.has(statId) || !statId.includes('|')) error('catalog-option', location, '官方固定选项不存在 ' + statId);
     }
-  }
+  };
   if (links?.gems) {
+    const slugs = new Set(Object.values(mods.gems ?? {}).map(row => row.s));
     const engineGems = Object.entries(links.gems).map(([gemId, gem]) => ({ ...gem, name: gem.engineName ?? gem.name, gemId }));
     const expected = buildGemLinks({ engineGems, mods, market, reviewed }).gems;
     for (const [id, entry] of Object.entries(links.gems)) {
+      report.checked.gems++;
+      checkCatalog(entry, slugs, 'gems/' + id);
+      if (!categories.has(entry.tradeCategory)) error('gem-category', id, '宝石市集类别不存在');
       if (entry.poe2dbSlug !== expected[id]?.poe2dbSlug || JSON.stringify(entry.tradeOptionIds ?? []) !== JSON.stringify(expected[id]?.tradeOptionIds ?? [])) {
         error('gem-association', id, '宝石名称、编年史条目与官方选项不对应');
       }
     }
   }
-  if (links?.passives && treeBytes && links.sources.tree?.sha256 === hashData(treeBytes)) {
-    const expected = buildPassiveLinks({ treeBytes, mods, market, reviewed }).passives;
-    for (const [id, entry] of Object.entries(links.passives)) {
-      if (JSON.stringify(entry) !== JSON.stringify(expected[id])) error('passive-association', id, '天赋名称、节点 ID 与官方选项不对应');
+  const indexes = passiveTreeIndexes(links);
+  const slugs = new Set(Object.values(mods.passives ?? {}).map(row => row.s));
+  report.checked.passivesByVersion = {};
+  for (const version of PASSIVE_TREE_VERSIONS) {
+    if (!links) break;
+    const index = indexes[version];
+    const bytes = treeBytesByVersion ? treeBytesByVersion[version] : version === '0_5' ? treeBytes : null;
+    const matching = bytes && index?.treeSha256 === hashData(bytes);
+    const location = 'passives/' + version;
+    if (!matching && (treeBytesByVersion || version === '0_5')) {
+      (requireTreeMatch ? error : warning)('tree-source', location, '缺少对应版本的天赋关联或天赋树指纹不一致');
     }
+    if (!index) continue;
+    const entries = Object.entries(index.passives);
+    report.checked.passives += entries.length;
+    report.checked.passivesByVersion[version] = {
+      nodes: entries.length, withOptions: entries.filter(([, entry]) => entry.tradeOptionIds?.length).length,
+    };
+    for (const [id, entry] of entries) {
+      if (Number(id) !== entry.id) error('passive-id', location + '/' + id, '天赋 ID 与索引不一致');
+      checkCatalog(entry, slugs, location + '/' + id);
+    }
+    if (!matching) continue;
+    const expected = buildPassiveLinks({ treeBytes: bytes, treeVersion: version, mods, market, reviewed });
+    if (!expected.treeSha256) error('tree-structure', location, '无法读取天赋树节点');
+    if (JSON.stringify(index.coverage) !== JSON.stringify(expected.coverage)) error('passive-coverage', location, '天赋关联覆盖统计不一致');
+    for (const id of new Set([...Object.keys(index.passives), ...Object.keys(expected.passives)])) {
+      if (JSON.stringify(index.passives[id]) !== JSON.stringify(expected.passives[id])) {
+        error('passive-association', location + '/' + id, '天赋名称、节点 ID 与官方选项不对应');
+      }
+    }
+  }
+  const catalog = reviewedItemCatalog(mods, reviewed);
+  if (catalog && Object.keys(catalog.uniques).length !== Object.keys(reviewed.itemCatalog.uniques).length) {
+    error('item-catalog-source', REVIEWED_MAPPINGS_FILE, '已复核暗金与同版本编年史名称或底材不符');
   }
   for (const [file, key] of [['bases-index.json.gz', 'bases'], ['uniques-index.json.gz', 'uniques']]) {
     if (!files.has(file) && !requireLinks) continue;
@@ -178,6 +199,25 @@ export function auditL10nFiles(files, { treeBytes, previousFiles, requireLinks =
       if (payload.schema !== 1 || !Array.isArray(payload[key]) || !payload[key].length) throw new Error('物品索引为空或结构无效');
       const countKey = key === 'bases' ? 'baseCount' : 'uniqueCount';
       if (payload[countKey] !== payload[key].length) error('index-count', file, '索引数量与声明不符');
+      if (catalog) {
+        const byName = new Map(payload[key].map(item => [item.n, item]));
+        if (key === 'bases') {
+          for (const [name, labels] of Object.entries(catalog.baseNames)) {
+            const base = byName.get(name);
+            if (['cn', 'tw'].some(lang => base?.[lang] !== labels[lang] || mods.reviewedBaseNames?.patch !== mods.patch
+              || mods.reviewedBaseNames.names?.[name]?.[lang] !== labels[lang])) {
+              error('item-catalog-base', name, '底材译名与已复核目录不符');
+            }
+          }
+        } else for (const [slug, entry] of Object.entries(catalog.uniques)) {
+          const item = byName.get(entry.name);
+          if (item?.b !== entry.base || item.cat !== entry.cat || item.previousBase !== entry.previousBase
+            || ['cn', 'tw'].some(lang => item[lang] !== entry[lang].name || item['b' + lang] !== entry[lang].base
+              || mods.items[slug][lang]?.name !== entry[lang].name || mods.items[slug][lang]?.base !== entry[lang].base)) {
+            error('item-catalog-unique', entry.name, '暗金名称、分类或底材与已复核目录不符');
+          }
+        }
+      }
       const names = new Set();
       for (const item of payload[key]) {
         if (!item.n || names.has(item.n)) error('index-name', file, `物品名为空或重复 ${item.n}`);
@@ -248,7 +288,7 @@ export function auditOfficialTradeStats(files, official) {
   const ids = new Set([
     ...Object.values(links.links).flatMap(link => link.parts.map(part => part.id)),
     ...Object.values(links.gems ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
-    ...Object.values(links.passives ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
+    ...Object.values(passiveTreeIndexes(links)).flatMap(tree => Object.values(tree.passives).flatMap(entry => entry.tradeOptionIds ?? [])),
     ...uniques.uniques.flatMap(item => [...item.imp, ...item.exp].map(mod => mod.statId).filter(Boolean)),
   ]);
   const normalize = text => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();

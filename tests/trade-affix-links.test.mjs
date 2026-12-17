@@ -40,6 +40,32 @@ test('PoE2DB locale records use shared IDs after reordering and reject ambiguous
   assert.ok(!normal[2].cn && !normal[3].cn);
 });
 
+test('descending displayed ranges normalize without losing a stable affix identity', () => {
+  const row = (str, hover) => ({ Name: 'of the Brute', str, hover, ModGenerationTypeID: 2,
+    Level: 3, ModFamilyList: ['Strength'], DropChance: 800 });
+  const old = mergeSlugLanguages({ normal: [row('+(8-10)% to Strength', '?s=old')] }, {},
+    { normal: [row('+(8-10)% 力量', '?s=old')] }).normal;
+  const cdn = 'https://cdn.poe2db.tw/cache2/us/mod/a';
+  const fresh = mergeSlugLanguages({ normal: [row('+(10-8)% to Strength', cdn)] }, {},
+    { normal: [row('+(10-8)% 力量', cdn)] }).normal;
+  const moved = mergeSlugLanguages({ normal: [row('+(10-8)% to Strength', '?s=new')] }, {}, {});
+  mergePreviousSlugRecords(moved, { normal: old });
+  assert.equal(moved.normal[0].h, '?s=new');
+  assert.equal(moved.normal[0].cn, undefined);
+
+  assert.equal(fresh[0].en, '+(8-10)% to Strength');
+  assert.equal(fresh[0].cn, '+(8-10)% 力量');
+  mergePreviousSlugRecords({ normal: fresh }, { normal: old });
+  assert.equal(fresh[0].h, '?s=old');
+  assert.equal(affixLinkKey('normal', fresh[0]), affixLinkKey('normal', old[0]));
+
+  const changed = mergeSlugLanguages({ normal: [row('+(20-8)% to Strength', '?s=changed')] }, {},
+    { normal: [row('+(20-8)% 力量', '?s=changed')] }).normal;
+  mergePreviousSlugRecords({ normal: changed }, { normal: old });
+  assert.equal(changed[0].h, '?s=changed');
+  assert.notEqual(affixLinkKey('normal', changed[0]), affixLinkKey('normal', old[0]));
+});
+
 test('PoE2DB shield pages retain trusted identities and match locale-specific cache URLs conservatively', () => {
   const row = (name, str, hover, family = 'Life') => ({ Name: name, str, hover, ModGenerationTypeID: 1, Level: 1, ModFamilyList: [family], DropChance: 1 });
   const english = [row('Hale', '+(10-19) to Life', 'https://cdn.poe2db.tw/cache2/us/mod/a')];

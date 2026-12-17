@@ -1,27 +1,27 @@
 {
   "schema": 1,
   "kind": "l10n",
-  "patch": "1.0.0",
-  "updatedAt": "2026-12-14T09:53:18.588Z",
+  "patch": "1.0.0C",
+  "updatedAt": "2026-12-17T04:36:18.919Z",
   "slugCount": 81,
-  "gemCount": 1351,
+  "gemCount": 1354,
   "passiveCount": 1619,
   "file": "poe2db-mods.json.gz",
-  "size": 1782638,
-  "sha256": "81f49645bea949afed145d72b24631ffd0e80c523e7bc4efee3231f04ae0b8a5",
-  "dataRevision": 4,
+  "size": 1780016,
+  "sha256": "52304b55d9fa4003ac9730e1e0f44b0d27bf85002ee0e2df858b9be85d612bf1",
+  "dataRevision": 5,
   "companions": {
     "trade2-mapping.json.gz": {
-      "size": 319205,
-      "sha256": "4642336bb0aedd69f66d10fb786b5c0bb949421f38d8ef7aec77cccc75f98928"
+      "size": 331922,
+      "sha256": "abfbb98b1e8e8a1f7247a7ee94bff150719e4affb5ae9d0c556d0fe519cfd1d5"
     },
     "trade-affix-links.json.gz": {
-      "size": 167639,
-      "sha256": "5400ce4a5b4a676d32cff217f7aa7a5a437daefbeb303ba7c3aafa05949f68a1"
+      "size": 211867,
+      "sha256": "27ed130d59ce7539c92a45533bc77703cd303b7ef8af6928058f6c5c72fc0d69"
     },
     "reviewed-mappings.json": {
-      "size": 1978262,
-      "sha256": "bd30cc303b0c85f7f6cc8b46c672872c5caff032393d484ddc22a0a18bd3ce93"
+      "size": 2012480,
+      "sha256": "c727ee96a8b598649a47075ecc521785b7d4e65679cfd1d0cf5a68afdfc5303d"
     },
     "trade-rules.json": {
       "size": 11601,
@@ -29,38 +29,48 @@
       "version": "1.0.0"
     },
     "uniques-index.json.gz": {
-      "size": 134186,
-      "sha256": "de05b9923c14053fcdae0a7e1b2709ab04f033145e91ab0aa5576cb119837f9e"
+      "size": 139640,
+      "sha256": "3562ea163c962e6f23295166cac8c30ddfe1cbc260c8004c1e311ca512670d41"
     },
     "bases-index.json.gz": {
-      "size": 37375,
-      "sha256": "a6e00a15cdeb057bfca6c511fabcbecff9b6c30eaa74ed276708c218068ba747"
+      "size": 37374,
+      "sha256": "c4d9d103bf4b9c7f66c7ccce46600ca8e7bfe1bfeb4734c566abe829f2fb78ce"
     }
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-14T09:47:28.808Z",
+    "checkedAt": "2026-12-17T04:45:08.427Z",
     "checked": {
-      "records": 24263,
-      "links": 1701,
-      "parts": 1963,
+      "records": 24282,
+      "links": 1646,
+      "parts": 1897,
       "gems": 1243,
-      "passives": 1253,
+      "passives": 2643,
       "bases": 1046,
-      "uniqueMods": 2283
+      "uniqueMods": 2274,
+      "passivesByVersion": {
+        "0_5": {
+          "nodes": 1253,
+          "withOptions": 840
+        },
+        "1_0": {
+          "nodes": 1390,
+          "withOptions": 998
+        }
+      }
     },
     "coverage": {
       "total": 11441,
-      "linked": 8585,
-      "missing": 2856,
-      "localizedById": 6342,
-      "ratio": 0.75037147102526,
+      "linked": 8618,
+      "missing": 2823,
+      "localizedById": 8565,
+      "ratio": 0.7532558342802202,
       "ambiguous": 0
     },
-    "warnings": 96,
+    "warnings": 98,
     "roundTrips": {
-      "queries": 3031,
-      "imports": 1701
+      "queries": 3353,
+      "imports": 1646
     }
   }
 }

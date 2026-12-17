@@ -1171,14 +1171,19 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       if (!input?.node || typeof input.node !== 'object') throw new HttpError(400, '缺少天赋节点数据 node。');
       if (!input.league) await refreshLiveLeaguesIfStale(false);
-      const draft = buildTradeDraftFromPassive(input.node, {
-        mode: input.mode || 'auto',
-        side: input.side || 'current',
-        realm: input.realm || 'intl',
-        league: input.league || null,
-        ctx: { baseRoot, dataDir: dataRoot, installRoot },
-      });
-      return sendJson(response, 200, draft);
+      try {
+        const draft = buildTradeDraftFromPassive(input.node, {
+          mode: input.mode || 'auto',
+          side: input.side || 'current',
+          realm: input.realm || 'intl',
+          league: input.league || null,
+          ctx: { baseRoot, dataDir: dataRoot, installRoot },
+        });
+        return sendJson(response, 200, draft);
+      } catch (error) {
+        if (/^该天赋|^市集词库中未找到天赋/.test(error.message)) throw new HttpError(422, error.message);
+        throw error;
+      }
     }
     if (request.method === 'POST' && url.pathname === '/api/trade/draft-gem') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {

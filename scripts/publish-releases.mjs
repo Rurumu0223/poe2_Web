@@ -9,6 +9,7 @@ import { readReleasePrivateKey } from './release-signing.mjs';
 import { auditDataDirectory, readAuditFiles } from './audit-data.mjs';
 import { assertDataAudit, auditOfficialTradeStats, decodeDataFile } from '../data-audit.mjs';
 import { fetchOfficialTrade2Stats } from './sync-trade2-mapping.mjs';
+import { passiveTreeIndexes, PASSIVE_TREE_VERSIONS } from '../trade-affix-links.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const packages = resolve(root, '..', 'releases');
@@ -73,8 +74,12 @@ const l10n = selected.includes('l10n') ? readPackage('l10n', 'l10n-manifest.json
 const assets = selected.includes('assets') ? readPackage('assets', 'assets-manifest.json') : null;
 if (l10n && assets) {
   const links = decodeDataFile('trade-affix-links.json.gz', readFileSync(join(l10n.folder, 'trade-affix-links.json.gz')));
-  if (links.sources.tree?.sha256 !== assets.manifest.tree?.find(file => file.file.endsWith('/data.json.gz'))?.sha256) {
-    throw new Error('待发布词库关联与资源包的天赋树版本不同。');
+  const indexes = passiveTreeIndexes(links);
+  for (const version of PASSIVE_TREE_VERSIONS) {
+    const tree = assets.manifest.tree?.find(file => file.file === 'tree/' + version + '/data.json.gz');
+    if (!tree?.sha256 || indexes[version]?.treeSha256 !== tree.sha256) {
+      throw new Error('待发布词库关联与资源包的天赋树版本不同 ' + version);
+    }
   }
 }
 const targets = [

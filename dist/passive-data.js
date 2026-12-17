@@ -34,7 +34,7 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
   );
   return {
     id,
-    treeVersion: treeVersion(tree) ?? null,
+    treeVersion: treeVersion(tree) ?? graphNode?.treeVersion ?? null,
     name: passiveText(pickNodeName()) || '天赋 ' + id,
     rawName: override?.name || named?.name || graphNode?.name || null,
     names: isRenamedOverride ? (override?.names ?? null) : (override?.names ?? named?.names ?? graphNode?.names ?? null),

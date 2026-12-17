@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { translatePassiveNode } from './l10n.mjs';
-import { getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
+import { getVerifiedFourDomainLinks, PASSIVE_TREE_VERSIONS as treeAssetVersions } from './trade-affix-links.mjs';
 import { activeAssetsDir } from './assets-store.mjs';
 import { allocatedPassiveIds } from './dist/passive-data.js';
 
@@ -11,7 +11,6 @@ const cache = new Map();
 const translatedNodeCache = new Map();
 const officialExportCache = new Map();
 const treeAtlasFiles = ['skills.webp', 'mastery-effect-active.webp', 'frame.webp'];
-const treeAssetVersions = ['0_5', '1_0'];
 export const treeAtlases = treeAssetVersions.flatMap(version =>
   treeAtlasFiles.map(file => `/tree/${version}/${file}`));
 
@@ -338,6 +337,7 @@ function enrichTreeNodes(nodes, engineDir, installRoot, { baseRoot, dataDir, tre
     const slug = verified?.poe2dbSlug || l10n.poe2dbSlug || undefined;
     return {
       ...node,
+      treeVersion,
       names: l10n.names,
       statsByLang: l10n.statsByLang,
       ...(slug ? { poe2dbId: slug, poe2dbSlug: slug, dbUrls: l10n.dbUrls } : {}),
@@ -372,11 +372,12 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, t
     const slug = verified?.poe2dbSlug || l10n.poe2dbSlug || undefined;
     return {
       ...entry,
-      ...(isRenamedOverride ? { poe2dbId: null, poe2dbSlug: null, dbUrls: null, tradeOptionIds: null } : {}),
+      treeVersion,
+      tradeOptionIds: verified?.tradeOptionIds ?? null,
+      ...(isRenamedOverride ? { poe2dbId: null, poe2dbSlug: null, dbUrls: null } : {}),
       names: l10n.names,
       statsByLang: l10n.statsByLang,
       ...(slug ? { poe2dbId: slug, poe2dbSlug: slug, dbUrls: l10n.dbUrls } : {}),
-      ...(verified?.tradeOptionIds?.length ? { tradeOptionIds: verified.tradeOptionIds } : {}),
     };
   };
   const overrides = tree.overrides

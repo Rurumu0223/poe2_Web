@@ -694,6 +694,11 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
     return { status: r.status, json };
   };
 
+  const node = { id: 44765, treeVersion: '1_0', name: 'Momentum' };
+  const passive = await postJson('/api/trade/draft-passive', { node, mode: 'anoint', league: 'Standard' });
+  assert.equal(passive.status, 200);
+  assert.equal(passive.json.stats[0].statId, 'enchant.stat_2954116742|44765');
+
   // 1. Metrics search
   const metricsRes = await fetch(`${origin}/api/upgrade/metrics?q=${encodeURIComponent('法伤')}`);
   assert.equal(metricsRes.status, 200);

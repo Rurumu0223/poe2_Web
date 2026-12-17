@@ -6,7 +6,7 @@ import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
-import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData } from './trade-affix-links.mjs';
+import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
   getRealmAdapter,
@@ -333,6 +333,7 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       poe2dbId: chronicle.id,
       names: { en: u.n, tw: chronicle.names?.tw || u.tw || u.n, cn: chronicle.names?.cn || u.cn || u.tw || u.n },
       baseName: u.b,
+      previousBase: u.previousBase,
       bases: { en: u.b, tw: chronicle.bases?.tw || u.btw || u.b, cn: chronicle.bases?.cn || u.bcn || u.btw || u.b },
       category: u.cat || null,
       imp: mergeIndexedRows(Array.isArray(u.imp) ? u.imp : [], u.n),
@@ -1269,6 +1270,13 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
   };
 }
 
+// Migrate only the reviewed unique + former base pair on the search copy.
+function migratedUnique(ctx, name, base) {
+  if (!name || !base) return null;
+  const rec = loadUniquesIndex(ctx).byNameLower.get(String(name).trim().toLowerCase());
+  return rec?.previousBase === base && rec.baseName !== base ? rec : null;
+}
+
 export function buildTradeDraftFromItem(item, {
   side = 'current',
   slotKey = null,
@@ -1283,17 +1291,19 @@ export function buildTradeDraftFromItem(item, {
   const realmCfg = realmAdapter.config;
   const knownLeagues = liveLeagueCache.realms[realmCfg.id]?.length ? liveLeagueCache.realms[realmCfg.id] : realmCfg.leagues;
   const resolvedLeague = league || pickDefaultLeague(knownLeagues, 'Standard');
-  const category = inferTradeCategory(item);
   const isUnique = item?.rarity === 'UNIQUE' || Boolean(item?.affixData?.isUnique);
-  const uniqueName = isUnique ? (item?.title || item?.name || null) : null;
-  const rawBaseName = item?.baseName || null;
-  const baseName = rawBaseName ? stripBaseNamePrefix(rawBaseName, rules) : null;
+  const title = isUnique ? (item?.title || item?.name || null) : null;
+  const originalBase = item?.baseName ? stripBaseNamePrefix(item.baseName, rules) : null;
+  const migrated = migratedUnique(ctx, title, originalBase);
+  const category = migrated?.category ?? inferTradeCategory(item);
+  const uniqueName = migrated?.name ?? title;
+  const baseName = migrated?.baseName ?? originalBase;
   const slug = item?.affixData?.slug ?? item?.slug ?? null;
   const limitBaseType = isUnique || Boolean(baseName);
   const groups = item?.affixData?.groups ?? item?.affixes ?? {};
 
   const affixes = [
-    ...(groups.implicits ?? []).map(a => ({ ...a, _group: 'implicit' })),
+    ...(migrated ? [] : groups.implicits ?? []).map(a => ({ ...a, _group: 'implicit' })),
     ...(groups.prefixes ?? []).map(a => ({ ...a, _group: 'prefix' })),
     ...(groups.suffixes ?? []).map(a => ({ ...a, _group: 'suffix' })),
     ...(groups.others ?? []).map(a => ({ ...a, _group: isUnique ? 'unique' : 'other' })),
@@ -1458,7 +1468,7 @@ export function buildTradeDraftFromItem(item, {
       itemLevel: item?.affixData?.itemLevel ?? item?.itemLevel ?? null,
       corrupted: Boolean(item?.corrupted),
       names: item?.names ?? { en: item?.title || item?.name || '', tw: item?.title || item?.name || '', cn: item?.title || item?.name || '' },
-      bases: item?.bases ?? { en: baseName || '', tw: baseName || '', cn: baseName || '' },
+      bases: migrated?.bases ?? item?.bases ?? { en: baseName || '', tw: baseName || '', cn: baseName || '' },
     },
     realm: realmCfg.id,
     league: resolvedLeague,
@@ -1620,7 +1630,15 @@ export function buildTradeDraftFromPassive(node, {
   const belongsToThisNode = (id) => {
     if (typeof id !== 'string') return false;
     const direct = id.match(/^(?:enchant|explicit|fractured)\.stat_(?:2954116742|2422708892)\|(\d+)$/);
-    if (direct) return hasValidNodeId && direct[1] === String(nodeId);
+    if (direct) {
+      if (!hasValidNodeId) return false;
+      if (direct[1] === String(nodeId)) return true;
+      // Only a reviewed old-tree migration may point at a different current Trade2 node.
+      const migration = verifiedLinks?.reviewedPassives?.[nodeId];
+      const optionName = db.byId.get(id)?.texts.en?.replace(/^Allocates\s+/i, '');
+      return Boolean(migration && migration.name === verified?.name && migration.tradeOptionIds.includes(id)
+        && optionName && foldAccentKey(optionName) === foldAccentKey(verified.name));
+    }
     if (id.startsWith('explicit.stat_3831171903|')) {
       const targetName = verified?.name || node?.name;
       const entry = db.byId.get(id);
@@ -1636,6 +1654,7 @@ export function buildTradeDraftFromPassive(node, {
 
   const enchantAnoint = optionIds.find(id => id.startsWith('enchant.stat_2954116742|'));
   const explicitAnoint = optionIds.find(id => id.startsWith('explicit.stat_2954116742|'));
+  const fracturedAnoint = optionIds.find(id => id.startsWith('fractured.stat_2954116742|'));
   const fromNothingId = optionIds.find(id => id.startsWith('explicit.stat_2422708892|'));
   const keystoneGrantId = optionIds.find(id => id.startsWith('explicit.stat_3831171903|'));
 
@@ -1645,6 +1664,7 @@ export function buildTradeDraftFromPassive(node, {
     else if (enchantAnoint) resolvedMode = 'anoint';
     else if (explicitAnoint) resolvedMode = 'megalomaniac';
     else if (keystoneGrantId) resolvedMode = 'keystone_item';
+    else if (fracturedAnoint) resolvedMode = 'fractured';
   }
 
   let statId = null;
@@ -1670,6 +1690,9 @@ export function buildTradeDraftFromPassive(node, {
   } else if (resolvedMode === 'keystone_item' && keystoneGrantId) {
     statId = keystoneGrantId;
     category = '';
+  } else if (resolvedMode === 'fractured' && fracturedAnoint) {
+    statId = fracturedAnoint;
+    category = '';
   }
 
   if (!statId) {
@@ -1683,8 +1706,10 @@ export function buildTradeDraftFromPassive(node, {
   const nodeName = node?.name || verified?.name || entry.texts.en;
   const names = {
     en: isUnique ? uniqueName : `${nodeName} (${resolvedMode === 'anoint' ? 'Anoint Amulet' : 'Passive'})`,
-    tw: isUnique ? (resolvedMode === 'from_nothing' ? '無中生有' : '妄想症') : `塗油項鍊 · ${node?.names?.tw || nodeName}`,
-    cn: isUnique ? (resolvedMode === 'from_nothing' ? '无中生有' : '妄想症') : `涂油项链 · ${node?.names?.cn || nodeName}`,
+    tw: isUnique ? (resolvedMode === 'from_nothing' ? '無中生有' : '妄想症')
+      : ({ anoint: '塗油項鍊', fractured: '破裂天賦', keystone_item: '核心天賦' })[resolvedMode] + ' · ' + (node?.names?.tw || nodeName),
+    cn: isUnique ? (resolvedMode === 'from_nothing' ? '无中生有' : '妄想症')
+      : ({ anoint: '涂油项链', fractured: '破裂天赋', keystone_item: '核心天赋' })[resolvedMode] + ' · ' + (node?.names?.cn || nodeName),
   };
 
   return {
@@ -1693,6 +1718,7 @@ export function buildTradeDraftFromPassive(node, {
     source: {
       side,
       slotKey: `passive-${resolvedMode}`,
+      treeVersion: verifiedLinks.sources.treeVersion,
       itemId: Number.isFinite(nodeId) ? `node:${nodeId}` : statId,
       slug: node?.poe2dbSlug || verified?.poe2dbSlug || null,
       rarity: isUnique ? 'UNIQUE' : 'RARE',
@@ -2120,6 +2146,8 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
 }
 
 export function compileTradeLink(spec, ctx = {}) {
+  const migrated = spec?.isUnique && migratedUnique(ctx, spec.uniqueName, spec.baseName);
+  if (migrated) spec = { ...spec, uniqueName: migrated.name, baseName: migrated.baseName, category: migrated.category };
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
   const realmId = String(spec?.realm || rules.defaultRealm || 'intl').toLowerCase();
@@ -2858,7 +2886,7 @@ export function getSnapshotHydrationContext(ctx = {}) {
   const rules = loadTradeRules(ctx);
   const gemCatalog = loadGemCatalog(ctx);
   const passiveLinksByTreeVersion = {};
-  for (const version of ['0_5', '1_0']) {
+  for (const version of PASSIVE_TREE_VERSIONS) {
     const passiveLinksByNodeId = new Map();
     const links = getVerifiedFourDomainLinks({ baseRoot: ctx.baseRoot, dataDir: ctx.dataDir, treeVersion: version });
     for (const [idStr, meta] of Object.entries(links?.passives ?? {})) {

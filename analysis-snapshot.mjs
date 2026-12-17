@@ -287,8 +287,10 @@ function normalizeSkills(skills, weaponSetState, lang = 'all') {
   };
 }
 
-function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all') {
+function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all', fallbackVersion = null) {
   if (!tree) return null;
+  const version = tree.versionStamp?.treeVersion ?? tree.specs?.find(spec => spec.active)?.treeVersion
+    ?? tree.version ?? fallbackVersion ?? tree.nodes?.[0]?.treeVersion ?? null;
   const allocatedSet = new Set(
     (tree.allocatedNodes ?? tree.nodesAllocated ?? tree.allocated ?? [])
       .map(n => Number(typeof n === 'object' ? n?.id : n))
@@ -331,6 +333,7 @@ function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all') {
 
     const summary = {
       id,
+      treeVersion: version,
       poe2dbId: isRenamedOverride ? (ov?.poe2dbId ?? null) : (raw?.poe2dbId ?? null),
       poe2dbSlug: isRenamedOverride ? (ov?.poe2dbSlug ?? extractPoE2DBSlugFromUrls(ov?.dbUrls)) : (raw?.poe2dbSlug ?? extractPoE2DBSlugFromUrls(raw?.dbUrls)),
       dbUrls: isRenamedOverride ? pickLangMap(ov?.dbUrls, lang) : pickLangMap(raw?.dbUrls, lang),
@@ -363,7 +366,7 @@ function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all') {
   }
 
   return {
-    version: tree.versionStamp?.treeVersion ?? tree.version ?? null,
+    version,
     points: tree.points ?? null,
     weaponSetState: tree.weaponSetState ? {
       useSecondWeaponSet: Boolean(tree.weaponSetState.useSecondWeaponSet),
@@ -536,7 +539,7 @@ export function normalizeBuildSnapshot(buildData, {
   const weaponSetState = buildData.summary?.weaponSetState ?? buildData.tree?.weaponSetState ?? null;
   const skills = normalizeSkills(buildData.skills, weaponSetState, lang);
   const mainGroup = skills.groups.find(g => g.isMain) ?? skills.groups[0] ?? null;
-  const passiveTree = normalizePassiveTree(buildData.tree, jewelsByNodeId, lang);
+  const passiveTree = normalizePassiveTree(buildData.tree, jewelsByNodeId, lang, info.treeVersion);
   const statSources = normalizeStatSources(buildData.statSources);
   const modifierLedger = normalizeModifierLedger(buildData.modifierLedger, lang);
   const config = normalizeConfig(buildData.config, buildData.audit?.dirtyConfig);
@@ -604,6 +607,7 @@ export function normalizeBuildSnapshot(buildData, {
     equipment: canonical.equipment.slots,
     itemCount: canonical.equipment.items.length,
     jewelCount: canonical.jewels.length,
+    treeVersion: canonical.meta.treeVersion,
     tree: canonical.passiveTree?.allocatedNodeIds ?? [],
   });
   canonical.meta.snapshotId = 'snap_' + createHash('sha256').update(hashBasis).digest('hex').slice(0, 12);
@@ -683,17 +687,18 @@ function computeDiff(current, reference) {
     };
   });
 
+  const sameTree = current.meta?.treeVersion === reference.meta?.treeVersion;
   const curNodeMap = new Map((current.passiveTree?.allocatedNodes ?? []).map(n => [n.id, n]));
   const refNodeMap = new Map((reference.passiveTree?.allocatedNodes ?? []).map(n => [n.id, n]));
   const onlyInCurrent = [];
   const onlyInReference = [];
   let sharedCount = 0;
   for (const [id, node] of curNodeMap) {
-    if (refNodeMap.has(id)) sharedCount += 1;
+    if (sameTree && refNodeMap.has(id)) sharedCount += 1;
     else onlyInCurrent.push({ id, name: node.name, names: node.names, notable: node.notable, ascendancy: node.ascendancy });
   }
   for (const [id, node] of refNodeMap) {
-    if (!curNodeMap.has(id)) {
+    if (!sameTree || !curNodeMap.has(id)) {
       onlyInReference.push({ id, name: node.name, names: node.names, notable: node.notable, ascendancy: node.ascendancy });
     }
   }
@@ -725,6 +730,7 @@ function computeDiff(current, reference) {
       onlyInReference: [...refSkillNames].filter(name => !curSkillNames.has(name)),
     },
     passiveTree: {
+      sameTree,
       sharedCount,
       currentCount: curNodeMap.size,
       referenceCount: refNodeMap.size,
@@ -816,13 +822,22 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
       }
     }
   }
+  const version = snapshot.passiveTree?.version ?? snapshot.meta?.treeVersion ?? snapshot.modifierLedger?.context?.treeVersion;
+  function passiveFor(id, sourceVersion) {
+    if (sourceVersion && version && sourceVersion !== version) return null;
+    const selectedVersion = sourceVersion ?? version;
+    if (selectedVersion && passiveLinksByTreeVersion) {
+      return Object.hasOwn(passiveLinksByTreeVersion, selectedVersion)
+        ? passiveLinksByTreeVersion[selectedVersion]?.get(Number(id)) ?? null : null;
+    }
+    return passiveLinksByNodeId?.get(Number(id)) ?? null;
+  }
   if (snapshot.passiveTree?.allocatedNodes) {
-    passiveLinksByNodeId = passiveLinksByTreeVersion?.[snapshot.passiveTree.version] ?? passiveLinksByNodeId;
     const hydratedById = new Map();
     for (const node of snapshot.passiveTree.allocatedNodes) {
-      const rawHit = passiveLinksByNodeId?.get(Number(node.id)) ?? null;
+      const rawHit = passiveFor(node.id, node.treeVersion);
       const isRenamed = Boolean(
-        node.overrideRenamed
+        node.overrideRenamed || node.isRenamedOverride
         || (rawHit?.name && node.name && String(node.name).trim().toLowerCase() !== String(rawHit.name).trim().toLowerCase()),
       );
       const hit = isRenamed ? null : rawHit;
@@ -856,7 +871,7 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
       }
       for (const src of (row.groups?.tree?.sources ?? [])) {
         if (!src || typeof src !== 'object') continue;
-        const rawHit = passiveLinksByNodeId?.get(Number(src.nodeId)) ?? null;
+        const rawHit = passiveFor(src.nodeId, src.treeVersion);
         const srcEnName = src.nodeNameByLang?.en ?? null;
         const isRenamed = Boolean(
           src.isRenamedOverride

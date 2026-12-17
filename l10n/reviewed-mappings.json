@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 4,
-  "reviewedAt": "2026-12-14T01:57:32.311Z",
+  "revision": 5,
+  "reviewedAt": "2026-12-17T04:36:18.919Z",
   "affixes": {
     "3aa4d60d739e9690441cf71de6994dc8": {
       "pool": "normal",
@@ -56408,6 +56408,50 @@
         "PoB2/PoE2/Data/ModItem.lua#IncreasedLife11",
         "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_3299347043"
       ]
+    },
+    "1cfad18d95ae7a03ac712a57a75a468e": {
+      "pool": "desecrated",
+      "source": {
+        "g": 2,
+        "l": 65,
+        "f": [
+          "ReadyStanceMovementPenalty"
+        ],
+        "en": "(14-22)% reduced Movement Speed Penalty while Readied",
+        "h": "?s=LZ4ujEwczH6dppHQ4XppPSSoiqw18qXH%2F8KEq0ZOqqJAq%2BJvZieqdarIrQKeJLpHitQMwC1aqp%2Fs43qL2cA5mrbM9Pgq3kzconb"
+      },
+      "link": null,
+      "translations": {
+        "cn": "预备姿态下的移动速度惩罚降低 (14-22)%"
+      },
+      "reason": "1.0.0C 英繁均为降低。官方同域仍显示提高，未验证负值检索前暂停映射。",
+      "evidence": [
+        "https://poe2db.tw/us/One_Hand_Swords",
+        "https://poe2db.tw/tw/One_Hand_Swords",
+        "https://www.pathofexile.com/api/trade2/data/stats#desecrated.stat_227374493"
+      ]
+    },
+    "ad1aa03f020dec8e42eab2ebeccf6542": {
+      "pool": "desecrated",
+      "source": {
+        "g": 2,
+        "l": 65,
+        "f": [
+          "ReadyStanceMovementPenalty"
+        ],
+        "en": "(20-30)% reduced Movement Speed Penalty while Readied",
+        "h": "?s=LZ4ujEwczH6dppHQ4XppPSSoiqw1MqXH%2F8KEq0ZOqqJAq%2BJvZieqdarIrQKeJLpHitQMwC1aqp%2Fs43qL2cA5mrbM9Pgq3kzconb"
+      },
+      "link": null,
+      "translations": {
+        "cn": "预备姿态下的移动速度惩罚降低 (20-30)%"
+      },
+      "reason": "1.0.0C 英繁均为降低。官方同域仍显示提高，未验证负值检索前暂停映射。",
+      "evidence": [
+        "https://poe2db.tw/us/Two_Hand_Swords",
+        "https://poe2db.tw/tw/Two_Hand_Swords",
+        "https://www.pathofexile.com/api/trade2/data/stats#desecrated.stat_227374493"
+      ]
     }
   },
   "gems": {
@@ -56852,13 +56896,8 @@
       ]
     },
     "Igniferis": {
-      "sourceHash": "b34a56fb015e2aeeb8b64a7a5c000e18a2da7a218fa735ad39e9ed17a7d39fa7",
+      "sourceHash": "ec16d72a2770d658a231294e4d99edfcbf266015dd3154e8111236a97570b1c5",
       "imp": [
-        {
-          "en": "Grants Skill: Level 15 Warmth",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
-        },
         {
           "en": "(2-4) Life Regeneration per second",
           "statId": "implicit.stat_3325883026",
@@ -56887,15 +56926,18 @@
           "officialText": "Life Recovery from Regeneration is not applied"
         },
         {
-          "en": "Every 4 seconds, Recover 4 Life for every 0.2 Life Recovery per second from Regeneration",
-          "statId": "explicit.stat_175767143",
-          "officialText": "Every 4 seconds, Recover 4 Life for every # Life Recovery per second from Regeneration"
+          "en": "Every 4 seconds, Recover 4 Life for every 0.5 Life Recovery per second from Regeneration",
+          "statId": "explicit.stat_2262081212",
+          "officialText": "Every 4 seconds, Recover 4 Life for every 0.5 Life Recovery per second from Regeneration",
+          "cn": "每隔 4 秒，生命再生每提供 0.5 点每秒生命回复，就回复 4 点生命",
+          "tw": "每 4 秒，每有 0.5 點每秒生命再生，恢復 4 點生命"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "1.0.0C 物品页及官方固定条件一致，替换过期引擎词条。",
       "evidence": [
         "https://poe2db.tw/us/Igniferis",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/us/Version_1.0.0C",
+        "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_2262081212"
       ]
     },
     "Ironbound": {
@@ -57743,6 +57785,45 @@
         "https://poe2db.tw/us/Wylund's_Stake",
         "https://www.pathofexile.com/api/trade2/data/stats"
       ]
+    },
+    "Atsak's Sight": {
+      "sourceHash": "b384f01f54c5511275080620ff84b4630e2f14319514c5ec755ed946b11d69f3",
+      "imp": [],
+      "exp": [
+        {
+          "en": "(100-150)% increased Evasion and Energy Shield",
+          "statId": "explicit.stat_1999113824",
+          "officialText": "#% increased Evasion and Energy Shield"
+        },
+        {
+          "en": "(30-40)% increased Critical Hit Chance",
+          "statId": "explicit.stat_587431675",
+          "officialText": "#% increased Critical Hit Chance"
+        },
+        {
+          "en": "+(10-20) to Dexterity",
+          "statId": "explicit.stat_3261801346",
+          "officialText": "# to Dexterity"
+        },
+        {
+          "en": "+(10-20) to Intelligence",
+          "statId": "explicit.stat_328541901",
+          "officialText": "# to Intelligence"
+        },
+        {
+          "en": "Ambushing Hits inflict Poison",
+          "statId": "explicit.stat_2540310085",
+          "officialText": "Ambushing Hits inflict Poison",
+          "cn": "伏击命中使敌人中毒",
+          "tw": "伏擊擊中使敵人中毒"
+        }
+      ],
+      "reason": "1.0.0C 物品页及官方固定条件一致，替换过期引擎词条。",
+      "evidence": [
+        "https://poe2db.tw/us/Atsaks_Sight",
+        "https://poe2db.tw/us/Version_1.0.0C",
+        "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_2540310085"
+      ]
     }
   },
   "passives": {
@@ -57762,6 +57843,1262 @@
         "https://poe2db.tw/us/Momentum",
         "https://www.pathofexile.com/api/trade2/data/stats#enchant.stat_2954116742|44765"
       ]
+    }
+  },
+  "itemCatalog": {
+    "patch": "1.0.0C",
+    "source": "https://www.pathofexile.com/api/trade2/data/items",
+    "baseNames": {
+      "Greatbow": {
+        "tw": "雙肢弓",
+        "cn": "巨弓"
+      },
+      "Double Limb Bow": {
+        "tw": "巨弓",
+        "cn": "双臂弓"
+      }
+    },
+    "uniques": {
+      "Seeing_Stars": {
+        "name": "Seeing Stars",
+        "base": "Marching Mace",
+        "cat": "weapon.onemace",
+        "previousBase": "{variant:1,2}Plated Mace",
+        "tw": {
+          "name": "見證群星",
+          "base": "行軍之錘"
+        },
+        "cn": {
+          "name": "迷星之锤",
+          "base": "行军之锤"
+        }
+      },
+      "Nebuloch": {
+        "name": "Nebuloch",
+        "base": "Execratus Hammer",
+        "cat": "weapon.onemace",
+        "previousBase": "Brigand Mace",
+        "tw": {
+          "name": "銀河眾星",
+          "base": "詛咒之錘"
+        },
+        "cn": {
+          "name": "尼布洛克",
+          "base": "秽咒之锤"
+        }
+      },
+      "Pillar_of_the_Caged_God": {
+        "name": "Pillar of the Caged God",
+        "base": "Long Quarterstaff",
+        "cat": "weapon.warstaff",
+        "previousBase": "Variant: Pre 0.2.0",
+        "tw": {
+          "name": "囚神杵",
+          "base": "加長細杖"
+        },
+        "cn": {
+          "name": "囚神杵",
+          "base": "长柄节杖"
+        }
+      },
+      "Killjoy": {
+        "name": "Killjoy",
+        "base": "Buckled Wraps",
+        "cat": "armour.gloves",
+        "previousBase": "Linen Wraps",
+        "tw": {
+          "name": "掃興之人",
+          "base": "帶扣裹手"
+        },
+        "cn": {
+          "name": "败兴灾星",
+          "base": "扣带裹手"
+        }
+      },
+      "Hand_of_Wisdom_and_Action": {
+        "name": "Hand of Wisdom and Action",
+        "base": "Spiral Wraps",
+        "cat": "armour.gloves",
+        "previousBase": "Variant: Pre 0.2.0",
+        "tw": {
+          "name": "智行之手",
+          "base": "盤繞裹手"
+        },
+        "cn": {
+          "name": "智行之手",
+          "base": "螺旋裹手"
+        }
+      },
+      "The_Masters_Reach": {
+        "name": "The Master's Reach",
+        "base": "Tethering Bands",
+        "cat": "armour.gloves",
+        "tw": {
+          "name": "主宰之觸",
+          "base": "解脫纏帶"
+        },
+        "cn": {
+          "name": "主宰之握",
+          "base": "锁魂束带"
+        }
+      },
+      "Irongrasp": {
+        "name": "Irongrasp",
+        "base": "Knight Armour",
+        "cat": "armour.chest",
+        "previousBase": "Vagabond Armour",
+        "tw": {
+          "name": "鐵握",
+          "base": "騎士護甲"
+        },
+        "cn": {
+          "name": "铁腕",
+          "base": "骑士护甲"
+        }
+      },
+      "Pragmatism": {
+        "name": "Pragmatism",
+        "base": "Maji Platemail",
+        "cat": "armour.chest",
+        "previousBase": "Explorer Armour",
+        "tw": {
+          "name": "務實主義",
+          "base": "聖賢重鎧"
+        },
+        "cn": {
+          "name": "独断专行",
+          "base": "众神板甲"
+        }
+      },
+      "Zerphis_Serape": {
+        "name": "Zerphi's Serape",
+        "base": "Reckoner Jacket",
+        "cat": "armour.chest",
+        "previousBase": "Scalper's Jacket",
+        "tw": {
+          "name": "澤佛伊披肩",
+          "base": "制裁者外衣"
+        },
+        "cn": {
+          "name": "泽佛伊的毛披肩",
+          "base": "清算外衣"
+        }
+      },
+      "Loreweave": {
+        "name": "Loreweave",
+        "base": "Ornate Ringmail",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "智者織衫",
+          "base": "華貴環甲"
+        },
+        "cn": {
+          "name": "满溢之甲",
+          "base": "华饰环甲"
+        }
+      },
+      "Volls_Protector": {
+        "name": "Voll's Protector",
+        "base": "Plated Vestments",
+        "cat": "armour.chest",
+        "previousBase": "{variant:1}Ironclad Vestments",
+        "tw": {
+          "name": "福爾的戰鎧",
+          "base": "鎧甲法衣"
+        },
+        "cn": {
+          "name": "福尔的战铠",
+          "base": "嵌板长衣"
+        }
+      },
+      "Silks_of_Veneration": {
+        "name": "Silks of Veneration",
+        "base": "Arcane Raiment",
+        "cat": "armour.chest",
+        "previousBase": "Enlightened Robe",
+        "tw": {
+          "name": "敬重絲綢",
+          "base": "奧術之衣"
+        },
+        "cn": {
+          "name": "敬奉之绸",
+          "base": "秘法之衣"
+        }
+      },
+      "Grip_of_Kulemak": {
+        "name": "Grip of Kulemak",
+        "base": "Abyssal Signet",
+        "cat": "accessory.ring",
+        "tw": {
+          "name": "骷髏馬克的掌握",
+          "base": "深淵之記"
+        },
+        "cn": {
+          "name": "库勒马克之握",
+          "base": "深渊印戒"
+        }
+      },
+      "Midnight_Braid": {
+        "name": "Midnight Braid",
+        "base": "Linen Belt",
+        "cat": "accessory.belt",
+        "previousBase": "Rawhide Belt",
+        "tw": {
+          "name": "午夜護鏈",
+          "base": "麻布腰帶"
+        },
+        "cn": {
+          "name": "午夜穗带",
+          "base": "亚麻腰带"
+        }
+      },
+      "Umbilicus_Immortalis": {
+        "name": "Umbilicus Immortalis",
+        "base": "Rawhide Belt",
+        "cat": "accessory.belt",
+        "previousBase": "Linen Belt",
+        "tw": {
+          "name": "不朽繫命",
+          "base": "生皮腰帶"
+        },
+        "cn": {
+          "name": "不朽系命",
+          "base": "生皮腰带"
+        }
+      },
+      "Oaksworn": {
+        "name": "Oaksworn",
+        "base": "Sigil Crest Shield",
+        "cat": "armour.shield",
+        "previousBase": "Variant: Pre 0.2.0",
+        "tw": {
+          "name": "橡誓者",
+          "base": "符印紋章盾"
+        },
+        "cn": {
+          "name": "橡木盟誓",
+          "base": "魔印纹章盾"
+        }
+      },
+      "Prism_Guardian": {
+        "name": "Prism Guardian",
+        "base": "Intricate Crest Shield",
+        "cat": "armour.shield",
+        "previousBase": "Sectarian Crest Shield",
+        "tw": {
+          "name": "元素的庇護",
+          "base": "錯綜紋章盾"
+        },
+        "cn": {
+          "name": "元素的庇护",
+          "base": "精巧纹章盾"
+        }
+      },
+      "Nightfall": {
+        "name": "Nightfall",
+        "base": "Glacial Fortress",
+        "cat": "armour.shield",
+        "previousBase": "Fortress Tower Shield",
+        "tw": {
+          "name": "夜墜",
+          "base": "冰川堡壘"
+        },
+        "cn": {
+          "name": "夜临",
+          "base": "冰川要塞"
+        }
+      },
+      "The_Surrender": {
+        "name": "The Surrender",
+        "base": "Vaal Tower Shield",
+        "cat": "armour.shield",
+        "previousBase": "{variant:1}Stone Tower Shield",
+        "tw": {
+          "name": "降伏",
+          "base": "瓦爾塔盾"
+        },
+        "cn": {
+          "name": "降伏",
+          "base": "瓦尔塔盾"
+        }
+      },
+      "From_Nothing": {
+        "name": "From Nothing",
+        "base": "Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "從無到有",
+          "base": "鑽石"
+        },
+        "cn": {
+          "name": "无根之源",
+          "base": "宝钻"
+        }
+      },
+      "Prism_of_Belief": {
+        "name": "Prism of Belief",
+        "base": "Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "信仰棱鏡",
+          "base": "鑽石"
+        },
+        "cn": {
+          "name": "信念的棱镜",
+          "base": "宝钻"
+        }
+      },
+      "Against_the_Darkness": {
+        "name": "Against the Darkness",
+        "base": "Time-Lost Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "力抗黑暗",
+          "base": "時迭鑽石"
+        },
+        "cn": {
+          "name": "抗衡黑暗",
+          "base": "失落的宝钻"
+        }
+      },
+      "Heart_of_the_Well": {
+        "name": "Heart of the Well",
+        "base": "Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "水井之心",
+          "base": "鑽石"
+        },
+        "cn": {
+          "name": "泉井之心",
+          "base": "宝钻"
+        }
+      },
+      "Flesh_Crucible": {
+        "name": "Flesh Crucible",
+        "base": "Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "血肉坩堝",
+          "base": "鑽石"
+        },
+        "cn": {
+          "name": "血肉玄炉",
+          "base": "宝钻"
+        }
+      },
+      "Siegebreaker": {
+        "name": "Siegebreaker",
+        "base": "Ornate Belt",
+        "cat": "accessory.belt",
+        "tw": {
+          "name": "突圍",
+          "base": "華麗腰帶"
+        },
+        "cn": {
+          "name": "突围者",
+          "base": "华丽腰带"
+        }
+      },
+      "Beetlebite": {
+        "name": "Beetlebite",
+        "base": "Threaded Shoes",
+        "cat": "armour.boots",
+        "previousBase": "Velour Shoes",
+        "tw": {
+          "name": "甲蟲噬咬",
+          "base": "縫紉輕鞋"
+        },
+        "cn": {
+          "name": "甲虫之口",
+          "base": "线缝便鞋"
+        }
+      },
+      "Kaoms_Roots": {
+        "name": "Kaom's Roots",
+        "base": "Monument Greaves",
+        "cat": "armour.boots",
+        "tw": {
+          "name": "岡姆的穩重之靴",
+          "base": "豐碑脛甲"
+        },
+        "cn": {
+          "name": "冈姆的稳重之靴",
+          "base": "典范胫甲"
+        }
+      },
+      "Belmunds_Bane": {
+        "name": "Belmund's Bane",
+        "base": "Winged Dagger",
+        "cat": "weapon.dagger",
+        "tw": {
+          "name": "貝爾蒙德之災",
+          "base": "羽翼匕首"
+        },
+        "cn": {
+          "name": "贝尔蒙德之厄",
+          "base": "翼形匕首"
+        }
+      },
+      "Greentusk": {
+        "name": "Greentusk",
+        "base": "Sanctuary Sword",
+        "cat": "weapon.onesword",
+        "tw": {
+          "name": "綠獠牙",
+          "base": "聖域之劍"
+        },
+        "cn": {
+          "name": "翠绿獠牙",
+          "base": "庇护之剑"
+        }
+      },
+      "Elysium": {
+        "name": "Elysium",
+        "base": "Sickle Sword",
+        "cat": "weapon.onesword",
+        "tw": {
+          "name": "至福樂土",
+          "base": "鐮劍"
+        },
+        "cn": {
+          "name": "极乐世界",
+          "base": "镰刃剑"
+        }
+      },
+      "Benevolence": {
+        "name": "Benevolence",
+        "base": "Commander Sword",
+        "cat": "weapon.onesword",
+        "tw": {
+          "name": "仁",
+          "base": "指揮官劍"
+        },
+        "cn": {
+          "name": "仁善之心",
+          "base": "统帅利剑"
+        }
+      },
+      "Riptide": {
+        "name": "Riptide",
+        "base": "Seaglass Spear",
+        "cat": "weapon.spear",
+        "tw": {
+          "name": "碎浪",
+          "base": "海玻璃長矛"
+        },
+        "cn": {
+          "name": "激流猎手",
+          "base": "海琉长矛"
+        }
+      },
+      "Hand_of_Weeping_Black": {
+        "name": "Hand of Weeping Black",
+        "base": "Rattling Sceptre",
+        "cat": "weapon.sceptre",
+        "tw": {
+          "name": "潸黯之手",
+          "base": "雜響權杖"
+        },
+        "cn": {
+          "name": "漆黑鸣泣之手",
+          "base": "罪孽权杖"
+        }
+      },
+      "Deaths_Hand": {
+        "name": "Death's Hand",
+        "base": "Clasped Sceptre",
+        "cat": "weapon.sceptre",
+        "tw": {
+          "name": "死神之手",
+          "base": "握扣權杖"
+        },
+        "cn": {
+          "name": "死神之手",
+          "base": "握扣权杖"
+        }
+      },
+      "Screamcatcher": {
+        "name": "Screamcatcher",
+        "base": "Roaring Staff",
+        "cat": "weapon.staff",
+        "tw": {
+          "name": "捕嘯者",
+          "base": "咆哮長杖"
+        },
+        "cn": {
+          "name": "囚啸之杖",
+          "base": "咆哮长杖"
+        }
+      },
+      "The_Watcher_in_the_Dark": {
+        "name": "The Watcher in the Dark",
+        "base": "Rotwood Oar",
+        "cat": "weapon.staff",
+        "tw": {
+          "name": "黑暗中的看守者",
+          "base": "腐木槳"
+        },
+        "cn": {
+          "name": "黑暗守望者",
+          "base": "朽木长桨"
+        }
+      },
+      "The_Flame_of_Hope": {
+        "name": "The Flame of Hope",
+        "base": "Tribal Bow",
+        "cat": "weapon.bow",
+        "tw": {
+          "name": "希望之火",
+          "base": "部落弓"
+        },
+        "cn": {
+          "name": "希望之火",
+          "base": "部族弓"
+        }
+      },
+      "Windripper": {
+        "name": "Windripper",
+        "base": "Greatbow",
+        "cat": "weapon.bow",
+        "tw": {
+          "name": "裂風",
+          "base": "雙肢弓"
+        },
+        "cn": {
+          "name": "裂风",
+          "base": "巨弓"
+        },
+        "previousBase": "Double Limb Bow"
+      },
+      "Shiversting": {
+        "name": "Shiversting",
+        "base": "Bastard Sword",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "寒光劍",
+          "base": "半手劍"
+        },
+        "cn": {
+          "name": "寒光剑",
+          "base": "步兵巨剑"
+        }
+      },
+      "Agnar": {
+        "name": "Agnar",
+        "base": "Vampiric Longsword",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "艾格納",
+          "base": "吸血長劍"
+        },
+        "cn": {
+          "name": "阿格纳",
+          "base": "吸血长剑"
+        }
+      },
+      "Hiltless": {
+        "name": "Hiltless",
+        "base": "Arced Blade",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "長卷",
+          "base": "弧形彎刀"
+        },
+        "cn": {
+          "name": "无击",
+          "base": "弧刃长剑"
+        }
+      },
+      "Edge_of_Confluence": {
+        "name": "Edge of Confluence",
+        "base": "Arced Blade",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "匯流之刃",
+          "base": "弧形彎刀"
+        },
+        "cn": {
+          "name": "汇流之锋",
+          "base": "弧刃长剑"
+        }
+      },
+      "Oros_Sacrifice": {
+        "name": "Oro's Sacrifice",
+        "base": "Twilight Longsword",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "歐羅的貢品",
+          "base": "暮光長劍"
+        },
+        "cn": {
+          "name": "欧罗的贡品",
+          "base": "暮光长剑"
+        }
+      },
+      "Akos_Answer": {
+        "name": "Ako's Answer",
+        "base": "Barrier Quarterstaff",
+        "cat": "weapon.warstaff",
+        "tw": {
+          "name": "艾寇的答案",
+          "base": "屏障細杖"
+        },
+        "cn": {
+          "name": "阿科的答案",
+          "base": "护身节杖"
+        }
+      },
+      "Molten_Tenet": {
+        "name": "Molten Tenet",
+        "base": "Plate Belt",
+        "cat": "accessory.belt",
+        "tw": {
+          "name": "熔火信條",
+          "base": "板甲腰帶"
+        },
+        "cn": {
+          "name": "熔火信条",
+          "base": "嵌板腰带"
+        }
+      },
+      "Dreadroar": {
+        "name": "Dreadroar",
+        "base": "Bloodstone Amulet",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "懼吼",
+          "base": "血石項鍊"
+        },
+        "cn": {
+          "name": "裂胆之吼",
+          "base": "血岩项链"
+        }
+      },
+      "Fellflight": {
+        "name": "Fellflight",
+        "base": "Stellar Amulet",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "邪掠",
+          "base": "恆星項鍊"
+        },
+        "cn": {
+          "name": "凶影掠空",
+          "base": "星辉项链"
+        }
+      },
+      "Bonemeld": {
+        "name": "Bonemeld",
+        "base": "Gold Amulet",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "骨融",
+          "base": "帝金護身符"
+        },
+        "cn": {
+          "name": "熔骨",
+          "base": "帝金项链"
+        }
+      },
+      "Ashcaller": {
+        "name": "Ashcaller",
+        "base": "Searing Wand",
+        "cat": "weapon.wand",
+        "tw": {
+          "name": "灰燼行者",
+          "base": "熾炎法杖"
+        },
+        "cn": {
+          "name": "灰烬行者",
+          "base": "灼热法杖"
+        }
+      },
+      "Pledge_of_Absolution": {
+        "name": "Pledge of Absolution",
+        "base": "Burnished Gauntlets",
+        "cat": "armour.gloves",
+        "tw": {
+          "name": "赦免宣言",
+          "base": "拋光護手"
+        },
+        "cn": {
+          "name": "净罪誓约",
+          "base": "冷芒手甲"
+        }
+      },
+      "Nightwalker": {
+        "name": "Nightwalker",
+        "base": "Frayed Shoes",
+        "cat": "armour.boots",
+        "tw": {
+          "name": "夜行者",
+          "base": "磨損輕鞋"
+        },
+        "cn": {
+          "name": "循影步",
+          "base": "磨损便鞋"
+        }
+      },
+      "Torchoak_Step": {
+        "name": "Torchoak Step",
+        "base": "Reefsteel Greaves",
+        "cat": "armour.boots",
+        "tw": {
+          "name": "火柳之步",
+          "base": "礁鋼脛甲"
+        },
+        "cn": {
+          "name": "火柳胫甲",
+          "base": "卷钢胫甲"
+        }
+      },
+      "The_Wanderer": {
+        "name": "The Wanderer",
+        "base": "Leather Vest",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "漂泊旅者",
+          "base": "皮革背心"
+        },
+        "cn": {
+          "name": "游荡者",
+          "base": "皮革背心"
+        }
+      },
+      "The_Biting_Gale": {
+        "name": "The Biting Gale",
+        "base": "Full Plate",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "噬咬狂風",
+          "base": "連身鎧甲"
+        },
+        "cn": {
+          "name": "刺骨狂风",
+          "base": "连身铠甲"
+        }
+      },
+      "The_Leviathan": {
+        "name": "The Leviathan",
+        "base": "Chieftain Cuirass",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "利維坦",
+          "base": "酋長胸甲"
+        },
+        "cn": {
+          "name": "海怪",
+          "base": "酋长胸甲"
+        }
+      },
+      "Horns_of_Brynden": {
+        "name": "Horns of Brynden",
+        "base": "Rusted Greathelm",
+        "cat": "armour.helmet",
+        "tw": {
+          "name": "賓登之角",
+          "base": "鏽蝕巨盔"
+        },
+        "cn": {
+          "name": "柏安登的犄角",
+          "base": "锈蚀巨盔"
+        }
+      },
+      "Fidelio": {
+        "name": "Fidelio",
+        "base": "Shaded Mask",
+        "cat": "armour.helmet",
+        "tw": {
+          "name": "費德里歐",
+          "base": "陰影之面"
+        },
+        "cn": {
+          "name": "费德里奥",
+          "base": "影蔽之面"
+        }
+      },
+      "Abyssus": {
+        "name": "Abyssus",
+        "base": "Goliath Greathelm",
+        "cat": "armour.helmet",
+        "tw": {
+          "name": "深淵之喚",
+          "base": "巨靈巨盔"
+        },
+        "cn": {
+          "name": "深渊之唤",
+          "base": "歌利亚巨盔"
+        }
+      },
+      "Winters_Bite": {
+        "name": "Winter's Bite",
+        "base": "Glass Shank",
+        "cat": "weapon.dagger",
+        "tw": {
+          "name": "寒冬嚙蝕",
+          "base": "玻璃利片"
+        },
+        "cn": {
+          "name": "寒冬噬咬",
+          "base": "玻璃利片"
+        }
+      },
+      "Seskes_Spoon": {
+        "name": "Seske's Spoon",
+        "base": "Crone Knife",
+        "cat": "weapon.dagger",
+        "tw": {
+          "name": "瑟絲可的湯匙",
+          "base": "巫婆小刀"
+        },
+        "cn": {
+          "name": "塞丝克的汤匙",
+          "base": "巫妪小刀"
+        }
+      },
+      "Vipers_Pledge": {
+        "name": "Viper's Pledge",
+        "base": "Bloodletting Dagger",
+        "cat": "weapon.dagger",
+        "tw": {
+          "name": "毒蛇之誓",
+          "base": "出血匕首"
+        },
+        "cn": {
+          "name": "毒蛇之誓",
+          "base": "放血匕首"
+        }
+      },
+      "Redbeak": {
+        "name": "Redbeak",
+        "base": "Shortsword",
+        "cat": "weapon.onesword",
+        "tw": {
+          "name": "赤紅短刃",
+          "base": "短劍"
+        },
+        "cn": {
+          "name": "赤红短刃",
+          "base": "短剑"
+        }
+      },
+      "The_Sands_of_Time": {
+        "name": "The Sands of Time",
+        "base": "Chronal Sceptre",
+        "cat": "weapon.sceptre",
+        "tw": {
+          "name": "時間之砂",
+          "base": "時序權杖"
+        },
+        "cn": {
+          "name": "时之沙",
+          "base": "时序权杖"
+        }
+      },
+      "Ervigs_Cane": {
+        "name": "Ervig's Cane",
+        "base": "Druidic Staff",
+        "cat": "weapon.staff",
+        "tw": {
+          "name": "厄維格之杖",
+          "base": "德魯伊長杖"
+        },
+        "cn": {
+          "name": "厄维格之杖",
+          "base": "德鲁伊长杖"
+        }
+      },
+      "Ancestral_Arbalest": {
+        "name": "Ancestral Arbalest",
+        "base": "Piercing Crossbow",
+        "cat": "weapon.crossbow",
+        "tw": {
+          "name": "先祖鋼弩",
+          "base": "穿刺十字弓"
+        },
+        "cn": {
+          "name": "先祖劲弩",
+          "base": "穿刺战弩"
+        }
+      },
+      "Solerais_Radiance": {
+        "name": "Solerai's Radiance",
+        "base": "Plate Belt",
+        "cat": "accessory.belt",
+        "tw": {
+          "name": "索拉萊的輝耀",
+          "base": "板甲腰帶"
+        },
+        "cn": {
+          "name": "索瑞的辉光",
+          "base": "嵌板腰带"
+        }
+      },
+      "Vile_Communion": {
+        "name": "Vile Communion",
+        "base": "Lapis Amulet",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "穢惡聖餐",
+          "base": "海玉護身符"
+        },
+        "cn": {
+          "name": "邪血圣餐",
+          "base": "海玉项链"
+        }
+      },
+      "Nighthowl": {
+        "name": "Nighthowl",
+        "base": "Lunar Amulet",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "夜嚎",
+          "base": "月神項鍊"
+        },
+        "cn": {
+          "name": "月夜长啸",
+          "base": "月影项链"
+        }
+      },
+      "Spinehail": {
+        "name": "Spinehail",
+        "base": "Penetrating Quiver",
+        "cat": "armour.quiver",
+        "tw": {
+          "name": "脊雹",
+          "base": "穿透箭袋"
+        },
+        "cn": {
+          "name": "棘刺冰雹",
+          "base": "穿射箭袋"
+        }
+      },
+      "The_Thaumic_Draw": {
+        "name": "The Thaumic Draw",
+        "base": "Volant Quiver",
+        "cat": "armour.quiver",
+        "tw": {
+          "name": "奇術凝矢",
+          "base": "速射箭袋"
+        },
+        "cn": {
+          "name": "奇术引弦",
+          "base": "飞矢箭袋"
+        }
+      },
+      "Grasp_of_Undeath": {
+        "name": "Grasp of Undeath",
+        "base": "Galvanic Wand",
+        "cat": "weapon.wand",
+        "tw": {
+          "name": "不死之握",
+          "base": "電能法杖"
+        },
+        "cn": {
+          "name": "不死之握",
+          "base": "电流法杖"
+        }
+      },
+      "Shattered_Moon": {
+        "name": "Shattered Moon",
+        "base": "Frigid Wand",
+        "cat": "weapon.wand",
+        "tw": {
+          "name": "破碎之月",
+          "base": "冰冷法杖"
+        },
+        "cn": {
+          "name": "裂月",
+          "base": "严寒法杖"
+        }
+      },
+      "Stalwart_Ode": {
+        "name": "Stalwart Ode",
+        "base": "Laminate Buckler",
+        "cat": "armour.buckler",
+        "tw": {
+          "name": "堅毅頌歌",
+          "base": "層壓輕盾"
+        },
+        "cn": {
+          "name": "坚毅颂歌",
+          "base": "合板轻盾"
+        }
+      },
+      "Dreamers_Benediction": {
+        "name": "Dreamer's Benediction",
+        "base": "Spiral Wraps",
+        "cat": "armour.gloves",
+        "tw": {
+          "name": "幻夢者之賜福",
+          "base": "盤繞裹手"
+        },
+        "cn": {
+          "name": "幻梦者的赐福",
+          "base": "螺旋裹手"
+        }
+      },
+      "Caged_Mammoth": {
+        "name": "Caged Mammoth",
+        "base": "Titan Mitts",
+        "cat": "armour.gloves",
+        "tw": {
+          "name": "囚籠猛獸",
+          "base": "泰坦長手套"
+        },
+        "cn": {
+          "name": "笼中猛犸",
+          "base": "泰坦护手"
+        }
+      },
+      "The_Celestial_Brace": {
+        "name": "The Celestial Brace",
+        "base": "Destroyer Mitts",
+        "cat": "armour.gloves",
+        "tw": {
+          "name": "眾星援護",
+          "base": "殘毀手套"
+        },
+        "cn": {
+          "name": "天界拥怀",
+          "base": "毁灭护手"
+        }
+      },
+      "Seven-League_Step": {
+        "name": "Seven-League Step",
+        "base": "Featherweight Boots",
+        "cat": "armour.boots",
+        "tw": {
+          "name": "盟誓之跡",
+          "base": "羽翼輕鞋"
+        },
+        "cn": {
+          "name": "神行靴",
+          "base": "轻羽长靴"
+        }
+      },
+      "Duskblight": {
+        "name": "Duskblight",
+        "base": "Bold Sabatons",
+        "cat": "armour.boots",
+        "tw": {
+          "name": "日落破滅",
+          "base": "醒目鎧靴"
+        },
+        "cn": {
+          "name": "幽暗凋零",
+          "base": "光鲜战靴"
+        }
+      },
+      "Vow_of_Naoma": {
+        "name": "Vow of Naoma",
+        "base": "Wayfarer Jacket",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "納歐瑪之誓",
+          "base": "旅人外衣"
+        },
+        "cn": {
+          "name": "娜奥玛之誓",
+          "base": "远行者外衣"
+        }
+      },
+      "Sorrowshroud": {
+        "name": "Sorrowshroud",
+        "base": "Ascetic Garb",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "哀傷幽影",
+          "base": "苦行者裝束"
+        },
+        "cn": {
+          "name": "哀痛裹纱",
+          "base": "苦修束衣"
+        }
+      },
+      "Daressos_Defiance": {
+        "name": "Daresso's Defiance",
+        "base": "Gladiator Armour",
+        "cat": "armour.chest",
+        "tw": {
+          "name": "德瑞索的衛衣",
+          "base": "衛士護甲"
+        },
+        "cn": {
+          "name": "德瑞索的卫衣",
+          "base": "角斗士护甲"
+        }
+      },
+      "The_Honoured_Dead": {
+        "name": "The Honoured Dead",
+        "base": "Closed Helm",
+        "cat": "armour.helmet",
+        "tw": {
+          "name": "光榮死者",
+          "base": "緊閉之盔"
+        },
+        "cn": {
+          "name": "以死为荣",
+          "base": "封闭之盔"
+        }
+      },
+      "The_Hallowed_Monarch": {
+        "name": "The Hallowed Monarch",
+        "base": "Lavish Crown",
+        "cat": "armour.helmet",
+        "tw": {
+          "name": "受祈聖君",
+          "base": "奢華之冠"
+        },
+        "cn": {
+          "name": "圣洁君临",
+          "base": "奢华王冠"
+        }
+      },
+      "Aegis_Aurora": {
+        "name": "Aegis Aurora",
+        "base": "Deified Crest Shield",
+        "cat": "armour.shield",
+        "tw": {
+          "name": "幻芒聖盾",
+          "base": "神化紋章盾"
+        },
+        "cn": {
+          "name": "幻芒圣盾",
+          "base": "神尊纹章盾"
+        }
+      },
+      "Belmunds_Bandolier": {
+        "name": "Belmund's Bandolier",
+        "base": "Loaded Belt",
+        "cat": "accessory.belt",
+        "tw": {
+          "name": "貝爾蒙德的彈袋",
+          "base": "負載重腰"
+        },
+        "cn": {
+          "name": "贝尔蒙德的弹药带",
+          "base": "满载腰带"
+        }
+      },
+      "Hinekoras_Will": {
+        "name": "Hinekora's Will",
+        "base": "Stellar Amulet",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "悉妮蔻拉之志",
+          "base": "恆星項鍊"
+        },
+        "cn": {
+          "name": "辛格拉的旨意",
+          "base": "星辉项链"
+        }
+      },
+      "Reins_of_the_Lord": {
+        "name": "Reins of the Lord",
+        "base": "Scarlet Pendant",
+        "cat": "accessory.amulet",
+        "tw": {
+          "name": "君主之韁",
+          "base": "緋紅吊墜"
+        },
+        "cn": {
+          "name": "君王之缰",
+          "base": "猩红坠饰"
+        }
+      },
+      "Pale_Sovereigns_Demand": {
+        "name": "Pale Sovereign's Demand",
+        "base": "Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "蒼白君主的號令",
+          "base": "鑽石"
+        },
+        "cn": {
+          "name": "苍白王谕",
+          "base": "宝钻"
+        }
+      },
+      "Penance": {
+        "name": "Penance",
+        "base": "Conscripted Instrument",
+        "cat": "weapon.crossbow",
+        "tw": {
+          "name": "贖罪",
+          "base": "徵召樂器"
+        },
+        "cn": {
+          "name": "悔恨",
+          "base": "征召之器"
+        }
+      },
+      "Cradle_of_Blood": {
+        "name": "Cradle of Blood",
+        "base": "Anemic Flask",
+        "cat": "flask",
+        "tw": {
+          "name": "鮮血搖籃",
+          "base": "貧血藥劑"
+        },
+        "cn": {
+          "name": "血色摇篮",
+          "base": "贫血药剂"
+        }
+      },
+      "Bluetongue": {
+        "name": "Bluetongue",
+        "base": "Shortsword",
+        "cat": "weapon.onesword",
+        "tw": {
+          "name": "藍舌",
+          "base": "短劍"
+        },
+        "cn": {
+          "name": "幽蓝毒舌",
+          "base": "短剑"
+        }
+      },
+      "Sable_Edge": {
+        "name": "Sable Edge",
+        "base": "Covetous Blade",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "漆黑之刃",
+          "base": "貪婪之劍"
+        },
+        "cn": {
+          "name": "玄锋",
+          "base": "贪欲之刃"
+        }
+      },
+      "Makoto": {
+        "name": "Makoto",
+        "base": "Cursed Blade",
+        "cat": "weapon.twosword",
+        "tw": {
+          "name": "誠",
+          "base": "詛咒之刃"
+        },
+        "cn": {
+          "name": "诚之刃",
+          "base": "诅咒之刃"
+        }
+      },
+      "Megalomaniac": {
+        "name": "Megalomaniac",
+        "base": "Diamond",
+        "cat": "jewel",
+        "tw": {
+          "name": "妄想症",
+          "base": "鑽石"
+        },
+        "cn": {
+          "name": "妄想症",
+          "base": "宝钻"
+        }
+      }
     }
   }
 }

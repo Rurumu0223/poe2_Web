@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { decodeReviewedMappings, hashData, tradeRolls } from '../trade-affix-links.mjs';
+import { decodeReviewedMappings, hashData, reviewedItemCatalog, tradeRolls } from '../trade-affix-links.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
@@ -125,10 +125,9 @@ function loadJsonEntries(filePath) {
   }
 }
 
-function buildNormalSkeletonSet(modsBytes) {
+function buildNormalSkeletonSet(db) {
   const set = new Set();
-  if (!modsBytes) return set;
-  const db = JSON.parse(gunzipSync(modsBytes).toString('utf8'));
+  if (!db) return set;
   const explicitPools = new Set([
     'normal', 'essence', 'perfect_essence', 'desecrated',
     'breach_minion', 'breach_caster', 'breach_otherworldly',
@@ -215,17 +214,16 @@ function inferTwoHandCategory(file, baseName) {
 
 const META_SKIP = /^(?:League:|Source:|Requires |Limited to:|Sockets:|Radius:|Armour:|Evasion:|Energy Shield:|Block Chance:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Quality:|Charm Slots:|Item Level:|Has Alt Variant|Selected Variant:|Selected Alt Variant:|LevelReq:|Shaper Item|Elder Item|Fractured Item|Corrupted|Mirrored|Split|Sanctified)/i;
 
-function parseUniqueBlock(blockText, fileName, { twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels }) {
+function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels }) {
   const rawLines = blockText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   if (rawLines.length < 2) return null;
   const name = rawLines[0];
-  const baseName = rawLines[1];
-  if (!name || !baseName || name.startsWith('--')) return null;
+  if (!name || name.startsWith('--')) return null;
 
   let variantCount = 0;
   let implicitsCount = 0;
   let implicitsIdx = -1;
-  for (let i = 2; i < rawLines.length; i++) {
+  for (let i = 1; i < rawLines.length; i++) {
     const l = rawLines[i];
     if (/^Variant:/i.test(l)) variantCount++;
     const impM = l.match(/^Implicits:\s*(\d+)/i);
@@ -235,7 +233,20 @@ function parseUniqueBlock(blockText, fileName, { twUniques, cnUniques, twItems, 
     }
   }
   const latestVariant = variantCount > 0 ? variantCount : null;
-  const startIdx = implicitsIdx >= 0 ? implicitsIdx + 1 : 2;
+  // Variant metadata can precede the base, and multiple bases can be tagged by variant.
+  const reviewedBase = catalogByName.get(name)?.base;
+  let baseName, baseIndex;
+  for (let i = 1; i < rawLines.length; i++) {
+    const { text, variantIds } = stripModTags(rawLines[i]);
+    if (META_SKIP.test(text) || /^Variant:/i.test(text)) continue;
+    // A current variant can omit the unchanged base (e.g. Voll's Protector).
+    if (variantIds && latestVariant && !variantIds.includes(latestVariant) && text !== reviewedBase) continue;
+    baseName = text;
+    baseIndex = i;
+    break;
+  }
+  if (!baseName) return null;
+  const startIdx = Math.max(implicitsIdx, baseIndex) + 1;
 
   const implicits = [];
   const explicits = [];
@@ -305,15 +316,19 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes, reviewedB
   const cnUniques = loadJsonEntries(localePath('zh-rCN', 'uniques.json'));
   const twItems = loadJsonEntries(localePath('zh-rTW', 'items.json'));
   const cnItems = loadJsonEntries(localePath('zh-rCN', 'items.json'));
-  const normalSkels = buildNormalSkeletonSet(modsBytes);
+  const mods = modsBytes && JSON.parse(gunzipSync(modsBytes));
+  const normalSkels = buildNormalSkeletonSet(mods);
   const { bySkel, gamePatch } = buildTradeLookup(marketBytes);
 
+  const reviewed = decodeReviewedMappings(reviewedBytes);
+  const catalog = reviewedItemCatalog(mods, reviewed);
+  const catalogByName = new Map(Object.values(catalog?.uniques ?? {}).map(entry => [entry.name, entry]));
   const uniquesByName = new Map();
   const files = readdirSync(uniquesDir).filter(f => f.endsWith('.lua')).sort();
   for (const file of files) {
     const content = readFileSync(join(uniquesDir, file), 'utf8');
     for (const match of content.matchAll(/\[\[\r?\n([\s\S]*?)\]\]/g)) {
-      const parsed = parseUniqueBlock(match[1], file, { twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels });
+      const parsed = parseUniqueBlock(match[1], file, { catalogByName, twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels });
       if (!parsed) continue;
       // Keep latest/richer definition if duplicated name across variants
       if (!uniquesByName.has(parsed.name) || parsed.exp.length > uniquesByName.get(parsed.name).exp.length) {
@@ -322,8 +337,22 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes, reviewedB
     }
   }
 
+  if (!uniquesByName.size) throw new Error('PoB2 暗金数据为空。');
+  // A catalog match proves the name and base only. Never copy the old base's implicits.
+  for (const entry of catalogByName.values()) {
+    const current = uniquesByName.get(entry.name);
+    if (current && current.base !== entry.base && current.base !== entry.previousBase) {
+      throw new Error('PoB2 暗金底材已变化，需重新核验 ' + entry.name + ' / ' + current.base);
+    }
+    const changed = current && current.base !== entry.base;
+    uniquesByName.set(entry.name, {
+      name: entry.name, base: entry.base, cat: entry.cat, previousBase: entry.previousBase,
+      tw: entry.tw.name, cn: entry.cn.name, baseTw: entry.tw.base, baseCn: entry.cn.base,
+      imp: changed ? [] : current?.imp ?? [],
+      exp: current?.exp ?? [],
+    });
+  }
   const uniques = [...uniquesByName.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const reviewed = decodeReviewedMappings(reviewedBytes);
   const stats = new Map(JSON.parse(gunzipSync(marketBytes)).stats.map(stat => [stat.id, stat]));
   for (const u of uniques) {
     const decision = reviewed?.uniques?.[u.name];
@@ -342,7 +371,6 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes, reviewedB
         ...(source.reason ? { reason: source.reason } : {}) };
     }).map(({ rangeText, isRangeMod, ...mod }) => ({ ...mod, range: rangeText, isRange: isRangeMod || undefined }));
   }
-  if (!uniques.length) throw new Error('PoB2 暗金数据为空。');
   const exclByStatId = new Map();
   const exclBySkel = new Map();
   let matchedMods = 0;
@@ -379,6 +407,7 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes, reviewedB
       tw: u.tw,
       cn: u.cn,
       b: u.base,
+      ...(u.previousBase ? { previousBase: u.previousBase } : {}),
       btw: u.baseTw,
       bcn: u.baseCn,
       cat: u.cat,

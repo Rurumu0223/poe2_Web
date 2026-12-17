@@ -153,8 +153,13 @@ const pickDbUrl = (urls, fallback) => pickLang(urls, fallback);
 
 async function api(path, options) {
   const response = await fetch(path, options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? '本机服务暂时不可用。');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error ?? `本机服务暂时不可用 (${response.status})。`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
   return data;
 }
 

@@ -1,14 +1,18 @@
 {
   "schema": 1,
   "kind": "assets",
-  "patch": "1.0.0",
+  "patch": "1.0.0C",
   "treeVersion": "1_0",
-  "updatedAt": "2026-12-12T16:31:31.770Z",
-  "artCount": 4474,
+  "treeVersions": [
+    "0_5",
+    "1_0"
+  ],
+  "updatedAt": "2026-12-17T04:45:07.451Z",
+  "artCount": 4538,
   "artIndex": {
     "file": "art-index.json.gz",
-    "size": 53266,
-    "sha256": "f1da702022853b4811232b5730353b7978e8243a3d8886a6bcc6db5c274d4a7c"
+    "size": 54249,
+    "sha256": "8ad9fb3e66b6e57e69b42776f3177a44084f6de0461ec9d812fcae4bbd6e004b"
   },
   "tree": [
     {
@@ -51,10 +55,6 @@
       "size": 531698,
       "sha256": "776d36e936e8b4fc2583b6a35376d24aeed3abc2dcc8b2c0dd7321b1d00d0e06"
     }
-  ],
-  "treeVersions": [
-    "0_5",
-    "1_0"
   ],
   "treeExport": {
     "repository": "grindinggear/poe2-skilltree-export",

@@ -262,6 +262,11 @@ export function lookupPoE2DBItemNames(rootDir, dataDir = rootDir, { uniqueName, 
           }
           bases.set(baseKey, base);
         }
+        if (payload.reviewedBaseNames?.patch === payload.patch) {
+          for (const [en, labels] of Object.entries(payload.reviewedBaseNames?.names ?? {})) {
+            bases.set(normalizeKey(en), { en, ...labels });
+          }
+        }
         break;
       } catch { /* Older or unavailable packs fall back to PoB2 dictionaries. */ }
     }

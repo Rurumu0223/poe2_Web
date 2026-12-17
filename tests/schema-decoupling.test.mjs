@@ -644,6 +644,10 @@ test('Codex final boundary regressions: renamed override sources, legacy passive
   const legacyStatus = await getTradeDataStatus(legacyCtx, { remote: false });
   assert.equal(legacyStatus.links.compatible, false);
   assert.equal(legacyStatus.tree.usedByLinks, false);
+  assert.equal(legacyStatus.trees['1_0'].usedByLinks, true);
+  const validNewTree = getVerifiedFourDomainLinks({ ...legacyCtx, treeVersion: '1_0' });
+  assert.equal(validNewTree.passives[44765].name, 'Momentum');
+  assert.ok(validNewTree.passives[44765].tradeOptionIds.includes('enchant.stat_2954116742|44765'));
 
   // 3. [P2] Once passive links are invalidated, buildTradeDraftFromPassive must reject stale client tradeOptionIds
   assert.throws(() => buildTradeDraftFromPassive({

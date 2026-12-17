@@ -9,6 +9,7 @@ import { activeAssetsDir } from './assets-store.mjs';
 
 const MODULE_ROOT = dirname(fileURLToPath(import.meta.url));
 const LINK_SCHEMA = 1;
+export const PASSIVE_TREE_VERSIONS = Object.freeze(['0_5', '1_0']);
 const modFilePattern = /^Mod(?:Item|Flask|Charm|Jewel|Map|Veiled|Corrupted|ItemExclusive|IncursionLimb)\.lua$/;
 const sourceDomain = { normal: 'explicit', corrupted: 'implicit', corruption_upgrade: 'implicit', desecrated: 'desecrated' };
 const numberPattern = /#|\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|(?<![A-Za-z0-9_])([+-]?\d+(?:\.\d+)?)(?![A-Za-z0-9_])/g;
@@ -271,8 +272,25 @@ export function inspectTreeData({ baseRoot = MODULE_ROOT, dataDir = baseRoot, ve
   return null;
 }
 
-function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes } = {}) {
-  const info = treeBytes ? { bytes: treeBytes, sha256: hashData(treeBytes) } : inspectTreeData({ baseRoot, dataDir });
+export function inspectPassiveTrees(ctx) {
+  return Object.fromEntries(PASSIVE_TREE_VERSIONS.map(version => [version, inspectTreeData({ ...ctx, version })]));
+}
+
+// Keep the original 0_5 fields readable by older clients. Never merge node IDs across trees.
+export function passiveTreeIndexes(payload) {
+  const trees = { ...payload?.passiveTrees };
+  if (payload?.passives || payload?.sources?.tree) {
+    trees[payload.sources?.treeVersion ?? '0_5'] = {
+      treeSha256: payload.sources?.tree?.sha256,
+      passives: payload.passives ?? {},
+      coverage: payload.coverage?.passives,
+    };
+  }
+  return trees;
+}
+
+function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes, treeVersion } = {}) {
+  const info = treeBytes ? { bytes: treeBytes, sha256: hashData(treeBytes) } : inspectTreeData({ baseRoot, dataDir, version: treeVersion });
   if (!info) return { nodes: [], sha256: null };
   try {
     const parsed = JSON.parse(gunzipSync(info.bytes).toString('utf8'));
@@ -287,8 +305,8 @@ function loadTreeNodesForLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, tre
   return { nodes: [], sha256: null };
 }
 
-export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes, mods, market, reviewed }) {
-  const { nodes: treeNodes, sha256: treeSha256 } = loadTreeNodesForLinks({ baseRoot, dataDir, treeBytes });
+export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytes, treeVersion = '0_5', mods, market, reviewed }) {
+  const { nodes: treeNodes, sha256: treeSha256 } = loadTreeNodesForLinks({ baseRoot, dataDir, treeBytes, treeVersion });
   if (!treeNodes.length) return { passives: {}, treeSha256: null, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
 
   const dbByKey = new Map();
@@ -358,7 +376,7 @@ export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, 
     if (node.isKeystone && nodeNameKey) {
       for (const sid of keystoneStatByName.get(nodeNameKey) ?? []) optSet.add(sid);
     }
-    const decision = reviewed?.passives?.[idStr];
+    const decision = treeVersion === '0_5' ? reviewed?.passives?.[idStr] : null;
     if (decision && decision.name === node.name && JSON.stringify(decision.stats) === JSON.stringify(node.stats ?? [])) {
       for (const sid of decision.tradeOptionIds) {
         const stat = market.stats.find(row => row.id === sid);
@@ -417,12 +435,46 @@ export function decodeReviewedMappings(bytes) {
         || [...entry.imp, ...entry.exp].some(mod => !mod.en || (mod.statId != null && typeof mod.statId !== 'string')))) throw new Error(`暗金身份 ${id} 无效。`);
     }
   }
+  const catalog = data.itemCatalog;
+  if (catalog != null) {
+    const valid = text => typeof text === 'string' && text.trim().length > 0;
+    const seen = new Set();
+    if (!valid(catalog.patch) || !valid(catalog.source) || !catalog.baseNames || !catalog.uniques
+      || Array.isArray(catalog.baseNames) || Array.isArray(catalog.uniques)) throw new Error('已复核物品目录缺少版本或来源。');
+    for (const [name, labels] of Object.entries(catalog.baseNames)) {
+      if (!valid(name) || !valid(labels?.tw) || !valid(labels?.cn)) throw new Error('已复核底材译名无效。');
+    }
+    for (const [slug, entry] of Object.entries(catalog.uniques)) {
+      if (!valid(slug) || !valid(entry?.name) || seen.has(entry.name) || !valid(entry.base) || !valid(entry.cat)
+        || (entry.previousBase != null && !valid(entry.previousBase))
+        || ['tw', 'cn'].some(lang => !valid(entry[lang]?.name) || !valid(entry[lang]?.base))) {
+        throw new Error('已复核物品目录身份无效或重名 ' + slug);
+      }
+      seen.add(entry.name);
+    }
+  }
   return data;
+}
+
+export function reviewedItemCatalog(mods, reviewed) {
+  const catalog = reviewed?.itemCatalog;
+  if (!catalog || catalog.patch !== mods?.patch) return null;
+  const uniques = Object.entries(catalog.uniques).filter(([slug, entry]) => {
+    const source = mods.items?.[slug]?.en;
+    return source?.name === entry.name && source.base === entry.base;
+  });
+  return { baseNames: catalog.baseNames, uniques: Object.fromEntries(uniques) };
 }
 
 export function applyReviewedTranslations(mods, reviewed) {
   if (!reviewed) return mods;
-  return { ...mods, classes: Object.fromEntries(Object.entries(mods.classes).map(([slug, pools]) => [slug,
+  const catalog = reviewedItemCatalog(mods, reviewed);
+  const items = { ...mods.items };
+  for (const [slug, { tw, cn }] of Object.entries(catalog?.uniques ?? {})) {
+    items[slug] = { ...items[slug], tw, cn };
+  }
+  return { ...mods, ...(catalog ? { items, reviewedBaseNames: { patch: mods.patch, names: catalog.baseNames } } : {}),
+    classes: Object.fromEntries(Object.entries(mods.classes).map(([slug, pools]) => [slug,
     Object.fromEntries(Object.entries(pools).map(([pool, records]) => [pool, records.map(record => {
       const translations = reviewed.affixes[affixLinkKey(pool, record)]?.translations;
       return translations ? { ...record, ...translations } : record;
@@ -444,7 +496,7 @@ export function reviewedSourceChanged(reviewed, pool, record) {
   return previous != null && !reviewed.affixes[key];
 }
 
-export async function buildTradeAffixLinks({ modsBytes, marketBytes, reviewedBytes, engineDir, baseRoot = MODULE_ROOT, dataDir = baseRoot }) {
+export async function buildTradeAffixLinks({ modsBytes, marketBytes, reviewedBytes, engineDir, baseRoot = MODULE_ROOT, dataDir = baseRoot, treeBytesByVersion }) {
   const mods = JSON.parse(gunzipSync(modsBytes));
   const market = JSON.parse(gunzipSync(marketBytes));
   const reviewed = decodeReviewedMappings(reviewedBytes);
@@ -504,7 +556,15 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, reviewedByt
   if (!coverage.linked) throw new Error('当前三份数据没有可核验的关联，保留上一版映射。');
 
   const gemResult = buildGemLinks({ engineDir, mods, market, reviewed });
-  const passiveResult = buildPassiveLinks({ baseRoot, dataDir, mods, market, reviewed });
+  const passiveTrees = {};
+  for (const treeVersion of PASSIVE_TREE_VERSIONS) {
+    const treeBytes = treeBytesByVersion?.[treeVersion];
+    if (treeBytesByVersion && !treeBytes) throw new Error(`缺少天赋树 ${treeVersion} 数据。`);
+    const result = buildPassiveLinks({ baseRoot, dataDir, treeVersion, treeBytes, mods, market, reviewed });
+    if (!result.treeSha256) throw new Error(`天赋树 ${treeVersion} 为空或损坏。`);
+    passiveTrees[treeVersion] = result;
+  }
+  const { '0_5': passiveResult, ...additionalTrees } = passiveTrees;
   coverage.gems = gemResult.coverage;
   coverage.passives = passiveResult.coverage;
 
@@ -512,6 +572,7 @@ export async function buildTradeAffixLinks({ modsBytes, marketBytes, reviewedByt
     schema: LINK_SCHEMA, createdAt: new Date().toISOString(), coverage, links,
     ...(Object.keys(gemResult.gems).length ? { gems: gemResult.gems } : {}),
     ...(Object.keys(passiveResult.passives).length ? { passives: passiveResult.passives } : {}),
+    passiveTrees: additionalTrees,
     sources: {
       engine: { sha256: engine.sha256 },
       mods: { sha256: hashData(modsBytes), patch: mods.patch ?? null, updatedAt: mods.updatedAt ?? null },
@@ -549,6 +610,7 @@ export function validateTradeAffixLinks(payload) {
         && part.ranges.every(range => Array.isArray(range) && range.length === 2 && range.every(Number.isFinite))))
     && payload.aliases && Object.values(payload.aliases).every(value => Array.isArray(value) && value.every(alias => typeof alias === 'string'));
   if (!baseValid) return false;
+  if (payload.sources.treeVersion != null && !PASSIVE_TREE_VERSIONS.includes(payload.sources.treeVersion)) return false;
   if (payload.sources?.reviewed != null && (!/^[0-9a-f]{64}$/.test(payload.sources.reviewed.sha256)
     || !Number.isSafeInteger(payload.sources.reviewed.revision) || payload.sources.reviewed.revision < 1)) return false;
   if (payload.sources?.tree != null) {
@@ -562,9 +624,14 @@ export function validateTradeAffixLinks(payload) {
       if (entry.tradeOptionIds != null && (!Array.isArray(entry.tradeOptionIds) || !entry.tradeOptionIds.every(v => typeof v === 'string'))) return false;
     }
   }
-  if (payload.passives != null) {
-    if (typeof payload.passives !== 'object' || Array.isArray(payload.passives)) return false;
-    for (const [idStr, entry] of Object.entries(payload.passives)) {
+  if (payload.passiveTrees != null && (typeof payload.passiveTrees !== 'object' || Array.isArray(payload.passiveTrees))) return false;
+  for (const [version, index] of Object.entries(payload.passiveTrees ?? {})) {
+    if (!PASSIVE_TREE_VERSIONS.includes(version) || version === (payload.sources.treeVersion ?? '0_5')
+      || !/^[0-9a-f]{64}$/.test(index?.treeSha256) || !index.passives) return false;
+  }
+  for (const { passives } of Object.values(passiveTreeIndexes(payload))) {
+    if (typeof passives !== 'object' || Array.isArray(passives)) return false;
+    for (const [idStr, entry] of Object.entries(passives)) {
       if (!/^\d+$/.test(idStr) || !entry || typeof entry !== 'object' || !Number.isSafeInteger(entry.id)) return false;
       if (entry.poe2dbSlug != null && typeof entry.poe2dbSlug !== 'string') return false;
       if (entry.tradeOptionIds != null && (!Array.isArray(entry.tradeOptionIds) || !entry.tradeOptionIds.every(v => typeof v === 'string'))) return false;
@@ -573,43 +640,40 @@ export function validateTradeAffixLinks(payload) {
   return true;
 }
 
-function isTreeSourceCompatible(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot, treeVersion = null } = {}) {
-  const hasPassives = Boolean(payload?.passives && Object.keys(payload.passives).length);
-  const expectedTreeSha = payload?.sources?.tree?.sha256;
-  if (!expectedTreeSha) return !hasPassives;
-  const sourceVersion = payload?.sources?.treeVersion ?? '0_5';
-  const requestedVersion = treeVersion ?? sourceVersion;
-  if (requestedVersion !== sourceVersion) return false;
-  const currentTree = inspectTreeData({ baseRoot, dataDir, version: requestedVersion });
-  return Boolean(currentTree && currentTree.sha256 === expectedTreeSha);
-}
-
-function applyTreeCompatibility(payload, { baseRoot = MODULE_ROOT, dataDir = baseRoot, treeVersion = null } = {}) {
-  if (isTreeSourceCompatible(payload, { baseRoot, dataDir, treeVersion })) {
-    return { ...payload, passivesCompatible: true };
-  }
-  // Tree changed (or legacy pack lacks tree sha256): strip only stale passives while preserving verified gear & gem links.
-  return { ...payload, passives: {}, passivesCompatible: false };
+function applyTreeCompatibility(payload, { baseRoot, dataDir, treeVersion }) {
+  const version = treeVersion ?? '0_5';
+  const index = PASSIVE_TREE_VERSIONS.includes(version) && passiveTreeIndexes(payload)[version];
+  const compatible = Boolean(index?.treeSha256 && inspectTreeData({ baseRoot, dataDir, version })?.sha256 === index.treeSha256);
+  const { passiveTrees, ...selected } = payload;
+  return {
+    ...selected, passivesCompatible: compatible, passives: compatible ? index.passives : {},
+    sources: { ...payload.sources, treeVersion: version, tree: index?.treeSha256 ? { sha256: index.treeSha256 } : null },
+    coverage: { ...payload.coverage, passives: compatible ? index.coverage : null },
+  };
 }
 
 export function getVerifiedFourDomainLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, treeVersion = null } = {}) {
   const verified = readData(baseRoot, dataDir, TRADE_LINKS_FILE);
   if (!verified?.payload) return null;
-  if (verified.payload.sources.reviewed && readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE)?.sha256 !== verified.payload.sources.reviewed.sha256) return null;
+  const reviewed = verified.payload.sources.reviewed && readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE);
+  if (verified.payload.sources.reviewed && reviewed?.sha256 !== verified.payload.sources.reviewed.sha256) return null;
   const mods = readData(baseRoot, dataDir, MODS_FILE);
   if (!mods || mods.sha256 !== verified.payload.sources?.mods?.sha256) return null;
   const market = readData(baseRoot, dataDir, TRADE_MAPPING_FILE);
   if (!market || market.sha256 !== verified.payload.sources?.market?.sha256) return null;
-  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir, treeVersion });
+  const result = applyTreeCompatibility(verified.payload, { baseRoot, dataDir, treeVersion });
+  if (result.passivesCompatible && result.sources.treeVersion === '0_5') result.reviewedPassives = reviewed?.payload?.passives;
+  return result;
 }
 
 export function readTradeAffixInputs({ baseRoot, dataDir = baseRoot } = {}) {
+  const trees = inspectPassiveTrees({ baseRoot, dataDir });
   return {
     mods: readData(baseRoot, dataDir, MODS_FILE),
     market: readData(baseRoot, dataDir, TRADE_MAPPING_FILE),
     links: readData(baseRoot, dataDir, TRADE_LINKS_FILE),
     reviewed: readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE),
-    tree: inspectTreeData({ baseRoot, dataDir }),
+    tree: trees['0_5'], trees,
   };
 }
 
@@ -621,5 +685,5 @@ export function getVerifiedTradeAffixLinks(ctx, marketSha256) {
   if (verified.payload.sources.reviewed && readData(baseRoot, dataDir, REVIEWED_MAPPINGS_FILE)?.sha256 !== verified.payload.sources.reviewed.sha256) return null;
   const mods = readData(baseRoot, dataDir, MODS_FILE);
   if (!mods || mods.sha256 !== verified.payload.sources.mods.sha256) return null;
-  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir });
+  return applyTreeCompatibility(verified.payload, { baseRoot, dataDir, treeVersion: ctx.treeVersion });
 }

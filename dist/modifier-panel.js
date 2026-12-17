@@ -534,6 +534,8 @@ export function setupModifierPanel({
       : '';
     const tradePassive = src.tradeOptionIds?.length ? {
       id: src.nodeId,
+      treeVersion: src.treeVersion,
+      isRenamedOverride: src.isRenamedOverride,
       name: labelEn || label,
       names: src.nodeNameByLang,
       poe2dbSlug: src.poe2dbSlug,

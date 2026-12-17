@@ -150,6 +150,11 @@ function decodeEntities(text) {
   });
 }
 
+function normalizeModRollOrder(text) {
+  return String(text ?? '').replace(/\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
+    (range, a, b) => Number(a) > Number(b) ? `(${b}-${a})` : range);
+}
+
 function stripModHtml(html) {
   return decodeEntities(
     String(html ?? '')
@@ -158,7 +163,7 @@ function stripModHtml(html) {
       .replace(/<[^>]+>/g, '')
   )
     .split(/\r?\n/)
-    .map(line => line.replace(/[—–]/g, '-').replace(/\s+/g, ' ').trim())
+    .map(line => normalizeModRollOrder(line.replace(/[—–]/g, '-').replace(/\s+/g, ' ').trim()))
     .filter(line => line && !/^local\s+jewel\s+effect\b/i.test(line))
     .join('\n');
 }
@@ -316,7 +321,8 @@ export function mergePreviousSlugRecords(pools, previousPools = {}) {
       const key = sourceKey(row);
       const previous = previousByDefinition.get(key);
       if (!previous || definitionCounts.get(key) !== 1) continue;
-      // Locale-specific CDN URLs replaced the shared hover IDs on some pages.
+      // Only locale-specific CDN URLs may stand in for a shared hover ID.
+      // Two different shared IDs require independent review even for identical rolls.
       if (isLocaleHoverUrl(row.h) && previous.h) row.h = previous.h;
       if (row.h !== previous.h) continue;
       for (const lang of ['tw', 'cn']) {
@@ -375,7 +381,7 @@ export async function probePoe2dbSamples(localClasses) {
     try {
       const { pools } = await fetchSingleSlug(slug, { timeoutMs: 7000, retries: 0 });
       if (!Object.keys(pools).length) return { slug, state: 'unavailable' };
-      const matches = JSON.stringify(pools) === JSON.stringify(localClasses[slug]);
+      const matches = JSON.stringify(mergePreviousSlugRecords(pools, localClasses[slug])) === JSON.stringify(localClasses[slug]);
       return { slug, state: matches ? 'same' : 'different' };
     } catch { return { slug, state: 'unavailable' }; }
   }));
@@ -551,6 +557,12 @@ export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch 
     }
   });
 
+  // Reforging currency names and art changed together in 1.0.0C. Keep old snapshots renderable.
+  for (const [name, previous] of [['Sanguar Resin', 'Crimson Copper'], ['Sanguar Thread', 'Crimson Leather'], ['Sanguar Oil', 'Crimson Silver']]) {
+    const path = 'Art/2DItems/Currency/ConquerorsofWraeclast/' + name.replace(' ', '') + '.webp';
+    if (!artMap.has(name)) artMap.set(name, path);
+    if (!artMap.has(previous)) artMap.set(previous, artMap.get(name));
+  }
   const updatedAt = new Date().toISOString();
   const artObject = Object.fromEntries([...artMap.entries()].sort((a, b) => a[0].localeCompare(b[0])));
   const artPayload = {
