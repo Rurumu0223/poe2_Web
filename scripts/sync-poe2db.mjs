@@ -38,6 +38,10 @@ const passiveListSpecs = [
 ];
 const artListPages = [
   'https://poe2db.tw/us/Unique_item',
+  'https://poe2db.tw/us/Stackable_Currency',
+  'https://poe2db.tw/us/Essence',
+  'https://poe2db.tw/us/Omen',
+  'https://poe2db.tw/us/Currency',
   ...gemListSlugs.map(slug => `https://poe2db.tw/us/${slug}`),
 ];
 

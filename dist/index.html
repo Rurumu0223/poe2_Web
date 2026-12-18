@@ -25,6 +25,9 @@
       <button class="nav-item" id="open-history" type="button" aria-label="配装库" aria-haspopup="dialog" title="配装库">
         <span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">配装库</span><span class="nav-label nav-count" id="nav-history-count" aria-hidden="true" hidden></span>
       </button>
+      <button class="nav-item" id="nav-crafting" data-page="crafting" type="button" aria-label="通货制作" title="通货制作" hidden>
+        <span class="nav-icon" aria-hidden="true">⚒</span><span class="nav-label">通货制作</span>
+      </button>
       <button class="nav-item" data-page="encyclopedia" type="button" aria-label="编年史" title="编年史">
         <span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">编年史</span>
       </button>
@@ -83,11 +86,13 @@
         <button data-type="passive" type="button" class="active" aria-pressed="true">天赋</button>
         <button data-type="skill" type="button" aria-pressed="false">技能宝石</button>
         <button data-type="support" type="button" aria-pressed="false">辅助宝石</button>
+        <button data-type="currency" type="button" aria-pressed="false">通货道具</button>
       </div>
       <form id="encyclopedia-search" class="encyclopedia-search" role="search">
         <label class="encyclopedia-query">名称 · 简 / 繁 / EN<input id="encyclopedia-query" type="search" placeholder="简体、繁体、English 名称均可搜索与混合输入" autocomplete="off" maxlength="160"></label>
         <label id="encyclopedia-class-field">职业<select id="encyclopedia-class"><option value="">全部职业</option></select></label>
         <label id="encyclopedia-ascendancy-field">升华<select id="encyclopedia-ascendancy"><option value="">全部升华</option></select></label>
+        <label id="encyclopedia-subkind-field" hidden>道具分类<select id="encyclopedia-subkind"><option value="">全部分类</option></select></label>
         <button class="button" type="submit">查询</button>
       </form>
       <p id="encyclopedia-status" class="encyclopedia-status" role="status"></p>
@@ -100,9 +105,11 @@
             <button id="encyclopedia-next" class="button" type="button" disabled>下一页</button>
           </div>
         </div>
-        <article id="encyclopedia-detail" class="panel encyclopedia-detail" aria-label="条目详情"><p class="encyclopedia-hint">选择天赋或宝石，查看简繁英名称与效果。</p></article>
+        <article id="encyclopedia-detail" class="panel encyclopedia-detail" aria-label="条目详情"><p class="encyclopedia-hint">选择天赋、宝石或通货道具，查看简繁英名称、效果与词缀权重范围。</p></article>
       </div>
     </section>
+
+    <section id="crafting-page" class="crafting-page" hidden aria-labelledby="craft-heading"></section>
 
     <section id="setup-page" class="setup-page" hidden aria-labelledby="setup-heading">
       <div class="setup-hero">

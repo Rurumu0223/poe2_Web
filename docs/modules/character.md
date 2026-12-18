@@ -1,0 +1,56 @@
+# 角色、装备来源、天赋和技能
+
+[开发首页](../README.md) · [身份与数值](../data-rules.md) · [接口](../interfaces.md)
+
+## 从导入到可显示的配装
+
+[server.mjs](../../server.mjs) 的 `load` 识别分享码、XML 和支持的 HTTPS 链接。当前侧进入 `guide`，参照侧进入 `guide-reference`。影响槽位的操作通过 `serial` 排队。同一份配装内部的多项读取由 `build(slot)` 并行发起。
+
+| 输入 | 保存的本地副本 | 怎样获得更新 |
+| --- | --- | --- |
+| 粘贴分享码、TXT | 原始分享码文本 | 重新导入，或给活跃记录绑定可刷新的角色 URL |
+| XML | 原始 XML | 本地副本只代表当次导入，文件后续变化不会自动同步 |
+| 普通在线配装链接 | 载入后尝试导出 XML | 重读同一链接，内容取决于上游是否更新 |
+| 可识别的 poe.ninja 角色链接 | 抓取公开 PoB 码，保存 TXT | 再次取得该角色公开导出。网站本身没刷新时可能仍是旧装备 |
+
+[历史库](../../build-history.mjs) 用 `contentHash` 去重，用 `activeCurrentId` 与 `activeReferenceId` 指向活跃记录。`loadFromHistory` 优先使用现存本地副本，缺失时尝试原链接。`refreshHistoryBuild` 先写临时文件，再替换副本，更新元数据和装备指纹。没有旧指纹时 `equipmentChanged` 可以为 `null`。
+
+### 手动和后台刷新
+
+[角色链接解析](../../dist/poe-ninja-character.js) 将支持的个人角色页或 builds 详情页转换成 `profileUrl` 与 `exportUrl`。[服务端抓取](../../poe-ninja.mjs) 负责取得公开分享码。绑定来源与重读数据是两个动作。玩家需要上游即时刷新时，从个人角色页登录并触发网站刷新，再回工具同步。
+
+服务启动约 5 秒后尝试刷新，此后服务端与 [app.js](../../dist/app.js) 各有十分钟调度。`refreshActiveData` 共享进行中的工作，按上次尝试节流。无链接跳过，无法定位具体角色的忍者网链接计入 `needsManualRefreshCount`。结果里的 `items`、`errors`、`skippedCount` 分别处理。预购清单刷新只重编译链接。
+
+**排查“没更新”时**，先确认活跃记录和绑定的角色 URL，再看是否实际执行、哪一侧失败，以及 `equipmentChanged`。最后核对网站公开导出是否变化。一次请求成功不表示上游装备已变化。
+
+## 运行时组装
+
+| 模块 | 输入与输出 | 降级和排查重点 |
+| --- | --- | --- |
+| [服务端](../../server.mjs) 与 [引擎 RPC](../../engine-rpc.mjs) | `summary / items / skills / tree inspect / status / config`，按槽读取 | 树、状态或配置读取失败可降级。引擎未启动、槽位未加载与属性为零分别判断 |
+| [物品解析](../../mod-affixes.mjs)、[翻译](../../l10n.mjs) | 原始物品 → `affixData.groups`、词池、阶级、三语名称和来源 | 运行时去掉引擎原始 `raw` 字段，需复查导入原文时找历史副本 |
+| [词缀生效判断](../../item-effects.mjs)、[来源标签](../../dist/affix-origin.js) | 插槽、部位、物品标签、天赋授予 → 有效行与 `origin` | 确定未生效的羁绊要在数据层排除，UI 只负责表达证据 |
+| [属性来源](../../stat-sources.mjs) | PoB 属性拆解 → 装备、珠宝、技能、转化等来源说明 | 可为空。PoB 核验结果不可重复加到词条台账 |
+| [台账](../../modifier-ledger.mjs)、[共享投影](../../dist/modifier-projection.js)、[词条面板](../../dist/modifier-panel.js) | 组 1、组 2 各自汇总，按行和来源展示 | 改筛选只动投影。原始来源保留供详情、锁定和追溯 |
+| [技能来源](../../skill-sources.mjs)、[技能对比](../../dist/skill-compare.js) | 技能组、宝石和辅助效果，匹配当前与参照 | 补充来源失败时保留原技能。对比关注等级、品质、腐化及武器组 |
+| [天赋树](../../tree.mjs)、[节点与收益](../../dist/passive-data.js)、[绘图](../../dist/passive-tree.js) | 树版本、职业、升华、分配和覆盖节点 → 坐标、图集、路线及收益 | 缺图检查同版本图集，升华错位检查职业映射及版本。缺失节点应反映到完整性 |
+| [珠宝对比](../../dist/jewel-compare.js) | 孔位与已装备珠宝 → 来源、收益、定位和市集入口 | 区分空孔、未分配孔与已插珠宝。一个珠宝贡献只算一次 |
+| [剧情判断](../../dist/campaign-rewards.js)、[奖励面板](../../dist/campaign-rewards-panel.js) | 1.0 任务清单和 PoB 配置 → `checks / unavailable` | 字段未导出时无法推断玩家是否领取 |
+| [编年史服务](../../encyclopedia.mjs)、[搜索归一化](../../search-fold.mjs)、[界面](../../dist/encyclopedia.js) | 天赋、技能/辅助宝石与通货道具（基础通货/骸骨/精华/合金/预兆）混合检索及分部位词缀权重范围查询 | 目录候选与配装解耦。通货条目通过制作目录按部位与物等实时汇总词池权重与全池/同侧占比，不改写角色状态 |
+
+### 来源证据和实际生效
+
+`resolveItemEffects` 按该物品的部位和插槽匹配符文效果。单枚来源已知时可排除另一个部位的固定值。多枚同名符文可能合并成一行，不能看到一个数字就断定只有一枚。插槽资料不完整时部分原始行可能保留 `evidence: unresolved`，不能声称已确认具体符文。
+
+羁绊看 `Wisdom of the Maji` 或同件物品中 Fox Idol 对其他 Idol 的局部授予。没有授予依据的羁绊和未解析的 `Bonded:` 行经 `isEffectiveAffix` 过滤。回归须同时检查物品、台账、规范快照、规划和市集，防止只在提示框中隐藏。
+
+`craftOrigin` 对 PoB 明示标签记录 `pob`，对特殊池匹配记录 `inferred`。多个候选时保留不确定性。仅凭最终成品通常无法还原通货顺序，详见[制作设计](../crafting-currency-design.md)。
+
+### 双组对比和奖励边界
+
+- 天赋图可同时显示两组。共享为金色，组 1 红色，组 2 绿色。当前实线，参照浅色虚线。实际计算只合并共享与当前组。交互细则见[天赋对比](../passive-tree-comparison.md)。
+- 配置有明确值时自动核对是否计入。`unsupported-tree`、`config-unavailable`、`not-modeled`、`not-exported`、`unknown-value` 分别代表树版本、配置、建模、缺字段和未识别值。武器组点数使用量不能证明某一项剧情奖励已经领取。
+
+## 验收入口
+
+[历史](../../tests/build-history.test.mjs) · [公开角色刷新](../../tests/poe-ninja-refresh.test.mjs) · [符文生效](../../tests/item-effects.test.mjs) · [台账](../../tests/modifier-ledger.test.mjs) · [树布局](../../tests/passive-layout.test.mjs) · [双组](../../tests/passive-weapon-sets.test.mjs) · [剧情](../../tests/campaign-rewards.test.mjs)

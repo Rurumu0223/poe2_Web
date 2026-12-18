@@ -75,7 +75,7 @@ export function jewelBenefitRows(jewels, lang = 'tw') {
 
 const socketLabel = jewel => jewel.socketIndex ? '天赋孔 #' + jewel.socketIndex : '天赋孔 ' + jewel.nodeId;
 
-export function setupJewelComparison(container, { make, art, makeDbLink, makeTradeButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, openTradeSearch, canFocusNode, focusNode }) {
+export function setupJewelComparison(container, { make, art, makeDbLink, makeTradeButton, makeCraftButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip, getLang, getUi, getItemTitle, getItemBase, pickDbUrl, openTradeSearch, canFocusNode, focusNode }) {
   let rendered;
 
   function render(current, reference, comparing, socketed, force = false) {
@@ -240,6 +240,8 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       }
       const dbLink = makeDbLink?.(dbUrl, dbLabel, ui?.dbShort ?? '編年史');
       if (dbLink) actions.append(dbLink);
+      const craftBtn = makeCraftButton?.(item, ui?.craftShort ?? '制作');
+      if (craftBtn) actions.append(craftBtn);
       card.append(head, actions);
       cards[side].set(jewel.nodeId, card);
       return card;

@@ -17,7 +17,7 @@ const poe2dbOrigins = {
 };
 const propertyPattern = /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Sockets:|Rune:|Requirements?:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Radius:|Limited to:|Charm Slots:)/i;
 const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Rune:|Implicits:|ExplicitMods:|Locked:|Variant:|Selected Variant:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Radius:|Limited to:|Charm Slots:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Requirements?:)/i;
-const statusLines = new Set(['corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
+const statusLines = new Set(['corrupted', 'twice corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
 const jewelSlugPattern = /^(?:Time-Lost_)?(?:Ruby|Emerald|Sapphire|Diamond)$/;
 
 const tagI18n = {
@@ -58,7 +58,6 @@ const poolPriority = {
     'normal', 'essence', 'perfect_essence', 'desecrated',
     'breach_minion', 'breach_caster', 'breach_otherworldly',
     'liquid', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother',
-    'corrupted', 'corruption_upgrade',
   ],
 };
 
@@ -74,6 +73,91 @@ const typeFallbacks = {
 
 const dbCache = new Map();
 const basesIndexCache = new Map();
+const baseImplicitDictCache = new Map();
+
+const IMPLICIT_TOKEN_RE = /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)(\d+(?:\.\d+)?)/g;
+const IMPLICIT_PLACEHOLDER_RE = /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)#|([+-]?)(\d+(?:\.\d+)?)/g;
+const implicitSkeleton = text => String(text || '').trim().replace(IMPLICIT_PLACEHOLDER_RE, '#').replace(/\s+/g, ' ').toLowerCase();
+
+function loadBaseImplicitDict({ rootDir, dataDir = rootDir, installRoot = null } = {}) {
+  const key = `${rootDir ?? ''}|${dataDir ?? ''}`;
+  if (baseImplicitDictCache.has(key)) return baseImplicitDictCache.get(key);
+  const dict = new Map();
+  const pushEntry = (en, tw, cn) => {
+    if (!en || (!tw && !cn)) return;
+    const skel = implicitSkeleton(en);
+    if (!skel) return;
+    let list = dict.get(skel);
+    if (!list) {
+      list = [];
+      dict.set(skel, list);
+    }
+    if (!list.some(item => item.tw === (tw ?? null) && item.cn === (cn ?? null))) {
+      list.push({ tw: tw ?? null, cn: cn ?? null });
+    }
+  };
+
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  for (const pools of Object.values(db.rawClasses ?? {})) {
+    for (const rows of Object.values(pools ?? {})) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        pushEntry(row?.en, row?.tw, row?.cn);
+      }
+    }
+  }
+
+  for (const [candidate] of l10nFileCandidates(rootDir, dataDir, 'trade2-mapping.json.gz')) {
+    if (!existsSync(candidate)) continue;
+    try {
+      const mapping = JSON.parse(gunzipSync(readFileSync(candidate)).toString('utf8'));
+      const stats = Object.values(mapping?.stats ?? {}).sort((a, b) => (a?.d === 'implicit' ? 0 : 1) - (b?.d === 'implicit' ? 0 : 1));
+      for (const entry of stats) {
+        pushEntry(entry?.en, entry?.tw, entry?.cn);
+      }
+      break;
+    } catch { /* ignore invalid mapping */ }
+  }
+
+  baseImplicitDictCache.set(key, dict);
+  return dict;
+}
+
+function adaptLocalizedImplicitTemplate(locTpl, enTokens) {
+  if (!locTpl) return null;
+  const matches = [...String(locTpl).matchAll(IMPLICIT_PLACEHOLDER_RE)];
+  if (matches.length !== enTokens.length) return null;
+  let index = 0;
+  return String(locTpl).replace(IMPLICIT_PLACEHOLDER_RE, (whole, pSign, _a, _b, hSign, nSign) => {
+    const tok = enTokens[index++];
+    const locSign = pSign || hSign || nSign || '';
+    return (locSign || tok.sign) + tok.body;
+  });
+}
+
+function localizeBaseImplicitTemplate(enTemplate, ctx) {
+  if (!enTemplate || !ctx || (!ctx.rootDir && !ctx.dataDir)) return { en: enTemplate };
+  const dict = loadBaseImplicitDict(ctx);
+  const candidates = dict.get(implicitSkeleton(enTemplate)) ?? [];
+  const enTokens = [...String(enTemplate).matchAll(IMPLICIT_TOKEN_RE)].map(m => (
+    m[2] != null
+      ? { sign: m[1] || '', body: `(${m[2]}-${m[3]})` }
+      : { sign: m[4] || '', body: m[5] }
+  ));
+  let tw = null;
+  let cn = null;
+  for (const cand of candidates) {
+    if (!tw && cand.tw) tw = adaptLocalizedImplicitTemplate(cand.tw, enTokens);
+    if (!cn && cand.cn) cn = adaptLocalizedImplicitTemplate(cand.cn, enTokens);
+    if (tw && cn) break;
+  }
+  if (!cn && tw) cn = foldToSimplified(tw, ctx.installRoot);
+  return {
+    en: enTemplate,
+    ...(tw ? { tw } : {}),
+    ...(cn ? { cn } : {}),
+  };
+}
 
 function dbUrlsFor(name, hash = '') {
   if (!name) return null;
@@ -195,7 +279,7 @@ function formatRangeText(ranges) {
   return ranges.map(([min, max]) => min === max ? formatNumber(min) : `${formatNumber(min)}–${formatNumber(max)}`).join(' / ');
 }
 
-function computeRollPct(values, ranges) {
+export function computeRollPct(values, ranges) {
   if (!values?.length || !ranges?.length || values.length !== ranges.length) return null;
   const spanEntries = ranges
     .map(([min, max], index) => ({ min, max, value: values[index] }))
@@ -208,7 +292,7 @@ function computeRollPct(values, ranges) {
   return Math.round((sum / spanEntries.length) * 100);
 }
 
-function fillLocalizedTemplate(templateText, values) {
+export function fillLocalizedTemplate(templateText, values) {
   if (!templateText) return null;
   const lines = String(templateText).split(/\r?\n/).map(normalizeText).filter(Boolean);
   if (!lines.length) return null;
@@ -329,7 +413,45 @@ function compileClassPools(poolsObj, reviewed) {
     }
     pools.set(poolName, { bySkeleton, byHybridLine, byAffixKey, allEntries });
   }
+  // PoB serializes the effective modifier, while the currency card may list
+  // all possible attributes or defences. Add only the resolved branch as an
+  // import alias, retaining the original definition for the evidence key.
+  for (const name of ['essence', 'perfect_essence']) {
+    const pool = pools.get(name);
+    for (const entry of pool?.allEntries ?? []) {
+      const branch = resolveEssenceBranch(entry, pools.get('normal')?.allEntries ?? []);
+      if (!branch) continue;
+      entry.effective = branch;
+      const compiled = compileTemplate(branch.en);
+      if (!compiled || compiled.skeletonKey === entry.skeletonKey) continue;
+      const aliases = pool.bySkeleton.get(compiled.skeletonKey) ?? [];
+      aliases.push({ ...entry, ...compiled, enTemplate: branch.en, cnTemplate: branch.cn, twTemplate: branch.tw });
+      pool.bySkeleton.set(compiled.skeletonKey, aliases);
+    }
+  }
   return { pools };
+}
+
+function resolveEssenceBranch(entry, normal) {
+  if (entry.sourceSlug?.endsWith('Essence_of_the_Infinite')) {
+    const attr = entry.family.replace(/^Percentage/, '');
+    const zh = { Strength: '力量', Dexterity: '敏捷', Intelligence: '智慧' }[attr];
+    if (zh && entry.enTemplate.includes('Strength, Dexterity or Intelligence')) return {
+      en: entry.enTemplate.replace('Strength, Dexterity or Intelligence', attr),
+      cn: entry.cnTemplate?.replace('力量、敏捷或智慧', zh),
+      tw: entry.twTemplate?.replace('力量、敏捷或智慧', zh),
+    };
+  }
+  if (entry.sourceSlug?.endsWith('Essence_of_Enhancement') && entry.family === 'DefencesPercent') {
+    const candidates = normal.filter(row => row.weight > 0 && row.family === entry.family
+      && row.affixType === entry.affixType && row.level === entry.level
+      && JSON.stringify(row.ranges) === JSON.stringify(entry.ranges));
+    if (candidates.length === 1) {
+      const row = candidates[0];
+      return { en: row.enTemplate, cn: row.cnTemplate, tw: row.twTemplate, key: row.affixLinkKey };
+    }
+  }
+  return null;
 }
 
 function loadBaseToSlug(installRoot) {
@@ -413,6 +535,7 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
 export function clearAffixCache() {
   dbCache.clear();
   basesIndexCache.clear();
+  baseImplicitDictCache.clear();
   clearGemPackCache();
 }
 
@@ -454,6 +577,13 @@ function getCompiledClass(db, slug) {
     db.compiledClasses.set(slug, compileClassPools(db.rawClasses[slug], db.reviewed));
   }
   return db.compiledClasses.get(slug);
+}
+
+// Keep the source pools separate from the market/upgrade candidate filter.
+export function craftPoolSource({ rootDir, dataDir = rootDir, installRoot }, slug) {
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  if (!Object.hasOwn(db.rawClasses, slug)) return null;
+  return { patch: db.patch, updatedAt: db.updatedAt, compiled: getCompiledClass(db, slug) };
 }
 
 function resolveSlug(db, item, properties) {
@@ -620,24 +750,34 @@ function pickBestCandidate(candidates, texts, itemLevel, allowOutOfRange = false
 function findModMatch(compiledClass, texts, rawTags, itemLevel) {
   if (!compiledClass) return null;
   const taggedPool = rawTags.find(tag => tag === 'essence' || tag === 'perfect_essence');
-  const order = taggedPool ? [taggedPool]
+  const order = taggedPool === 'essence' ? ['essence', 'perfect_essence'] : taggedPool ? [taggedPool]
     : rawTags.includes('desecrated') ? poolPriority.desecrated
     : rawTags.includes('corrupted') ? poolPriority.corrupted
     : poolPriority.default;
   const key = texts.map(lineSkeleton).join('\n');
 
-  for (const allowOut of [false, true]) {
+  for (const allowOut of (taggedPool ? [false] : [false, true])) {
     for (const poolName of order) {
       const pool = compiledClass.pools.get(poolName);
       if (!pool) continue;
       const candidates = pool.bySkeleton.get(key);
       if (!candidates?.length) continue;
-      const hit = pickBestCandidate(candidates, texts, itemLevel, allowOut);
+      // PoE2DB also puts alloys in perfect_essence. An explicit essence
+      // marker must never resolve to an alloy just because its range fits.
+      const eligible = taggedPool && poolName === 'perfect_essence'
+        ? candidates.filter(entry => !entry.sourceSlug?.endsWith('_Alloy')) : candidates;
+      const hit = pickBestCandidate(eligible, texts, itemLevel, allowOut);
       if (!hit) continue;
+      // Both Abyss mark positions have the same PoB text. Text alone
+      // cannot tell us which slot the next desecration must replace.
+      if (hit.entry.sourceSlug === 'Essence_of_the_Abyss') {
+        hit.ambiguousPosition = eligible.some(row => row.sourceSlug === hit.entry.sourceSlug
+          && row.affixType !== hit.entry.affixType && matchEntryValues(row, texts));
+      }
       if (!hit.outOfRange && hit.entry.sourceNames) {
         // Several currencies can give the same roll. A tier match alone
         // cannot identify which currency the player actually used.
-        hit.ambiguousSource = candidates.some(entry => {
+        hit.ambiguousSource = eligible.some(entry => {
           if (entry.sourceNames?.en === hit.entry.sourceNames.en) return false;
           const values = matchEntryValues(entry, texts);
           return values && valuesInRange(values, entry.ranges);
@@ -656,7 +796,8 @@ function craftOrigin(rawTags, match) {
   const special = pool && pool !== 'normal' && !match.outOfRange;
   const alloy = special && /\bAlloy$/i.test(entry.sourceNames?.en);
   const kind = alloy ? 'alloy' : pool;
-  const compatible = !tagged || tagged === kind || (tagged === 'crafted' && alloy);
+  const compatible = !tagged || tagged === kind || (tagged === 'crafted' && alloy)
+    || (tagged === 'essence' && kind === 'perfect_essence');
   if (special && compatible && tagI18n[kind]) {
     const names = !match.ambiguousSource && entry.sourceNames?.en ? entry.sourceNames : null;
     return { kind, evidence: tagged === kind ? 'pob' : 'inferred', ...(names ? { names, slug: entry.sourceSlug } : {}) };
@@ -729,7 +870,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   const rollPct = entry && !match?.outOfRange ? computeRollPct(match.values, entry.ranges) : null;
   const affixType = isImplicit
     ? (rawTags.includes('rune') ? 'rune' : rawTags.includes('enchant') ? 'enchant' : rawTags.includes('corrupted') ? 'corrupted' : 'implicit')
-    : (entry?.affixType ?? 'other');
+    : (match?.ambiguousPosition ? 'other' : entry?.affixType ?? 'other');
   const namedSource = ['rune', 'bonded', 'essence', 'perfect_essence', 'alloy'].includes(origin?.kind);
   const sourceUrls = namedSource && dbUrlsFor(origin.slug || origin.names?.en);
   const dbUrls = sourceUrls || modDbUrls || (slug ? dbUrlsFor(poe2dbAffixPage(slug), 'ModifiersCalc') : fallbackUrls);
@@ -741,6 +882,10 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     values,
     affixType,
     pool: entry?.pool ?? null,
+    families: entry?.families?.slice() ?? [],
+    ranges: entry?.ranges?.map(pair => [...pair]) ?? [],
+    templates: entry ? { en: entry.enTemplate, cn: entry.cnTemplate, tw: entry.twTemplate } : null,
+    sourceFlags: rawTags.filter(key => ['fractured', 'crafted', 'desecrated', 'mutated', 'custom'].includes(key)),
     ...(origin ? { origin } : {}),
     tagKeys,
     tags: tagsByLang.tw,
@@ -759,6 +904,22 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   };
 }
 
+export function matchBaseImplicit(base, record) {
+  const hits = [];
+  for (const entry of base?.implicitAffixes ?? []) {
+    const compiled = compileTemplate(entry.template);
+    if (!compiled) continue;
+    const lines = record.lines?.length ? record.lines : record.text ? [record.text] : [];
+    const values = lines.length ? matchEntryValues(compiled, lines) : record.values;
+    if (values?.length && !valuesInRange(values, compiled.ranges)) continue;
+    if (record.ranges?.length && JSON.stringify(record.ranges) !== JSON.stringify(compiled.ranges)) continue;
+    if ((lines.length && !values) || (!lines.length && !values?.length && !record.ranges?.length)) continue;
+    const templates = entry.templates?.en ? entry.templates : { en: entry.template };
+    hits.push({ modId: entry.modId, templates, ranges: compiled.ranges, values: values ?? [] });
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
 export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir, bonded = false }, item) {
   const raw = parseRawItem(item);
   const db = loadDatabase(rootDir, installRoot, dataDir);
@@ -775,12 +936,15 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
   const { names, bases, poe2dbId } = translateItemNames(engineDir, installRoot, item, rootDir, dataDir);
 
   const groups = { implicits: [], prefixes: [], suffixes: [], others: [] };
+  const base = parsed.implicitEntries.length && !isUnique
+    ? loadBasesIndexMap({ rootDir, dataDir }).find(b => b.n === item.baseName && b.slug === slug) : null;
+  const baseMods = base && parseBaseImplicits(base.n, base.imp, { rootDir, dataDir, installRoot });
 
   for (const imp of parsed.implicitEntries) {
     const impMatch = !isUnique && imp.tags.includes('corrupted')
       ? findModMatch(compiledClass, [imp.text], ['corrupted'], parsed.itemLevel)
       : null;
-    groups.implicits.push(formatModRecord({
+    const record = formatModRecord({
       texts: [imp.text],
       rawTags: imp.tags,
       match: impMatch,
@@ -792,7 +956,12 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       fallbackUrls: dbUrls,
       engineDir,
       installRoot,
-    }));
+    });
+    if (baseMods && record.affixType === 'implicit') {
+      const matched = matchBaseImplicit(baseMods, record);
+      if (matched) Object.assign(record, matched, { pool: 'base_implicit' });
+    }
+    groups.implicits.push(record);
   }
 
   if (isUnique) {
@@ -869,7 +1038,13 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       dbUrls,
       baseDbUrls,
       itemLevel: parsed.itemLevel,
+      sockets: parsed.properties.find(line => /^Sockets:/i.test(line)) ?? null,
+      runes: parsed.runes,
       sanctified: parsed.sanctified,
+      corrupted: Boolean(item.corrupted || /^(?:Twice )?Corrupted\s*$|^已腐化\s*$/im.test(item.raw ?? '')),
+      mirrored: Boolean(item.mirrored || /^(?:Mirrored|已复制|已複製)\s*$/im.test(item.raw ?? '')),
+      fractured: Boolean(item.fractured || /^Fractured Item\s*$/im.test(item.raw ?? '')),
+      unidentified: Boolean(item.unidentified || /^Unidentified\s*$/im.test(item.raw ?? '')),
       patch: db.patch,
       prefixCount: groups.prefixes.length,
       suffixCount: groups.suffixes.length,
@@ -1220,7 +1395,7 @@ function loadBasesIndexMap({ rootDir, dataDir = rootDir } = {}) {
 
 const SPECIAL_IMPLICIT_RE = /(?:\{variant:|Grants Skill:|additional Skill Slot|Modifier allowed|as though it was|Trigger |Gain .* on Kill|Socketed)/i;
 
-function parseBaseImplicits(baseName, impRaw) {
+export function parseBaseImplicits(baseName, impRaw, ctx = null) {
   if (!impRaw || typeof impRaw !== 'string') {
     return { implicitLines: [], implicitAffixes: [], hasSpecialImplicit: false };
   }
@@ -1241,6 +1416,7 @@ function parseBaseImplicits(baseName, impRaw) {
     implicitLines.push(cleanSeg);
     const compiled = compileTemplate(cleanSeg);
     if (compiled) {
+      const templates = localizeBaseImplicitTemplate(cleanSeg, ctx);
       implicitAffixes.push({
         affixType: 'implicit',
         pool: 'base_implicit',
@@ -1249,6 +1425,7 @@ function parseBaseImplicits(baseName, impRaw) {
         ilvlReq: 1,
         tier: 1,
         template: cleanSeg,
+        templates,
         lines: compiled.lines,
         rollRanges: compiled.ranges,
       });
@@ -1258,7 +1435,7 @@ function parseBaseImplicits(baseName, impRaw) {
   return { implicitLines, implicitAffixes, hasSpecialImplicit };
 }
 
-export function listBasesForSlug({ rootDir, dataDir = rootDir }, { slug, maxReqLevel = null } = {}) {
+export function listBasesForSlug({ rootDir, dataDir = rootDir, installRoot = null }, { slug, maxReqLevel = null } = {}) {
   const allBases = loadBasesIndexMap({ rootDir, dataDir });
   const maxLvl = (maxReqLevel !== null && maxReqLevel !== undefined && Number.isFinite(Number(maxReqLevel)))
     ? Number(maxReqLevel)
@@ -1268,7 +1445,7 @@ export function listBasesForSlug({ rootDir, dataDir = rootDir }, { slug, maxReqL
     if (slug && b.slug !== slug) continue;
     const reqLevel = Number(b.lvl) || 0;
     if (maxLvl !== null && reqLevel > maxLvl) continue;
-    const parsed = parseBaseImplicits(b.n, b.imp);
+    const parsed = parseBaseImplicits(b.n, b.imp, { rootDir, dataDir, installRoot });
     out.push({
       baseName: b.n,
       names: { en: b.n, tw: b.tw || b.n, cn: b.cn || b.tw || b.n },

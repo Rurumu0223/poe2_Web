@@ -7,12 +7,12 @@
     "0_5",
     "1_0"
   ],
-  "updatedAt": "2026-12-17T04:45:07.451Z",
-  "artCount": 4538,
+  "updatedAt": "2026-12-18T03:50:47.661Z",
+  "artCount": 4796,
   "artIndex": {
     "file": "art-index.json.gz",
-    "size": 54249,
-    "sha256": "8ad9fb3e66b6e57e69b42776f3177a44084f6de0461ec9d812fcae4bbd6e004b"
+    "size": 58335,
+    "sha256": "887fa766b28bdca1ac642a7a30c17395de9b417c826ac77f0696975130f86c8e"
   },
   "tree": [
     {

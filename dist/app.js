@@ -12,8 +12,10 @@ import { isPoeNinjaUrl, poeNinjaCharacter } from './poe-ninja-character.js';
 import { renderCampaignRewardsPanel } from './campaign-rewards-panel.js';
 import { setupEncyclopedia } from './encyclopedia.js';
 import { hasAvailableUpdates } from './update-indicator.js';
+import { setupCraftPlannerUI } from './craft-planner-ui.js';
 
 const $ = id => document.getElementById(id);
+const craftingEnabled = $('nav-crafting')?.hidden === false;
 const make = (tag, className, content) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -81,6 +83,8 @@ const uiText = {
     dbShort: '編年史',
     tradeShort: '市集',
     tradeTip: '以當前裝備詞綴構造官方市集篩選條件',
+    craftShort: '製作',
+    craftTip: '在通貨製作模擬器中規劃此裝備',
     pinHint: '點擊固定提示後可查流放編年史或在市集搜尋',
     pinnedHint: '已固定 · 可點擊編年史或在市集搜尋',
     refreshSlug: '刷新此類詞庫',
@@ -108,6 +112,8 @@ const uiText = {
     dbShort: '编年史',
     tradeShort: '市集',
     tradeTip: '以当前装备词缀构造官方市集筛选条件',
+    craftShort: '制作',
+    craftTip: '在通货制作模拟器中规划此装备',
     pinHint: '点击固定提示后可查流放编年史或在市集搜索',
     pinnedHint: '已固定 · 可点击编年史或在市集搜索',
     refreshSlug: '刷新此类词库',
@@ -135,6 +141,8 @@ const uiText = {
     dbShort: 'PoE2DB',
     tradeShort: 'Trade2',
     tradeTip: 'Build official Trade2 search filters from this item',
+    craftShort: 'Craft',
+    craftTip: 'Simulate currency crafting from this item',
     pinHint: 'Click to pin tooltip, then open PoE2DB or Trade2',
     pinnedHint: 'Pinned · Open PoE2DB or Trade2 filter builder',
     refreshSlug: 'Refresh class mods',
@@ -528,6 +536,43 @@ function makeTradeIcon() {
   return svg;
 }
 
+function makeCraftIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const p1 = document.createElementNS(ns, 'path');
+  p1.setAttribute('d', 'M14.5 4.5 19.5 9.5 16.5 12.5 11.5 7.5Z');
+  const p2 = document.createElementNS(ns, 'path');
+  p2.setAttribute('d', 'M14 10 4.5 19.5');
+  svg.append(p1, p2);
+  return svg;
+}
+
+function makeCraftButton(item, text = '') {
+  if (!craftingEnabled || !item?.baseName) return null;
+  const ui = currentUi();
+  const btn = make('button', text ? 'db-link db-link-labeled craft-link' : 'db-link craft-link');
+  btn.type = 'button';
+  btn.title = ui.craftTip || '模拟通货制作';
+  btn.setAttribute('aria-label', ui.craftTip || '模拟通货制作');
+  btn.append(makeCraftIcon());
+  if (text) btn.append(make('span', '', text));
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    hideTooltip();
+    openCraftingForItem(item);
+  });
+  return btn;
+}
+
 function isTradeableGem(gem) {
   return Boolean(
     gem
@@ -718,6 +763,8 @@ function showTooltip(details, x, y) {
   if (details.tradeItem) {
     const tradeBtn = makeTradeButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
     if (tradeBtn) headActions.append(tradeBtn);
+    const craftBtn = makeCraftButton(details.tradeItem);
+    if (craftBtn) headActions.append(craftBtn);
   } else if (details.tradeGem) {
     const tradeBtn = makeGemTradeButton(details.tradeGem, details.tradeSide || 'current');
     if (tradeBtn) headActions.append(tradeBtn);
@@ -838,6 +885,8 @@ function showTooltip(details, x, y) {
       if (entry.tradeItem) {
         const tBtn = makeTradeButton(entry.tradeItem, entry.tradeSide || 'current', entry.tradeSlotKey || null);
         if (tBtn) rowActions.append(tBtn);
+        const cBtn = makeCraftButton(entry.tradeItem);
+        if (cBtn) rowActions.append(cBtn);
       } else if (entry.tradePassive) {
         const pBtn = makePassiveTradeButton(entry.tradePassive, entry.tradeSide || 'current');
         if (pBtn) rowActions.append(pBtn);
@@ -1495,8 +1544,20 @@ const passiveTree = setupPassiveTree({
   pickDbUrl,
   getLang: () => itemLang,
 });
+const craftPlanner = craftingEnabled ? setupCraftPlannerUI({
+  $, api, make,
+  getLang: () => itemLang,
+  getBuild: () => build,
+  getReference: () => reference,
+  onNotice: notice,
+}) : null;
+function openCraftingForItem(item) {
+  if (!craftPlanner) return;
+  showPage('crafting');
+  craftPlanner.openForItem(item);
+}
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
-  make, art, makeDbLink, makeTradeButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
+  make, art, makeDbLink, makeTradeButton, makeCraftButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
   getLang: () => itemLang,
   getUi: currentUi,
   getItemTitle: itemTitle,
@@ -1817,6 +1878,7 @@ function render(data) {
   renderTree();
   syncHistoryControls();
   upgradePlanner?.onContextChanged();
+  craftPlanner?.syncBuildItems();
 }
 
 function renderReference(data) {
@@ -1840,6 +1902,7 @@ function renderReference(data) {
   }
   syncHistoryControls();
   upgradePlanner?.onContextChanged();
+  craftPlanner?.syncBuildItems();
 }
 
 function formatSavedTime(iso) {
@@ -2526,6 +2589,7 @@ function applyItemLang(lang, rerender = true) {
   tradeModal.rerenderLang();
   tradeWishlist?.rerenderLang();
   upgradePlanner?.rerenderLang();
+  craftPlanner?.rerenderLang();
   encyclopedia.rerenderLang();
 }
 
@@ -3154,6 +3218,7 @@ async function resumeUnifiedUpdateQueue() {
 }
 
 function showPage(page) {
+  if (page === 'crafting' && !craftingEnabled) return;
   if (page === activePage) return;
   activePage = page;
   const isBuild = page === 'build';
@@ -3167,11 +3232,13 @@ function showPage(page) {
   $('setup-page').hidden = !['setup', 'updates'].includes(page);
   $('encyclopedia-page').hidden = page !== 'encyclopedia';
   encyclopedia.setVisible(page === 'encyclopedia');
+  $('crafting-page').hidden = page !== 'crafting';
+  craftPlanner?.setVisible(page === 'crafting');
   document.querySelector('.overview').hidden = !isBuild || upgradePlannerOpen;
   $('empty').hidden = !isBuild || Boolean(build) || upgradePlannerOpen;
   $('viewer').hidden = !isBuild || !build || upgradePlannerOpen;
   window.scrollTo(0, 0);
-  if (isBuild || page === 'encyclopedia') return;
+  if (isBuild || page === 'encyclopedia' || page === 'crafting') return;
 
   $('setup-heading').textContent = page === 'updates' ? '版本更新' : '环境配置';
   for (const section of $('setup-page').querySelectorAll('[data-show-on-page]')) {

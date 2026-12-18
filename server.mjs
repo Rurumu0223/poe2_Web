@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getIcon } from './art.mjs';
+import { createCraftWorkspace } from './craft-planner.mjs';
+import { CRAFT_OPERATIONS } from './craft-rules.mjs';
 import { activeAssetsDir } from './assets-store.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
 import { buildAnalysisBundle, hydrateSnapshotTradeIds, normalizeBuildSnapshot } from './analysis-snapshot.mjs';
@@ -138,7 +140,8 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs']
+const serverStamp = ['server.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
+  .concat('craft-validation.mjs', 'craft-execution.mjs')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -168,6 +171,7 @@ const staticFiles = new Map([
   ['/modifier-projection.js', ['dist', 'modifier-projection.js', 'text/javascript; charset=utf-8']],
   ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
   ['/upgrade-planner-ui.js', ['dist', 'upgrade-planner-ui.js', 'text/javascript; charset=utf-8']],
+  ['/craft-planner-ui.js', ['dist', 'craft-planner-ui.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -805,6 +809,7 @@ async function resolveProblemInputWithServerBuilds(rawInput = {}) {
   return input;
 }
 
+const craftWorkspace = createCraftWorkspace({ storageDir: join(dataRoot, '.craft-plans') });
 const server = createServer(async (request, response) => {
   try {
     if (request.headers.host !== new URL(origin).host ||
@@ -837,8 +842,13 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && url.pathname === '/api/encyclopedia/entry') {
       const ctx = { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir };
-      return sendJson(response, 200, await encyclopediaEntry(ctx, url.searchParams.get('id'),
-        { version: url.searchParams.get('version') || '1_0', cli }));
+      return sendJson(response, 200, await encyclopediaEntry(ctx, url.searchParams.get('id'), {
+        version: url.searchParams.get('version') || '1_0',
+        slug: url.searchParams.get('slug') || '',
+        ilvl: url.searchParams.get('ilvl') || '',
+        primary: url.searchParams.get('primary') || '',
+        cli,
+      }));
     }
     if (request.method === 'GET' && url.pathname === '/api/build') {
       const slot = url.searchParams.get('slot') ?? '';
@@ -1336,6 +1346,16 @@ const server = createServer(async (request, response) => {
       const data = await getAnalysisWorkspace(dataRoot, workspaceGetMatch[1], { includeSnapshot });
       if (!data) throw new HttpError(404, '找不到该分析工区。');
       return sendJson(response, 200, data);
+    }
+    if (request.method === 'POST' && url.pathname.startsWith('/api/crafting/')) {
+      if (!request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '制作规划需要本机 JSON 请求。');
+      }
+      const input = await readRequest(request);
+      const operation = url.pathname.slice('/api/crafting/'.length);
+      if (!CRAFT_OPERATIONS.includes(operation)) throw new HttpError(404, '未知制作操作。');
+      const output = craftWorkspace(operation, input, { rootDir: baseRoot, dataDir: dataRoot, installRoot });
+      return sendJson(response, 200, output);
     }
     if (request.method === 'GET' && url.pathname === '/api/upgrade/metrics') {
       const query = url.searchParams.get('q') ?? '';

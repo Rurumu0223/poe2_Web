@@ -699,6 +699,48 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   assert.equal(passive.status, 200);
   assert.equal(passive.json.stats[0].statId, 'enchant.stat_2954116742|44765');
 
+  const craft = (operation, args) => postJson('/api/crafting/' + operation, args);
+  const initial = await craft('start', { item: { baseName: 'Iron Ring', rarity: 'magic', itemLevel: 82 } });
+  assert.equal(initial.status, 200);
+  assert.equal((await craft('resume', { planId: initial.json.planId })).json.snapshotId, initial.json.snapshotId);
+  const external = await fetch(origin + '/api/crafting/start', { method: 'POST',
+    headers: { Origin: 'https://example.invalid', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(external.status, 403);
+  const req = { ...initial.json, actionId: 'Essence_of_the_Body' };
+  assert.equal((await craft('actions', req)).json.directed.total, 30);
+  const auxiliaries = await craft('auxiliaries', { ...req, actionId: 'Orb_of_Annulment' });
+  assert.equal(auxiliaries.status, 200);
+  assert.ok(auxiliaries.json.auxiliaries.length > 0);
+  assert.ok(auxiliaries.json.auxiliaries.every(row => row.role === 'auxiliary' && row.status === 'blocked'));
+  assert.equal((await craft('start', { item: initial.json.item, relationData: {} })).status, 400);
+  assert.equal((await craft('actions', { ...req, registry: {} })).status, 400);
+  assert.equal((await craft('preview', { ...req, actionId: 'Omen_of_Light' })).status, 400);
+  const targets = await craft('targets', { ...req, operation: 'add', filter: { family:'IncreasedLife' } });
+  assert.equal(targets.status, 200);
+  const lifeTarget = targets.json.options.find(t => t.ranges[0][0] === 80 && t.ranges[0][1] === 99);
+  const byIntent = await craft('actions', { ...req, intent:{operation:'add',targetId:lifeTarget.id}, availableOnly:true });
+  assert.ok(byIntent.json.actions.some(a => a.id === req.actionId && a.status === 'available'));
+  assert.equal((await craft('actions', { ...req, intent:{operation:'remove', targetId:'missing'} })).status, 400);
+  const options = await craft('outcomes', req);
+  const id = options.json.options[0].id;
+  const goals = await craft('goal', { ...req, goal: { family: 'IncreasedLife', min: 90 } });
+  assert.equal(goals.json.actions.find(a => a.id === req.actionId).options[0].id, id);
+  req.selection = { adds: [{ id, values: [94] }] };
+  req.previewId = (await craft('preview', req)).json.previewId;
+  const applied = await craft('apply', req);
+  assert.equal(applied.status, 200);
+  assert.deepEqual(applied.json.item.affixes[0].values, [94]);
+  assert.equal((await craft('apply', req)).status, 409);
+  const history = await craft('history', applied.json);
+  assert.equal(history.json.frames[1].step.materialUse.id, req.actionId);
+  const compare = await craft('compare', { ...applied.json, fromSnapshotId: initial.json.snapshotId,
+    toSnapshotId: applied.json.snapshotId });
+  assert.deepEqual(compare.json.changes.added[0].values, [94]);
+  const undo = await craft('undo', applied.json);
+  assert.equal(undo.json.snapshotId, initial.json.snapshotId);
+  assert.equal((await craft('redo', undo.json)).json.snapshotId, applied.json.snapshotId);
+  assert.equal((await fetch(origin + '/api/crafting/start', { method: 'POST', body: '{}' })).status, 403);
+
   // 1. Metrics search
   const metricsRes = await fetch(`${origin}/api/upgrade/metrics?q=${encodeURIComponent('法伤')}`);
   assert.equal(metricsRes.status, 200);

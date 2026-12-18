@@ -83,9 +83,9 @@ if (l10n && assets) {
   }
 }
 const targets = [
+  ...(app ? [{ ...app, tag: 'v' + app.manifest.version, name: 'PoE2 配装查看器 v' + app.manifest.version, latest: true }] : []),
   ...(l10n ? [{ ...l10n, tag: 'l10n-latest', name: '汉化词库与市集数据', latest: false }] : []),
   ...(assets ? [{ ...assets, tag: 'assets-latest', name: '静态资源包', latest: false }] : []),
-  ...(app ? [{ ...app, tag: 'v' + app.manifest.version, name: 'PoE2 配装查看器 v' + app.manifest.version, latest: true }] : []),
 ];
 const releases = request('https://api.github.com/repos/' + repo + '/releases?per_page=100');
 for (const target of targets) {
@@ -93,16 +93,16 @@ for (const target of targets) {
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
     ? [
-        '- 修复未激活的符文羁绊计入角色词条和提升规划的问题。装备详情、双武器组、角色对比和市集草稿按同一套规则筛选效果。',
-        '- 根据实际镶嵌物和装备部位匹配词条，支持众神之智、狐狸雕像和多孔数值合并。多孔装备的编年史链接指向对应镶嵌物。',
-        '- 展示精髓、合金和亵渎等词条来源，推测的打造材料会标注「可能来自」。',
-        '- 已使用 PoB2 0.26.0 和 pob4agents2 0.2.13 完成角色导入、词条计算与市集匹配回归。',
-        '- 更新清单使用 Ed25519 签名。Windows 安装程序尚缺 Authenticode 发布者签名。',
+        '- 编年史新增通货道具查询，支持按装备部位、物品等级和主通货档位查看参考词池与相对权重。',
+        '- 从分档通货详情打开预兆会保留主通货档位。直接搜索预兆则使用基础档。新增词池与移除方向单独展示。',
+        '- 超出通货物等上限时显示不可用，参考池单列。未经复核的定向结果标为待核。',
+        '- 同步 1.0.0C 汉化、市集映射与静态图标。通货制作台暂不开放。',
+        '- 在线更新清单使用 Ed25519 签名。Windows 安装程序的发布者签名需单独核验。',
       ].join('\n')
     : target.tag === 'l10n-latest'
-      ? '基于 PoB2 0.26.0 重建宝石、底材、暗金与市集关联索引，兼容旧配装的宝石身份，更新浮华等当前物品区间。已通过官方词条定义核验与导入/检索回归，保留待复核记录。词库需要 v0.2.27 或更新的程序。'
+      ? `游戏补丁 ${target.manifest.patch}，数据修订 ${target.manifest.dataRevision}。汉化与市集索引已通过官方词条定义核验及导入、检索回归。需要 v${target.manifest.requiresAppVersion} 或更新的程序。`
       : target.tag === 'assets-latest'
-        ? '静态图标索引更新到 4,474 项。天赋资源保留 PoB2 0_5 并新增 1_0 坐标与配套图集，资源清单已校验所有文件的 SHA-256。发布包使用 Ed25519 签名，客户端完整校验后再激活。'
+        ? `游戏补丁 ${target.manifest.patch}，含 ${target.manifest.artCount.toLocaleString('en-US')} 项静态图标索引及既有的天赋树图集。发布清单使用 Ed25519 签名，客户端校验文件后再激活。需要 v${target.manifest.requiresAppVersion} 或更新的程序。`
         : '客户端在线更新用数据包，已通过数据匹配验收、官方当前定义核验与检索编译回归。清单使用 Ed25519 签名，客户端校验签名、SHA-256 和业务关联。已复核映射采用数据修订号更新，保留尚待复核项及来源说明。';
   let release = existing || request('https://api.github.com/repos/' + repo + '/releases', { method: 'POST', body: {
     tag_name: target.tag, target_commitish: 'main', name: target.name, body, draft: true, make_latest: 'false',

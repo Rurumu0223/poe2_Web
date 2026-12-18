@@ -96,3 +96,103 @@ test('encyclopedia resolves mixed-script names, gem categories, class overrides 
   assert.deepEqual(page.items.map(node => node.id), all.items.slice(2).map(node => node.id));
   assert.ok(all.items.every(node => node.statsByLang.cn && node.statsByLang.tw && node.statsByLang.en));
 });
+
+test('encyclopedia indexes crafting currencies, omens, essences and per-slot modifier weights offline', async () => {
+  const ctx = { baseRoot };
+  const allCur = await searchEncyclopedia(ctx, { type: 'currency', limit: 100 });
+  assert.equal(allCur.count, 142);
+  assert.equal(allCur.gearSlugs.length, 60);
+  assert.deepEqual(allCur.subKinds.map(s => [s.id, s.count]), [
+    ['currency', 21],
+    ['bone', 9],
+    ['reveal', 1],
+    ['essence', 82],
+    ['alloy', 13],
+    ['omen', 16],
+  ]);
+
+  const omensOnly = await searchEncyclopedia(ctx, { type: 'currency', subKind: 'omen', query: '右旋提升' });
+  assert.equal(omensOnly.count, 1);
+  assert.equal(omensOnly.items[0].id, 'currency:Omen_of_Dextral_Exaltation');
+
+  const greaterEx = await searchEncyclopedia(ctx, { type: 'currency', query: '强效崇高' });
+  assert.ok(greaterEx.items.some(item => item.id === 'currency:Greater_Exalted_Orb'));
+
+  const ringDetail = await encyclopediaEntry(ctx, 'currency:Greater_Exalted_Orb', { slug: 'Rings', ilvl: '82' });
+  assert.equal(ringDetail.craftScope.mode, 'pool');
+  assert.equal(ringDetail.craftScope.minLevel, 35);
+  assert.equal(ringDetail.craftScope.selectedSlug, 'Rings');
+  assert.ok(ringDetail.craftScope.rows.every(r => r.level >= 35 && r.level <= 82 && r.weight > 0));
+  const sumTot = ringDetail.craftScope.rows.reduce((s, r) => s + r.totalShare, 0);
+  const sumPre = ringDetail.craftScope.rows.filter(r => r.affixType === 'prefix').reduce((s, r) => s + r.sideShare, 0);
+  const sumSuf = ringDetail.craftScope.rows.filter(r => r.affixType === 'suffix').reduce((s, r) => s + r.sideShare, 0);
+  assert.ok(Math.abs(sumTot - 1) < 1e-6);
+  assert.ok(Math.abs(sumPre - 1) < 1e-6);
+  assert.ok(Math.abs(sumSuf - 1) < 1e-6);
+  assert.equal(
+    ringDetail.craftScope.familyRollup.reduce((s, f) => s + f.weight, 0),
+    ringDetail.craftScope.summary.totalWeight,
+  );
+
+  const chestDetail = await encyclopediaEntry(ctx, 'currency:Greater_Exalted_Orb', { slug: 'Body_Armours_int', ilvl: '82' });
+  assert.equal(chestDetail.craftScope.selectedSlug, 'Body_Armours_int');
+  assert.notEqual(chestDetail.craftScope.summary.totalWeight, ringDetail.craftScope.summary.totalWeight);
+
+  const flames = await encyclopediaEntry(ctx, 'currency:Essence_of_Flames', { slug: 'Rings' });
+  assert.equal(flames.craftScope.mode, 'directed');
+  assert.ok(flames.craftScope.slotMatrix.length > 5);
+  assert.ok(flames.craftScope.slotMatrix.every(slot => slot.results.length > 0 && slot.results[0].templates?.cn));
+
+  const dextral = await encyclopediaEntry(ctx, 'currency:Omen_of_Dextral_Exaltation', { slug: 'Rings', ilvl: '82' });
+  assert.equal(dextral.craftScope.forcedSide, 'suffix');
+  assert.equal(dextral.craftScope.summary.prefixCount, 0);
+  assert.ok(dextral.craftScope.summary.suffixCount > 0);
+  assert.ok(dextral.linkedPrimaries.some(p => p.id === 'currency:Exalted_Orb'));
+  assert.equal(dextral.craftScope.pairedPrimary?.matId, 'Exalted_Orb');
+
+  const dextralGreater = await encyclopediaEntry(ctx, 'currency:Omen_of_Dextral_Exaltation', {
+    slug: 'Rings', ilvl: '82', primary: 'currency:Greater_Exalted_Orb',
+  });
+  assert.equal(dextralGreater.craftScope.pairedPrimary?.matId, 'Greater_Exalted_Orb');
+  assert.equal(dextralGreater.craftScope.minLevel, 35);
+  assert.equal(dextralGreater.craftScope.summary.prefixCount, 0);
+  assert.ok(dextralGreater.craftScope.summary.suffixCount < dextral.craftScope.summary.suffixCount);
+
+  const erasure = await encyclopediaEntry(ctx, 'currency:Omen_of_Dextral_Erasure', { slug: 'Rings', ilvl: '82' });
+  assert.equal(erasure.craftScope.forcedSide, null);
+  assert.equal(erasure.craftScope.removalConstraint?.side, 'suffix');
+  assert.ok(erasure.craftScope.summary.prefixCount > 0);
+  assert.ok(erasure.craftScope.summary.suffixCount > 0);
+
+  const gnawedBlocked = await encyclopediaEntry(ctx, 'currency:Gnawed_Collarbone', { slug: 'Rings', ilvl: '82' });
+  assert.equal(gnawedBlocked.craftScope.status, 'blocked');
+  assert.equal(gnawedBlocked.craftScope.ineligibleIlvl, true);
+  assert.equal(gnawedBlocked.craftScope.rows.length, 0);
+  assert.equal(gnawedBlocked.craftScope.summary.totalCount, 0);
+  assert.equal(gnawedBlocked.craftScope.referencePool?.ilvl, 64);
+  assert.ok(gnawedBlocked.craftScope.referencePool?.rows.length > 0);
+  assert.deepEqual(gnawedBlocked.applicableSlugs, ['Amulets', 'Rings', 'Belts']);
+
+  const gnawedOk = await encyclopediaEntry(ctx, 'currency:Gnawed_Collarbone', { slug: 'Rings', ilvl: '64' });
+  assert.equal(gnawedOk.craftScope.status, 'available');
+  assert.equal(gnawedOk.craftScope.effectiveIlvl, 64);
+  assert.ok(gnawedOk.craftScope.rows.length > 0);
+
+  const alloy = await encyclopediaEntry(ctx, 'currency:Adaptive_Alloy', { slug: 'Sceptres' });
+  const sceptreSlot = alloy.craftScope.slotMatrix.find(s => s.slug === 'Sceptres');
+  assert.equal(sceptreSlot?.status, 'pending');
+  assert.equal(sceptreSlot?.results[0]?.status, 'pending');
+  assert.ok(sceptreSlot?.results[0]?.pending);
+  assert.ok(alloy.craftScope.summary.pendingOutcomeCount > 0);
+  assert.equal(
+    alloy.craftScope.summary.confirmedOutcomeCount + alloy.craftScope.summary.pendingOutcomeCount,
+    alloy.craftScope.summary.outcomeCount,
+  );
+
+  const preserved = await encyclopediaEntry(ctx, 'currency:Preserved_Collarbone', { slug: 'Rings', ilvl: '82' });
+  assert.ok(preserved.craftScope.exclusiveRows.length > 0);
+
+  const divine = await encyclopediaEntry(ctx, 'currency:Divine_Orb', {});
+  assert.equal(divine.craftScope.mode, 'state_only');
+  assert.ok(divine.linkedOmens.some(o => o.id === 'currency:Omen_of_the_Blessed'));
+});

@@ -1,0 +1,55 @@
+# 本地服务、托盘、数据更新和发布
+
+[开发首页](../README.md) · [接口](../interfaces.md) · [校验规则](../data-validation.md) · [启动和发布命令](../../README.md)
+
+## 哪一份代码在运行
+
+[源码启动脚本](../../start.cmd) 或 `node server.mjs` 启动 [Node 本地服务](../../server.mjs)，默认地址 `http://127.0.0.1:4387/`。`POB_GUIDE_PORT` 可调整端口。网页由 [index.html](../../dist/index.html)、[app.js](../../dist/app.js) 和 [styles.css](../../dist/styles.css) 及模块组成。`dist/` 是直接交付的前端源码。新增页面模块需同步核对服务端 `staticFiles` 白名单、入口导入和打包内容。`serverStamp` 只根据手列的若干文件修改时间生成，无法证明所有前端文件及数据版本都一致。
+
+Windows 桌面版由 Tauri 2 托管 Node，页面在默认浏览器打开。[main.rs](../../desktop/src-tauri/src/main.rs) 管理托盘、菜单与单实例行为，[service.rs](../../desktop/src-tauri/src/service.rs) 管理数据路径、启动、端口和握手，[windows.rs](../../desktop/src-tauri/src/windows.rs) 封装系统访问。启动后读取 `READY` 返回的实际端口。本体重载时服务输出 `RELOAD` 并按约定以 75 退出，宿主尝试复用原端口。源码模式由服务自行安排重启。
+
+| 目录 | 在哪里找 | 内容 |
+| --- | --- | --- |
+| `root` | 正在执行的 `server.mjs` 所在目录 | 应用逻辑和静态页面，可能已切到覆盖层 |
+| `baseRoot` | `POE2_BASE_ROOT` 或内置根目录 | 内置 `l10n/`、`assets/` 和应用基线。桌面包中网页位于 `payload/web` |
+| `dataRoot` | `POE2_WEB_DATA_DIR`，源码默认仓库根。桌面优先 `%LOCALAPPDATA%\poe2_Web`，不可写时尝试后备位置 | `launcher.json`、更新覆盖层、数据缓存、清单、分析工区。桌面日志 `launcher.log` |
+| `installRoot` | 选中的 pob4agents2 安装 | `bin/pob2.exe` 和 PoB2 引擎。可用 `POB4AGENTS2_DIR` 指定 |
+| `runtime` | 以实际引擎状态为准，可用 `POB2_RUNTIME_DIR` 指定 | 配装槽、引擎通信与 `guide-history` 历史库 |
+
+查找工具时先看显式配置、环境和保存的目录。没有配置时检查同级及便携包相邻目录、用户默认位置和 PATH。能找到 `pob2.exe` 与能加载初始化后的引擎是两个检查项。迁移目录时额外确认历史库实际路径。
+
+## 一键更新的依赖顺序
+
+[页面队列](../../dist/app.js) 在启动后和每隔 30 分钟执行静默检查，[侧栏提示](../../dist/update-indicator.js) 根据状态显示。与每十分钟的角色同步分开。勾选组件后才启动对应任务。
+
+1. 本体过旧且选中本体或数据包时，先排入 `app`。`requiresAppVersion` 满足后才继续被阻挡的数据包。界面在 `localStorage` 保存队列，重启后核对实际版本，同版本且有目标提交时还要核对 commit。
+2. 按选择处理 `l10n`、`assets`。任务由 [updater.mjs](../../updater.mjs) 管理。请求被接收只表示已排入任务，看进度接口中的状态、阶段、错误及复验结果。
+3. 选中 `pob` 时处理工具和引擎。与其他组件安装互斥。首次安装要选有效目录，已有安装走同一界面的更新流程。
+
+| 组件 | 选择和激活逻辑 | 常见误判 |
+| --- | --- | --- |
+| 应用 | 下载、校验、解压、检查入口及语法，写 `.app-update`，旧覆盖留在 `.app-update-prev` | 版本满足条件的覆盖层可以接管内置代码。排查旧样式时先核对实际端口、运行版本、commit、覆盖层和页面脚本。源码诊断可临时用 `POE2_SKIP_APP_OVERLAY=1` |
+| 词库 | [l10n-store.mjs](../../l10n-store.mjs) 管理 `.l10n-cache/active.json`。比较补丁、`dataRevision`、更新时间和旧缓存兼容情况 | 同游戏补丁可以有新版映射。单类覆盖还要看 `overrides.json` 与来源时间 |
+| 静态资源 | [assets-store.mjs](../../assets-store.mjs) 管理 `.assets-cache/active.json`。按代校验图标索引、天赋数据及图集。[图标服务](../../art.mjs) 另有 `.art-cache` | 图集更新、图片缓存和天赋市集选项映射分别检查 |
+| 版本与网络 | [SemVer](../../semver.mjs)、[网络访问](../../net-fetch.mjs)、[更新源](../../update-sources.mjs) | 有系统代理与 GitHub 镜像回退，`POE2_GITHUB_MIRROR_BASE_URL` 可配置。远端未知需保留未知状态 |
+
+词库 `release` 使用已发布并验证的成套关系，`local` 利用本机资料重建，`upstream` 重新同步上游再处理。更新前的确定性校验和人工基准优先级见[验收规则](../data-validation.md)。换代后复查正在使用的配装和清单，旧任务的快照保留当时的解释。
+
+## 工具与引擎版本
+
+[版本探测](../../pob-versions.mjs) 分别读取 pob4agents2 工具版本与 PoB2 引擎清单。工具从发布渠道和 CLI 检查获取目标。引擎优先官方稳定 Release，缺失时检查官方清单或有效 CLI 稳定版本。相同基础版本的开发版低于正式版，远端缺失不应把 `dev` 选作正式目标。
+
+[安装与更新](../../pob-updater.mjs) 支持内置离线安装和在线更新。在线流程先确认有效目标，已有工具时尝试保存配装检查点，按需安装工具，再对引擎执行初始化或更新。指定官方引用时按对应版本拉取。完成后重读实际版本，低于目标会报错。诊断时记录安装前、目标、安装后和来源四项。若暂存 DLL 写入失败，检查目录写权限、其他进程和安全软件拦截记录。失败后暂存子目录可能已被清理。
+
+## 构建和发布的边界
+
+| 入口 | 产物与副作用 |
+| --- | --- |
+| [desktop/build.ps1](../../desktop/build.ps1) | `Prepare / Dev / Build`，准备 Node 和网页负载，构建 Windows 安装包及便携包。`-OfflinePobDirectory` 用于包含已初始化工具与引擎的全量安装包 |
+| [build-releases.mjs](../../scripts/build-releases.mjs) | 准备数据、运行测试、构建所选本体、词库、资源并签名，生成到仓库相邻的 `releases/`。网页 full ZIP 加入内置资源与词库，桌面离线安装包另行构建 |
+| [publish-releases.mjs](../../scripts/publish-releases.mjs) | 对实际待上传词库执行数据验收、实时官方 ID 检查和测试，再上传所选 Release。即使指定 `--only` 也应核对待发布目录中的词库 |
+| [签名生成](../../scripts/release-signing.mjs) 与 [客户端验证](../../release-signatures.mjs) | Ed25519 证明更新清单来源，文件摘要验证实际内容。Windows 发布者身份另用 Authenticode，签名不能保证所有安全产品都无提示 |
+
+Git 提交、本地包、已签名分包、公开 Release、客户端实际安装成功是独立状态。发布私钥留在仓库外。完成公开发布的证据应包括远端清单、文件及客户端版本检测结果。
+
+回归见[更新队列依赖](../../tests/updater.test.mjs)、[提示](../../tests/update-indicator.test.mjs)、[更新源](../../tests/update-sources.test.mjs)、[工具版本](../../tests/pob-versions.test.mjs)、[安装更新](../../tests/pob-updater.test.mjs)、[版本比较](../../tests/semver.test.mjs)和[发布签名](../../tests/release-signatures.test.mjs)。壳层联调参考[Windows 托盘壳](../gpt/tauri-shell.md)。

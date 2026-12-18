@@ -2,7 +2,9 @@
 
 本地网页配装查看器。通过 [pob4agents2](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.13/poe2) 导入、计算和读取配装，由网页展示结果。v0.2.28 已使用 pob4agents2 0.2.13 和 PoB2 0.26.0 验证。
 
-## 已归档的功能
+[开发手册](docs/README.md) · [架构与快照](docs/architecture.md) · [对应关系与数值契约](docs/data-rules.md) · [产品约定](docs/product-decisions.md) · [验证与交接](docs/maintenance.md)
+
+## 主要功能
 
 - 导入 PoB2 分享码、支持的角色或配装链接，以及 XML 或 TXT 文件，并自动保存到本机 PoB2 运行目录的多配装历史库（「配装库」），支持备注命名、筛选管理与多角色/多参照自由切换。[多配装历史库说明](docs/gemini/build-history.md)
 - 查看装备图标、词条、武器组、技能石和可缩放的天赋盘。装备与宝珠接入内置 1.0 编年史三语词缀包与本地字典兜底，支持「繁中（默认）/ 简中 / EN」即时切换、前后缀拆分、T 级与区间展示、对应语言编年史快捷入口与免改代码热更新，同时内置图标直链索引加速首次加载。[装备与宝珠词缀及三语热更新说明](docs/gemini/item-affix-tiers.md)
@@ -11,6 +13,8 @@
 - 「角色面板 → 剧情奖励」列出 1.0 六章的永久奖励，自动读取 PoB 任务配置，显示配装已计入与未计入的奖励。武器组天赋点等缺少独立记录的项目显示无法自动确认，并说明原因。汇总注明配置覆盖数量，角色刷新后重新核对，游戏内领取情况需要来源提供任务记录。[编年史剧情奖励](https://poe2db.tw/cn/Quest)
 - 在配装对比中对齐共同的技能和辅助宝石，查看双方的等级、品质、腐化状态、武器组和辅助词条。悬停参数可查看技能或宝石来源。
 - 在一张天赋盘上查看双方加点、词条收益和节点来源。[天赋对比交互规则](docs/passive-tree-comparison.md)
+- 在配装页选择装备和珠宝，按对应词条查看角色总值与所选贡献，输入目标或提升值，计算换装方案并复验市集购买门槛。[提升规划](docs/modules/upgrade-planner.md)
+- 按底材、装备品阶、词条分类和前后缀筛选，支持复合词缀、点伤合计和预购清单。[市集与预购](docs/modules/trade.md)
 - 左侧「编年史」提供天赋、技能和辅助宝石查询，支持简繁英混合名称搜索、职业与升华筛选，以及三语名称和效果对照。
 - 桌面托盘壳协作规范与宿主契约见 [Tauri 2 桌面托盘壳构建方案与宿主契约规范](docs/gemini/tauri-shell-contract.md)，Windows 托盘壳实现与构建说明见 [Windows 托盘壳](docs/gpt/tauri-shell.md)。
 - 业务与智能体双层解耦架构（规范快照、独立分析工区与 Codex / DeepSeek Harness / Antigravity 适配器预留）见 [双层解耦架构与智能体适配预留方案](docs/gemini/agent-decoupling-architecture.md)。
@@ -19,17 +23,19 @@
 
 ## 在 Windows 上启动
 
-需要已初始化的 PoB2 引擎及 Node.js。本版使用 `pob2 0.2.7` 和 PoB2 `0.26.0` 验证。
+源码运行需要 Node.js。导入与计算配装需要安装 pob4agents2 并初始化 PoB2 引擎，可在「环境配置」中选择已有目录或首次安装。[本地服务与安装更新](docs/modules/desktop-updates.md)
 
 双击 `start.cmd`，或在仓库目录运行 `node server.mjs`，然后打开[本机页面](http://127.0.0.1:4387/)。
 
-查看器依次查找同级的 `pob4agents2`、Windows 默认安装目录 `%LOCALAPPDATA%\pob4agents2` 和 PATH 中的 `pob2.exe`。从 pob4agents2 GitHub Release 下载 Windows x64 ZIP 后可以解压使用，需保留 `bin\pob2.exe` 结构，并将解压目录命名为 `pob4agents2` 放在程序同级或 `%LOCALAPPDATA%` 下。首次使用仍需在该目录的 PowerShell 环境运行 `pob2 bootstrap` 下载并初始化 PoB2 引擎。普通 PoB Community 桌面版安装包不包含本项目调用的 `pob2.exe` 命令行工具。自定义安装可以把 `pob4agents2` 文件夹拖到 `start.cmd` 上，也可以在 PowerShell 中运行：
+未指定工具目录时，查看器会查找程序相邻目录、Windows 默认安装目录 `%LOCALAPPDATA%\pob4agents2` 和 PATH 中的 `pob2.exe`。手动解压 pob4agents2 Windows x64 ZIP 时保留 `bin\pob2.exe` 结构。普通 PoB Community 桌面版安装包不包含本项目调用的 `pob2.exe` 命令行工具。
+
+自定义安装可以把 `pob4agents2` 文件夹拖到 `start.cmd` 上，也可以在 PowerShell 中指定路径。
 
 ```powershell
 .\start.cmd 'D:\Tools\pob4agents2'
 ```
 
-启动脚本的目录参数也可用 `POB4AGENTS2_DIR` 设置。已有独立运行目录时，查看器沿用 `POB2_RUNTIME_DIR`。页面提示引擎未就绪时，在该安装对应的 PowerShell 环境里执行 `pob2 bootstrap`，完成后刷新页面。[pob4agents2 安装与初始化](https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言)
+启动脚本的目录参数也可用 `POB4AGENTS2_DIR` 设置。已有独立运行目录时，查看器沿用 `POB2_RUNTIME_DIR`。工具已安装但引擎未就绪时，可在「环境配置」用「一键更新」补齐引擎，或在该安装对应的 PowerShell 环境里执行 `pob2 bootstrap`，完成后刷新页面。[pob4agents2 安装与初始化](https://github.com/Path-of-Agents/pob4agents/tree/poe2-v0.2.13/poe2)
 
 ## 发布与签名
 

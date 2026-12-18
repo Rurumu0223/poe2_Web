@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "primary": [
+    {"id":"Orb_of_Transmutation","cn":"蜕变石","kind":"add","rarity":["normal"],"tags":["add"],"to":"magic"},
+    {"id":"Greater_Orb_of_Transmutation","cn":"强效蜕变石","kind":"add","rarity":["normal"],"tags":["add"],"to":"magic","minLevel":44},
+    {"id":"Perfect_Orb_of_Transmutation","cn":"完美蜕变石","kind":"add","rarity":["normal"],"tags":["add"],"to":"magic","minLevel":70},
+    {"id":"Orb_of_Augmentation","cn":"增幅石","kind":"add","rarity":["magic"],"tags":["add"]},
+    {"id":"Greater_Orb_of_Augmentation","cn":"强效增幅石","kind":"add","rarity":["magic"],"tags":["add"],"minLevel":44},
+    {"id":"Perfect_Orb_of_Augmentation","cn":"完美增幅石","kind":"add","rarity":["magic"],"tags":["add"],"minLevel":70},
+    {"id":"Regal_Orb","cn":"富豪石","kind":"add","rarity":["magic"],"tags":["add","regal"],"to":"rare"},
+    {"id":"Greater_Regal_Orb","cn":"强效富豪石","kind":"add","rarity":["magic"],"tags":["add","regal_tiered"],"to":"rare","minLevel":35},
+    {"id":"Perfect_Regal_Orb","cn":"完美富豪石","kind":"add","rarity":["magic"],"tags":["add","regal_tiered"],"to":"rare","minLevel":50},
+    {"id":"Exalted_Orb","cn":"崇高石","kind":"add","rarity":["rare"],"tags":["exalt"]},
+    {"id":"Greater_Exalted_Orb","cn":"强效崇高石","kind":"add","rarity":["rare"],"tags":["exalt"],"minLevel":35},
+    {"id":"Perfect_Exalted_Orb","cn":"完美崇高石","kind":"add","rarity":["rare"],"tags":["exalt"],"minLevel":50},
+    {"id":"Chaos_Orb","cn":"混沌石","kind":"replace","rarity":["rare"],"tags":["chaos"]},
+    {"id":"Greater_Chaos_Orb","cn":"强效混沌石","kind":"replace","rarity":["rare"],"tags":["chaos"],"minLevel":35},
+    {"id":"Perfect_Chaos_Orb","cn":"完美混沌石","kind":"replace","rarity":["rare"],"tags":["chaos"],"minLevel":50},
+    {"id":"Orb_of_Alchemy","cn":"点金石","kind":"rebuild","rarity":["normal","magic"],"tags":["rebuild"],"to":"rare","count":4},
+    {"id":"Orb_of_Annulment","cn":"剥离石","kind":"remove","rarity":["magic","rare"],"tags":["annul"]},
+    {"id":"Fracturing_Orb","cn":"破溃宝珠","kind":"fracture","rarity":["rare"],"tags":["fracture"]},
+    {"id":"Divine_Orb","cn":"神圣石","kind":"divine","rarity":["normal","magic","rare"],"tags":["divine"]},
+    {"id":"Vaal_Orb","cn":"瓦尔宝珠","kind":"corrupt","rarity":["normal","magic","rare"],"tags":["corrupt"]},
+    {"id":"Architects_Orb","cn":"建筑师宝珠","kind":"double","rarity":["normal","magic","rare"],"tags":["double"]},
+    {"id":"Gnawed_Collarbone","cn":"啃噬锁骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"maxLevel":64,"categories":["accessory"]},
+    {"id":"Preserved_Collarbone","cn":"遗存锁骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"categories":["accessory"]},
+    {"id":"Ancient_Collarbone","cn":"远古锁骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"minLevel":40,"categories":["accessory"]},
+    {"id":"Reveal_Desecrated","cn":"揭示亵渎词缀","kind":"reveal","rarity":["rare"],"tags":["reveal"],"group":"reveal","categories":["accessory","weapon","armour.quiver","armour.chest","armour.boots","armour.buckler","armour.focus","armour.gloves","armour.helmet","armour.shield"]},
+    {"id":"Gnawed_Jawbone","cn":"啃噬颚骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"maxLevel":64,"categories":["weapon","armour.quiver"]},
+    {"id":"Preserved_Jawbone","cn":"遗存颚骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"categories":["weapon","armour.quiver"]},
+    {"id":"Ancient_Jawbone","cn":"远古颚骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"minLevel":40,"categories":["weapon","armour.quiver"]},
+    {"id":"Gnawed_Rib","cn":"啃噬肋骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"maxLevel":64,"categories":["armour.chest","armour.boots","armour.buckler","armour.focus","armour.gloves","armour.helmet","armour.shield"]},
+    {"id":"Preserved_Rib","cn":"遗存肋骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"categories":["armour.chest","armour.boots","armour.buckler","armour.focus","armour.gloves","armour.helmet","armour.shield"]},
+    {"id":"Ancient_Rib","cn":"远古肋骨","kind":"desecrate","rarity":["rare"],"tags":["desecrate"],"minLevel":40,"categories":["armour.chest","armour.boots","armour.buckler","armour.focus","armour.gloves","armour.helmet","armour.shield"]}
+  ],
+  "sources": [
+    {"pool":"essence","kind":"upgrade","rarity":["magic"],"tags":["directed_upgrade"],"to":"rare"},
+    {"pool":"perfect_essence","kind":"replace","rarity":["rare"],"tags":["directed_replace"]}
+  ],
+  "auxiliary": [
+    {"id":"Omen_of_Greater_Annulment","cn":"强效剥离预兆","tw":"高等廢止之兆","requires":"annul","effect":{"removeCount":2}},
+    {"id":"Omen_of_Greater_Exaltation","cn":"强效崇高预兆","tw":"高等提升之兆","requires":"exalt","effect":{"addCount":2}},
+    {"id":"Omen_of_Dextral_Erasure","cn":"右旋抹除预兆","tw":"右旋消除之兆","requires":"chaos","effect":{"remove":"suffix"},"stackWith":["Omen_of_Whittling"]},
+    {"id":"Omen_of_Sinistral_Erasure","cn":"左旋抹除预兆","tw":"左旋消除之兆","requires":"chaos","effect":{"remove":"prefix"},"stackWith":["Omen_of_Whittling"]},
+    {"id":"Omen_of_Whittling","cn":"削切预兆","tw":"削切之兆","requires":"chaos","effect":{"lowest":true},"stackWith":["Omen_of_Dextral_Erasure","Omen_of_Sinistral_Erasure"]},
+    {"id":"Omen_of_Light","cn":"光明预兆","tw":"光明之兆","requires":"annul","effect":{"desecrated":true}},
+    {"id":"Omen_of_Dextral_Crystallisation","cn":"右旋结晶预兆","tw":"右旋結晶之兆","requires":"directed_replace","effect":{"remove":"suffix"}},
+    {"id":"Omen_of_Sinistral_Crystallisation","cn":"左旋结晶预兆","tw":"左旋結晶之兆","requires":"directed_replace","effect":{"remove":"prefix"}},
+    {"id":"Omen_of_Dextral_Annulment","cn":"右旋剥离预兆","tw":"右旋廢止之兆","requires":"annul","effect":{"remove":"suffix"}},
+    {"id":"Omen_of_Sinistral_Annulment","cn":"左旋剥离预兆","tw":"左旋廢止之兆","requires":"annul","effect":{"remove":"prefix"}},
+    {"id":"Omen_of_Dextral_Exaltation","cn":"右旋崇高预兆","tw":"右旋提升之兆","requires":"exalt","effect":{"add":"suffix"}},
+    {"id":"Omen_of_Sinistral_Exaltation","cn":"左旋崇高预兆","tw":"左旋提升之兆","requires":"exalt","effect":{"add":"prefix"}},
+    {"id":"Omen_of_Sinistral_Necromancy","cn":"左旋死灵预兆","tw":"左旋死靈術之兆","requires":"desecrate","effect":{"add":"prefix"}},
+    {"id":"Omen_of_Dextral_Necromancy","cn":"右旋死灵预兆","tw":"右旋死靈術之兆","requires":"desecrate","effect":{"add":"suffix"}},
+    {"id":"Omen_of_Abyssal_Echoes","cn":"深渊回响预兆","tw":"深淵迴響之兆","requires":"reveal","effect":{"revealRerolls":1}},
+    {"id":"Omen_of_the_Blessed","cn":"祝福预兆","tw":"祝福之兆","requires":"divine","effect":{"implicitOnly":true}}
+  ],
+  "flags": {
+    "Essence_of_the_Abyss": {
+      "mark": true
+    },
+    "Essence_of_the_Breach": {
+      "fractured": true,
+      "crafted": true
+    }
+  }
+}

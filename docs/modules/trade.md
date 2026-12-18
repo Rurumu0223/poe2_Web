@@ -1,0 +1,66 @@
+# 市集、官方对应关系与预购清单
+
+[开发首页](../README.md) · [对应值契约](../data-rules.md) · [接口](../interfaces.md) · [数据验收](../data-validation.md)
+
+## 从一件物品到一个查询
+
+| 步骤 | 主要入口 | 应保留的证据 |
+| --- | --- | --- |
+| 选择物品或空白条件 | [市集面板](../../dist/trade-modal.js)、[市集服务](../../trade-search.mjs) | 来源侧、槽位、类别、底材、物品等级、稀有度、特殊状态 |
+| 识别生效词缀 | `buildTradeDraftFromItem`、`matchAffixToTradeStats` | 词缀实例、来源、已解析的行和数值、`matchMethod`、候选与歧义 |
+| 匹配官方条件 | `resolveLinkedAffix`、[关联表](../../trade-affix-links.mjs) | 首选域、`affixLinkKey`、`parts`、`statId`、`actualValues` |
+| 编辑与评估 | `evaluateTradeStats`、`buildRowTierLadder`、[可行性规则](../../trade-rules.mjs) | 目标底材词池、前后缀、阶级、附加来源、单条和合并上限 |
+| 编译 | `compileTradeLink` 或 `compileTradeBatch` | 规则和映射版本、实际应用的条件、未解析项、警告及最终官方载荷 |
+| 保存或恢复预购 | [清单后端](../../trade-wishlist.mjs)、[清单界面](../../dist/trade-wishlist.js) | 可再编译的 `spec`、标签、备注、已购状态、规划来源及可选去重键 |
+
+装备与珠宝走物品草稿。`buildTradeDraftFromGem` 处理可交易的宝石。`buildTradeDraftFromPassive` 将天赋翻译为可搜索的商品选项，遇到节点重命名或原节点身份不一致时不能按原节点检索。天赋版本要一同传入。
+
+### 天赋关联如何使用
+
+`1_0` 是天赋树版本。查找顺序是树版本、节点 ID、有效名称，然后选取官方 Trade2 支持的物品属性。两版已有 77 个收录条目共用编号却名称不同。例如 `44765` 在旧树为 Distracting Presence，在新树为 Momentum。旧树的 Momentum 位于 `63579`，只有经复核表确认名称和属性的迁移才允许使用新编号查找它。普通加点、装备额外分配和珠宝半径效果各自独立，检索草稿不会更改角色天赋点数。
+
+| `mode` | 商品或筛选 | 新树覆盖节点数 |
+| --- | --- | --- |
+| `anoint` | 涂油项链分配指定天赋，例如 `enchant.stat_2954116742\|44765` | 960 |
+| `megalomaniac` | 妄想症珠宝的显性分配 | 868 |
+| `fractured` | 破裂分配指定天赋 | 648 |
+| `from_nothing` | 无中生有珠宝允许分配指定核心天赋附近节点 | 38 |
+| `keystone_item` | 物品授予指定核心天赋。官方选项编号独立，按完整名称关联 | 37 |
+
+同一节点可以落入多行。`auto` 依次尝试半径、涂油、显性分配、核心天赋和破裂分配。天赋盘按钮沿用自动模式。可在[跨版测试](../../tests/passive-trade-versions.test.mjs)查看强制模式与失配案例。
+
+### 底材、品阶和词条菜单
+
+- `category` 限大类，`slug` 决定本地词池。`lockPoolSlug` 只收窄本地评估，官方查询仍可能覆盖整个大类。精确限制底材要检查 `limitBaseType`、`baseName` 和编译后的 `query.type`。
+- 装备品阶 `rarity`、物等下限 `minIlvl`、词缀 `tier` 和人物穿戴需求是四个维度。品阶进入官方 `type_filters`，词缀 T 级通常换算为数值门槛。底材需求由底材索引支撑。
+- `searchTradeStats` 接收文本、域、底材上下文、`statCategory`、`affixType`、`availableOnly`、`includeAffixes`。页面按 30 项请求，服务端最高 80，按 `nextOffset` 取下一页。查询条件变化后从头请求。排查只能滚一屏时检查下拉框与分类浏览各自的翻页入口。
+- 分类由 `statCategoryIds` 根据官方英文定义归类，复合候选加 `hybrid`。底材是否可用由词池和阶级评估决定。分类标签不证明某部位能出该词。
+- 前缀或后缀筛选先作用于候选，再统计分类数量，最后按分类、可用性筛选并分页。选择全部时保留未判定前后缀的结果。`poolChecked` 为假表示缺少评估依据。可用的结果优先排列。
+- 暗金命名模板走独立索引，关注专属词、可变范围和其他暗金独有词。[规则文件](../../l10n/trade-rules.json) 定义各类别容量、域及区服行为。
+
+### 同名、复合和点伤
+
+**同名词条**　比较官方域、完整 ID、固定选项、组与数值方向。同一普通火抗的不同 T 级可以落到相同的官方条件。显式、破裂、亵渎、附魔或局部与全局同文时，可能要用不同条件。具体对应关系见[可执行例子](../examples/trace-resistance.mjs)。
+
+**复合词缀**　先按整条来源核对。关联表按行切出官方条件，只有完整覆盖、域正确且参数能解析时才采用。界面通过 [groupTradeStats](../../dist/trade-stat-groups.js) 按 `group + hybridGroupId` 折叠。若物理和命中拆成两项，官方可以要求两项都满足，却未必能保证卖家物品上的两项来自同一条复合词缀。需要这种保证时查看实际物品来源。
+
+**点伤合计**　`summarizeAddedDamage` 接受已启用、匹配或已确认歧义、受支持的附加伤害行，排除否定和条件组。已知两端时分别相加。例如 10–20 与 4–8 合为 14–28，平均 21。`buildAddedDamageSumSpec` 以 `weight` 组、权重 1 和 `weightMin = 21` 查询。同 ID 只加权一次。该功能可用于手套等装备，和武器 DPS、规划的区间下限分开。不能由加权平均保证每个伤害下限都达标。
+
+## 怎样判断能否跳转
+
+单件协议 `poe2-trade-filter/1.0`，批量协议 `poe2-trade-batch/1.0`。编译时以 `appliedSummary` 检查实际采用的底材、品阶、价格、组、数量、条件和上下限，以 `queryPayload` 核对最终结构。不能只验证页面上显示的输入。
+
+| 检查 | 处理方式 |
+| --- | --- |
+| `unresolvedFilters`、`requiresConfirmation` 或 `ready` 为假 | 显示尚需确认或无法采用的条件，检查是否存在被跳过的词 |
+| 阻断性错误 | `tradeUrl`、`prefillUrl`、`queryPayload` 为空，修正再编译 |
+| `feasibilityIssues` 和 `warnings` | 手动查询允许显式尝试部分超上限或非常规词。规划推荐要额外复验，不能把警告自动当作确证 |
+| 区服和赛季 | 默认优先普通临时赛季，其次标准服，再取可用首项或回退值。`intl` 支持预填，`cn / tw` 按适配器走入口与复制清单。以实际 `prefillVerified` 为准 |
+
+## 清单生命周期
+
+`poe2-trade-wishlist/1.0` 保存到用户数据目录的 `.trade-wishlist.json`，上限 120 项。批量默认 `append`，指定 `replace` 才替换。`dedupeKey` 用于识别相同规划来源，不能按物品中文名称去重。检查批量响应的成功、失败和去重数量。刷新时重新编译保存的条件，不轮询成交价或自动判断购买。
+
+## 回归重点
+
+[官方关联](../../tests/trade-affix-links.test.mjs) · [底材及品阶](../../tests/trade-equipment.test.mjs) · [词条搜索](../../tests/trade-stat-search.test.mjs) · [前后缀](../../tests/trade-stat-affix-type-filter.test.mjs) · [复合](../../tests/trade-hybrid.test.mjs) · [多行](../../tests/trade-multiline.test.mjs) · [组合条件](../../tests/trade-query-groups.test.mjs) · [规划与清单](../../tests/upgrade-stage3.test.mjs)

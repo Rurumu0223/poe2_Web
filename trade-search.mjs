@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
-import { lookupStatTierLadder, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
+import { lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
@@ -195,6 +195,7 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
   const categoryCounts = {};
   const bases = payload.bases.map(b => {
     const chronicle = lookupPoE2DBItemNames(baseRoot, dataDir, { baseName: b.n }).bases;
+    const parsedImplicit = parseBaseImplicits(b.n, b.imp, { rootDir: baseRoot, dataDir });
     categoryCounts[b.cat] = (categoryCounts[b.cat] || 0) + 1;
     return {
       name: b.n,
@@ -213,6 +214,9 @@ function loadBasesIndex({ baseRoot, dataDir = baseRoot } = {}) {
       aps: b.aps ?? null,
       crit: b.crit ?? null,
       imp: b.imp ?? null,
+      implicitLines: parsedImplicit.implicitLines,
+      implicitAffixes: parsedImplicit.implicitAffixes,
+      hasSpecialImplicit: parsedImplicit.hasSpecialImplicit,
       searchBlob: [b.n, b.tw, b.cn, chronicle?.tw, chronicle?.cn, b.imp].filter(Boolean).join(' ').toLowerCase(),
     };
   });
@@ -1786,9 +1790,22 @@ const STAT_CATEGORIES = [
   { id: 'hybrid', labels: { cn: '复合词缀', tw: '複合詞綴', en: 'Hybrid affixes' } },
 ];
 
-function statCategoryIds(text) {
+export function statCategoryIds(text) {
   const ids = STAT_CATEGORIES.filter(category => category.pattern?.test(text)).map(category => category.id);
   return ids.length ? ids : ['other'];
+}
+
+export function statCategoryFacets(rows) {
+  const categories = STAT_CATEGORIES.map(({ id, labels }) => ({ id, labels, count: 0, availableCount: 0 }));
+  const byId = new Map(categories.map(c => [c.id, c]));
+  for (const row of rows) for (const id of row.categoryIds) {
+    const category = byId.get(id);
+    if (category) {
+      category.count++;
+      if (row.status === 'available' || row.available) category.availableCount++;
+    }
+  }
+  return categories;
 }
 
 export function searchTradeStats(ctx, {
@@ -1872,13 +1889,7 @@ export function searchTradeStats(ctx, {
   const typeFiltered = requestedAffixType
     ? scored.filter(item => (item.affix?.affixType ?? item.slotInfo?.affixType) === requestedAffixType)
     : scored;
-  const categories = STAT_CATEGORIES.map(({ id, labels }) => ({ id, labels, count: 0, availableCount: 0 }));
-  const categoryCounts = new Map(categories.map(item => [item.id, item]));
-  for (const item of typeFiltered) for (const id of item.categoryIds) {
-    const count = categoryCounts.get(id);
-    count.count++;
-    if (item.available) count.availableCount++;
-  }
+  const categories = statCategoryFacets(typeFiltered);
   const availableTotal = typeFiltered.filter(item => item.available).length;
   const filtered = typeFiltered.filter(item => (!statCategory || item.categoryIds.includes(statCategory))
     && (!availableOnly || item.available));
