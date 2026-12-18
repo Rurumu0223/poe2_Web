@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { activeAssetsDir } from './assets-store.mjs';
-import { craftCatalog } from './craft-catalog.mjs';
+import { craftCatalog, craftMaterialEvidence } from './craft-catalog.mjs';
 import { craftActions, omenCatalog, relations } from './craft-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
 import { translateGemName, translatePassiveNode } from './l10n.mjs';
@@ -500,7 +500,7 @@ function computePoolScope(entry, cat, gearSlugs, requestedSlug, rawIlvl, options
   };
 }
 
-async function buildCurrencyEntries(ctx, craftRoot, mods, gearSlugs, rules, evidenceData) {
+async function buildCurrencyEntries(ctx, craftRoot, gearSlugs, rules) {
   const slugNamesById = new Map(gearSlugs.map(s => [s.slug, s.names]));
   const poolSlugs = gearSlugs.filter(s => s.hasNormalPool).map(s => s.slug);
 
@@ -548,7 +548,7 @@ async function buildCurrencyEntries(ctx, craftRoot, mods, gearSlugs, rules, evid
     directed: new Map(),
     registry: { ...relations, primary: relations.primary.map(({ categories, ...rest }) => rest) },
   };
-  for (const [matId, meta] of Object.entries(evidenceData.materials ?? {})) {
+  for (const [matId, meta] of Object.entries(craftMaterialEvidence)) {
     const slots = directedMatrix.get(matId) ?? [];
     const samplePool = slots[0]?.pool ?? (matId.startsWith('Perfect_') || matId.endsWith('_Alloy') || matId === 'Essence_of_the_Abyss' || matId === 'Essence_of_the_Breach' ? 'perfect_essence' : 'essence');
     dummyCatalog.directed.set(matId, {
@@ -614,7 +614,7 @@ async function buildCurrencyEntries(ctx, craftRoot, mods, gearSlugs, rules, evid
   }
 
   // Build directed essence & alloy entries
-  for (const [matId, meta] of Object.entries(evidenceData.materials ?? {})) {
+  for (const [matId, meta] of Object.entries(craftMaterialEvidence)) {
     const slots = directedMatrix.get(matId) ?? [];
     const subKind = matId.endsWith('_Alloy') ? 'alloy' : 'essence';
     const pool = slots[0]?.pool ?? (subKind === 'alloy' || matId.startsWith('Perfect_') || matId === 'Essence_of_the_Abyss' || matId === 'Essence_of_the_Breach' ? 'perfect_essence' : 'essence');
@@ -765,8 +765,8 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
   }
   const craftRoot = ctx.baseRoot ?? ctx.rootDir;
   const rules = loadTradeRules({ baseRoot: craftRoot, dataDir: ctx.dataDir });
-  const evidencePath = join(craftRoot, 'scripts', 'craft-evidence.json');
-  const evidenceData = existsSync(evidencePath) ? JSON.parse(readFileSync(evidencePath, 'utf8')) : { materials: {} };
+  // Localized pools and bases use the installed data, while crafting evidence
+  // ships with the running application, including an application overlay.
   const rawBases = listBasesForSlug({ rootDir: craftRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot }, {});
   const slugMetaMap = new Map();
   for (const base of rawBases) {
@@ -795,7 +795,7 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
     || ((rules.baseSubTypes?.[a.sub]?.order ?? 99) - (rules.baseSubTypes?.[b.sub]?.order ?? 99))
     || a.slug.localeCompare(b.slug));
 
-  const { entries: currencyEntries, subKinds } = await buildCurrencyEntries(ctx, craftRoot, mods, gearSlugs, rules, evidenceData);
+  const { entries: currencyEntries, subKinds } = await buildCurrencyEntries(ctx, craftRoot, gearSlugs, rules);
   entries.push(...currencyEntries);
 
   for (const entry of entries) entry.searchNames = Object.values(entry.names).map(foldSearchText);
@@ -804,7 +804,6 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
 }
 
 async function catalog(ctx, version) {
-  const craftRoot = ctx.baseRoot ?? ctx.rootDir;
   const modsFile = dataFile(ctx, MODS_FILE);
   const linksFile = dataFile(ctx, TRADE_LINKS_FILE);
   const gemsFile = join(ctx.engineDir ?? '', 'PoE2', 'Data', 'Gems.lua');
@@ -812,9 +811,8 @@ async function catalog(ctx, version) {
     .map(file => fileStamp(join(ctx.engineDir ?? '', 'Data', 'poe2', lang, file))));
   const key = JSON.stringify([ctx.baseRoot, ctx.dataDir, ctx.engineDir, ctx.installRoot, version,
     fileStamp(modsFile), fileStamp(linksFile), fileStamp(gemsFile), localeFiles,
-    fileStamp(join(craftRoot, 'scripts', 'craft-relations.json')),
-    fileStamp(join(craftRoot, 'scripts', 'craft-evidence.json')),
-    fileStamp(join(craftRoot, 'data', 'trade-rules.json')),
+    fileStamp(dataFile(ctx, 'bases-index.json.gz')),
+    fileStamp(dataFile(ctx, 'trade-rules.json')),
     fileStamp(join(ctx.baseRoot, 'assets', 'tree', version, 'data.json.gz')),
     ctx.dataDir && fileStamp(join(activeAssetsDir(ctx.dataDir), 'tree', version, 'data.json.gz'))]);
   if (cached?.key !== key) {

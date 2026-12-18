@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -195,4 +195,21 @@ test('encyclopedia indexes crafting currencies, omens, essences and per-slot mod
   const divine = await encyclopediaEntry(ctx, 'currency:Divine_Orb', {});
   assert.equal(divine.craftScope.mode, 'state_only');
   assert.ok(divine.linkedOmens.some(o => o.id === 'currency:Omen_of_the_Blessed'));
+});
+
+test('an application overlay indexes crafting materials even when the installed base has no crafting scripts', async t => {
+  const installedBase = await mkdtemp(join(tmpdir(), 'poe2-old-encyclopedia-base-'));
+  t.after(() => rm(installedBase, { recursive: true, force: true }));
+  for (const directory of ['l10n', 'assets']) {
+    await cp(join(baseRoot, directory), join(installedBase, directory), { recursive: true });
+  }
+  const ctx = { baseRoot: installedBase, dataDir: join(installedBase, 'profile') };
+  const currency = await searchEncyclopedia(ctx, { type: 'currency' });
+  assert.equal(currency.count, 142);
+  assert.equal(currency.subKinds.find(row => row.id === 'essence')?.count, 82);
+  assert.equal(currency.subKinds.find(row => row.id === 'alloy')?.count, 13);
+  const essence = await encyclopediaEntry(ctx, 'currency:Essence_of_Flames', { slug: 'Bows' });
+  assert.ok(essence.craftScope.slotMatrix.some(row => row.slug === 'Bows' && row.confirmedCount > 0));
+  const alloy = await encyclopediaEntry(ctx, 'currency:Adaptive_Alloy', { slug: 'Sceptres' });
+  assert.equal(alloy.craftScope.slotMatrix.find(row => row.slug === 'Sceptres')?.status, 'pending');
 });

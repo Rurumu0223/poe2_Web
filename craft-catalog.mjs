@@ -9,6 +9,7 @@ import { foldSearchText } from './search-fold.mjs';
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const evidence = JSON.parse(readFileSync(new URL('./scripts/craft-evidence.json', import.meta.url)));
+export const craftMaterialEvidence = Object.freeze(evidence.materials);
 const groups = JSON.parse(gunzipSync(readFileSync(new URL('./scripts/craft-normal-groups.json.gz', import.meta.url))));
 const evidenceId = digest([evidence, groups]);
 const normalByKey = new Map();
