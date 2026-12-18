@@ -125,8 +125,11 @@ test('dist/index.html, app.js and server.mjs wire crafting page and static route
   const html = readFileSync(join(process.cwd(), 'dist/index.html'), 'utf8');
   const app = readFileSync(join(process.cwd(), 'dist/app.js'), 'utf8');
   const server = readFileSync(join(process.cwd(), 'server.mjs'), 'utf8');
-  assert.match(html, /data-page="crafting"/);
-  assert.match(html, /id="crafting-page"/);
+  const craftingNav = html.match(/<button\b[^>]*\bid="nav-crafting"[^>]*>/)?.[0];
+  assert.ok(craftingNav, 'crafting must have a main navigation entry');
+  assert.match(craftingNav, /data-page="crafting"/);
+  assert.doesNotMatch(craftingNav, /\shidden(?:\s|=|>)/, 'crafting navigation must be visible after release');
+  assert.match(html, /<section\b[^>]*\bid="crafting-page"[^>]*\shidden(?:\s|=|>)/);
   assert.match(app, /setupCraftPlannerUI/);
   assert.match(app, /openCraftingForItem/);
   assert.match(app, /error\.status\s*=\s*response\.status/);

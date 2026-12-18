@@ -16,6 +16,7 @@
 - 在配装页选择装备和珠宝，按对应词条查看角色总值与所选贡献，输入目标或提升值，计算换装方案并复验市集购买门槛。[提升规划](docs/modules/upgrade-planner.md)
 - 按底材、装备品阶、词条分类和前后缀筛选，支持复合词缀、点伤合计和预购清单。[市集与预购](docs/modules/trade.md)
 - 左侧「编年史」提供天赋、技能和辅助宝石查询，支持简繁英混合名称搜索、职业与升华筛选，以及三语名称和效果对照。
+- 左侧「通货制作」可从当前或参照配装带入装备，也可从空白底材开始。支持按目标词缀筛选通货与预兆、预览受影响词缀、记录材料消耗并比较每一步装备快照。[通货制作说明](docs/modules/crafting.md)
 - 桌面托盘壳协作规范与宿主契约见 [Tauri 2 桌面托盘壳构建方案与宿主契约规范](docs/gemini/tauri-shell-contract.md)，Windows 托盘壳实现与构建说明见 [Windows 托盘壳](docs/gpt/tauri-shell.md)。
 - 业务与智能体双层解耦架构（规范快照、独立分析工区与 Codex / DeepSeek Harness / Antigravity 适配器预留）见 [双层解耦架构与智能体适配预留方案](docs/gemini/agent-decoupling-architecture.md)。
 - 装备/宝珠官方市集快速筛选器（随语言切换、中英双搜、单件与批量开放 Schema）见 [官方市集快速筛选器实现说明](docs/gemini/trade-search-implementation.md)。
