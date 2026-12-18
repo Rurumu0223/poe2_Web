@@ -633,35 +633,42 @@
         </div>
       </div>
 
-      <section class="trade-weapon-panel" id="trade-weapon-panel" aria-labelledby="trade-weapon-heading" hidden>
-        <h3 id="trade-weapon-heading">武器伤害</h3>
-        <div class="trade-weapon-fields">
-          <div class="trade-weapon-field">
-            <span id="trade-lbl-damage">平均伤害</span>
+      <section class="trade-equipment-panel" id="trade-equipment-panel" aria-labelledby="trade-equipment-heading" hidden>
+        <div class="trade-equipment-head">
+          <div class="trade-equipment-title-group">
+            <span class="trade-equipment-dot" aria-hidden="true"></span>
+            <h3 id="trade-equipment-heading">装备属性筛选</h3>
+            <span class="trade-equipment-badge" id="trade-equipment-badge">原生装备筛选</span>
+          </div>
+          <button class="button trade-equipment-clear-btn" id="trade-equipment-clear" type="button" hidden>清空属性</button>
+        </div>
+        <div class="trade-equipment-fields" id="trade-weapon-fields">
+          <div class="trade-equipment-field" data-equip-key="damage">
+            <span class="trade-equipment-label"><i class="trade-equip-dot" aria-hidden="true"></i><span id="trade-lbl-damage">平均伤害</span></span>
             <div class="trade-inline-bounds">
               <input id="trade-damage-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="平均伤害最小值">
               <span class="trade-dash">–</span>
               <input id="trade-damage-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="平均伤害最大值">
             </div>
           </div>
-          <div class="trade-weapon-field">
-            <span id="trade-lbl-dps">总 DPS</span>
+          <div class="trade-equipment-field" data-equip-key="dps">
+            <span class="trade-equipment-label"><i class="trade-equip-dot" aria-hidden="true"></i><span id="trade-lbl-dps">总 DPS</span></span>
             <div class="trade-inline-bounds">
               <input id="trade-dps-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="总 DPS 最小值">
               <span class="trade-dash">–</span>
               <input id="trade-dps-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="总 DPS 最大值">
             </div>
           </div>
-          <div class="trade-weapon-field">
-            <span id="trade-lbl-pdps">物理 DPS</span>
+          <div class="trade-equipment-field" data-equip-key="pdps">
+            <span class="trade-equipment-label"><i class="trade-equip-dot" aria-hidden="true"></i><span id="trade-lbl-pdps">物理 DPS</span></span>
             <div class="trade-inline-bounds">
               <input id="trade-pdps-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="物理 DPS 最小值">
               <span class="trade-dash">–</span>
               <input id="trade-pdps-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="物理 DPS 最大值">
             </div>
           </div>
-          <div class="trade-weapon-field">
-            <span id="trade-lbl-edps">元素 DPS</span>
+          <div class="trade-equipment-field" data-equip-key="edps">
+            <span class="trade-equipment-label"><i class="trade-equip-dot" aria-hidden="true"></i><span id="trade-lbl-edps">元素 DPS</span></span>
             <div class="trade-inline-bounds">
               <input id="trade-edps-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="元素 DPS 最小值">
               <span class="trade-dash">–</span>
@@ -669,7 +676,25 @@
             </div>
           </div>
         </div>
-        <p id="trade-weapon-hint"></p>
+        <div class="trade-equipment-fields" id="trade-defence-fields" hidden>
+          <div class="trade-equipment-field" data-equip-key="ar">
+            <span class="trade-equipment-label"><i class="trade-equip-dot" aria-hidden="true"></i><span id="trade-lbl-ar">总护甲值</span></span>
+            <div class="trade-inline-bounds">
+              <input id="trade-ar-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="总护甲值最小值">
+              <span class="trade-dash">–</span>
+              <input id="trade-ar-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="总护甲值最大值">
+            </div>
+          </div>
+          <div class="trade-equipment-field" data-equip-key="ev">
+            <span class="trade-equipment-label"><i class="trade-equip-dot" aria-hidden="true"></i><span id="trade-lbl-ev">总闪避值</span></span>
+            <div class="trade-inline-bounds">
+              <input id="trade-ev-min" class="trade-num-input" type="number" min="0" step="any" placeholder="最小" aria-label="总闪避值最小值">
+              <span class="trade-dash">–</span>
+              <input id="trade-ev-max" class="trade-num-input" type="number" min="0" step="any" placeholder="最大" aria-label="总闪避值最大值">
+            </div>
+          </div>
+        </div>
+        <p id="trade-equipment-hint"></p>
       </section>
 
       <div class="trade-weight-bar" id="trade-weight-bar" hidden>

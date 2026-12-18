@@ -985,12 +985,43 @@ h1 .inline-copy-btn svg { width: 13px; height: 13px; }
 .trade-gem-search { padding: 7px 10px; font-size: .84rem; border-color: #2f6c61; background: #0a1415; }
 .trade-gem-clear-btn { flex-shrink: 0; padding: 5px 9px; font-size: .75rem; border-color: #2f655c; background: #122a27; color: #a7ebda; }
 .trade-gem-fields { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
-.trade-weapon-panel { display: grid; gap: 10px; padding: 11px 12px; border: 1px solid #4d4230; border-radius: 9px; background: #17150f; }
-.trade-weapon-panel h3 { margin: 0; color: #e2ce9d; font-size: .86rem; }
-.trade-weapon-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 10px 20px; }
-.trade-weapon-field { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; color: #d0c5ab; font-size: .8rem; }
-.trade-weapon-field .trade-num-input { width: 86px; }
-.trade-weapon-panel p { margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.trade-equipment-panel { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid #4d4230; border-left: 3px solid #cfa355; border-radius: 10px; background: linear-gradient(180deg, rgba(35, 29, 18, .72) 0%, rgba(16, 14, 10, .94) 100%); }
+.trade-equipment-panel[data-mode="armour"] { border-color: #2c4e48; border-left-color: #62c49e; background: linear-gradient(180deg, rgba(16, 36, 34, .74) 0%, rgba(11, 18, 20, .94) 100%); }
+.trade-equipment-panel[data-mode="weapon"] { border-color: #5b4829; border-left-color: #dda954; background: linear-gradient(180deg, rgba(42, 31, 16, .66) 0%, rgba(16, 14, 10, .94) 100%); }
+.trade-equipment-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.trade-equipment-title-group { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.trade-equipment-dot { width: 8px; height: 8px; border-radius: 999px; background: #dda954; flex-shrink: 0; }
+.trade-equipment-panel[data-mode="armour"] .trade-equipment-dot { background: #62c49e; }
+.trade-equipment-panel h3 { margin: 0; color: #f1d69a; font-size: .86rem; font-weight: 700; letter-spacing: .02em; }
+.trade-equipment-panel[data-mode="armour"] h3 { color: #c0eee0; }
+.trade-equipment-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; border: 1px solid #35494a; background: rgba(15, 24, 26, .85); color: #9ab9b4; font-size: .7rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.trade-equipment-badge.is-has-values { border-color: #7d6332; background: #2c2210; color: #f6d88a; }
+.trade-equipment-panel[data-mode="armour"] .trade-equipment-badge.is-has-values { border-color: #367862; background: #14332a; color: #9cf0d5; }
+.trade-equipment-clear-btn { padding: 3px 9px; font-size: .73rem; border-color: #46575a; background: rgba(20, 29, 32, .85); color: #bfd4cf; }
+.trade-equipment-clear-btn:hover { border-color: #7e9794; background: #1e2d30; color: #ffffff; }
+.trade-equipment-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; }
+.trade-equipment-fields[hidden] { display: none; }
+.trade-equipment-field { display: flex; justify-content: space-between; align-items: center; gap: 8px 10px; min-width: 0; padding: 8px 11px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .07); background: rgba(9, 14, 16, .74); color: #d8cfc0; font-size: .8rem; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
+.trade-equipment-panel[data-mode="armour"] .trade-equipment-field { color: #cce2dc; }
+.trade-equipment-field:hover { border-color: rgba(255, 255, 255, .16); background: rgba(14, 21, 24, .88); }
+.trade-equipment-field:focus-within { border-color: rgba(140, 215, 186, .48); background: rgba(14, 22, 24, .95); }
+.trade-equipment-field.is-active { border-color: #8f7038; background: rgba(42, 33, 17, .76); color: #f6e4ba; box-shadow: inset 2px 0 0 #e0b05c; }
+.trade-equipment-field[data-equip-key="ar"].is-active { border-color: #874747; background: rgba(46, 22, 22, .74); color: #fbd2d2; box-shadow: inset 2px 0 0 #eb9999; }
+.trade-equipment-field[data-equip-key="ev"].is-active { border-color: #357656; background: rgba(18, 45, 32, .76); color: #d4fbe5; box-shadow: inset 2px 0 0 #6ad89d; }
+.trade-equipment-label { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; min-width: 0; white-space: nowrap; }
+.trade-equip-dot { width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0; background: #cfa658; }
+.trade-equipment-field[data-equip-key="ar"] .trade-equip-dot { background: #eb9999; }
+.trade-equipment-field[data-equip-key="ev"] .trade-equip-dot { background: #8de0b0; }
+.trade-equipment-field[data-equip-key="pdps"] .trade-equip-dot { background: #d2dce0; }
+.trade-equipment-field[data-equip-key="edps"] .trade-equip-dot { background: #7fd4ea; }
+.trade-equipment-field .trade-inline-bounds { flex-wrap: nowrap; gap: 5px; flex-shrink: 0; }
+.trade-equipment-field .trade-num-input { width: 82px; text-align: center; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.trade-equipment-field .trade-num-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(140, 215, 186, .18); outline: none; }
+.trade-equipment-panel p { margin: 0; color: var(--muted); font-size: .74rem; line-height: 1.5; }
+@media (max-width: 720px) {
+  .trade-equipment-fields { grid-template-columns: minmax(0, 1fr); }
+  .trade-equipment-field { flex-wrap: wrap; }
+}
 .trade-added-damage { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid #395b55; border-radius: 8px; background: #11201e; }
 .trade-added-damage strong { color: #b9e4d8; font-size: .82rem; }
 .trade-added-damage p { margin: 4px 0 0; color: var(--muted); font-size: .74rem; line-height: 1.5; }

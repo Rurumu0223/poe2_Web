@@ -33,6 +33,7 @@
 
 - `category` 限大类，`slug` 决定本地词池。`lockPoolSlug` 只收窄本地评估，官方查询仍可能覆盖整个大类。精确限制底材要检查 `limitBaseType`、`baseName` 和编译后的 `query.type`。
 - 装备品阶 `rarity`、物等下限 `minIlvl`、词缀 `tier` 和人物穿戴需求是四个维度。品阶进入官方 `type_filters`，词缀 T 级通常换算为数值门槛。底材需求由底材索引支撑。
+- 选择武器类别时可填写平均伤害、总 DPS、物理 DPS、元素 DPS。头盔、胸甲、手套、鞋子、盾牌和轻盾类别可填写总护甲值 `ar` 与总闪避值 `ev`，二者作为 Trade2 原生 `equipment_filters` 编译，不会被当作显性词缀。切换装备类别会清除不适用的属性条件，避免隐藏条件继续影响搜索。武器筛选和防御值筛选不能混在同一查询中。
 - `searchTradeStats` 接收文本、域、底材上下文、`statCategory`、`affixType`、`availableOnly`、`includeAffixes`。页面按 30 项请求，服务端最高 80，按 `nextOffset` 取下一页。查询条件变化后从头请求。排查只能滚一屏时检查下拉框与分类浏览各自的翻页入口。
 - 分类由 `statCategoryIds` 根据官方英文定义归类，复合候选加 `hybrid`。底材是否可用由词池和阶级评估决定。分类标签不证明某部位能出该词。
 - 前缀或后缀筛选先作用于候选，再统计分类数量，最后按分类、可用性筛选并分页。选择全部时保留未判定前后缀的结果。`poolChecked` 为假表示缺少评估依据。可用的结果优先排列。

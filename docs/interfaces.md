@@ -66,6 +66,8 @@
 
 词条候选的部位上下文为 `category, baseName, limitBaseType, slug, lockPoolSlug, isUnique, uniqueName`。筛选使用 `statCategory`、`affixType=prefix/suffix` 或省略、`availableOnly=1`、`includeAffixes=1`。复合候选见 `options`，只读 `items` 会漏掉它们。直接查询的品阶见 `spec.rarity`。
 
+`POST /api/trade/link` 和清单 `spec` 可选 `equipmentFilters` 数值范围。武器支持 `damage, dps, pdps, edps`，防具支持总护甲 `ar` 与总闪避 `ev`，范围形如 `{ ar: { min: 1200 }, ev: { min: 500, max: 850 } }`。服务端会按类别校验，并写入官方 `query.filters.equipment_filters.filters`。
+
 ## 预购
 
 | 方法与路径 | 主要输入 | 输出或副作用 |

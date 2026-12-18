@@ -2002,10 +2002,16 @@ function optionalTradeNumber(value) {
   return typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
 }
 
-const WEAPON_FILTER_LABELS = {
-  cn: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
-  tw: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
-  en: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS' },
+const WEAPON_EQUIPMENT_FILTER_KEYS = new Set(['damage', 'dps', 'pdps', 'edps']);
+const DEFENCE_EQUIPMENT_FILTER_KEYS = new Set(['ar', 'ev']);
+const ARMOUR_DEFENCE_CATEGORIES = new Set([
+  'armour.helmet', 'armour.chest', 'armour.gloves', 'armour.boots',
+  'armour.shield', 'armour.buckler',
+]);
+const EQUIPMENT_FILTER_LABELS = {
+  cn: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS', ar: '总护甲值', ev: '总闪避值' },
+  tw: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS', ar: '總護甲值', ev: '總閃避值' },
+  en: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS', ar: 'Total Armour', ev: 'Total Evasion' },
 };
 
 function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
@@ -2114,7 +2120,7 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
     lines.push(`${label} ${RARITY_LABELS[lang]?.[spec.rarity] || spec.rarity}`);
   }
   for (const [key, bounds] of Object.entries(spec.equipmentFilters ?? {})) {
-    const label = (WEAPON_FILTER_LABELS[lang] || WEAPON_FILTER_LABELS.cn)[key];
+    const label = (EQUIPMENT_FILTER_LABELS[lang] || EQUIPMENT_FILTER_LABELS.cn)[key];
     const values = [bounds.min != null ? `>= ${bounds.min}` : null, bounds.max != null ? `<= ${bounds.max}` : null].filter(Boolean);
     if (values.length) lines.push(`${label} ${values.join(', ')}`);
   }
@@ -2515,9 +2521,9 @@ export function compileTradeLink(spec, ctx = {}) {
     groupError('武器伤害筛选', '武器伤害筛选必须包含属性名称和数值上下限。');
   } else {
     for (const [key, bounds] of Object.entries(rawEquipment ?? {})) {
-      const label = WEAPON_FILTER_LABELS[lang][key];
-      if (!Object.hasOwn(WEAPON_FILTER_LABELS.cn, key)) {
-        groupError('武器伤害筛选', `不支持的武器属性筛选项 ${key}。`);
+      const label = EQUIPMENT_FILTER_LABELS[lang][key];
+      if (!Object.hasOwn(EQUIPMENT_FILTER_LABELS.cn, key)) {
+        groupError('装备属性筛选', `不支持的装备属性筛选项 ${key}。`);
         continue;
       }
       if (bounds == null) continue;
@@ -2536,8 +2542,17 @@ export function compileTradeLink(spec, ctx = {}) {
       }
     }
   }
-  if (Object.keys(equipmentFilters).length && (isGemMode || (spec?.category && !/^weapon(?:\.|$)/.test(spec.category)))) {
+  const hasWeaponEquipmentFilters = Object.keys(equipmentFilters).some(key => WEAPON_EQUIPMENT_FILTER_KEYS.has(key));
+  const hasDefenceEquipmentFilters = Object.keys(equipmentFilters).some(key => DEFENCE_EQUIPMENT_FILTER_KEYS.has(key));
+  if (hasWeaponEquipmentFilters && hasDefenceEquipmentFilters) {
+    groupError('装备属性筛选', '武器伤害与防具防御值属于不同装备类别，不能同时使用，请切换类别或清空其中一组。');
+  }
+  if (Object.keys(equipmentFilters).length && isGemMode) {
+    groupError('装备属性筛选', '装备属性筛选不适用于技能宝石。');
+  } else if (hasWeaponEquipmentFilters && spec?.category && !/^weapon(?:\.|$)/.test(spec.category)) {
     groupError('武器伤害筛选', '平均伤害与 DPS 筛选适用于武器，请切换到武器类别或清空这些条件。');
+  } else if (hasDefenceEquipmentFilters && spec?.category && !ARMOUR_DEFENCE_CATEGORIES.has(spec.category)) {
+    groupError('防具防御值筛选', '总护甲值与总闪避值筛选适用于头盔、胸甲、手套、鞋子和盾类装备，请切换装备类别或清空这些条件。');
   }
 
   if (isGemMode) {

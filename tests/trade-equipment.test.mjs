@@ -74,6 +74,21 @@ test('weapon damage uses native equipment filters and preserves decimals, zero a
   assert.match(compiled.copyChecklist, /元素 DPS <= 0/);
 });
 
+test('armour categories compile total armour and evasion through native equipment filters', () => {
+  const equipmentFilters = { ar: { min: '1200', max: '' }, ev: { min: 450, max: 900 } };
+  const compiled = compileTradeLink({ ...spec, category: 'armour.chest', equipmentFilters }, ctx);
+  const expected = { ar: { min: 1200 }, ev: { min: 450, max: 900 } };
+  assert.equal(compiled.ready, true);
+  assert.deepEqual(compiled.appliedSummary.equipmentFilters, expected);
+  assert.deepEqual(compiled.queryPayload.query.filters.equipment_filters, { filters: expected });
+  assert.deepEqual(JSON.parse(new URL(compiled.tradeUrl).searchParams.get('q')), compiled.queryPayload);
+  assert.match(compiled.copyChecklist, /总护甲值 >= 1200/);
+  assert.match(compiled.copyChecklist, /总闪避值 >= 450, <= 900/);
+  const shield = compileTradeLink({ ...spec, category: 'armour.shield', equipmentFilters: { ev: { min: 300 } } }, ctx);
+  assert.equal(shield.ready, true);
+  assert.deepEqual(shield.queryPayload.query.filters.equipment_filters.filters.ev, { min: 300 });
+});
+
 test('native weapon bounds stay independent of affix weighting, exclusions and unique searches', () => {
   for (const statGroupType of ['and', 'count', 'if', 'not', 'weight', 'weight2']) {
     const compiled = compileTradeLink({ ...spec, statGroupType, equipmentFilters: { dps: { min: 1000 } },
@@ -99,6 +114,11 @@ test('malformed, negative, reversed and incompatible weapon bounds block links e
     { equipmentFilters: { edps: { min: false } } }, { equipmentFilters: { damage: { min: 11, max: 10 } } },
     { equipmentFilters: { unsupported: { min: 1 } } },
     { category: 'armour.boots', equipmentFilters: { dps: { min: 1 } } },
+    { category: 'weapon.twosword', equipmentFilters: { ar: { min: 1 } } },
+    { category: 'armour.focus', equipmentFilters: { ev: { min: 1 } } },
+    { category: 'armour.quiver', equipmentFilters: { ev: { min: 1 } } },
+    { category: 'accessory.ring', equipmentFilters: { ar: { min: 1 } } },
+    { equipmentFilters: { dps: { min: 1 }, ev: { min: 1 } } },
     { isGem: true, category: 'gem', equipmentFilters: { dps: { min: 1 } } },
   ]) {
     const compiled = compileTradeLink({ ...spec, ...invalid, allowDropUnresolved: true }, ctx);
@@ -128,6 +148,22 @@ test('wishlist reload recompiles old caches and retains editable native damage b
   assert.equal(restored.compiled.appliedSummary.equipmentFilters.dps.min, 1211.34);
   const updated = await upsertTradeWishlistItem(localCtx, { id: item.id, spec: { ...restored.spec, equipmentFilters: {} } });
   assert.deepEqual(updated.item.compiled.appliedSummary.equipmentFilters, {});
+});
+
+test('wishlist reload preserves armour total filters and recompiles them after save', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-armour-equipment-'));
+  const storePath = join(dataDir, '.trade-wishlist.json');
+  t.after(async () => { await unlink(storePath); await rmdir(dataDir); });
+  const localCtx = { ...ctx, dataDir };
+  const equipmentFilters = { ar: { min: 1200 }, ev: { min: 500, max: 850 } };
+  const { item } = await upsertTradeWishlistItem(localCtx, {
+    spec: { ...spec, category: 'armour.chest', equipmentFilters },
+  });
+  const restored = (await listTradeWishlist(localCtx)).items.find(row => row.id === item.id);
+  assert.deepEqual(restored.spec.equipmentFilters, equipmentFilters);
+  assert.deepEqual(restored.compiled.appliedSummary.equipmentFilters, equipmentFilters);
+  const query = JSON.parse(new URL(restored.compiled.tradeUrl).searchParams.get('q'));
+  assert.deepEqual(query.query.filters.equipment_filters.filters, equipmentFilters);
 });
 
 test('native damage alone is an effective batch search target', () => {

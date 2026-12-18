@@ -84,9 +84,16 @@ const TRADE_UI = {
     gemLevelLbl: '寶石等級',
     gemQualityLbl: '寶石品質 %',
     gemSocketsLbl: '輔助孔數 ≥',
-    weaponHeading: '武器傷害',
-    weaponFilters: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    weaponHeading: '武器傷害篩選',
+    defenceHeading: '防具防禦值篩選',
+    equipmentHeading: '裝備屬性篩選',
+    equipmentBadge: '原生裝備篩選',
+    equipmentActiveCount: n => `已設 ${n} 項`,
+    equipmentClearBtn: '清空屬性',
+    equipmentFilters: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS', ar: '總護甲值', ev: '總閃避值' },
     weaponHint: '填寫武器面板的彙總值。DPS = 平均傷害 × 每秒攻擊次數。搜尋結果以官方標註的品質口徑為準。',
+    defenceHint: '按官方裝備屬性中的總護甲值或總閃避值篩選，數值上下限直接寫入裝備篩選條件。',
+    equipmentHint: '先選擇裝備類別，再填寫該類別適用的裝備屬性篩選條件。',
     addedDamageSum: '按點傷合計篩選',
     addedDamageSummary: (min, max, average) => `已選詞綴附加傷害合計 ${min}–${max} · 平均 ${average}`,
     addedDamageUnknown: count => `已選 ${count} 條附加傷害詞綴`,
@@ -291,9 +298,16 @@ const TRADE_UI = {
     gemLevelLbl: '宝石等级',
     gemQualityLbl: '宝石品质 %',
     gemSocketsLbl: '辅助孔数 ≥',
-    weaponHeading: '武器伤害',
-    weaponFilters: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    weaponHeading: '武器伤害筛选',
+    defenceHeading: '防具防御值筛选',
+    equipmentHeading: '装备属性筛选',
+    equipmentBadge: '原生装备筛选',
+    equipmentActiveCount: n => `已设 ${n} 项`,
+    equipmentClearBtn: '清空属性',
+    equipmentFilters: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS', ar: '总护甲值', ev: '总闪避值' },
     weaponHint: '填写武器面板的汇总值。DPS = 平均伤害 × 每秒攻击次数。搜索结果以官方标注的品质口径为准。',
+    defenceHint: '按官方装备属性中的总护甲值或总闪避值筛选，数值上下限直接写入装备筛选条件。',
+    equipmentHint: '先选择装备类别，再填写该类别适用的装备属性筛选条件。',
     addedDamageSum: '按点伤合计筛选',
     addedDamageSummary: (min, max, average) => `已选词缀附加伤害合计 ${min}–${max} · 平均 ${average}`,
     addedDamageUnknown: count => `已选 ${count} 条附加伤害词缀`,
@@ -498,9 +512,16 @@ const TRADE_UI = {
     gemLevelLbl: 'Gem Level',
     gemQualityLbl: 'Gem Quality %',
     gemSocketsLbl: 'Gem Sockets ≥',
-    weaponHeading: 'Weapon Damage',
-    weaponFilters: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS' },
+    weaponHeading: 'Weapon Damage Filters',
+    defenceHeading: 'Armour Defence Filters',
+    equipmentHeading: 'Equipment Property Filters',
+    equipmentBadge: 'Native Filters',
+    equipmentActiveCount: n => `${n} active`,
+    equipmentClearBtn: 'Clear',
+    equipmentFilters: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS', ar: 'Total Armour', ev: 'Total Evasion' },
     weaponHint: 'Use weapon property totals. DPS = average damage × attacks per second. Follow the quality basis shown on official results.',
+    defenceHint: 'Filter by the official total armour or evasion property. Bounds are sent as native equipment filters.',
+    equipmentHint: 'Choose an equipment category, then enter supported property bounds for that category.',
     addedDamageSum: 'Filter by Added Damage Sum',
     addedDamageSummary: (min, max, average) => `Selected affixes add ${min}–${max} damage · average ${average}`,
     addedDamageUnknown: count => `${count} added damage affixes selected`,
@@ -702,9 +723,31 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   let gemSearchTimer = null;
   const isGemDraft = () => Boolean(draft && (draft.isGem || String(draft.category || '').startsWith('gem')));
   const isWeaponDraft = () => Boolean(draft && !isGemDraft() && (!draft.category || /^weapon(?:\.|$)/.test(draft.category)));
+  const isArmourDraft = () => Boolean(draft && !isGemDraft() && [
+    'armour.helmet', 'armour.chest', 'armour.gloves', 'armour.boots',
+    'armour.shield', 'armour.buckler',
+  ].includes(draft.category));
 
-  function clearIncompatibleWeaponFilters() {
-    if (!isWeaponDraft()) delete draft.equipmentFilters;
+  function clearIncompatibleEquipmentFilters() {
+    if (!draft?.equipmentFilters) return;
+    if (isGemDraft()) {
+      delete draft.equipmentFilters;
+      return;
+    }
+    if (!draft.category) {
+      delete draft.equipmentFilters.ar;
+      delete draft.equipmentFilters.ev;
+      if (!Object.keys(draft.equipmentFilters).length) delete draft.equipmentFilters;
+      return;
+    }
+    const weaponCategory = isWeaponDraft();
+    const armourCategory = isArmourDraft();
+    for (const key of Object.keys(draft.equipmentFilters)) {
+      if ((weaponCategory && ['ar', 'ev'].includes(key))
+        || (armourCategory && ['damage', 'dps', 'pdps', 'edps'].includes(key))
+        || (!weaponCategory && !armourCategory)) delete draft.equipmentFilters[key];
+    }
+    if (!Object.keys(draft.equipmentFilters).length) delete draft.equipmentFilters;
   }
   let baseBrowserOpen = false;
   let activeBaseSubType = '';
@@ -1052,6 +1095,34 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     pillsEl.replaceChildren(...pills);
   }
 
+  function syncEquipmentPanelState() {
+    const t = ui();
+    const equipmentPanel = $('trade-equipment-panel');
+    if (!equipmentPanel) return;
+    const weaponDraft = isWeaponDraft();
+    const armourDraft = isArmourDraft();
+    equipmentPanel.dataset.mode = weaponDraft ? 'weapon' : armourDraft ? 'armour' : '';
+    const visibleKeys = weaponDraft ? ['damage', 'dps', 'pdps', 'edps'] : armourDraft ? ['ar', 'ev'] : [];
+    let activeCount = 0;
+    for (const key of ['damage', 'dps', 'pdps', 'edps', 'ar', 'ev']) {
+      const f = draft?.equipmentFilters?.[key];
+      const hasVal = visibleKeys.includes(key) && (f?.min != null || f?.max != null);
+      if (hasVal) activeCount++;
+      const card = equipmentPanel.querySelector(`.trade-equipment-field[data-equip-key="${key}"]`);
+      if (card) card.classList.toggle('is-active', Boolean(hasVal));
+    }
+    const badge = $('trade-equipment-badge');
+    if (badge) {
+      badge.textContent = activeCount > 0 ? t.equipmentActiveCount(activeCount) : t.equipmentBadge;
+      badge.classList.toggle('is-has-values', activeCount > 0);
+    }
+    const clearBtn = $('trade-equipment-clear');
+    if (clearBtn) {
+      clearBtn.textContent = t.equipmentClearBtn;
+      clearBtn.hidden = activeCount === 0;
+    }
+  }
+
   function renderItemBanner() {
     if (!draft) return;
     const l = lang();
@@ -1103,10 +1174,15 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     renderItemPills();
 
-    $('trade-weapon-panel').hidden = !isWeaponDraft();
-    $('trade-weapon-heading').textContent = t.weaponHeading;
-    $('trade-weapon-hint').textContent = t.weaponHint;
-    for (const [key, label] of Object.entries(t.weaponFilters)) {
+    const weaponDraft = isWeaponDraft();
+    const armourDraft = isArmourDraft();
+    const equipmentPanel = $('trade-equipment-panel');
+    equipmentPanel.hidden = !(weaponDraft || armourDraft);
+    $('trade-weapon-fields').hidden = !weaponDraft;
+    $('trade-defence-fields').hidden = !armourDraft;
+    $('trade-equipment-heading').textContent = weaponDraft ? t.weaponHeading : t.defenceHeading;
+    $('trade-equipment-hint').textContent = weaponDraft ? t.weaponHint : t.defenceHint;
+    for (const [key, label] of Object.entries(t.equipmentFilters)) {
       $(`trade-lbl-${key}`).textContent = label;
       for (const bound of ['min', 'max']) {
         const input = $(`trade-${key}-${bound}`);
@@ -1116,6 +1192,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         input.setAttribute('aria-label', `${label} ${boundLabel}`);
       }
     }
+    syncEquipmentPanelState();
 
     // Toggle gem-specific vs gear-specific UI panels cleanly
     const gemPanel = $('trade-gem-panel');
@@ -1974,7 +2051,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       draft.uniqueName = detail.name;
       draft.baseName = detail.baseName;
       draft.category = detail.category || draft.category;
-      clearIncompatibleWeaponFilters();
+      clearIncompatibleEquipmentFilters();
       draft.limitBaseType = true;
       draft.lockPoolSlug = false;
       draft.slug = null;
@@ -2302,7 +2379,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.isUnique = false;
     draft.uniqueName = null;
     draft.category = base.category || draft.category;
-    clearIncompatibleWeaponFilters();
+    clearIncompatibleEquipmentFilters();
     draft.baseName = base.name;
     draft.limitBaseType = true;
     draft.lockPoolSlug = false;
@@ -2669,7 +2746,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.category = $('trade-category').value || null;
     const enteringGem = String(draft.category || '').startsWith('gem');
     draft.isGem = enteringGem;
-    clearIncompatibleWeaponFilters();
+    clearIncompatibleEquipmentFilters();
     const gemSearchEl = $('trade-gem-search');
     const gemResultsEl = $('trade-gem-results');
     if (!enteringGem) {
@@ -2802,18 +2879,39 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       scheduleCompile();
     });
   }
-  for (const key of ['damage', 'dps', 'pdps', 'edps']) {
+  for (const key of ['damage', 'dps', 'pdps', 'edps', 'ar', 'ev']) {
     for (const bound of ['min', 'max']) {
       const input = $(`trade-${key}-${bound}`);
       input.addEventListener('input', () => {
-        if (!isWeaponDraft()) return;
+        if (!draft || isGemDraft()) return;
+        if (['ar', 'ev'].includes(key) ? (!isArmourDraft() && Boolean(draft.category))
+          : (!isWeaponDraft() && Boolean(draft.category))) return;
         draft.equipmentFilters ??= {};
         draft.equipmentFilters[key] ??= {};
         draft.equipmentFilters[key][bound] = readNumericInput(input);
+        if (draft.equipmentFilters[key].min == null && draft.equipmentFilters[key].max == null) {
+          delete draft.equipmentFilters[key];
+        }
+        if (draft.equipmentFilters && !Object.keys(draft.equipmentFilters).length) {
+          delete draft.equipmentFilters;
+        }
+        syncEquipmentPanelState();
         scheduleCompile();
       });
     }
   }
+  $('trade-equipment-clear')?.addEventListener('click', () => {
+    if (!draft || isGemDraft()) return;
+    delete draft.equipmentFilters;
+    for (const key of ['damage', 'dps', 'pdps', 'edps', 'ar', 'ev']) {
+      for (const bound of ['min', 'max']) {
+        const input = $(`trade-${key}-${bound}`);
+        if (input) input.value = '';
+      }
+    }
+    syncEquipmentPanelState();
+    scheduleCompile();
+  });
   $('trade-open-base-browser').addEventListener('click', () => setBaseBrowserOpen(!baseBrowserOpen));
   $('trade-close-base-browser').addEventListener('click', () => setBaseBrowserOpen(false));
   $('trade-base-filter').addEventListener('input', () => {
