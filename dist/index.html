@@ -433,6 +433,11 @@
         <div class="panel-title">
           <div><h2 id="tree-heading">被动天赋</h2><p id="tree-summary"></p></div>
           <div class="tree-controls">
+            <div id="tree-route-modes" class="segmented tree-route-modes" role="group" aria-label="天赋路线显示" hidden>
+              <button id="tree-route-current" data-tree-route-view="current" type="button" aria-pressed="false">仅自己</button>
+              <button id="tree-route-reference" data-tree-route-view="reference" type="button" aria-pressed="false">仅参考</button>
+              <button id="tree-route-all" class="active" data-tree-route-view="all" type="button" aria-pressed="true">全部</button>
+            </div>
             <button class="button" id="tree-out" aria-label="缩小">−</button>
             <button class="button" id="tree-in" aria-label="放大">+</button>
             <button class="button" id="tree-reset">聚焦职业</button>

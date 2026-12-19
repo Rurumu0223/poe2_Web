@@ -562,6 +562,11 @@ select { color: var(--text); background: #192226; border: 1px solid var(--border
 #current-tree .panel-title { flex-wrap: wrap; }
 .tree-controls { display: flex; flex-wrap: wrap; gap: 5px; }
 .tree-controls .button { font-size: .78rem; padding: .38rem .65rem; }
+.tree-route-modes { align-self: center; }
+.tree-route-modes[hidden] { display: none; }
+.tree-route-modes button { white-space: nowrap; }
+.tree-route-modes #tree-route-current.active { color: #ffc3ce; background: #48272e; }
+.tree-route-modes #tree-route-reference.active { color: #d8c9ff; background: #352a4a; }
 .tree-key { position: absolute; left: 13px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; max-width: calc(100% - 26px); color: var(--text); background: #121c1feb; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; pointer-events: none; font-size: .76rem; }
 .tree-key span { display: inline-flex; align-items: center; gap: 6px; }
 .tree-key i { width: 16px; height: 3px; background: #e4bb69; border-radius: 5px; }

@@ -15,6 +15,12 @@ const cap = (value, low, high) => Math.max(low, Math.min(high, value));
 const edgeKey = (from, to) => Math.min(from, to) + '/' + Math.max(from, to);
 const allocationMask = mode => mode === 1 ? 1 : mode === 2 ? 2 : 3;
 
+export function passiveTreeRouteVisibility(view = 'all') {
+  if (view === 'current') return [true, false];
+  if (view === 'reference') return [false, true];
+  return [true, true];
+}
+
 function bounds(nodes) {
   const xs = nodes.map(node => node.x);
   const ys = nodes.map(node => node.y);
@@ -118,6 +124,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   let comparing = false;
   let comparable = false;
   let differentOnly = false;
+  let routeView = 'all';
   let benefitScope = 'all';
   let pinnedBenefit;
   let shownRow;
@@ -152,6 +159,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const routes = routeColors.map(colors => colors.map(() => new Path2D()));
     const accents = routeColors.map(colors => colors.map(() => new Path2D()));
     const routeNodes = new Set();
+    const visibleSides = passiveTreeRouteVisibility(routeView);
     for (const edge of graph.edges) {
       const [x, y] = transform(edge.start);
       const [tx, ty] = transform(edge.end);
@@ -159,14 +167,15 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       if (Math.max(x, tx) < -padding || Math.max(y, ty) < -padding ||
         Math.min(x, tx) > width + padding || Math.min(y, ty) > height + padding) continue;
       const [left, right] = edge.modes;
-      const highlightedCurrent = highlightedEdges[0].has(edge.key);
-      const highlightedReference = highlightedEdges[1].has(edge.key);
+      const highlightedCurrent = visibleSides[0] && highlightedEdges[0].has(edge.key);
+      const highlightedReference = visibleSides[1] && highlightedEdges[1].has(edge.key);
       if (highlightedCurrent || highlightedReference) {
         routeNodes.add(edge.start.id);
         routeNodes.add(edge.end.id);
       }
       if (!left && !right) appendEdge(inactive, edge, x, y, tx, ty);
       for (const side of [0, 1]) {
+        if (!visibleSides[side]) continue;
         const mask = edge.modes[side];
         if (!mask) continue;
         const mode = mask === 3 ? 0 : mask;
@@ -200,6 +209,14 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function nodeSides(id) {
     return membership.get(id);
+  }
+
+  function nodeSideForView(id) {
+    const sides = nodeSides(id) ?? [false, false];
+    const preferred = routeView === 'reference' ? 1 : 0;
+    if (sides[preferred]) return preferred;
+    if (sides[1 - preferred]) return 1 - preferred;
+    return preferred;
   }
 
   function nodeColor(id, side, highlighted = false) {
@@ -301,18 +318,20 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       context.fill(backdrop);
       stroke(backdrop, '#3f4c46', 1);
     }
-    const quietAlpha = highlightedNodes.some(ids => ids.size) ? .56 : 1;
+    const visibleSides = passiveTreeRouteVisibility(routeView);
+    const activeHighlights = highlightedNodes.map((ids, side) => visibleSides[side] ? ids : new Set());
+    const quietAlpha = activeHighlights.some(ids => ids.size) ? .56 : 1;
     const routeNodes = drawEdges(width, height, quietAlpha);
     const flashAlpha = selectedNode ? cap((selectedNode.flashUntil - time) / 350, 0, 1) : 0;
-    const flashingNode = flashAlpha > 0 ? selectedNode : null;
+    const flashingNode = flashAlpha > 0 && visibleSides[selectedNode?.side ?? 0] ? selectedNode : null;
     const highlighted = [];
     const sockets = [];
     for (const node of graph.nodes) {
-      const sides = nodeSides(node.id);
+      const sides = nodeSides(node.id).map((allocated, side) => allocated && visibleSides[side]);
       const [x, y] = transform(node);
       const radius = nodeRadius(node, sides.some(Boolean));
       if (x < -radius - 9 || y < -radius - 9 || x > width + radius + 9 || y > height + radius + 9) continue;
-      const emphasized = flashingNode?.id === node.id || highlightedNodes.some(ids => ids.has(node.id));
+      const emphasized = flashingNode?.id === node.id || activeHighlights.some(ids => ids.has(node.id));
       const opacity = emphasized || routeNodes.has(node.id) ? 1 : quietAlpha;
       const socket = jewelSockets.get(node.id);
       if (socket) sockets.push({ socket, x, y, radius, opacity, id: node.id });
@@ -324,11 +343,11 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     }
     for (const { socket, x, y, radius, opacity, id } of sockets) {
       context.globalAlpha = opacity;
-      drawJewelSocket(socket, x, y, radius, id);
+      drawJewelSocket(socket.map((entry, side) => visibleSides[side] ? entry : null), x, y, radius, id);
     }
     context.globalAlpha = 1;
     for (const { node, x, y, radius } of highlighted) {
-      const sides = highlightedNodes.map(ids => ids.has(node.id));
+      const sides = activeHighlights.map(ids => ids.has(node.id));
       context.save();
       context.shadowBlur = 10;
       sides.forEach((on, side) => {
@@ -380,7 +399,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     selectedNode = null;
     canvas.removeAttribute('aria-description');
     const start = graph.nodeMap.get(graphTrees[0]?.classStart ?? graphTrees[1]?.classStart);
-    const allocated = comparing ? graph.nodes.filter(node => nodeSides(node.id).some(Boolean)) : [];
+    const visibleSides = passiveTreeRouteVisibility(routeView);
+    const allocated = comparing ? graph.nodes.filter(node => nodeSides(node.id).some((on, side) => on && visibleSides[side])) : [];
     if (overview) fitTo(graph.nodes, .65);
     else if (allocated.length > 1) fitTo(allocated, .25);
     else if (!start) fitTo(graph.nodes, .65);
@@ -659,11 +679,40 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     renderBenefits();
   }
 
+  function syncRouteControls() {
+    const visibleSides = passiveTreeRouteVisibility(routeView);
+    for (const [view, id] of [['current', 'tree-route-current'], ['reference', 'tree-route-reference'], ['all', 'tree-route-all']]) {
+      const selected = routeView === view;
+      $(id).classList.toggle('active', selected);
+      $(id).setAttribute('aria-pressed', String(selected));
+    }
+    $('tree-route-modes').hidden = !(comparing && graphTrees[0] && graphTrees[1]);
+    $('tree-current-key').hidden = !(comparing && graphTrees[0] && visibleSides[0]);
+    $('tree-reference-key').hidden = !(graphTrees[1] && visibleSides[1]);
+    $('tree-shared-key').hidden = !(visibleSides[0] && visibleSides[1]
+      && graph.edges.some(({ modes }) => modes[0] && modes[1]));
+  }
+
+  function changeRouteView(value) {
+    if (!['current', 'reference', 'all'].includes(value)) return;
+    routeView = value;
+    syncRouteControls();
+    pinnedBenefit = null;
+    selectedNode = null;
+    showSources(null);
+    highlight();
+    reset(camera.overview);
+  }
+
   function render(current, reference, compare, socketed, force = false) {
     const lang = getLang?.() ?? 'tw';
     const next = [current, compare ? reference : null];
     if (!force && trees[0] === next[0] && trees[1] === next[1] && comparing === compare && renderedLang === lang) return;
-    if (trees[0] !== next[0] || trees[1] !== next[1]) benefitScope = 'all';
+    const treesChanged = trees[0] !== next[0] || trees[1] !== next[1];
+    if (treesChanged) {
+      benefitScope = 'all';
+      routeView = 'all';
+    }
     renderedLang = lang;
     trees = next;
     comparing = compare;
@@ -695,9 +744,6 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       return loadedImages.get(url);
     });
     $('tree-empty').hidden = graph.nodes.length > 0;
-    $('tree-reference-key').hidden = !graphTrees[1];
-    $('tree-shared-key').hidden = !graph.edges.some(({ modes }) => modes[0] && modes[1]);
-    $('tree-current-key').hidden = !compare || !graphTrees[0];
     $('tree-common-key').hidden = !graphTrees.some(Boolean);
     for (const mode of [1, 2]) {
       $('tree-weapon' + mode + '-key').hidden = !allocations.some(nodes => [...nodes.values()].some(node => node.weaponMode === mode));
@@ -710,6 +756,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
         next[1] ? '参照 ' + pointCount(next[1]) : '导入参照后显示第二条路线',
         next[1] && !graphTrees[1] ? '参照路线无法叠加（坐标或版本不兼容）' : ''].filter(Boolean).join(' ｜ ')
       : current ? pointCount(current) + ' · 可拖动查看' : '未读取到天赋数据';
+    syncRouteControls();
     changeMode(compare && current && next[1] ? differentOnly : false);
     if (!compare) $('tree-benefit-note').textContent = '武器组 1 为红色、武器组 2 为绿色，共用天赋为金色。点击分类筛选收益。';
     reset();
@@ -763,17 +810,17 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       };
       return renderTip({
         title: '天赋宝珠',
-        sections: socket.flatMap((jewel, side) => jewel ? [{
+        sections: socket.flatMap((jewel, side) => jewel && passiveTreeRouteVisibility(routeView)[side] ? [{
           title: sideLabels[side] + ' · ' + (jewel.item.names?.[lang] ?? jewelName(jewel.item)),
           entries: formatSocketMods(jewel.item),
         }] : []),
       }, event.clientX, event.clientY);
     }
     const [left, right] = nodeSides(node.id);
-    const side = !left && (right || !graphTrees[0]) ? 1 : 0;
+    const side = nodeSideForView(node.id);
     const lang = getLang?.() ?? 'tw';
     const main = nodeDetails(trees[side], node, node.id, lang);
-    const other = left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
+    const other = routeView === 'all' && left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
     const changes = other && (String(main.stats) !== String(other.stats) || main.weaponMode !== other.weaponMode);
     const scopeName = details => details.ascendancy ? '升华' : ['共用天赋', '武器组 1', '武器组 2'][details.weaponMode];
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
@@ -806,6 +853,9 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   new ResizeObserver(() => reset(camera.overview, true)).observe(canvas);
   $('tree-all').addEventListener('click', () => changeMode(false));
   $('tree-different').addEventListener('click', () => changeMode(true));
+  for (const button of $('tree-route-modes').querySelectorAll('[data-tree-route-view]')) {
+    button.addEventListener('click', () => changeRouteView(button.dataset.treeRouteView));
+  }
   $('tree-out').addEventListener('click', () => zoom(.78));
   $('tree-in').addEventListener('click', () => zoom(1.28));
   $('tree-reset').addEventListener('click', () => reset());
@@ -840,10 +890,9 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     if (!drag.moved) {
       const node = nearNode(event);
       if (node) {
-        const [left, right] = nodeSides(node.id);
         const socket = jewelSockets.get(node.id);
-        let side = !left && (right || !graphTrees[0]) ? 1 : 0;
-        if (socket) side = socket[1] && (!socket[0] || event.offsetX >= transform(node)[0]) ? 1 : 0;
+        let side = nodeSideForView(node.id);
+        if (socket && routeView === 'all') side = socket[1] && (!socket[0] || event.offsetX >= transform(node)[0]) ? 1 : 0;
         focusNode(node.id, side);
         inspect(node, event, { pin: true });
       } else {

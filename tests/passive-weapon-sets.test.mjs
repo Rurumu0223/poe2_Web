@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { allocatedPassiveIds, benefitDisplay, collectTreeNodes, passiveBenefitRows, passivePointCounts } from '../dist/passive-data.js';
+import { passiveTreeRouteVisibility } from '../dist/passive-tree.js';
 
 function fixture() {
   return {
@@ -55,4 +56,11 @@ test('point counters prefer PoB supplied budgets and retain zero as a valid coun
   const tree = fixture();
   tree.points = { used: 97, ascUsed: 8, weaponSets: [{ used: 0 }, { used: 12 }] };
   assert.deepEqual(passivePointCounts(tree), { common: 97, weapon1: 0, weapon2: 12, ascendancy: 8 });
+});
+
+test('dual-tree route visibility isolates current, reference, and combined comparison views', () => {
+  assert.deepEqual(passiveTreeRouteVisibility('current'), [true, false]);
+  assert.deepEqual(passiveTreeRouteVisibility('reference'), [false, true]);
+  assert.deepEqual(passiveTreeRouteVisibility('all'), [true, true]);
+  assert.deepEqual(passiveTreeRouteVisibility('unknown'), [true, true]);
 });
