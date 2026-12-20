@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
+import { translateUniqueSentences } from './unique-l10n.mjs';
 import { fetchSingleSlug, mergePreviousSlugRecords, poe2dbAffixPage } from './scripts/sync-poe2db.mjs';
-import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, withL10nWrite } from './l10n-store.mjs';
-import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
+import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
+import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks, plainTradeText, tradeRolls, tradeSkeleton } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
 import { resolveItemEffects, sourceNames, sourceSlug } from './item-effects.mjs';
 
@@ -74,6 +75,7 @@ const typeFallbacks = {
 const dbCache = new Map();
 const basesIndexCache = new Map();
 const baseImplicitDictCache = new Map();
+const uniqueDisplayCache = new Map();
 
 const IMPLICIT_TOKEN_RE = /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)(\d+(?:\.\d+)?)/g;
 const IMPLICIT_PLACEHOLDER_RE = /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)#|([+-]?)(\d+(?:\.\d+)?)/g;
@@ -536,6 +538,7 @@ export function clearAffixCache() {
   dbCache.clear();
   basesIndexCache.clear();
   baseImplicitDictCache.clear();
+  uniqueDisplayCache.clear();
   clearGemPackCache();
 }
 
@@ -821,14 +824,73 @@ function buildTagKeys(rawTags, texts, match, isImplicit, origin) {
   return keys;
 }
 
-function resolveLocalizedLines(texts, match, engineDir, installRoot) {
+function loadUniqueDisplayTemplates({ rootDir, dataDir }) {
+  const key = JSON.stringify([rootDir, dataDir]);
+  if (uniqueDisplayCache.has(key)) return uniqueDisplayCache.get(key);
+  const templates = new Map();
+  for (const [path] of l10nFileCandidates(rootDir, dataDir, TRADE_MAPPING_FILE)) {
+    if (!existsSync(path)) continue;
+    try {
+      const { stats } = JSON.parse(gunzipSync(readFileSync(path)));
+      if (!Array.isArray(stats) || !stats.length) continue;
+      for (const row of stats) {
+        if (typeof row?.en !== 'string' || row.opt || !['explicit', 'implicit'].includes(row.d)) continue;
+        const key = row.d + ':' + tradeSkeleton(row.en);
+        if (!templates.has(key)) templates.set(key, []);
+        templates.get(key).push(row);
+      }
+      break;
+    } catch { /* try the next data generation */ }
+  }
+  uniqueDisplayCache.set(key, templates);
+  return templates;
+}
+
+function fixedDisplayNumbers(text) {
+  return [...plainTradeText(text).matchAll(/(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?![A-Za-z0-9_])/g)]
+    .map(match => Number(match[0])).sort((a, b) => a - b).join(',');
+}
+
+function translateUniqueTradeLine(line, lang, ctx, domain) {
+  const key = domain + ':' + tradeSkeleton(line);
+  const candidates = loadUniqueDisplayTemplates(ctx).get(key) ?? [];
+  const translations = new Set();
+  for (const row of candidates) {
+    const rolls = tradeRolls(row.en, line);
+    if (!rolls) continue;
+    // Use only unambiguous numeric bindings. Multiple placeholders can be
+    // reordered in localized text, and fixed numbers can express conditions.
+    const localized = row[lang];
+    if (rolls.length > 1 || !/\p{Script=Han}/u.test(localized ?? '')
+      || (localized.match(/#/g)?.length ?? 0) !== rolls.length
+      || fixedDisplayNumbers(row.en) !== fixedDisplayNumbers(localized)) return null;
+    let rendered = localized;
+    if (rolls.length) {
+      const [[lo, hi]] = rolls;
+      const enSign = row.en.match(/([+-])#/)?.[1];
+      const localizedSign = localized.match(/([+-])#/)?.[1];
+      if (lo !== hi || !Number.isFinite(lo) || (enSign === '+' && lo < 0) || (enSign === '-' && lo > 0)
+        || (localizedSign === '+' && lo < 0) || (localizedSign === '-' && lo > 0)) return null;
+      rendered = localized.replace('#', String(localizedSign ? Math.abs(lo) : lo));
+    }
+    translations.add(rendered);
+  }
+  return translations.size === 1 ? translations.values().next().value : null;
+}
+
+function resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay) {
   const en = texts;
+  const localize = (line, lang) => {
+    const pobText = translateStatFallback(engineDir, installRoot, line, lang, uniqueDisplay?.ctx);
+    if (!uniqueDisplay || /\p{Script=Han}/u.test(pobText)) return pobText;
+    return translateUniqueTradeLine(line, lang, uniqueDisplay.ctx, uniqueDisplay.domain) ?? pobText;
+  };
   let tw = match?.entry?.twTemplate ? fillLocalizedTemplate(match.entry.twTemplate, match.values) : null;
   let cn = match?.entry?.cnTemplate ? fillLocalizedTemplate(match.entry.cnTemplate, match.values) : null;
-  if (!tw) tw = texts.map(line => translateStatFallback(engineDir, installRoot, line, 'tw'));
+  if (!tw) tw = texts.map(line => localize(line, 'tw'));
   if (!cn) {
     cn = texts.map((line, index) => {
-      const direct = translateStatFallback(engineDir, installRoot, line, 'cn');
+      const direct = localize(line, 'cn');
       if (direct !== line) return direct;
       if (tw[index] && tw[index] !== line) return foldToSimplified(tw[index], installRoot);
       return line;
@@ -849,7 +911,7 @@ function extractLineNumbers(lines) {
   return nums;
 }
 
-function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot, origin = craftOrigin(rawTags, match) }) {
+function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot, uniqueDisplay, origin = craftOrigin(rawTags, match) }) {
   const entry = match?.entry;
   const tagKeys = buildTagKeys(rawTags, texts, match, isImplicit, origin);
   const tagsByLang = {
@@ -857,7 +919,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     cn: tagKeys.map(k => tagI18n[k].cn),
     en: tagKeys.map(k => tagI18n[k].en),
   };
-  const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot);
+  const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay);
   const values = Array.isArray(match?.values) && match.values.length
     ? match.values.map(Number).filter(Number.isFinite)
     : extractLineNumbers(texts);
@@ -927,6 +989,8 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
   const parsed = resolveItemEffects(raw, { db, slug, type: item.type, installRoot, bonded });
   const isJewel = item.type === 'Jewel' || jewelSlugPattern.test(slug ?? '');
   const isUnique = item.rarity === 'UNIQUE';
+  const uniqueDisplayFor = (domain, tags) => isUnique && tags.every(tag => tag === 'implicit' || tag === 'corrupted')
+    ? { domain, ctx: { rootDir, dataDir } } : null;
   const compiledClass = !isUnique ? getCompiledClass(db, slug) : null;
   const uniqueName = isUnique ? (item.title || item.name) : null;
   const baseDbUrls = dbUrlsFor(item.baseName);
@@ -948,6 +1012,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       texts: [imp.text],
       rawTags: imp.tags,
       match: impMatch,
+      uniqueDisplay: uniqueDisplayFor('implicit', imp.tags),
       isJewel,
       isImplicit: true,
       slug: isUnique ? null : slug,
@@ -970,6 +1035,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         texts: [exp.text],
         rawTags: exp.tags,
         match: null,
+        uniqueDisplay: uniqueDisplayFor('explicit', exp.tags),
         isJewel,
         isImplicit: false,
         slug: null,
@@ -979,6 +1045,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         installRoot,
       }));
     }
+    translateUniqueSentences(groups.others);
   } else {
     const list = parsed.explicitEntries;
     let i = 0;

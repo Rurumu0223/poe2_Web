@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { jewelModsByLang } from '../dist/jewel-compare.js';
+import { translateStatFallback } from '../l10n.mjs';
+import { clearAffixCache, enrichItemAffixes } from '../mod-affixes.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, searchTradeStats } from '../trade-search.mjs';
+
+const rootDir = fileURLToPath(new URL('..', import.meta.url));
+const ctx = { baseRoot: rootDir };
+const tradeFile = 'trade2-mapping.json.gz';
+
+function uniqueItem(title, baseName, type, lines, implicitCount = 0) {
+  return { rarity: 'UNIQUE', title, baseName, type, raw: [`Implicits: ${implicitCount}`, ...lines].join('\n') };
+}
+
+test('all 97 named affinity options keep distinct English identities, Chinese names and Trade2 IDs', () => {
+  const { stats } = JSON.parse(gunzipSync(readFileSync(join(rootDir, 'l10n', tradeFile))));
+  const options = stats.filter(row => row.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(row.en));
+  assert.equal(options.length, 97);
+
+  for (const [lang, query] of [['cn', '亲和词缀'], ['tw', '親和詞綴'], ['en', 'Affinity']]) {
+    const result = searchTradeStats(ctx, { query, domain: 'explicit', limit: 80 });
+    const page2 = searchTradeStats(ctx, { query, domain: 'explicit', limit: 80, offset: result.nextOffset });
+    const byId = new Map([...result.items, ...page2.items].map(row => [row.id, row]));
+    const displayNames = new Set();
+    for (const row of options) {
+      const hit = byId.get(row.id);
+      assert.equal(hit?.texts.en, row.en);
+      displayNames.add(hit.texts[lang]);
+      if (lang !== 'en') assert.ok(!/Affinity/.test(hit.texts[lang]), row.id);
+    }
+    assert.equal(displayNames.size, options.length);
+  }
+});
+
+test('an imported Pale Sovereign keeps the selected branches and never treats random grants as search options', () => {
+  const lines = [
+    'Grants Lesser Molten Affinity',
+    'Grants Moderate Molten Affinity',
+    'Grants Greater Molten Affinity',
+    'Grants a random Lesser Affinity',
+    'Grants a random Moderate Affinity',
+    'Grants (0-1) random Greater Affinity',
+    'Grants Lesser Unknown Affinity',
+  ];
+  const item = uniqueItem("Pale Sovereign's Demand", 'Diamond', 'Jewel', lines);
+  const enriched = enrichItemAffixes({ rootDir }, item);
+  assert.equal(enriched.names.tw, '蒼白君主的號令');
+  assert.equal(enriched.names.cn, '苍白王谕');
+  assert.deepEqual(enriched.affixData.groups.others.map(mod => mod.linesByLang.en[0]), lines);
+  const mods = enriched.affixData.groups.others;
+  assert.equal(mods[0].linesByLang.cn[0], '赋予次级熔火亲和词缀');
+  assert.equal(mods[1].linesByLang.tw[0], '賦予中階熔火親和詞綴');
+  assert.equal(mods[2].linesByLang.cn[0], '赋予高阶熔火亲和词缀');
+  assert.match(mods[3].linesByLang.cn[0], /1 个随机次级/);
+  assert.match(mods[4].linesByLang.tw[0], /1 個隨機中階/);
+  assert.match(mods[5].linesByLang.tw[0], /\(0-1\) 個隨機高階/);
+  assert.equal(mods[6].linesByLang.cn[0], lines[6]);
+  const single = uniqueItem(item.title, item.baseName, item.type, [lines[0]]);
+  const jewel = enrichItemAffixes({ rootDir }, single);
+  assert.deepEqual(jewelModsByLang(jewel, 'tw'), {
+    stats: [lines[0]], translated: ['賦予次級熔火親和詞綴'],
+  });
+
+  const draft = buildTradeDraftFromItem({ ...item, ...enriched }, { ctx, league: 'Standard' });
+  const ids = ['explicit.stat_1867001943|1', 'explicit.stat_3850797892|1', 'explicit.stat_2541588780|1'];
+  assert.deepEqual(draft.stats.map(row => row.statId), [...ids, null, null, null, null]);
+  assert.equal(draft.stats[0].officialTextByLang.en, lines[0]);
+  const compiled = compileTradeLink({
+    ...draft, stats: draft.stats.slice(0, 3).map(row => ({ ...row, enabled: true })),
+  }, ctx);
+  assert.deepEqual(compiled.queryPayload.query.stats[0].filters, ids.map(id => ({ id })));
+});
+
+test('unique display fallback preserves actual rolls, fixed constants and slot group', () => {
+  const lines = [
+    '34% increased Stun Buildup',
+    '1% more Unarmed Damage per 5 Strength',
+    '2% more Unarmed Damage per 5 Strength',
+    "Has 8 to 12 Physical damage, +3 to +4 per Boss's Face Broken",
+  ];
+  const item = uniqueItem('Facebreaker', 'Stocky Mitts', 'Gloves', lines);
+  const enriched = enrichItemAffixes({ rootDir }, item);
+  const { others } = enriched.affixData.groups;
+  assert.deepEqual(others.map(mod => mod.lines[0]), lines);
+  assert.deepEqual(others[0].linesByLang, { en: [lines[0]], tw: ['增加34%暈眩累積'], cn: ['增加34%晕眩累积'] });
+  assert.deepEqual(others[0].values, [34]);
+  assert.equal(others[0].affixType, 'other');
+  assert.equal(others[0].modId, null);
+  assert.match(others[1].linesByLang.cn[0], /5.*1%/);
+  assert.equal(others[2].linesByLang.cn[0], lines[2]);
+  assert.equal(others[3].linesByLang.cn[0], lines[3]);
+});
+
+test('PoB parameter IDs preserve reordered rolls, fixed conditions and signed values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-stats-l10n-'));
+  const locale = join(dir, 'Data', 'poe2', 'zh-rCN');
+  const path = join(locale, 'stats.json');
+  mkdirSync(locale, { recursive: true });
+  writeFileSync(path, JSON.stringify({ entries: {
+    "the enemy's Power for {1} seconds, up to a total of {0}": '上限 {0}，持续 {1} 秒',
+    'Adds 1 per {2} Items': '每 {2} 件物品增加 1',
+    '{0} to Accuracy Rating': '{0:+d} 命中值',
+    'Gain {1} Explosive Rhythm every {0} time you use a Grenade Skill': '每使用 {0} 次，获得 {1} 层',
+  } }));
+  t.after(() => {
+    clearAffixCache();
+    unlinkSync(path);
+    for (const target of [locale, join(dir, 'Data', 'poe2'), join(dir, 'Data'), dir]) rmdirSync(target);
+  });
+  const translate = text => translateStatFallback(dir, undefined, text, 'cn');
+  assert.equal(translate("the enemy's Power for 20 seconds, up to a total of 500"), '上限 500，持续 20 秒');
+  assert.equal(translate('Adds 1 per 4 Items'), '每 4 件物品增加 1');
+  assert.equal(translate('Adds 2 per 4 Items'), 'Adds 2 per 4 Items');
+  assert.equal(translate('+75 to Accuracy Rating'), '+75 命中值');
+  assert.equal(translate('-300 to Accuracy Rating'), '-300 命中值');
+  assert.equal(translate('Gain 1 Explosive Rhythm every 2 time you use a Grenade Skill'), '每使用 2 次，获得 1 层');
+});
+
+test('unique grant and reduction descriptions use the correct language, conditions and sign', () => {
+  const item = uniqueItem("Berek's Grip", 'Two-Stone Ring', 'Ring', [
+    'Hits against you have 47% reduced Critical Hit Chance while you are Chilled',
+    'Wind Skills which can be boosted by Elemental Ground Surfaces count',
+    'as being boosted by Shocked Ground',
+  ]);
+  const { others } = enrichItemAffixes({ rootDir }, item).affixData.groups;
+  assert.match(others[0].linesByLang.tw[0], /冰緩.*減少 47%/);
+  assert.match(others[1].linesByLang.tw[0], /疾風技能/);
+  assert.match(others[2].linesByLang.tw[0], /感電地面/);
+  const grantItem = uniqueItem('Sands of Silk', 'Silk Slippers', 'Boots', ['Grants Skill: Level 1 Sand Blink']);
+  const [grant] = enrichItemAffixes({ rootDir }, grantItem).affixData.groups.others;
+  assert.match(grant.linesByLang.cn[0], /1 沙之闪现/);
+  assert.match(grant.linesByLang.tw[0], /1 沙影之瞬/);
+});
+
+test('complete unique sentences retain per-line rolls and reject missing, unrelated or tagged fragments', () => {
+  const lines = [
+    'Wind Skills which can be boosted by Elemental Ground Surfaces have:',
+    '27% chance to count as being boosted by Ignited Ground,',
+    '35% chance to count as being boosted by Shocked Ground,',
+    '49% chance to count as being boosted by Chilled Ground',
+  ];
+  const localize = texts => enrichItemAffixes({ rootDir },
+    uniqueItem('The Taming', 'Prismatic Ring', 'Ring', texts)).affixData.groups.others;
+  const mods = localize(lines);
+  assert.deepEqual(mods.map(mod => mod.linesByLang.en[0]), lines);
+  assert.deepEqual(mods.map(mod => mod.values), [[], [27], [35], [49]]);
+  for (const lang of ['cn', 'tw']) {
+    assert.match(mods[0].linesByLang[lang][0], /元素地面/);
+    assert.match(mods[1].linesByLang[lang][0], /27%.*[点點]燃/);
+    assert.match(mods[2].linesByLang[lang][0], /35%.*感[电電]/);
+    assert.match(mods[3].linesByLang[lang][0], /49%.*冰[缓緩]/);
+  }
+  assert.equal(localize(lines.slice(0, 3))[0].linesByLang.cn[0], lines[0]);
+  assert.equal(localize([...lines.slice(0, 3), '{custom}' + lines[3]])[0].linesByLang.cn[0], lines[0]);
+  assert.equal(localize(['Has 4 Augment Sockets'])[0].linesByLang.tw[0], '具有 4 個增幅插槽');
+});
+
+test('unique display fallback separates domains, skips conflicts and reloads its cache', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-unique-l10n-'));
+  const cache = join(dir, '.l10n-cache');
+  const mapping = join(cache, tradeFile);
+  mkdirSync(cache);
+  t.after(() => {
+    clearAffixCache();
+    unlinkSync(mapping);
+    rmdirSync(cache);
+    rmdirSync(dir);
+  });
+
+  const en = '#% increased Test Value';
+  const mappings = [
+    { d: 'implicit', en, cn: '试验值提高 #%', tw: '試驗值提高 #%' },
+    { d: 'explicit', en, cn: '样本值提高 #%', tw: '樣本值提高 #%' },
+  ];
+  const writeMappings = rows => writeFileSync(mapping, gzipSync(JSON.stringify({ stats: rows })));
+  const line = '21% increased Test Value';
+  const item = uniqueItem('Fixture Unique', 'Diamond', 'Jewel', [line, line], 1);
+  const localize = () => enrichItemAffixes({ rootDir: dir }, item).affixData.groups;
+  writeMappings(mappings);
+  const groups = localize();
+  assert.equal(groups.implicits[0].linesByLang.cn[0], '试验值提高 21%');
+  assert.equal(groups.others[0].linesByLang.tw[0], '樣本值提高 21%');
+  assert.equal(groups.implicits[0].affixType, 'implicit');
+
+  writeMappings([...mappings, { d: 'explicit', en, cn: '另一个值提高 #%', tw: '另一個值提高 #%' }]);
+  clearAffixCache();
+  assert.equal(localize().others[0].linesByLang.cn[0], line);
+});

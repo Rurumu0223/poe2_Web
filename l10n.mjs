@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
+import { translateAffinityLine } from './unique-l10n.mjs';
 
 const dictCache = new Map();
 const sbiCache = new Map();
@@ -41,10 +42,11 @@ function normalizeKey(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+const statParameter = /[+-]?\{(\d+)(?::\+?d)?\}|[+-]?\d+(?:\.\d+)?/g;
+
 function statSkeleton(text) {
   return String(text ?? '')
-    .replace(/\{\d+\}/g, '#')
-    .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
+    .replace(statParameter, '#')
     .toLowerCase()
     .replace(/\+#/g, '#')
     .replace(/\s+/g, ' ')
@@ -112,9 +114,11 @@ function buildStatIndex(entries) {
     if (!cleaned) continue;
     const lower = normalizeKey(k);
     if (!exact.has(lower)) exact.set(lower, cleaned);
-    if (/\{\d+\}/.test(k) && /\{\d+\}/.test(cleaned)) {
+    if (/\{\d+(?::\+?d)?\}/.test(k) && /\{\d+(?::\+?d)?\}/.test(cleaned)) {
       const skel = statSkeleton(k);
-      if (skel && !bySkeleton.has(skel)) bySkeleton.set(skel, cleaned);
+      if (!skel) continue;
+      if (!bySkeleton.has(skel)) bySkeleton.set(skel, []);
+      bySkeleton.get(skel).push({ source: k, template: cleaned });
     }
   }
   return { exact, bySkeleton };
@@ -386,36 +390,56 @@ function translateFromIndex(index, text) {
   const direct = index.exact.get(lower);
   if (direct) return direct;
 
-  const numbers = [...text.matchAll(/([+-]?)(\d+(?:\.\d+)?)/g)].map(m => ({ sign: m[1], raw: m[2] }));
-  if (!numbers.length) return null;
-  const skel = statSkeleton(text);
-  const template = index.bySkeleton.get(skel);
-  if (!template) return null;
-  let used = false;
-  const rendered = template.replace(/([+-]?)\{(\d+)\}/g, (whole, tplSign, idx) => {
-    const entry = numbers[Number(idx)];
-    if (!entry) return whole;
-    used = true;
-    const sign = tplSign || entry.sign;
-    return sign + entry.raw;
-  });
-  return used && !/\{\d+\}/.test(rendered) ? rendered : null;
+  const candidates = index.bySkeleton.get(statSkeleton(text));
+  if (!candidates) return null;
+  // PoB parameter numbers are identities, not positions in the English text.
+  // For example the duration {1} may precede the maximum {0}.
+  const numbers = text.match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
+  for (const { source, template } of candidates) {
+    const tokens = [...source.matchAll(statParameter)];
+    if (tokens.length !== numbers.length) continue;
+    const bindings = new Map();
+    const compatible = tokens.every(([literal, id], i) => {
+      const value = numbers[i];
+      if (id == null) return Number(literal) === Number(value);
+      if (bindings.has(id) && bindings.get(id) !== value) return false;
+      bindings.set(id, value);
+      return true;
+    });
+    if (!compatible) continue;
+    const rendered = template.replace(/([+-]?)\{(\d+)(?::(\+?d))?\}/g, (whole, sign, id, format) => {
+      const value = bindings.get(id);
+      if (value == null) return whole;
+      if (value.startsWith('-')) return value;
+      if (sign || format === '+d') return (sign || '+') + value.replace(/^\+/, '');
+      return value;
+    });
+    if (!/\{\d+[^}]*\}/.test(rendered)) return rendered;
+  }
+  return null;
 }
 
-function translateSingleLine(engineDir, installRoot, rawLine, lang) {
+function translateSingleLine(engineDir, installRoot, rawLine, lang, itemContext) {
   const line = cleanMarkup(rawLine);
   if (!line || lang === 'en') return line;
+  const affinity = translateAffinityLine(line, lang);
+  if (affinity) return affinity;
+  const augmentSockets = line.match(/^Has (\d+) Augment Sockets?$/);
+  if (augmentSockets) return lang === 'tw'
+    ? `具有 ${augmentSockets[1]} 個增幅插槽` : `具有 ${augmentSockets[1]} 个增幅器插槽`;
   const dict = loadLocaleDict(engineDir, lang);
   const twDict = lang === 'cn' ? loadLocaleDict(engineDir, 'tw') : dict;
 
   const bonded = line.match(/^Bonded:\s*(.+)$/i);
   if (bonded) {
-    const inner = translateSingleLine(engineDir, installRoot, bonded[1], lang);
+    const inner = translateSingleLine(engineDir, installRoot, bonded[1], lang, itemContext);
     return (lang === 'tw' ? '羈絆：' : '羁绊：') + inner;
   }
 
   const alloc = line.match(/^Allocates\s+(.+)$/i);
   if (alloc) {
+    const stat = translateFromIndex(dict?.stats, line);
+    if (stat) return stat;
     const notable = alloc[1].trim();
     let zh = lookupName(dict, 'passives', notable);
     if (!zh && lang === 'cn') {
@@ -431,6 +455,11 @@ function translateSingleLine(engineDir, installRoot, rawLine, lang) {
     const skillName = grant[2].trim();
     const cleanedSkill = skillName.replace(/\s+Minion$/i, '');
     let zh = lookupName(dict, 'gems', skillName) || lookupName(dict, 'gems', cleanedSkill);
+    if ((!zh || zh === skillName) && itemContext?.rootDir) {
+      const pack = loadPoE2DBGemPack(itemContext.rootDir, itemContext.dataDir);
+      const hit = pack?.get(foldAccentKey(skillName)) || pack?.get(foldAccentKey(cleanedSkill));
+      if (hit?.[lang]) zh = hit[lang];
+    }
     if (!zh && lang === 'cn') {
       const tw = lookupName(twDict, 'gems', skillName) || lookupName(twDict, 'gems', cleanedSkill);
       if (tw) zh = foldToSimplified(tw, installRoot);
@@ -461,12 +490,12 @@ function translateSingleLine(engineDir, installRoot, rawLine, lang) {
   return line;
 }
 
-export function translateStatFallback(engineDir, installRoot, line, lang) {
+export function translateStatFallback(engineDir, installRoot, line, lang, itemContext) {
   if (!line || lang === 'en') return cleanMarkup(line);
   if (line.includes('\n')) {
-    return line.split(/\r?\n/).map(part => translateSingleLine(engineDir, installRoot, part, lang)).filter(Boolean).join('\n');
+    return line.split(/\r?\n/).map(part => translateSingleLine(engineDir, installRoot, part, lang, itemContext)).filter(Boolean).join('\n');
   }
-  return translateSingleLine(engineDir, installRoot, line, lang);
+  return translateSingleLine(engineDir, installRoot, line, lang, itemContext);
 }
 
 export function translatePassiveNode(engineDir, installRoot, enName, enStats, { rootDir = null, dataDir = rootDir, verifiedSlug = null } = {}) {

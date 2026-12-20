@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
+import { translateAffinityLine } from './unique-l10n.mjs';
 import { lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
@@ -588,6 +589,13 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       tw: raw.tw || raw.en,
       cn: raw.cn || raw.tw || raw.en,
     };
+    // Only add display names for actual Trade2 options. Preserve source text
+    // and the full option ID for matching, tier lookup and query compilation.
+    const displayTexts = raw.id.includes('|') && raw.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(raw.en)
+      ? Object.fromEntries(Object.entries(texts).map(([lang, text]) => [
+          lang, /(?:Lesser|Moderate|Greater) .+ Affinity\b/.test(text) ? translateAffinityLine(raw.en, lang) ?? text : text,
+        ]))
+      : texts;
     const preferredAliases = Array.isArray(raw.a) ? raw.a : [];
     const aliases = [...new Set([...preferredAliases, ...(links?.aliases?.[raw.id] ?? [])])];
     const entry = {
@@ -596,10 +604,12 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       isLocal,
       skeleton: skel,
       texts,
+      displayTexts,
       aliases,
       popular: preferredAliases.length > 0,
       options: Array.isArray(raw.opt) ? raw.opt : null,
-      searchBlob: [raw.id, texts.en, texts.tw, texts.cn, ...aliases].join(' ').toLowerCase(),
+      searchBlob: [raw.id, texts.en, texts.tw, texts.cn,
+        ...(displayTexts === texts ? [] : [displayTexts.tw, displayTexts.cn]), ...aliases].join(' ').toLowerCase(),
     };
     byId.set(entry.id, entry);
     if (skel) {
@@ -1867,8 +1877,8 @@ export function searchTradeStats(ctx, {
     let score = !raw && entry.popular ? 120 : 0;
     if (raw && entry.aliases.some(a => a.toLowerCase() === raw)) score += 120;
     else if (raw && entry.aliases.some(a => a.toLowerCase().includes(raw))) score += 70;
-    if (raw && Object.values(entry.texts).some(text => text.toLowerCase() === raw)) score += 100;
-    else if (raw && Object.values(entry.texts).some(text => text.toLowerCase().includes(raw))) score += 45;
+    if (raw && Object.values(entry.displayTexts).some(text => text.toLowerCase() === raw)) score += 100;
+    else if (raw && Object.values(entry.displayTexts).some(text => text.toLowerCase().includes(raw))) score += 45;
     if (entry.domain === 'explicit') score += 20;
     else if (entry.domain === 'pseudo') score += 15;
     else if (entry.domain === 'implicit' || entry.domain === 'fractured' || entry.domain === 'desecrated') score += 10;
@@ -1900,7 +1910,7 @@ export function searchTradeStats(ctx, {
       const item = enrichTradeAffix(affix, target, ctx);
       return { ...item, slotInfo: { ...item.slotInfo, poolChecked: checkSlot }, categoryIds };
     }
-    return { id: entry.id, domain: entry.domain, isLocal: entry.isLocal, texts: entry.texts,
+    return { id: entry.id, domain: entry.domain, isLocal: entry.isLocal, texts: entry.displayTexts,
       aliases: entry.aliases, tierLadder: ladderFor(entry), slotInfo, categoryIds };
   });
   return {
