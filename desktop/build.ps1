@@ -153,13 +153,14 @@ try {
             $pobRoot = (Resolve-Path -LiteralPath $OfflinePobDirectory).ProviderPath
             $pobBin = Join-Path $pobRoot 'bin'
             $pobEngine = Join-Path $pobRoot 'runtime/engine'
-            $toolFiles = @('pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets', 'LICENSE', 'ATTRIBUTION.md')
             $engineFiles = @('PoE2', 'Data', '.pobtools_poe2_version.json')
             $pobVersionLine = & (Join-Path $pobBin 'pob2.exe') --version
             if ($LASTEXITCODE -ne 0 -or $pobVersionLine -notmatch '^pob2\s+v?(\d+\.\d+\.\d+)\s+\(poe2\)') {
                 throw 'The offline payload requires a working Windows pob4agents2 installation.'
             }
             $pobVersion = $Matches[1]
+            $toolFiles = @(& $nodeExe --input-type=module -e "import { pobToolFiles } from '../pob-updater.mjs'; for (const file of pobToolFiles(process.argv[1])) console.log(file)" $pobVersion)
+            if ($LASTEXITCODE -ne 0 -or !$toolFiles.Count) { throw 'Could not determine the offline tool files.' }
             $manifestXml = Get-Content -LiteralPath (Join-Path $pobEngine 'PoE2/manifest.xml') -Raw
             if ($manifestXml -notmatch '<Version\s+number="(\d+\.\d+\.\d+)"') {
                 throw 'The offline PoB2 engine is missing its version manifest.'

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { createPobUpdater, installBundledPob, installPobTool, verifyPobToolArchive } from '../pob-updater.mjs';
+import { createPobUpdater, installBundledPob, installPobTool, pobToolFiles, verifyPobToolArchive } from '../pob-updater.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const keys = [publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64')];
@@ -68,6 +68,77 @@ test('signed tools install into an empty directory without calling a missing exe
   });
   assert.deepEqual(commands, [['--version']]);
   assert.equal(await readFile(join(exeDir, 'pob2.exe'), 'utf8'), 'new binary');
+});
+
+function inventoryPackage(exeDir, files, declared = files) {
+  const version = '0.2.22';
+  const checksums = Buffer.from(sums.toString().replace('0.1.18', version));
+  const signed = Buffer.from(sign(null, checksums, privateKey).toString('base64'));
+  return {
+    version, exeDir, job: {}, keys,
+    fetchRemote: async url => ({ ok: true, body: url.endsWith('.sig') ? signed : url.endsWith('.txt') ? checksums : archive }),
+    expand: async (_, stage) => {
+      await mkdir(join(stage, 'assets/ssot/lua'), { recursive: true });
+      for (const file of files) {
+        await writeFile(join(stage, file), file === 'sea-files.txt' ? declared.join('\r\n') + '\r\n' : 'new');
+      }
+    },
+  };
+}
+
+const modernFiles = ['pob2.exe', 'koffi.node', 'assets/ssot/lua/headless_runner.lua', 'LICENSE', 'ATTRIBUTION.md', 'sea-files.txt'];
+
+test('0.2.22 supports first install and restores the retired worker if a replacement cannot start', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'poe2-tool-inventory-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin');
+  const ctx = inventoryPackage(bin, modernFiles);
+  const commands = [];
+  let version = '0.2.22';
+  ctx.cli = async ([command]) => { commands.push(command); return 'pob2 ' + version + ' (poe2)'; };
+  await installPobTool(ctx);
+  assert.deepEqual(commands, ['--version']);
+  assert.deepEqual((await readdir(bin)).sort(), pobToolFiles(version).sort());
+  assert.ok(pobToolFiles('0.2.21').includes('cpu_worker.cjs'));
+  await rm(join(bin, 'sea-files.txt'));
+  await writeFile(join(bin, 'cpu_worker.cjs'), 'old worker');
+  await writeFile(join(bin, 'pob2.exe'), 'old exe');
+  await writeFile(join(bin, 'custom.txt'), 'keep');
+  version = '0.2.20';
+  await assert.rejects(installPobTool(ctx), /版本复验/);
+  assert.equal(await readFile(join(bin, 'cpu_worker.cjs'), 'utf8'), 'old worker');
+  assert.equal(await readFile(join(bin, 'pob2.exe'), 'utf8'), 'old exe');
+  await assert.rejects(access(join(bin, 'sea-files.txt')), { code: 'ENOENT' });
+  version = '0.2.22';
+  await installPobTool(ctx);
+  await assert.rejects(access(join(bin, 'cpu_worker.cjs')), { code: 'ENOENT' });
+  assert.equal(await readFile(join(bin, 'custom.txt'), 'utf8'), 'keep');
+  assert.equal(await readFile(join(bin, 'pob2.exe'), 'utf8'), 'new');
+  assert.deepEqual(await readdir(root), ['bin']);
+});
+
+test('invalid SEA file sets are rejected before stopping the installed tool or replacing files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'poe2-invalid-inventory-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'pob2.exe'), 'old');
+  const commands = [];
+  for (const [files, declared, error] of [
+    [modernFiles.slice(0, -1), modernFiles, /sea-files\.txt/],
+    [modernFiles.slice(1), modernFiles.slice(1), /pob2\.exe/],
+    [modernFiles.filter(n => !n.endsWith('.lua')), modernFiles, /headless_runner/],
+    [modernFiles, [...modernFiles, 'assets/missing.txt'], /清单不符/],
+    [modernFiles, [...modernFiles, 'pob2.exe'], /重复/],
+    [modernFiles, modernFiles.slice(1), /清单外/],
+    [[...modernFiles, 'extra.exe'], [...modernFiles, 'extra.exe'], /不支持.*extra/],
+  ]) {
+    const ctx = inventoryPackage(bin, files, declared);
+    await assert.rejects(installPobTool({ ...ctx, cli: async args => commands.push(args) }), error);
+  }
+  assert.deepEqual(commands, []);
+  assert.equal(await readFile(join(bin, 'pob2.exe'), 'utf8'), 'old');
+  assert.deepEqual(await readdir(root), ['bin']);
 });
 
 test('the same button offers first install, initialization and updates', async () => {

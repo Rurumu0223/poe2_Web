@@ -101,6 +101,7 @@ function stripModTags(rawLine) {
   const tags = [];
   let text = rawLine.trim();
   let variantIds = null;
+  let versionIds = null;
   while (text.startsWith('{')) {
     const end = text.indexOf('}');
     if (end < 0) break;
@@ -108,11 +109,13 @@ function stripModTags(rawLine) {
     text = text.slice(end + 1).trim();
     if (tag.toLowerCase().startsWith('variant:')) {
       variantIds = tag.slice(8).split(',').map(v => Number(v.trim())).filter(Number.isFinite);
+    } else if (tag.toLowerCase().startsWith('version:')) {
+      versionIds = tag.slice(8).split(',').map(v => Number(v.trim())).filter(Number.isFinite);
     } else {
       tags.push(tag.toLowerCase());
     }
   }
-  return { text, tags, variantIds };
+  return { text, tags, variantIds, versionIds };
 }
 
 function loadJsonEntries(filePath) {
@@ -220,27 +223,43 @@ function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUni
   const name = rawLines[0];
   if (!name || name.startsWith('--')) return null;
 
+  // PoB2 0.27 separates historical versions from selectable variants. Older
+  // definitions still use Variant for both, even in the same engine directory.
+  const versions = rawLines.filter(l => /^Version:/i.test(l));
+  const current = versions.findIndex(l => /^Version:\s*Current$/i.test(l)) + 1;
+  const selectedVariants = new Set();
+  let selectedVersion;
   let variantCount = 0;
   let implicitsCount = 0;
   let implicitsIdx = -1;
   for (let i = 1; i < rawLines.length; i++) {
     const l = rawLines[i];
     if (/^Variant:/i.test(l)) variantCount++;
+    const version = l.match(/^Selected Version:\s*(\d+)$/i);
+    if (version) selectedVersion = Number(version[1]);
+    const variant = l.match(/^Selected (?:Alt )?Variant(?: Two| Three| Group)?:\s*(?:\d+=)?(\d+)$/i);
+    if (variant) selectedVariants.add(Number(variant[1]));
     const impM = l.match(/^Implicits:\s*(\d+)/i);
     if (impM && implicitsIdx < 0) {
       implicitsCount = Number(impM[1]);
       implicitsIdx = i;
     }
   }
-  const latestVariant = variantCount > 0 ? variantCount : null;
+  const version = current || selectedVersion || versions.length;
+  if (!versions.length) {
+    selectedVariants.clear();
+    if (variantCount) selectedVariants.add(variantCount);
+  } else if (variantCount && !selectedVariants.size) selectedVariants.add(1);
+  const matchesVariant = ids => !ids || !selectedVariants.size || ids.some(id => selectedVariants.has(id));
+  const isHeader = text => META_SKIP.test(text) || /^(?:Variant:|Version:|Selected (?:Version|(?:Alt )?Variant)\b|Allow Duplicate Variants:)/i.test(text);
   // Variant metadata can precede the base, and multiple bases can be tagged by variant.
   const reviewedBase = catalogByName.get(name)?.base;
   let baseName, baseIndex;
   for (let i = 1; i < rawLines.length; i++) {
-    const { text, variantIds } = stripModTags(rawLines[i]);
-    if (META_SKIP.test(text) || /^Variant:/i.test(text)) continue;
+    const { text, variantIds, versionIds } = stripModTags(rawLines[i]);
+    if (isHeader(text) || (versionIds && !versionIds.includes(version))) continue;
     // A current variant can omit the unchanged base (e.g. Voll's Protector).
-    if (variantIds && latestVariant && !variantIds.includes(latestVariant) && text !== reviewedBase) continue;
+    if (!matchesVariant(variantIds) && text !== reviewedBase) continue;
     baseName = text;
     baseIndex = i;
     break;
@@ -253,21 +272,15 @@ function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUni
   let remImp = implicitsCount;
 
   for (let i = startIdx; i < rawLines.length; i++) {
-    const rawLine = rawLines[i];
-    if (META_SKIP.test(rawLine) || /^Variant:/i.test(rawLine)) continue;
-    const { text, tags, variantIds } = stripModTags(rawLine);
-    if (!text || META_SKIP.test(text)) continue;
+    const { text, tags, variantIds, versionIds } = stripModTags(rawLines[i]);
+    if (!text || isHeader(text)) continue;
 
-    // For implicits count, PoB counts each implicit line before filtering variants when variant tags apply,
-    // or counts remaining implicits. Keep simple: if variant doesn't match latest, decrement only if inside implicit block without competing variant.
+    // Versioned blocks count the raw implicit lines, including retired rolls.
+    // Legacy blocks keep their existing per-variant counting convention.
     const isImp = remImp > 0;
-    if (variantIds && latestVariant && !variantIds.includes(latestVariant)) {
-      if (isImp && variantIds.includes(1) && !variantIds.includes(latestVariant)) {
-        // Skip older variant line without consuming the current variant's implicit slot
-      }
-      continue;
-    }
-    if (isImp) remImp--;
+    if (isImp && versions.length) remImp--;
+    if ((versionIds && !versionIds.includes(version)) || !matchesVariant(variantIds)) continue;
+    if (isImp && !versions.length) remImp--;
 
     const skel = normalizeSkeleton(text);
     const matched = matchTradeStat(bySkel, text, isImp);

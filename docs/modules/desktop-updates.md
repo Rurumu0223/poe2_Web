@@ -41,12 +41,16 @@ Windows 桌面版由 Tauri 2 托管 Node，页面在默认浏览器打开。[mai
 
 [安装与更新](../../pob-updater.mjs) 支持内置离线安装和在线更新。在线流程先确认有效目标，已有工具时尝试保存配装检查点，按需安装工具，再对引擎执行初始化或更新。指定官方引用时按对应版本拉取。完成后重读实际版本，低于目标会报错。诊断时记录安装前、目标、安装后和来源四项。若暂存 DLL 写入失败，检查目录写权限、其他进程和安全软件拦截记录。失败后暂存子目录可能已被清理。
 
+Windows 工具包自 pob4agents2 0.2.22 起用 `sea-files.txt` 替代 `cpu_worker.cjs`。在线安装先核验上游签名、压缩包摘要、顶层文件、必要组件和新版清单，全部通过后再停止旧工具。替换失败会恢复已备份的工具文件及旧工作进程脚本。离线安装包构建按工具版本使用同一份顶层文件表。
+
+PoB2 0.27.0 的部分暗金同时包含历史版本 `Version` 和可选变体 `Variant`。[暗金索引](../../scripts/build-uniques-index.mjs)重建时分别筛选两者，并在过滤历史词条前按原始行数划分固有词。仅有旧式变体标记的条目沿用旧版规则。
+
 ## 构建和发布的边界
 
 | 入口 | 产物与副作用 |
 | --- | --- |
 | [desktop/build.ps1](../../desktop/build.ps1) | `Prepare / Dev / Build`，准备 Node 和网页负载，构建 Windows 安装包及便携包。`-OfflinePobDirectory` 用于包含已初始化工具与引擎的全量安装包 |
-| [build-releases.mjs](../../scripts/build-releases.mjs) | 准备数据、运行测试、构建所选本体、词库、资源并签名，生成到仓库相邻的 `releases/`。网页 full ZIP 加入内置资源与词库，桌面离线安装包另行构建 |
+| [build-releases.mjs](../../scripts/build-releases.mjs) | 选中词库时重建派生数据，其他构建使用 `--verify-engine` 核验现有词库和引擎映射。运行测试、构建所选本体、词库、资源并签名，生成到仓库相邻的 `releases/`。网页 full ZIP 加入内置资源与词库，桌面离线安装包另行构建 |
 | [publish-releases.mjs](../../scripts/publish-releases.mjs) | 对实际待上传词库执行数据验收、实时官方 ID 检查和测试，再上传所选 Release。即使指定 `--only` 也应核对待发布目录中的词库 |
 | [签名生成](../../scripts/release-signing.mjs) 与 [客户端验证](../../release-signatures.mjs) | Ed25519 证明更新清单来源，文件摘要验证实际内容。Windows 发布者身份另用 Authenticode，签名不能保证所有安全产品都无提示 |
 

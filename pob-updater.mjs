@@ -1,17 +1,53 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { access, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { access, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { compareL10nPatches } from './l10n-store.mjs';
 import { smartFetch } from './net-fetch.mjs';
 import { fetchWithGithubFallback } from './update-sources.mjs';
 import { checkPobVersions, comparePobEngineVersions, readPobVersions } from './pob-versions.mjs';
+import { cmpSemver } from './semver.mjs';
 
 const run = promisify(execFile);
 // Official PoE2 release keys, including the transitional key used by older releases.
 const TOOL_KEYS = ['l3DsmkCT6mnqf8EjFab6lZobva70LpYNbj7NVhXVKGI=', 'fvwea+k3NZ54EzRFCoMYgvZLy3XTkKGXxo2UPmsNZIM='];
-const TOOL_FILES = ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets', 'LICENSE', 'ATTRIBUTION.md'];
+const TOOL_INVENTORY = 'sea-files.txt';
+const LEGACY_WORKER = 'cpu_worker.cjs';
+
+// The Windows SEA release replaced the worker with a file inventory in 0.2.22.
+// Desktop packaging uses the same list, including when upgrading an old bin/.
+export function pobToolFiles(version) {
+  return ['pob2.exe', 'koffi.node', 'assets', 'LICENSE', 'ATTRIBUTION.md',
+    cmpSemver(version, '0.2.22') >= 0 ? TOOL_INVENTORY : LEGACY_WORKER];
+}
+
+async function verifyToolLayout(stage, version) {
+  const allowed = pobToolFiles(version);
+  const files = await readdir(stage);
+  const unexpected = files.find(name => !allowed.includes(name));
+  if (unexpected) throw new Error(`pob4agents2 ${version} 安装包包含不支持的顶层项目：${unexpected}。`);
+  const actual = new Set();
+  for (const entry of await readdir(stage, { recursive: true, withFileTypes: true })) {
+    const path = relative(stage, join(entry.parentPath, entry.name)).split(sep).join('/');
+    if (entry.isDirectory() && (path === 'assets' || path.startsWith('assets/'))) continue;
+    if (!entry.isFile() || path === 'assets') throw new Error(`pob4agents2 安装包文件类型异常：${path}。`);
+    actual.add(path);
+  }
+  const inventory = allowed.includes(TOOL_INVENTORY);
+  for (const name of ['pob2.exe', 'koffi.node', 'assets/ssot/lua/headless_runner.lua', inventory ? TOOL_INVENTORY : LEGACY_WORKER]) {
+    if (!actual.has(name)) throw new Error(`pob4agents2 ${version} 安装包缺少必要文件：${name}。`);
+  }
+  if (inventory) {
+    // Compare names only. Never use manifest lines as installation paths.
+    const declared = (await readFile(join(stage, TOOL_INVENTORY), 'utf8')).trimEnd().split(/\r?\n/);
+    for (const name of declared) {
+      if (!actual.delete(name)) throw new Error(`pob4agents2 安装包与文件清单不符，缺失或重复：${name}。`);
+    }
+    if (actual.size) throw new Error(`pob4agents2 安装包存在清单外文件：${actual.values().next().value}。`);
+  }
+  return files;
+}
 
 async function updateEngine(cli, args) {
   // Release files held by the PoB2 background process before replacing the engine.
@@ -92,15 +128,23 @@ export async function installPobTool({ version, exeDir, cli, job, fetchRemote = 
     await writeFile(zip, archive);
     Object.assign(job, { phase: 'extract', percent: 42, message: '正在解压已验签的工具包…' });
     await expand(zip, stage);
-    const files = await readdir(stage);
-    if (files.some(name => !TOOL_FILES.includes(name))) throw new Error('PoE2 工具安装包目录结构不受支持。');
-    for (const name of ['pob2.exe', 'cpu_worker.cjs', 'koffi.node', 'assets/ssot/lua/headless_runner.lua']) await access(join(stage, name));
+    const files = await verifyToolLayout(stage, version);
     await mkdir(backup);
     Object.assign(job, { phase: 'apply', percent: 44, message: '签名及文件校验通过，正在安装工具…' });
     const hasTool = await access(join(exeDir, 'pob2.exe')).then(() => true, () => false);
     if (hasTool) await cli(['stop'], { timeout: 30000 });
     await mkdir(exeDir, { recursive: true });
     try {
+      if (hasTool && files.includes(TOOL_INVENTORY)) {
+        const worker = join(exeDir, LEGACY_WORKER);
+        const old = await lstat(worker).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (old?.isFile()) {
+          await rename(worker, join(backup, LEGACY_WORKER));
+          moved.push(LEGACY_WORKER);
+        }
+      }
       for (const name of files) {
         try {
           await rename(join(exeDir, name), join(backup, name));

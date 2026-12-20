@@ -15,6 +15,7 @@ import { auditTradeRoundTrips, readAuditFiles } from '../scripts/audit-data.mjs'
 import { mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.mjs';
 import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
+import { buildUniquesIndex } from '../scripts/build-uniques-index.mjs';
 import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeLink, getSnapshotHydrationContext, getTradeUniqueTemplate, queryTradeBases, searchTradeUniques } from '../trade-search.mjs';
 import { parseModifierLine } from '../modifier-ledger.mjs';
@@ -89,6 +90,61 @@ test('stable gem identities follow renamed official options and reused passive I
   assert.equal(links.passives['44765'].name, 'Distracting Presence');
   assert.equal(links.passives['44765'].tradeOptionIds, undefined);
   assert.ok(links.passives['63579'].tradeOptionIds.includes('enchant.stat_2954116742|44765'));
+});
+
+test('PoB2 0.27 unique versions can coexist with selectable variants and legacy base tags', async t => {
+  const engineDir = await mkdtemp(join(tmpdir(), 'poe2-unique-versions-'));
+  t.after(() => rm(engineDir, { recursive: true, force: true }));
+  const dir = join(engineDir, 'PoE2', 'Data', 'Uniques');
+  await mkdir(dir, { recursive: true });
+  const source = join(dir, 'mace.lua');
+  const fixture = `[[
+Seeing Stars
+{version:1,2}Plated Mace
+{version:3,4}Marching Mace
+Version: Pre 0.1.1
+Version: Pre 0.4.0
+Version: Pre 1.0.0
+Version: Current
+Implicits: 1
+{version:4}Current implicit
+{version:1}Old damage
+{version:3,4}{tags:cold}Current damage
+]],[[
+Version And Variant
+Marching Mace
+Version: Current
+Version: Pre 0.4.0
+Selected Version: 1
+Selected Variant Group: 1=2
+Variant: Fire
+Variant: Cold
+Implicits: 2
+{version:2}Removed implicit
+{version:1}Current implicit
+{version:1}{variant:1}{group:1}Fire
+{version:1}{variant:2}{group:1}Cold
+{version:2}{variant:2}{group:1}Old Cold
+]],[[
+Old Format
+{variant:1}Plated Mace
+{variant:2}Marching Mace
+Variant: Pre 0.1
+Variant: Current
+{variant:2}Legacy damage
+]]`;
+  await writeFile(source, fixture);
+  const build = () => buildUniquesIndex({ engineDir, modsBytes: files.get(MODS_FILE),
+    marketBytes: files.get(TRADE_MAPPING_FILE), reviewedBytes: files.get(REVIEWED_MAPPINGS_FILE) }).bytes;
+  const index = decodeDataFile('uniques-index.json.gz', build());
+  const item = name => index.uniques.find(row => row.n === name);
+  for (const name of ['Seeing Stars', 'Version And Variant', 'Old Format']) assert.equal(item(name).b, 'Marching Mace');
+  assert.deepEqual(item('Seeing Stars').exp.map(m => m.en), ['Current damage']);
+  assert.deepEqual(item('Version And Variant').imp.map(m => m.en), ['Current implicit']);
+  assert.deepEqual(item('Version And Variant').exp.map(m => m.en), ['Cold']);
+  assert.deepEqual(item('Old Format').exp.map(m => m.en), ['Legacy damage']);
+  await writeFile(source, fixture.replace('Marching Mace', 'Unexpected Mace'));
+  assert.throws(build, /暗金底材已变化/);
 });
 
 test('unique review uses current mechanisms, signed rolls and variable slots without fixed constants', () => {

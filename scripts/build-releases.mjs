@@ -116,7 +116,9 @@ function buildApp() {
 
 try {
   mkdirSync(outRoot, { recursive: true });
-  execFileSync(process.execPath, ['scripts/audit-data.mjs', '--prepare', '--report', join(outRoot, 'data-audit.json')], { cwd: root, stdio: 'inherit', windowsHide: true });
+  // Keep an app-only hotfix on the reviewed data generation shipped to existing clients.
+  const auditMode = selected.includes('l10n') ? '--prepare' : '--verify-engine';
+  execFileSync(process.execPath, ['scripts/audit-data.mjs', auditMode, '--report', join(outRoot, 'data-audit.json')], { cwd: root, stdio: 'inherit', windowsHide: true });
   const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
   execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
   rmSync(stageBase, { recursive: true, force: true });
