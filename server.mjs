@@ -20,7 +20,7 @@ import { bindHistorySource, deleteHistoryEntry, fingerprintEquippedItems, getHis
 import { clearAffixCache, enrichItemAffixes, getL10nStatus, updateL10nSlug } from './mod-affixes.mjs';
 import { hasBondedModifiers } from './item-effects.mjs';
 import { buildWeaponSetModifierLedgers, resolveCoreStatsWeaponSet } from './modifier-ledger.mjs';
-import { detectSystemProxy } from './net-fetch.mjs';
+import { detectSystemProxy, smartFetch } from './net-fetch.mjs';
 import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, reloadTreeData, treeAtlases } from './tree.mjs';
@@ -141,7 +141,7 @@ const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
 const serverStamp = ['server.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
-  .concat('craft-validation.mjs', 'craft-execution.mjs')
+  .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'scripts/encyclopedia-effects.json.gz')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -162,6 +162,7 @@ const staticFiles = new Map([
   ['/skill-compare.js', ['dist', 'skill-compare.js', 'text/javascript; charset=utf-8']],
   ['/passive-data.js', ['dist', 'passive-data.js', 'text/javascript; charset=utf-8']],
   ['/encyclopedia.js', ['dist', 'encyclopedia.js', 'text/javascript; charset=utf-8']],
+  ['/search-fold.mjs', ['.', 'search-fold.mjs', 'text/javascript; charset=utf-8']],
   ['/passive-tree.js', ['dist', 'passive-tree.js', 'text/javascript; charset=utf-8']],
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
   ['/affix-origin.js', ['dist', 'affix-origin.js', 'text/javascript; charset=utf-8']],
@@ -841,12 +842,13 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await searchEncyclopedia(ctx, Object.fromEntries(url.searchParams)));
     }
     if (request.method === 'GET' && url.pathname === '/api/encyclopedia/entry') {
-      const ctx = { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir };
+      const ctx = { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir, gemFetcher: smartFetch };
       return sendJson(response, 200, await encyclopediaEntry(ctx, url.searchParams.get('id'), {
         version: url.searchParams.get('version') || '1_0',
         slug: url.searchParams.get('slug') || '',
         ilvl: url.searchParams.get('ilvl') || '',
         primary: url.searchParams.get('primary') || '',
+        pool: url.searchParams.get('pool') || '',
         cli,
       }));
     }

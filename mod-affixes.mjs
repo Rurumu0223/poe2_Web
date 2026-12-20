@@ -21,7 +21,7 @@ const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|S
 const statusLines = new Set(['corrupted', 'twice corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
 const jewelSlugPattern = /^(?:Time-Lost_)?(?:Ruby|Emerald|Sapphire|Diamond)$/;
 
-const tagI18n = {
+export const tagI18n = {
   implicit: { tw: '基底', cn: '基底', en: 'Implicit' },
   rune: { tw: '符文', cn: '符文', en: 'Rune' },
   bonded: { tw: '羈絆', cn: '羁绊', en: 'Bonded' },

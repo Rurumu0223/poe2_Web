@@ -12,6 +12,30 @@ import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mj
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
 const spec = { realm: 'intl', league: 'Standard', category: 'weapon.twosword', stats: [] };
 
+test('charm links use the official flask.charm option while drafts and saved categories stay compatible', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-charm-'));
+  t.after(async () => { await unlink(join(dataDir, '.trade-wishlist.json')); await rmdir(dataDir); });
+  const localCtx = { ...ctx, dataDir };
+  const categoryOf = result => JSON.parse(new URL(result.tradeUrl).searchParams.get('q')).query.filters.type_filters.filters.category.option;
+  const input = { ...spec, category: 'charm', baseName: 'Topaz Charm', limitBaseType: true, rarity: 'magic' };
+  const result = compileTradeLink(input, localCtx);
+  assert.equal(categoryOf(result), 'flask.charm');
+  assert.match(compileTradeLink({ ...spec, category: 'charm' }, localCtx).copyChecklist, /\(flask\.charm\)/);
+  assert.equal(result.queryPayload.query.type, 'Topaz Charm');
+  assert.equal(result.queryPayload.query.filters.type_filters.filters.rarity.option, 'magic');
+  assert.equal(input.category, 'charm');
+  const draft = buildTradeDraftFromItem({ rarity: 'MAGIC', slug: 'Charms', baseName: 'Topaz Charm' }, { ctx: localCtx });
+  assert.equal(draft.category, 'charm');
+  assert.equal(categoryOf(compileTradeLink(draft, localCtx)), 'flask.charm');
+  await upsertTradeWishlistItem(localCtx, { spec: input });
+  const [saved] = (await listTradeWishlist(localCtx)).items;
+  assert.equal(saved.spec.category, 'charm');
+  assert.equal(categoryOf(saved.compiled), 'flask.charm');
+  for (const category of ['weapon.talisman', 'flask', 'accessory.amulet']) {
+    assert.equal(categoryOf(compileTradeLink({ ...spec, category }, localCtx)), category);
+  }
+});
+
 test('base selection and rarity compile independently into the official search and saved wishlist', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'poe2-rarity-'));
   t.after(async () => { await unlink(join(dataDir, '.trade-wishlist.json')); await rmdir(dataDir); });

@@ -4,6 +4,8 @@
 
 ## 从一件物品到一个查询
 
+护符沿用内部类别 `charm`，可从 `Charm` 和 `Charms` 识别。生成官方 Trade2 查询时才经 `tradeCategoryOption` 转成 `flask.charm`。旧清单重新编译即可生效，底材、图标与词池仍使用原键。武器魔符沿用 `weapon.talisman`。
+
 | 步骤 | 主要入口 | 应保留的证据 |
 | --- | --- | --- |
 | 选择物品或空白条件 | [市集面板](../../dist/trade-modal.js)、[市集服务](../../trade-search.mjs) | 来源侧、槽位、类别、底材、物品等级、稀有度、特殊状态 |

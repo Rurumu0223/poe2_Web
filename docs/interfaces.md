@@ -22,8 +22,8 @@
 | `POST /api/history/delete` | `id` | 删除指定历史记录及关联副本 |
 | `POST /api/data/refresh` | `force, after, roles, allowNinjaRefresh` | 刷新在线配装和清单。检查 `ran, items, errors, skippedCount` |
 | `GET /api/icon` | `name` | WebP 图标或 204 |
-| `GET /api/encyclopedia` | `query, type, subKind, classId, ascendancy, version, offset, limit` | `passive / skill / support / currency` 分类，含子分类与部位目录 |
-| `GET /api/encyclopedia/entry` | `id, version, slug, ilvl, primary` | 节点、宝石或通货道具详情（含分部位与搭配主通货档位的参考词池/占比及待核状态 `craftScope`） |
+| `GET /api/encyclopedia` | `query, type, subKind, classId, ascendancy, version, offset, limit` | `passive / skill / support / weights / currency / affinity`。权重检索返回命中的来源和关键词。亲和按标签、分支和奖励检索 |
+| `GET /api/encyclopedia/entry` | `id, version, slug, ilvl, primary, pool` | 宝石的 `cardsByLang` 与 `engineCard`，亲和的 `tags, rewards`，部位和通货的 `craftScope`。权重页用 `pool` 指定来源，通货页用 `primary` 指定搭配档位。未提供的随机权重和占比为 `null` |
 
 `role` 取 `current / reference`。查看槽通常分别为 `guide / guide-reference`。编年史用 `query`，市集关键词参数为 `q`。
 

@@ -144,7 +144,7 @@ const htmlEntities = {
   '&nbsp;': ' ', '&ndash;': '-', '&mdash;': '-', '&minus;': '-',
 };
 
-function decodeEntities(text) {
+export function decodeEntities(text) {
   return String(text ?? '').replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp|ndash|mdash|minus|#\d+|#x[\da-f]+);/gi, match => {
     const lower = match.toLowerCase();
     if (htmlEntities[lower]) return htmlEntities[lower];

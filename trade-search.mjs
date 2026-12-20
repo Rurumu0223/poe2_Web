@@ -16,6 +16,7 @@ import {
   reloadTradeRules,
   runFeasibilityPipeline,
   stripBaseNamePrefix,
+  tradeCategoryOption,
 } from './trade-rules.mjs';
 
 export { registerFeasibilityRule };
@@ -752,7 +753,7 @@ export function inferTradeCategory(item) {
   const combined = `${type} ${slotKey} ${slug}`;
 
   if (item?.affixData?.isJewel || /\bjewel\b/.test(combined)) return 'jewel';
-  if (/\bcharm\b/.test(combined)) return 'charm';
+  if (/\bcharms?\b/.test(combined)) return 'charm';
   if (/\bflask\b/.test(combined)) return 'flask';
   if (/\bhelmet/.test(combined)) return 'armour.helmet';
   if (/body\s*armour|body_armour|\bchest\b/.test(combined)) return 'armour.chest';
@@ -2112,7 +2113,7 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
     const catObj = rules.categoryById.get(spec.category);
     if (spec.limitBaseType && spec.baseName) lines.push(`${L.base}：${spec.baseName}`);
     else if (catObj) {
-      const catLine = `${L.cat}：${catObj.labels[lang] || catObj.labels.en} (${catObj.id})`;
+      const catLine = `${L.cat}：${catObj.labels[lang] || catObj.labels.en} (${tradeCategoryOption(catObj.id)})`;
       if (spec.lockPoolSlug && spec.slug) {
         const note = lang === 'en'
           ? ` [Official searches full category; local tier pool: ${spec.slug}]`
@@ -2628,7 +2629,7 @@ export function compileTradeLink(spec, ctx = {}) {
   } else if (spec?.isUnique && spec?.uniqueName) {
     setFilter('type_filters', 'rarity', { option: 'unique' });
   } else if (spec?.category && rules.categoryById.has(spec.category)) {
-    setFilter('type_filters', 'category', { option: spec.category });
+    setFilter('type_filters', 'category', { option: tradeCategoryOption(spec.category) });
   }
   if (!isGemMode && rarity) setFilter('type_filters', 'rarity', { option: rarity });
 

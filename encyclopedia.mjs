@@ -5,8 +5,9 @@ import { activeAssetsDir } from './assets-store.mjs';
 import { craftCatalog, craftMaterialEvidence } from './craft-catalog.mjs';
 import { craftActions, omenCatalog, relations } from './craft-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
-import { translateGemName, translatePassiveNode } from './l10n.mjs';
-import { listBasesForSlug } from './mod-affixes.mjs';
+import { translateGemName, translatePassiveNode, translateSupportStat } from './l10n.mjs';
+import { craftPoolSource, listBasesForSlug, tagI18n } from './mod-affixes.mjs';
+import { affinityCatalog, gemEffects, engineEffects, commandNames } from './encyclopedia-effects.mjs';
 import { getPassiveCatalog } from './tree.mjs';
 import { parseEngineGems } from './trade-affix-links.mjs';
 import { loadTradeRules } from './trade-rules.mjs';
@@ -293,11 +294,96 @@ function currencyPoolMode(entry) {
   return 'state_only';
 }
 
+const extraNames = {
+  Ruby: ['红玉', '紅寶石'], Emerald: ['翡翠', '綠寶石'], Sapphire: ['蓝玉', '藍寶石'], Diamond: ['宝钻', '鑽石'],
+  Abyss_Tablet: ['深渊碑牌', '深淵碑牌'], Breach_Tablet: ['裂痕碑牌', '裂痕碑牌'],
+  Delirium_Tablet: ['谵妄碑牌', '譫妄碑牌'], Expedition_Tablet: ['探险碑牌', '探險碑牌'],
+  Irradiated_Tablet: ['辐照碑牌', '輻照碑牌'], Overseer_Tablet: ['总督碑牌', '總督碑牌'],
+  Ritual_Tablet: ['祭祀碑牌', '祭祀碑牌'], Temple_Tablet: ['神庙碑牌', '神廟碑牌'],
+  Amphora_Relic: ['陶罐圣物', '陶罐聖物'], Coffer_Relic: ['宝箱圣物', '寶箱聖物'],
+  Incense_Relic: ['香炉圣物', '香爐聖物'], Seal_Relic: ['草纸圣物', '草紙聖物'],
+  Tapestry_Relic: ['圣经圣物', '聖經聖物'], Urn_Relic: ['古瓮圣物', '古甕聖物'], Vase_Relic: ['器皿圣物', '器皿聖物'],
+  Waystones_low_tier: ['低阶引路石', '低階換界石'], Waystones_mid_tier: ['中阶引路石', '中階換界石'],
+  Waystones_top_tier: ['高阶引路石', '高階換界石'],
+};
+
+function slotNames(slug, gearNames) {
+  const key = slug.replace(/^Time-Lost_/, '');
+  const en = slug.replaceAll('_', ' ');
+  if (!extraNames[key]) return gearNames ?? { cn: en, tw: en, en };
+  const [cn, tw] = extraNames[key];
+  if (/^(Ruby|Emerald|Sapphire|Diamond)$/.test(key)) return {
+    cn: '珠宝 · ' + (key === slug ? '' : '失落的') + cn, tw: '珠寶 · ' + (key === slug ? '' : '時迭') + tw, en: 'Jewel · ' + en,
+  };
+  return { cn, tw, en };
+}
+
+const normalNames = { cn: '普通词缀', tw: '普通詞綴', en: 'Normal' };
+function weightPools(ctx, slug) {
+  const source = craftPoolSource(ctx, slug).compiled.pools;
+  const cat = craftCatalog(ctx, { slug });
+  const pools = new Map();
+  for (const [pool, { allEntries }] of source) {
+    // Directed outcomes are already deduplicated and resolved for this base class.
+    // Trade2 keys can be null for entire pools and must never join unrelated rows.
+    if (cat.registry.sources.some(s => s.pool === pool)) {
+      pools.set(pool, [...cat.byId.values()].filter(row => row.pool === pool).map(row => ({
+        ...row, sourceNames: cat.directed.get(row.material)?.names,
+      })));
+      continue;
+    }
+    const byKey = new Map([...cat.byId.values()].filter(r => r.pool === pool && r.affixLinkKey).map(r => [r.affixLinkKey, r]));
+    pools.set(pool, allEntries.map(row => {
+      const reviewed = byKey.get(row.affixLinkKey);
+      if (reviewed) return { ...reviewed, sourceNames: row.sourceNames };
+      return { id: row.modId, pool, affixType: row.affixType, level: row.level, weight: row.weight,
+        tier: pool === 'normal' ? row.tier : null, families: row.families, ranges: row.ranges,
+        affixLinkKey: row.affixLinkKey, sourceNames: row.sourceNames,
+        templates: { en: row.enTemplate, cn: row.cnTemplate, tw: row.twTemplate } };
+    }));
+  }
+  return pools;
+}
+
+function weightScope(entry, pool, rawIlvl) {
+  const source = entry.pools;
+  const selectedPool = source.has(pool) ? pool : 'normal';
+  const requestedIlvl = Math.min(100, Math.max(1, parseInt(rawIlvl, 10) || 100));
+  const pools = [...source].map(([key, rows]) => ({ id: key, names: key === 'normal' ? normalNames : tagI18n[key],
+    count: rows.filter(row => row.level <= requestedIlvl).length }));
+  const normal = source.get(selectedPool);
+  return { mode: 'pool', selectedSlug: entry.slug, selectedPool, pools, requestedIlvl,
+    ...buildWeightedPoolData({ normal }, { poolMode: 'normal', minLevel: 1, ilvl: requestedIlvl }) };
+}
+
 function pickHighestTierPreview(rows) {
   return [...rows].sort((a, b) => (a.tier ?? 99) - (b.tier ?? 99) || b.level - a.level || b.weight - a.weight)[0];
 }
 
-function buildWeightedPoolData(cat, { poolMode, minLevel, ilvl, forcedSide }) {
+function poolSlice(cat, { poolMode, minLevel, ilvl, forcedSide }) {
+  const eligible = row => (row.level ?? 1) >= minLevel && (row.level ?? 1) <= ilvl
+    && (!forcedSide || row.affixType === forcedSide);
+  const normal = poolMode === 'normal' || poolMode === 'normal_and_desecrated' ? cat?.normal ?? [] : [];
+  const weightedRaw = normal.filter(eligible);
+  const exclusiveRaw = poolMode === 'normal_and_desecrated' || poolMode === 'desecrated_only'
+    ? [...(cat?.byId?.values() ?? [])].filter(row => row.pool === 'desecrated' && eligible(row)) : [];
+  // A constant marker (all 1), or no weights (all 0), is not evidence of equal odds.
+  const measured = normal.some(row => row.weight > 1);
+  const sum = { measured, totalCount: weightedRaw.length, prefixCount: 0, suffixCount: 0,
+    totalWeight: 0, prefixWeight: 0, suffixWeight: 0, exclusiveCount: exclusiveRaw.length };
+  for (const row of weightedRaw) {
+    if (!SIDE_LABELS[row.affixType]) continue;
+    sum[row.affixType + 'Count']++;
+    if (measured) {
+      sum[row.affixType + 'Weight'] += row.weight;
+      sum.totalWeight += row.weight;
+    }
+  }
+  if (!measured) sum.totalWeight = sum.prefixWeight = sum.suffixWeight = null;
+  return { weightedRaw, exclusiveRaw, sum };
+}
+
+function buildWeightedPoolData(cat, constraints) {
   const mapRow = (row, totalW, preW, sufW, unweighted = false) => {
     const sideTotal = row.affixType === 'prefix' ? preW : sufW;
     return {
@@ -306,10 +392,13 @@ function buildWeightedPoolData(cat, { poolMode, minLevel, ilvl, forcedSide }) {
       affixType: row.affixType,
       tier: row.tier,
       level: row.level,
-      weight: unweighted ? 0 : row.weight,
+      weight: unweighted ? null : row.weight,
+      rawWeight: row.weight,
+      sourceNames: row.sourceNames,
+      pending: row.pending ?? null,
       unweighted,
-      totalShare: !unweighted && totalW > 0 ? row.weight / totalW : 0,
-      sideShare: !unweighted && sideTotal > 0 ? row.weight / sideTotal : 0,
+      totalShare: !unweighted && totalW > 0 ? row.weight / totalW : null,
+      sideShare: !unweighted && sideTotal > 0 ? row.weight / sideTotal : null,
       families: row.families,
       pobGroup: row.pobGroup ?? null,
       categoryIds: row.categoryIds ?? [],
@@ -320,30 +409,12 @@ function buildWeightedPoolData(cat, { poolMode, minLevel, ilvl, forcedSide }) {
     };
   };
 
-  let weightedRaw = [];
-  if (poolMode === 'normal' || poolMode === 'normal_and_desecrated') {
-    weightedRaw = (cat?.normal ?? []).filter(row => row.weight > 0
-      && (row.level ?? 1) >= minLevel
-      && (row.level ?? 1) <= ilvl
-      && (!forcedSide || row.affixType === forcedSide));
-  }
-  const prefixWeight = weightedRaw.reduce((sum, row) => sum + (row.affixType === 'prefix' ? row.weight : 0), 0);
-  const suffixWeight = weightedRaw.reduce((sum, row) => sum + (row.affixType === 'suffix' ? row.weight : 0), 0);
-  const totalWeight = prefixWeight + suffixWeight;
-  const prefixCount = weightedRaw.filter(row => row.affixType === 'prefix').length;
-  const suffixCount = weightedRaw.filter(row => row.affixType === 'suffix').length;
+  const { weightedRaw, exclusiveRaw, sum } = poolSlice(cat, constraints);
+  const { prefixWeight, suffixWeight, totalWeight } = sum;
 
   const rows = [...weightedRaw]
     .sort((a, b) => b.weight - a.weight || b.level - a.level || a.id.localeCompare(b.id))
-    .map(row => mapRow(row, totalWeight, prefixWeight, suffixWeight, false));
-
-  let exclusiveRaw = [];
-  if (poolMode === 'normal_and_desecrated' || poolMode === 'desecrated_only') {
-    exclusiveRaw = [...(cat?.byId?.values() ?? [])].filter(row => row.pool === 'desecrated'
-      && (row.level ?? 1) >= minLevel
-      && (row.level ?? 1) <= ilvl
-      && (!forcedSide || row.affixType === forcedSide));
-  }
+    .map(row => mapRow(row, totalWeight, prefixWeight, suffixWeight, !sum.measured));
   const exclusiveRows = exclusiveRaw
     .sort((a, b) => b.level - a.level || a.id.localeCompare(b.id))
     .map(row => mapRow(row, 0, 0, 0, true));
@@ -372,22 +443,17 @@ function buildWeightedPoolData(cat, { poolMode, minLevel, ilvl, forcedSide }) {
       bestTier: tiers.length ? Math.min(...tiers) : null,
       minLevel: minLvl,
       maxLevel: maxLvl,
-      weight: weightSum,
-      totalShare: totalWeight > 0 ? weightSum / totalWeight : 0,
-      sideShare: sideTotal > 0 ? weightSum / sideTotal : 0,
+      weight: sum.measured ? weightSum : null,
+      totalShare: totalWeight > 0 ? weightSum / totalWeight : null,
+      sideShare: sideTotal > 0 ? weightSum / sideTotal : null,
+      pending: groupRows.find(row => row.pending)?.pending ?? null,
       templates: best.templates,
     };
   }).sort((a, b) => b.weight - a.weight || a.groupKey.localeCompare(b.groupKey));
 
   return {
     summary: {
-      totalCount: rows.length,
-      prefixCount,
-      suffixCount,
-      totalWeight,
-      prefixWeight,
-      suffixWeight,
-      exclusiveCount: exclusiveRows.length,
+      ...sum,
       familyCount: familyRollup.length,
     },
     rows,
@@ -752,14 +818,21 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
     kind: node.ascendancy ? '升华天赋' : node.isKeystone ? '核心天赋' : node.isNotable ? '显著天赋' : '小天赋',
     requirements: node.unlockConstraint?.nodes ?? [],
   }));
-  const gems = new Map(Object.entries(links.gems ?? {}).map(([id, gem]) => [gem.name, { ...gem, id }]));
+  const gemKey = name => name.normalize('NFD').replace(/\p{M}/gu, '');
+  const gems = new Map(Object.entries(links.gems ?? {}).map(([id, gem]) => [gemKey(gem.name), { ...gem, id }]));
   for (const gem of parseEngineGems(ctx.engineDir)) {
-    if (!/\[DNT|UNUSED/i.test(gem.name)) gems.set(gem.name, { ...gems.get(gem.name), ...gem, id: gem.gemId });
+    const key = gemKey(gem.name);
+    if (!/\[DNT|UNUSED/i.test(gem.name)) {
+      const linked = gems.get(key);
+      gems.set(key, { ...linked, ...gem, name: linked?.name ?? gem.name, id: gem.gemId });
+    }
   }
   for (const gem of gems.values()) {
     const translated = translateGemName(ctx.baseRoot, ctx.engineDir, ctx.installRoot, gem.name, null, null, ctx.dataDir,
       { verifiedSlug: gem.poe2dbSlug || mods.gems?.[gem.name]?.s });
-    entries.push({ id: `gem:${gem.id}`, gemId: gem.id, variantId: gem.variantId,
+    const command = !gem.poe2dbSlug && !mods.gems?.[gem.name]?.s && commandNames(gem);
+    if (command) Object.assign(translated, { names: command, slug: null, dbUrls: null });
+    entries.push({ id: `gem:${gem.id}`, gemId: gem.id, gameId: gem.gameId, variantId: gem.variantId, gemSlug: translated.slug,
       type: gem.tradeCategory === 'gem.supportgem' ? 'support' : 'skill', names: translated.names,
       dbUrls: translated.dbUrls, kind: gem.tradeCategory === 'gem.supportgem' ? '辅助宝石' : '技能宝石' });
   }
@@ -789,16 +862,28 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
       : { ...catLabels };
     const catObj = await craftCatalog({ ...ctx, rootDir: craftRoot, baseRoot: craftRoot }, { slug: info.slug });
     const hasNormalPool = Boolean(catObj?.normal?.length);
-    gearSlugs.push({ ...info, hasNormalPool, names });
+    gearSlugs.push({ ...info, hasNormalPool, names: slotNames(info.slug, names) });
   }
   gearSlugs.sort((a, b) => (catOrder.get(a.cat) ?? 999) - (catOrder.get(b.cat) ?? 999)
     || ((rules.baseSubTypes?.[a.sub]?.order ?? 99) - (rules.baseSubTypes?.[b.sub]?.order ?? 99))
     || a.slug.localeCompare(b.slug));
 
   const { entries: currencyEntries, subKinds } = await buildCurrencyEntries(ctx, craftRoot, gearSlugs, rules);
-  entries.push(...currencyEntries);
+  entries.push(...currencyEntries, ...affinityCatalog());
+  for (const [slug, pools] of Object.entries(mods.classes ?? {})) {
+    const names = slotNames(slug, gearSlugs.find(s => s.slug === slug)?.names);
+    const count = Object.values(pools).reduce((n, rows) => n + rows.length, 0);
+    entries.push({ type: 'weights', id: 'weights:' + slug, slug, names, count,
+      kind: Object.keys(pools).length + ' 类来源 · ' + count + ' 条记录',
+      pools: weightPools({ ...ctx, rootDir: craftRoot }, slug) });
+  }
 
-  for (const entry of entries) entry.searchNames = Object.values(entry.names).map(foldSearchText);
+  for (const entry of entries) {
+    const aliases = entry.type === 'affinity'
+      ? ['苍白王谕', '蒼白君主的號令', "Pale Sovereign's Demand", ...Object.values(entry.tags), ...entry.rewards.flatMap(Object.values)]
+      : entry.gemId ? [gemKey(entry.names.en)] : [];
+    entry.searchNames = [...Object.values(entry.names), ...aliases].map(foldSearchText);
+  }
   return { version, patch: mods.patch, updatedAt: mods.updatedAt, classes, subKinds, gearSlugs, craftRoot, entries,
     byId: new Map(entries.map(entry => [entry.id, entry])) };
 }
@@ -824,19 +909,41 @@ async function catalog(ctx, version) {
 }
 
 function summary(entry) {
-  const { searchNames, slotMatrix, ...publicEntry } = entry;
+  const { searchNames, slotMatrix, pools, poolIndex, ...publicEntry } = entry;
   return publicEntry;
 }
 
+function matchPool(entry, terms) {
+  const missing = terms.filter(term => !entry.searchNames.some(name => name.includes(term)));
+  if (!missing.length) return { pool: 'normal', terms: [] };
+  entry.poolIndex ??= [...entry.pools].map(([pool, rows]) => ({
+    pool, labels: Object.values(pool === 'normal' ? normalNames : tagI18n[pool] ?? {}).map(foldSearchText),
+    texts: rows.map(row => foldSearchText([...Object.values(row.templates), ...Object.values(row.sourceNames ?? {}),
+      row.pobGroup, ...row.families].join(' '))),
+  }));
+  for (const { pool, labels, texts } of entry.poolIndex) {
+    const keywords = missing.filter(term => !labels.some(label => label.includes(term)));
+    if (texts.some(text => keywords.every(term => text.includes(term)))) return { pool, terms: keywords };
+  }
+  return null;
+}
+
 export async function searchEncyclopedia(ctx, { query = '', type = 'passive', subKind = '', classId = '', ascendancy = '', version = '1_0', offset = 0, limit = 50 } = {}) {
-  if (!['passive', 'skill', 'support', 'currency'].includes(type)) throw new Error('查询类型无效。');
+  if (!['passive', 'skill', 'support', 'currency', 'weights', 'affinity'].includes(type)) throw new Error('查询类型无效。');
   const data = await catalog(ctx, version);
   const terms = foldSearchText(query).split(' ').filter(Boolean);
+  const matches = new Map();
+  const acceptsQuery = entry => {
+    if (type !== 'weights') return terms.every(term => entry.searchNames.some(name => name.includes(term)));
+    const match = matchPool(entry, terms);
+    if (match) matches.set(entry.id, match);
+    return Boolean(match);
+  };
   const filtered = data.entries.filter(entry => entry.type === type
     && (type !== 'passive' || classId === '' || entry.classes.includes(Number(classId)))
     && (type !== 'passive' || !ascendancy || !entry.ascendancy || entry.ascendancy === ascendancy)
     && (type !== 'currency' || !subKind || entry.subKind === subKind)
-    && terms.every(term => entry.searchNames.some(name => name.includes(term))));
+    && acceptsQuery(entry));
   const exact = foldSearchText(query);
   filtered.sort((a, b) => Number(b.searchNames.includes(exact)) - Number(a.searchNames.includes(exact))
     || a.names.en.localeCompare(b.names.en) || a.id.localeCompare(b.id));
@@ -844,14 +951,18 @@ export async function searchEncyclopedia(ctx, { query = '', type = 'passive', su
   const size = Math.min(100, Math.max(1, Math.trunc(Number(limit)) || 50));
   return { version, patch: data.patch, updatedAt: data.updatedAt, classes: data.classes,
     subKinds: data.subKinds, gearSlugs: data.gearSlugs,
-    count: filtered.length, offset: start, limit: size, items: filtered.slice(start, start + size).map(summary) };
+    count: filtered.length, offset: start, limit: size, items: filtered.slice(start, start + size).map(entry =>
+      type === 'weights' ? { ...summary(entry), match: matches.get(entry.id) } : summary(entry)) };
 }
 
-export async function encyclopediaEntry(ctx, id, { version = '1_0', slug = '', ilvl = '', primary = '', cli } = {}) {
+export async function encyclopediaEntry(ctx, id, { version = '1_0', slug = '', ilvl = '', primary = '', pool = '', cli } = {}) {
   const data = await catalog(ctx, version);
   const entry = data.byId.get(id);
   if (!entry) throw new Error('此条目已更新，请重新搜索。');
-  if (entry.type === 'passive') return summary(entry);
+  if (entry.type === 'passive' || entry.type === 'affinity') return summary(entry);
+  if (entry.type === 'weights') {
+    return { ...summary(entry), craftScope: weightScope(entry, pool, ilvl) };
+  }
   if (entry.type === 'currency') {
     const base = summary(entry);
     const poolMode = entry.rules.poolMode;
@@ -939,23 +1050,39 @@ export async function encyclopediaEntry(ctx, id, { version = '1_0', slug = '', i
         maxLevel: pairedPrimary.maxLevel ?? null,
       }
       : null;
-    return {
-      ...base,
-      craftScope: computePoolScope(entry, cat, data.gearSlugs, targetSlug, ilvl, {
-        applicableSlugs,
-        pairedPrimary: pairedPrimarySummary,
-        pairedPrimaryOptions,
-      }),
-    };
+    const scope = computePoolScope(entry, cat, data.gearSlugs, targetSlug, ilvl, {
+      applicableSlugs, pairedPrimary: pairedPrimarySummary, pairedPrimaryOptions,
+    });
+    if (scope.status === 'available' && scope.poolMode !== 'desecrated_only') {
+      const source = { ...ctx, rootDir: data.craftRoot };
+      scope.slotWeights = applicableSlugs.map(slot => ({
+        slug: slot,
+        ...poolSlice(craftCatalog(source, { slug: slot }), { poolMode, ilvl: scope.effectiveIlvl,
+          minLevel: scope.minLevel, forcedSide: scope.forcedSide }).sum,
+      }));
+    }
+    return { ...base, craftScope: scope };
   }
-  const result = await cli(['data', 'gem', entry.names.en, '--limit', '100', '--fields', 'items']);
-  const gem = result.items?.find(item => item.gemId === entry.gemId)
-    ?? result.items?.find(item => item.variantId && item.variantId === entry.variantId)
-    ?? result.items?.find(item => item.name === entry.names.en);
-  if (!gem) return { ...summary(entry), detailMessage: '当前工具尚未提供此宝石详情，可打开编年史查看。' };
-  return { ...summary(entry), description: gem.description,
+  const [cardsByLang, result] = await Promise.all([
+    gemEffects(ctx, entry, data.patch),
+    Promise.resolve().then(() => cli?.(['data', 'gem', entry.names.en, '--limit', '100', '--fields', 'items'])).catch(() => null),
+  ]);
+  const items = result?.items ?? [];
+  const gem = items.find(item => (item.gemId === entry.gemId || (entry.gameId && item.gemId === entry.gameId))
+      && (!item.variantId || !entry.variantId || item.variantId === entry.variantId))
+    ?? items.find(item => !item.gemId && item.variantId && item.variantId === entry.variantId)
+    ?? items.find(item => !item.gemId && !item.variantId && item.name === entry.names.en);
+  const engineCard = engineEffects(entry, data.patch);
+  const detail = { ...summary(entry), cardsByLang, engineCard };
+  if (engineCard?.command) {
+    detail.detailMessage = '侍从指令的说明根据 PoB2 技能标识和本地化资料补译。上游未提供独立伤害或增益数值。';
+  } else if (!Object.keys(cardsByLang).length && !engineCard?.cards.en.sections.length) {
+    detail.detailMessage = '当前版本暂无可核实的分段数值，仅显示已有说明和属性。';
+  }
+  if (!gem) return detail;
+  return { ...detail, description: gem.description,
     statsByLang: Object.fromEntries(['cn', 'tw', 'en'].map(lang => [lang, (gem.stats ?? []).flatMap(line =>
-      String(lang === 'en' ? line : translateSupportStat(ctx.engineDir, ctx.installRoot, line)?.textByLang?.[lang] || line)
+      String(lang === 'en' ? line : translateSupportStat(ctx.engineDir, ctx.installRoot, String(line))?.textByLang?.[lang] || line)
         .split(/\\n|\r?\n/).filter(Boolean))])),
     maxLevel: gem.naturalMaxLevel, manaCost: gem.manaCost, castTime: gem.castTime,
     qualityStats: gem.qualityStats ?? [] };

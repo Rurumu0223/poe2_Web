@@ -39,7 +39,7 @@ button { cursor: pointer; }
 .encyclopedia-heading h1 { margin: 0; font-size: 1.6rem; }
 .encyclopedia-page label { display: grid; gap: 7px; color: var(--muted); font-size: .8rem; }
 .encyclopedia-page :is(input, select) { min-width: 0; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: #10181c; }
-.encyclopedia-tabs { width: fit-content; margin-bottom: 20px; }
+.segmented.encyclopedia-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; margin-bottom: 20px; }
 .encyclopedia-search { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .encyclopedia-query { flex: 1 1 260px; }
 .encyclopedia-search select { max-width: 230px; }
@@ -68,6 +68,15 @@ button { cursor: pointer; }
 .encyclopedia-name { margin: 0 0 14px; color: var(--gold); font-size: .9rem; line-height: 1.5; }
 .encyclopedia-stats { margin: 0; padding-left: 16px; font-size: .82rem; line-height: 1.75; }
 .encyclopedia-stats li { margin-bottom: 10px; }
+.enc-effect-source { display: block; color: var(--gold); margin-bottom: 10px; font-size: .74rem; }
+.enc-gem-properties, .enc-gem-description { margin: 0 0 12px; line-height: 1.65; font-size: .83rem; }
+.enc-gem-properties { font-size: .78rem; color: #aec7c2; }
+.enc-effect-title { color: var(--accent); font-weight: 600; font-size: .84rem; margin: 12px 0 7px; padding-top: 10px; border-top: 1px solid var(--border); }
+.enc-effects li { margin-bottom: 5px; white-space: pre-line; }
+.encyclopedia-detail .enc-affinity-note { margin-bottom: 16px; }
+.enc-affinity-rewards { padding: 0; list-style: none; }
+.enc-affinity-rewards li { display: grid; grid-template-columns: 3em 1fr; gap: 6px; padding: 10px 0; font-size: .82rem; border-top: 1px solid var(--border); line-height: 1.55; }
+.enc-affinity-rewards strong { color: var(--gold); }
 .encyclopedia-source { display: inline-block; margin-top: 14px; padding: 6px 8px; font-size: .74rem; }
 .encyclopedia-hint { color: var(--muted); font-size: .82rem; line-height: 1.7; }
 .encyclopedia-description { font-size: .86rem; line-height: 1.8; }
@@ -2256,7 +2265,10 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .enc-cur-chip:hover, .enc-cur-chip:focus-visible { border-color: var(--accent); background: #1b362d; color: #ffffff; }
 .enc-cur-chip.is-static { cursor: default; border-style: dashed; color: var(--muted); background: #131b1c; }
 
-.enc-cur-scope { margin-top: 16px; display: grid; gap: 12px; min-width: 0; }
+.enc-cur-scope { margin-top: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.enc-cur-scope > * { min-width: 0; }
+.enc-slot-weights .enc-cur-chip { border-radius: 5px; text-align: left; }
+.enc-slot-weights .enc-cur-table td:first-child { min-width: 130px; }
 .enc-cur-scope-title { margin: 0; font-size: .96rem; color: #e2eee9; }
 .enc-cur-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .enc-cur-kpi { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid #253433; border-radius: 8px; background: #10191a; min-width: 0; }
@@ -2289,7 +2301,7 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .enc-cur-tier { display: inline-block; padding: 1px 5px; border-radius: 4px; background: #1d2a29; color: #f0d096; font-weight: 650; font-size: .74rem; }
 .enc-cur-lvl { color: var(--muted); font-size: .76rem; }
 .enc-cur-mod-cell { min-width: 180px; }
-.enc-cur-mod-tpl { display: block; overflow-wrap: anywhere; }
+.enc-cur-mod-tpl { display: block; overflow-wrap: anywhere; white-space: pre-line; }
 .enc-cur-mod-fam { display: block; color: #839997; font-size: .72rem; margin-top: 2px; }
 .enc-cur-share-cell { min-width: 88px; }
 .enc-cur-share-txt { display: block; font-variant-numeric: tabular-nums; font-size: .78rem; color: #e2eeeb; }

@@ -214,6 +214,12 @@ export function getMaxAffixPerSideFromRules(categoryId, rules) {
   return rules?.affixRules?.defaultMaxAffixPerSide ?? 3;
 }
 
+// Saved drafts, icons and the PoB base index use "charm". Trade2's category
+// menu exposes it under flasks. Map only at the outgoing query boundary.
+export function tradeCategoryOption(category) {
+  return category === 'charm' ? 'flask.charm' : category;
+}
+
 /**
  * Decoupled realm URL adapter: resolves realm settings from trade-rules.json overlaid onto mapping metadata.
  * Adding a new realm or flipping prefillVerified requires only editing trade-rules.json.

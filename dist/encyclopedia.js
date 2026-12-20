@@ -1,3 +1,5 @@
+import { foldSearchText } from '../search-fold.mjs';
+
 export function setupEncyclopedia({ $, make, api, getLang }) {
   let type = 'passive';
   let classes = [];
@@ -12,7 +14,9 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
   let loadingDetail = false;
   let curSlug = '';
   let curIlvl = '';
+  let weightIlvl = '';
   let curPrimary = '';
+  let curPool = 'normal';
   let curPoolView = 'tiers';
   let curSideFilter = 'all';
   let curModQuery = '';
@@ -20,6 +24,8 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
 
   const namesText = names => [...new Set([names?.[getLang()], names?.cn, names?.tw, names?.en].filter(Boolean))].join(' · ');
   const pickName = names => names?.[getLang()] || names?.cn || names?.tw || names?.en || '';
+  const sideName = side => ({ prefix: '前缀', suffix: '后缀', corrupted: '腐化', corruption_upgrade: '腐化强化' })[side] ?? '其他';
+  const weightText = weight => weight == null ? '—' : weight.toLocaleString();
   const fmtPct = share => {
     if (!Number.isFinite(share) || share <= 0) return '0%';
     const pct = share * 100;
@@ -52,6 +58,9 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
   }
 
   function renderFilters() {
+    $('encyclopedia-query').placeholder = type === 'weights' ? '输入部位、词条或组合，如 戒指 生命'
+      : type === 'affinity' ? '搜索苍白王谕的分支、标签或奖励'
+      : '简体、繁体、English 名称均可搜索与混合输入';
     const selectedClass = $('encyclopedia-class').value;
     const selectedAscendancy = $('encyclopedia-ascendancy').value;
     const selectedSubKind = $('encyclopedia-subkind')?.value ?? '';
@@ -108,7 +117,20 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       select(entry, { slug: curSlug, ilvl: curIlvl, primary: curPrimary });
     });
     slotLabel.append(slotSelect);
-    toolbar.append(slotLabel);
+    if (entry.type === 'weights') {
+      const source = make('label', 'enc-cur-ctrl');
+      const selector = make('select', 'enc-cur-select');
+      selector.id = 'enc-weight-source';
+      for (const p of scope.pools) selector.append(new Option((pickName(p.names) || p.id) + ' (' + p.count + ')', p.id));
+      selector.value = scope.selectedPool;
+      selector.addEventListener('change', () => {
+        curSideFilter = 'all';
+        curPoolView = 'tiers';
+        select(entry, { pool: selector.value });
+      });
+      source.append(make('span', '', '词条来源'), selector);
+      toolbar.append(source);
+    } else toolbar.append(slotLabel);
 
     if (scope.pairedPrimaryOptions?.length > 1) {
       const primLabel = make('label', 'enc-cur-ctrl');
@@ -132,7 +154,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
 
     if (scope.mode === 'pool') {
       const ilvlLabel = make('label', 'enc-cur-ctrl enc-cur-ctrl-ilvl');
-      ilvlLabel.append(make('span', '', '物品等级 (iLvl)'));
+      ilvlLabel.append(make('span', '', entry.type === 'weights' ? '物等上限（100 显示全部）' : '物品等级 (iLvl)'));
       const ilvlRow = make('div', 'enc-cur-ilvl-row');
       const ilvlInput = make('input', 'enc-cur-ilvl-input');
       ilvlInput.id = 'enc-cur-ilvl';
@@ -141,10 +163,10 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       ilvlInput.max = '100';
       ilvlInput.value = String(scope.requestedIlvl ?? 82);
       const applyIlvl = () => {
-        const nextVal = Math.min(100, Math.max(1, Number.parseInt(ilvlInput.value, 10) || 82));
-        curIlvl = String(nextVal);
-        ilvlInput.value = curIlvl;
-        if (nextVal !== scope.requestedIlvl) select(entry, { slug: scope.selectedSlug, ilvl: curIlvl, primary: curPrimary });
+        const fallback = entry.type === 'weights' ? 100 : 82;
+        const nextVal = Math.min(100, Math.max(1, Number.parseInt(ilvlInput.value, 10) || fallback));
+        ilvlInput.value = String(nextVal);
+        if (nextVal !== scope.requestedIlvl) select(entry, { ilvl: String(nextVal) });
       };
       ilvlInput.addEventListener('change', applyIlvl);
       ilvlInput.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); applyIlvl(); } });
@@ -171,7 +193,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
         viewSeg.append(btn);
       }
       viewWrap.append(viewSeg);
-      toolbar.append(viewWrap);
+      if ((!scope.selectedPool || scope.selectedPool === 'normal') && scope.poolMode !== 'desecrated_only') toolbar.append(viewWrap);
 
       const sideWrap = make('div', 'enc-cur-ctrl');
       sideWrap.append(make('span', '', '位置筛选'));
@@ -191,10 +213,10 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
         }
         sideWrap.append(sideSeg);
       }
-      toolbar.append(sideWrap);
+      if (!scope.selectedPool || scope.rows.some(row => ['prefix','suffix'].includes(row.affixType))) toolbar.append(sideWrap);
 
       const filterLabel = make('label', 'enc-cur-ctrl enc-cur-ctrl-query');
-      filterLabel.append(make('span', '', '筛选列表词缀（不改总权重分母）'));
+      filterLabel.append(make('span', '', scope.summary.measured === false ? '筛选词缀或来源' : '筛选列表词缀（不改总权重分母）'));
       const qInput = make('input', 'enc-cur-query-input');
       qInput.type = 'search';
       qInput.placeholder = '输入词缀关键词、词族或 T1...';
@@ -228,8 +250,16 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     return toolbar;
   }
 
+  function matchesFilter(row, forcedSide) {
+    if (!forcedSide && curSideFilter !== 'all' && row.affixType !== curSideFilter) return false;
+    const q = foldSearchText(curModQuery);
+    if (!q) return true;
+    const hay = foldSearchText([...Object.values(row.templates ?? {}), ...Object.values(row.sourceNames ?? {}),
+      row.pobGroup, ...(row.families ?? [])].filter(Boolean).join(' '));
+    return q.split(/\s+/).every(term => /^t\d+$/.test(term) ? row.tier === Number(term.slice(1)) : hay.includes(term));
+  }
+
   function createPoolTable(poolData, { forcedSide = null, emptyText = '当前筛选条件下没有匹配词缀。' } = {}) {
-    const lang = getLang();
     const wrap = make('div', 'enc-cur-table-wrap');
     const table = make('table', 'enc-cur-table');
     const thead = make('thead');
@@ -244,17 +274,8 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     const tbody = make('tbody');
     const fillRows = () => {
       tbody.replaceChildren();
-      const q = curModQuery.trim().toLowerCase();
-      const matchesRow = row => {
-        if (!forcedSide && curSideFilter !== 'all' && row.affixType !== curSideFilter) return false;
-        if (!q) return true;
-        const hay = [row.templates?.[lang], row.templates?.cn, row.templates?.tw, row.templates?.en,
-          row.pobGroup, ...(row.families ?? []), row.tier != null ? `t${row.tier}` : '']
-          .filter(Boolean).join(' ').toLowerCase();
-        return q.split(/\s+/).every(term => hay.includes(term));
-      };
       const sourceList = curPoolView === 'families' ? (poolData.familyRollup ?? []) : (poolData.rows ?? []);
-      const list = sourceList.filter(matchesRow);
+      const list = sourceList.filter(row => matchesFilter(row, forcedSide));
       if (!list.length) {
         const tr = make('tr');
         const td = make('td', 'enc-cur-empty-td', emptyText);
@@ -266,7 +287,12 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       for (const row of list) {
         const tr = make('tr');
         const sideTd = make('td');
-        sideTd.append(make('span', `enc-cur-side is-${row.affixType}`, row.affixType === 'prefix' ? '前缀' : '后缀'));
+        sideTd.append(make('span', `enc-cur-side is-${row.affixType}`, sideName(row.affixType)));
+        if (row.pending) {
+          const pending = make('span', 'enc-cur-pending-badge', '待核');
+          pending.title = row.pending;
+          sideTd.append(pending);
+        }
         tr.append(sideTd);
 
         if (curPoolView === 'families') {
@@ -275,7 +301,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
           if (row.pobGroup) textTd.append(make('small', 'enc-cur-mod-fam', row.pobGroup));
           const countTd = make('td', 'enc-cur-num', `${row.tierCount} 档` + (row.bestTier != null ? ` (最佳 T${row.bestTier})` : ''));
           const lvlTd = make('td', 'enc-cur-num', row.minLevel === row.maxLevel ? `L${row.minLevel}` : `L${row.minLevel}–${row.maxLevel}`);
-          const wTd = make('td', 'enc-cur-num', row.weight.toLocaleString());
+          const wTd = make('td', 'enc-cur-num', weightText(row.weight));
           tr.append(textTd, countTd, lvlTd, wTd);
         } else {
           const tierTd = make('td', 'enc-cur-num');
@@ -283,13 +309,15 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
           tierTd.append(make('span', 'enc-cur-lvl', ` L${row.level}`));
           const textTd = make('td', 'enc-cur-mod-cell');
           textTd.append(make('span', 'enc-cur-mod-tpl', pickName(row.templates)));
-          const fam = row.pobGroup || row.families?.[0];
+          const fam = pickName(row.sourceNames) || row.pobGroup || row.families?.[0];
           if (fam) textTd.append(make('small', 'enc-cur-mod-fam', fam));
-          const wTd = make('td', 'enc-cur-num', row.weight.toLocaleString());
+          const wTd = make('td', 'enc-cur-num', weightText(row.weight));
+          if (row.unweighted) wTd.title = '来源记录值 ' + row.rawWeight + '，无可核实的随机权重';
           tr.append(tierTd, textTd, wTd);
         }
 
         for (const share of [row.totalShare, row.sideShare]) {
+          if (share == null) { tr.append(make('td', 'enc-cur-num', '—')); continue; }
           const sTd = make('td', 'enc-cur-share-cell');
           const meter = make('div', 'enc-cur-meter');
           const fill = make('span', 'enc-cur-meter-fill');
@@ -312,10 +340,10 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     const preShare = sum.totalWeight > 0 ? sum.prefixWeight / sum.totalWeight : 0;
     const sufShare = sum.totalWeight > 0 ? sum.suffixWeight / sum.totalWeight : 0;
     const kpiData = [
-      ['可选词缀数', `${sum.totalCount} 条（${sum.familyCount} 类）`],
-      ['全池总权重', sum.totalWeight.toLocaleString()],
-      ['前缀权重 · 占比', `${sum.prefixWeight.toLocaleString()} · ${fmtPct(preShare)} (${sum.prefixCount} 条)`],
-      ['后缀权重 · 占比', `${sum.suffixWeight.toLocaleString()} · ${fmtPct(sufShare)} (${sum.suffixCount} 条)`],
+      ['词缀数', `${sum.totalCount} 条（${sum.familyCount} 类）`],
+      ['全池总权重', weightText(sum.totalWeight)],
+      ['前缀权重 · 占比', sum.measured === false ? sum.prefixCount + ' 条' : `${weightText(sum.prefixWeight)} · ${fmtPct(preShare)} (${sum.prefixCount} 条)`],
+      ['后缀权重 · 占比', sum.measured === false ? sum.suffixCount + ' 条' : `${weightText(sum.suffixWeight)} · ${fmtPct(sufShare)} (${sum.suffixCount} 条)`],
     ];
     for (const [label, val] of kpiData) {
       const box = make('div', 'enc-cur-kpi');
@@ -325,12 +353,11 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     return kpis;
   }
 
-  function renderExclusiveSection(exclusiveRows, defaultOpen) {
+  function renderExclusiveSection(exclusiveRows, defaultOpen, forcedSide) {
     const details = document.createElement('details');
     details.className = 'enc-cur-exclusive';
     details.open = Boolean(defaultOpen);
-    const summaryEl = make('summary', 'enc-cur-exclusive-sum',
-      `专属亵渎词缀 · ${exclusiveRows.length} 条（无官方公开 spawn 权重，不计入上方普通权重分母）`);
+    const summaryEl = make('summary', 'enc-cur-exclusive-sum');
     details.append(summaryEl);
     const exWrap = make('div', 'enc-cur-table-wrap');
     const exTable = make('table', 'enc-cur-table');
@@ -340,19 +367,60 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     exHead.append(exHr);
     exTable.append(exHead);
     const exBody = make('tbody');
-    for (const row of exclusiveRows) {
+    const rows = exclusiveRows.map(row => {
       const tr = make('tr');
       const sideTd = make('td');
-      sideTd.append(make('span', `enc-cur-side is-${row.affixType}`, row.affixType === 'prefix' ? '前缀' : '后缀'));
+      sideTd.append(make('span', `enc-cur-side is-${row.affixType}`, sideName(row.affixType)));
       const lvlTd = make('td', 'enc-cur-num', `L${row.level}`);
       const modTd = make('td', 'enc-cur-mod-cell', pickName(row.templates));
-      const evTd = make('td', '', row.evidence || 'desecrated');
+      const evTd = make('td', '', row.pending ? '待核 · ' + row.pending : '亵渎专属');
       tr.append(sideTd, lvlTd, modTd, evTd);
       exBody.append(tr);
-    }
+      return tr;
+    });
+    const fillRows = () => {
+      let shown = 0;
+      rows.forEach((tr, index) => {
+        tr.hidden = !matchesFilter(exclusiveRows[index], forcedSide);
+        if (!tr.hidden) shown++;
+      });
+      summaryEl.textContent = '专属亵渎词缀 · ' + shown + ' / ' + rows.length + ' 条（未提供权重，独立于普通词池）';
+    };
+    fillRows();
     exTable.append(exBody);
     exWrap.append(exTable);
     details.append(exWrap);
+    return { details, fillRows };
+  }
+
+  function renderSlotWeights(entry, scope) {
+    const details = make('details', 'enc-cur-exclusive enc-slot-weights');
+    const slots = scope.slotWeights;
+    const labels = new Map(gearSlugs.map(g => [g.slug, pickName(g.names)]));
+    details.append(make('summary', 'enc-cur-exclusive-sum', '各部位新增权重对照 · ' + slots.length + ' 类装备'));
+    const wrap = make('div', 'enc-cur-table-wrap');
+    const table = make('table', 'enc-cur-table');
+    const head = make('thead');
+    const tr = make('tr');
+    for (const text of ['部位 · 点击看明细', '前缀权重 / 条数', '后缀权重 / 条数', '总权重']) tr.append(make('th', '', text));
+    head.append(tr);
+    const body = make('tbody');
+    for (const slot of slots) {
+      const row = make('tr', slot.slug === scope.selectedSlug ? 'is-selected-slot' : '');
+      const cell = make('td');
+      const button = make('button', 'enc-cur-chip', labels.get(slot.slug) || slot.slug);
+      button.type = 'button';
+      button.addEventListener('click', () => select(entry, { slug: slot.slug, ilvl: curIlvl, primary: curPrimary }));
+      cell.append(button);
+      row.append(cell);
+      for (const side of ['prefix','suffix']) row.append(make('td', 'enc-cur-num',
+        weightText(slot[side + 'Weight']) + ' / ' + slot[side + 'Count']));
+      row.append(make('td', 'enc-cur-num', slot.measured ? weightText(slot.totalWeight) : '未提供'));
+      body.append(row);
+    }
+    table.append(head, body);
+    wrap.append(table);
+    details.append(wrap);
     return details;
   }
 
@@ -361,8 +429,11 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     const pairedDesc = paired
       ? `当前参考词池：搭配 ${pickName(paired.names)}（${paired.minLevel > 1 ? `词缀 ≥ ${paired.minLevel}` : paired.maxLevel ? `物等 ≤ ${paired.maxLevel}` : '无品阶门槛'}）。`
       : '';
-    host.append(make('p', 'enc-cur-notice',
-      `${pairedDesc}未绑定具体装备快照时，下方数值仅代表该部位的参考权重与相对占比；实际命中率取决于装备当前词缀、空位与词族互斥。`));
+    const note = scope.summary.measured === false
+      ? '此来源没有可核实的随机权重。仅列出词条与数量，横线表示占比未知或不适用。'
+      : '全池与同侧占比按当前物等的参考权重计算。实际命中率还受装备空位、已有词缀和词族互斥影响。';
+    host.append(make('p', 'enc-cur-notice', pairedDesc + note));
+    if (scope.slotWeights?.length) host.append(renderSlotWeights(entry, scope));
 
     if (scope.removalConstraint) {
       const rc = scope.removalConstraint;
@@ -371,7 +442,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       if (rc.lowest) parts.push('移除规则：优先移除当前需求物等最低的显性词缀');
       if (rc.desecrated) parts.push('移除限定：仅移除亵渎词缀');
       if (rc.count > 1) parts.push(`移除数量：一次移除 ${rc.count} 条`);
-      const additionNote = !scope.forcedSide ? '；不限制新增词池侧别，下方新增池仍含合法前后缀参考权重' : '';
+      const additionNote = !scope.forcedSide && scope.poolMode !== 'desecrated_only' ? '。新增参考池仍包含前后缀。' : '';
       host.append(make('p', 'enc-cur-removal-banner', parts.join(' · ') + additionNote));
     }
 
@@ -390,7 +461,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       host.append(ban);
     }
 
-    host.append(renderKpis(scope.summary));
+    if (scope.poolMode !== 'desecrated_only') host.append(renderKpis(scope.summary));
 
     const emptyText = scope.status === 'blocked'
       ? `当前物等（${scope.requestedIlvl}）不可用（允许最高 ${scope.maxLevel}），无可抽取词缀。`
@@ -400,15 +471,19 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       ? createPoolTable(scope.referencePool, { forcedSide: scope.forcedSide, emptyText: '无参考词缀。' })
       : null;
 
+    const exclusive = scope.exclusiveRows?.length
+      ? renderExclusiveSection(scope.exclusiveRows, scope.poolMode === 'desecrated_only', scope.forcedSide) : null;
+    const refExclusive = scope.referencePool?.exclusiveRows?.length
+      ? renderExclusiveSection(scope.referencePool.exclusiveRows, false, scope.forcedSide) : null;
     host.append(buildScopeToolbar(entry, scope, () => {
       mainTable.fillRows();
       if (refTable) refTable.fillRows();
+      exclusive?.fillRows();
+      refExclusive?.fillRows();
     }));
-    host.append(mainTable.wrap);
+    if (scope.poolMode !== 'desecrated_only') host.append(mainTable.wrap);
 
-    if (scope.exclusiveRows?.length) {
-      host.append(renderExclusiveSection(scope.exclusiveRows, scope.poolMode === 'desecrated_only'));
-    }
+    if (exclusive) host.append(exclusive.details);
 
     if (scope.referencePool && refTable) {
       const refDetails = document.createElement('details');
@@ -420,9 +495,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
         renderKpis(refSum),
         refTable.wrap,
       );
-      if (scope.referencePool.exclusiveRows?.length) {
-        refDetails.append(renderExclusiveSection(scope.referencePool.exclusiveRows, false));
-      }
+      if (refExclusive) refDetails.append(refExclusive.details);
       host.append(refDetails);
     }
   }
@@ -441,7 +514,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     const table = make('table', 'enc-cur-table');
     const thead = make('thead');
     const hr = make('tr');
-    for (const h of ['装备部位', '位置', '定向添加词缀', '需求物等']) hr.append(make('th', '', h));
+    for (const h of ['装备部位', '位置', '定向添加词缀', '需求物等', '生成方式']) hr.append(make('th', '', h));
     thead.append(hr);
     table.append(thead);
 
@@ -472,14 +545,14 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
           else if (res.mark) modTd.append(make('small', 'enc-cur-mod-fam', '深渊领主印记'));
           else if (res.ranges?.length) modTd.append(make('small', 'enc-cur-mod-fam', `区间: ${fmtRange(res.ranges)}`));
           const lvlTd = make('td', 'enc-cur-num', `L${res.level ?? 1}`);
-          tr.append(slotTd, sideTd, modTd, lvlTd);
+          tr.append(slotTd, sideTd, modTd, lvlTd, make('td', 'enc-cur-num', isPending ? '待核' : '定向添加'));
           tbody.append(tr);
         }
       }
       if (!count) {
         const tr = make('tr');
         const td = make('td', 'enc-cur-empty-td', '没有匹配的部位或词缀。');
-        td.colSpan = 4;
+        td.colSpan = 5;
         tr.append(td);
         tbody.append(tr);
       }
@@ -604,11 +677,44 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     host.append(scopeBox);
   }
 
+  function renderCard(column, card, lang, engine) {
+    const text = (cn, tw, en) => ({ cn, tw, en })[lang];
+    const group = (title, lines) => {
+      if (!lines?.length) return;
+      column.append(make('h4', 'enc-effect-title', title));
+      const list = make('ul', 'encyclopedia-stats enc-effects');
+      for (const line of lines) list.append(make('li', '', line));
+      column.append(list);
+    };
+    const source = engine ? 'PoB2 ' + engine.version + ' · Lv. ' + engine.level : 'PoE2DB';
+    column.append(make('small', 'enc-effect-source', source));
+    const attributes = [...(card.properties ?? [])];
+    if (engine) {
+      for (const [value, label, unit] of [
+        [engine.mana, text('魔力消耗', '魔力消耗', 'Mana cost'), ''],
+        [engine.castTime, text('基础动作时间', '基礎動作時間', 'Base action time'), ' s'],
+        [engine.cooldown, text('冷却', '冷卻', 'Cooldown'), ' s'],
+        [engine.crit, text('暴击率', '暴擊率', 'Critical chance'), '%'],
+      ]) if (value > 0) attributes.push(label + ' ' + value + unit);
+    }
+    if (attributes.length) column.append(make('p', 'enc-gem-properties', attributes.join(' · ')));
+    for (const line of card.description ?? []) column.append(make('p', 'enc-gem-description', line));
+    for (const section of card.sections) {
+      group(section.title || text('具体效果', '具體效果', 'Effects'), section.effects);
+    }
+    const quality = engine ? ' 20%' : '';
+    group(text('品质效果', '品質效果', 'Quality') + quality, card.quality);
+    group(text('替代品质', '替代品質', 'Alternate quality') + quality, card.alternateQuality);
+  }
+
   function renderDetail(entry, loading = false) {
     const host = $('encyclopedia-detail');
     host.replaceChildren();
     if (!entry) {
-      host.append(make('p', 'encyclopedia-hint', '选择天赋、宝石或通货道具，查看简繁英名称、效果与词缀权重范围。'));
+      const hints = { weights: '从左侧选择部位，查看各来源的词条、品阶和权重。也可以直接搜索「戒指 生命」。',
+        affinity: '选择苍白王谕的亲和分支，查看对应标签和每档件数奖励。',
+        currency: '选择通货，查看各部位新增词条、权重和可搭配的预兆。' };
+      host.append(make('p', 'encyclopedia-hint', hints[type] || '选择天赋或宝石，查看简繁英名称与具体效果。'));
       return;
     }
     if (entry.type === 'currency') {
@@ -616,17 +722,52 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       return;
     }
     host.append(make('p', 'encyclopedia-kind', entry.kind), make('h2', '', entry.names[getLang()] || entry.names.en));
+    if (entry.type === 'weights') {
+      if (entry.detailMessage) host.append(make('p', 'encyclopedia-hint', entry.detailMessage));
+      if (loading) host.append(make('p', 'encyclopedia-hint', '正在读取词条权重…'));
+      if (entry.craftScope) {
+        const box = make('section', 'enc-cur-scope');
+        renderCurrencyPool(box, entry, entry.craftScope);
+        host.append(box);
+      }
+      return;
+    }
+    if (entry.type === 'affinity') {
+      host.append(make('p', 'enc-cur-notice enc-affinity-note',
+        '苍白王谕 · 按带有对应词缀标签的装备件数查看奖励。同一件装备的相同标签只计一次。此处仅供查阅，分支名采用项目补译。'));
+    }
+    if (loading) host.append(make('p', 'encyclopedia-hint', '正在核对宝石效果与品质…'));
     const languages = [getLang(), ...['cn', 'tw', 'en'].filter(lang => lang !== getLang())];
     const labels = { cn: '简体中文', tw: '繁體中文', en: 'English' };
     const columns = make('div', 'encyclopedia-languages');
     for (const lang of languages) {
       const column = make('section', 'encyclopedia-language');
       column.append(make('h3', '', labels[lang]), make('p', 'encyclopedia-name', entry.names[lang] || entry.names.en));
-      const stats = make('ul', 'encyclopedia-stats');
-      for (const line of entry.statsByLang?.[lang] ?? []) stats.append(make('li', '', line));
-      column.append(stats);
-      if (lang !== 'en' && entry.statsByLang?.[lang]?.some(line => entry.statsByLang.en?.includes(line) && /[a-z]{3}/i.test(line))) {
-        column.append(make('p', 'encyclopedia-hint', '部分效果暂无译文，沿用原文。'));
+      const db = entry.cardsByLang?.[lang];
+      const offline = entry.engineCard?.cards?.[lang];
+      if (entry.type === 'affinity') {
+        column.append(make('span', 'enc-cur-pill is-accent', entry.tags[lang]));
+        const list = make('ol', 'enc-affinity-rewards');
+        entry.rewards.forEach((reward, i) => {
+          const li = make('li');
+          li.append(make('strong', '', (i + 1) + (lang === 'en' ? ' pc' : ' 件')), make('span', '', reward[lang]));
+          list.append(li);
+        });
+        column.append(list);
+      } else if (db || offline) {
+        const useDb = db?.sections.length || (db && !offline?.sections.length);
+        const card = useDb ? db : offline;
+        renderCard(column, card, lang, useDb ? null : entry.engineCard);
+        if (lang !== 'en' && [...card.description, ...card.sections.flatMap(s => s.effects)].some(s => /^[a-z ]{6}/i.test(s))) {
+          column.append(make('p', 'encyclopedia-hint', '部分说明暂无译文，沿用原文。'));
+        }
+      } else {
+        const stats = make('ul', 'encyclopedia-stats');
+        for (const line of entry.statsByLang?.[lang] ?? []) stats.append(make('li', '', line));
+        column.append(stats);
+        if (lang !== 'en' && entry.statsByLang?.[lang]?.some(line => entry.statsByLang.en?.includes(line) && /[a-z]{3}/i.test(line))) {
+          column.append(make('p', 'encyclopedia-hint', '部分效果暂无译文，沿用原文。'));
+        }
       }
       const url = entry.dbUrls?.[lang];
       if (url) {
@@ -641,8 +782,8 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     host.append(columns);
     if (entry.ascendancy) host.append(make('p', 'encyclopedia-hint', '所属升华 ' + namesText(classes.flatMap(c => c.ascendancies).find(a => a.name === entry.ascendancy)?.names)));
     if (entry.requirements?.length) host.append(make('p', 'encyclopedia-hint', '此天赋需要先解锁前置天赋 ' + entry.requirements.join('、')));
-    if (loading) host.append(make('p', 'encyclopedia-hint', '正在读取宝石详情…'));
     if (entry.detailMessage) host.append(make('p', 'encyclopedia-hint', entry.detailMessage));
+    if (entry.engineCard || Object.keys(entry.cardsByLang ?? {}).length) return;
     if (entry.description) {
       host.append(make('h3', '', 'PoB2 原文说明'), make('p', 'encyclopedia-description', entry.description));
     }
@@ -660,23 +801,33 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
 
   async function select(entry, overrides = {}) {
     if (overrides.slug !== undefined) curSlug = overrides.slug;
-    if (overrides.ilvl !== undefined) curIlvl = overrides.ilvl;
+    if (overrides.ilvl !== undefined) {
+      if (entry.type === 'weights') weightIlvl = overrides.ilvl;
+      else curIlvl = overrides.ilvl;
+    }
     if (overrides.primary !== undefined) curPrimary = overrides.primary;
-    const isScopeRefresh = selected?.id === entry.id && (overrides.slug !== undefined || overrides.ilvl !== undefined || overrides.primary !== undefined);
+    const isScopeRefresh = selected?.id === entry.id && Object.keys(overrides).length > 0;
     if (!isScopeRefresh) {
       curSideFilter = 'all';
-      curModQuery = '';
+      curPoolView = 'tiers';
+      curPool = entry.match?.pool || 'normal';
+      curModQuery = entry.match?.terms?.join(' ') || '';
       curDirectedQuery = '';
       curPrimary = overrides.primary ?? '';
       selected = entry;
     }
+    if (overrides.pool) curPool = overrides.pool;
     const token = ++detailRequest;
-    loadingDetail = entry.type !== 'passive';
+    loadingDetail = !['passive', 'affinity'].includes(entry.type);
     renderResults();
     renderDetail(selected, loadingDetail);
-    if (entry.type === 'passive') return;
+    if (!loadingDetail) return;
     try {
       const params = new URLSearchParams({ id: entry.id, version: '1_0' });
+      if (entry.type === 'weights') {
+        params.set('pool', curPool);
+        if (weightIlvl) params.set('ilvl', weightIlvl);
+      }
       if (entry.type === 'currency') {
         if (curSlug) params.set('slug', curSlug);
         if (curIlvl) params.set('ilvl', curIlvl);
@@ -685,14 +836,14 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       const detail = await api('/api/encyclopedia/entry?' + params);
       if (token !== detailRequest || !visible) return;
       loadingDetail = false;
-      if (detail.craftScope?.selectedSlug) curSlug = detail.craftScope.selectedSlug;
+      if (entry.type === 'currency' && detail.craftScope?.selectedSlug) curSlug = detail.craftScope.selectedSlug;
       if (detail.craftScope?.pairedPrimary?.id) curPrimary = detail.craftScope.pairedPrimary.id;
       selected = detail;
       renderDetail(detail);
     } catch (error) {
       if (token === detailRequest && visible) {
         loadingDetail = false;
-        selected = { ...selected, detailMessage: error.message };
+        selected = { ...selected, craftScope: undefined, detailMessage: error.message };
         renderDetail(selected);
       }
     }
