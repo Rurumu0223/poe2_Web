@@ -4,10 +4,11 @@ import { gunzipSync } from 'node:zlib';
 import { activeAssetsDir } from './assets-store.mjs';
 import { craftCatalog, craftMaterialEvidence } from './craft-catalog.mjs';
 import { craftActions, omenCatalog, relations } from './craft-effects.mjs';
-import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
+import { l10nFileCandidates, MODS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { translateGemName, translatePassiveNode, translateSupportStat } from './l10n.mjs';
 import { craftPoolSource, listBasesForSlug, tagI18n } from './mod-affixes.mjs';
-import { affinityCatalog, gemEffects, engineEffects, commandNames } from './encyclopedia-effects.mjs';
+import { gemEffects, engineEffects, commandNames } from './encyclopedia-effects.mjs';
+import { getUniqueEffectDirectory } from './trade-search.mjs';
 import { getPassiveCatalog } from './tree.mjs';
 import { parseEngineGems } from './trade-affix-links.mjs';
 import { loadTradeRules } from './trade-rules.mjs';
@@ -869,7 +870,8 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
     || a.slug.localeCompare(b.slug));
 
   const { entries: currencyEntries, subKinds } = await buildCurrencyEntries(ctx, craftRoot, gearSlugs, rules);
-  entries.push(...currencyEntries, ...affinityCatalog());
+  const effects = getUniqueEffectDirectory(ctx);
+  entries.push(...currencyEntries, ...effects.entries);
   for (const [slug, pools] of Object.entries(mods.classes ?? {})) {
     const names = slotNames(slug, gearSlugs.find(s => s.slug === slug)?.names);
     const count = Object.values(pools).reduce((n, rows) => n + rows.length, 0);
@@ -879,12 +881,11 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
   }
 
   for (const entry of entries) {
-    const aliases = entry.type === 'affinity'
-      ? ['苍白王谕', '蒼白君主的號令', "Pale Sovereign's Demand", ...Object.values(entry.tags), ...entry.rewards.flatMap(Object.values)]
-      : entry.gemId ? [gemKey(entry.names.en)] : [];
+    if (entry.searchNames) continue;
+    const aliases = entry.gemId ? [gemKey(entry.names.en)] : [];
     entry.searchNames = [...Object.values(entry.names), ...aliases].map(foldSearchText);
   }
-  return { version, patch: mods.patch, updatedAt: mods.updatedAt, classes, subKinds, gearSlugs, craftRoot, entries,
+  return { version, patch: mods.patch, updatedAt: mods.updatedAt, classes, subKinds, uniqueKinds: effects.subKinds, gearSlugs, craftRoot, entries,
     byId: new Map(entries.map(entry => [entry.id, entry])) };
 }
 
@@ -896,6 +897,7 @@ async function catalog(ctx, version) {
     .map(file => fileStamp(join(ctx.engineDir ?? '', 'Data', 'poe2', lang, file))));
   const key = JSON.stringify([ctx.baseRoot, ctx.dataDir, ctx.engineDir, ctx.installRoot, version,
     fileStamp(modsFile), fileStamp(linksFile), fileStamp(gemsFile), localeFiles,
+    fileStamp(dataFile(ctx, TRADE_MAPPING_FILE)),
     fileStamp(dataFile(ctx, 'bases-index.json.gz')),
     fileStamp(dataFile(ctx, 'trade-rules.json')),
     fileStamp(join(ctx.baseRoot, 'assets', 'tree', version, 'data.json.gz')),
@@ -929,7 +931,7 @@ function matchPool(entry, terms) {
 }
 
 export async function searchEncyclopedia(ctx, { query = '', type = 'passive', subKind = '', classId = '', ascendancy = '', version = '1_0', offset = 0, limit = 50 } = {}) {
-  if (!['passive', 'skill', 'support', 'currency', 'weights', 'affinity'].includes(type)) throw new Error('查询类型无效。');
+  if (!['passive', 'skill', 'support', 'currency', 'weights', 'affinity', 'unique'].includes(type)) throw new Error('查询类型无效。');
   const data = await catalog(ctx, version);
   const terms = foldSearchText(query).split(' ').filter(Boolean);
   const matches = new Map();
@@ -939,10 +941,10 @@ export async function searchEncyclopedia(ctx, { query = '', type = 'passive', su
     if (match) matches.set(entry.id, match);
     return Boolean(match);
   };
-  const filtered = data.entries.filter(entry => entry.type === type
+  const filtered = data.entries.filter(entry => (type === 'unique' ? !!entry.owner : entry.type === type)
     && (type !== 'passive' || classId === '' || entry.classes.includes(Number(classId)))
     && (type !== 'passive' || !ascendancy || !entry.ascendancy || entry.ascendancy === ascendancy)
-    && (type !== 'currency' || !subKind || entry.subKind === subKind)
+    && (!['currency', 'unique'].includes(type) || !subKind || entry.subKind === subKind)
     && acceptsQuery(entry));
   const exact = foldSearchText(query);
   filtered.sort((a, b) => Number(b.searchNames.includes(exact)) - Number(a.searchNames.includes(exact))
@@ -950,7 +952,7 @@ export async function searchEncyclopedia(ctx, { query = '', type = 'passive', su
   const start = Math.max(0, Math.trunc(Number(offset)) || 0);
   const size = Math.min(100, Math.max(1, Math.trunc(Number(limit)) || 50));
   return { version, patch: data.patch, updatedAt: data.updatedAt, classes: data.classes,
-    subKinds: data.subKinds, gearSlugs: data.gearSlugs,
+    subKinds: type === 'unique' ? data.uniqueKinds : data.subKinds, gearSlugs: data.gearSlugs,
     count: filtered.length, offset: start, limit: size, items: filtered.slice(start, start + size).map(entry =>
       type === 'weights' ? { ...summary(entry), match: matches.get(entry.id) } : summary(entry)) };
 }
@@ -959,7 +961,7 @@ export async function encyclopediaEntry(ctx, id, { version = '1_0', slug = '', i
   const data = await catalog(ctx, version);
   const entry = data.byId.get(id);
   if (!entry) throw new Error('此条目已更新，请重新搜索。');
-  if (entry.type === 'passive' || entry.type === 'affinity') return summary(entry);
+  if (entry.type === 'passive' || entry.owner) return summary(entry);
   if (entry.type === 'weights') {
     return { ...summary(entry), craftScope: weightScope(entry, pool, ilvl) };
   }

@@ -22,7 +22,7 @@
 | `POST /api/history/delete` | `id` | 删除指定历史记录及关联副本 |
 | `POST /api/data/refresh` | `force, after, roles, allowNinjaRefresh` | 刷新在线配装和清单。检查 `ran, items, errors, skippedCount` |
 | `GET /api/icon` | `name` | WebP 图标或 204 |
-| `GET /api/encyclopedia` | `query, type, subKind, classId, ascendancy, version, offset, limit` | `passive / skill / support / weights / currency / affinity`。权重检索返回命中的来源和关键词。亲和按标签、分支和奖励检索 |
+| `GET /api/encyclopedia` | `query, type, subKind, classId, ascendancy, version, offset, limit` | `passive / skill / support / weights / currency / affinity / unique`。暗金效果用 `subKind` 指定暗金页面名，亲和保留原有类型。效果返回 `owner, group, note, tradeId` 和 `description` 或 `tags, rewards`，未核实的 `tradeId` 为空 |
 | `GET /api/encyclopedia/entry` | `id, version, slug, ilvl, primary, pool` | 宝石的 `cardsByLang` 与 `engineCard`，亲和的 `tags, rewards`，部位和通货的 `craftScope`。权重页用 `pool` 指定来源，通货页用 `primary` 指定搭配档位。未提供的随机权重和占比为 `null` |
 
 `role` 取 `current / reference`。查看槽通常分别为 `guide / guide-reference`。编年史用 `query`，市集关键词参数为 `q`。
@@ -48,12 +48,12 @@
 
 | 方法与路径 | 主要输入 | 输出或副作用 |
 | --- | --- | --- |
-| `GET /api/trade/meta` | `refreshLeagues=1` 可选 | 赛季、区服与市集元信息 |
+| `GET /api/trade/meta` | `refreshLeagues=1` 可选 | 赛季、区服与市集元信息，`uniqueEffects` 列出已确认的专属效果组、上限与说明 |
 | `GET /api/trade/data/status` | `remote=1` 可选 | 数据状态与 PoB 版本 |
 | `GET /api/trade/rules` | 无 | 当前规则快照 |
 | `POST /api/trade/reload` | 无 | 清词缀和交易映射缓存，再读元信息 |
 | `GET /api/trade/bases` | `category, subType, q` | 底材与需求候选 |
-| `GET /api/trade/stats/search` | `q, domain, offset, limit` 及下述筛选 | `options, categories, total, availableTotal, nextOffset` 等 |
+| `GET /api/trade/stats/search` | `q, domain, offset, limit` 及下述筛选 | `options, categories, total, availableTotal, nextOffset` 等。指定暗金后可通过 `statCategory=unique:<组号>` 查询专属效果，`tierLadder.uniqueEffect` 返回说明或件数奖励 |
 | `GET /api/trade/gems/search` | `q, category, limit` | 宝石候选 |
 | `GET /api/trade/uniques/search` | `q, category, limit` | 暗金候选 |
 | `GET /api/trade/uniques/detail` | `name` | 暗金模板，缺失时 404 |

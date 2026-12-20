@@ -4,6 +4,8 @@ import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
 import { translateAffinityLine } from './unique-l10n.mjs';
+import { uniqueEffectCatalog, uniqueEffectOwner } from './unique-effects.mjs';
+import { foldSearchText } from './search-fold.mjs';
 import { lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
@@ -306,6 +308,8 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   } catch { /* Unique names and raw tiers remain available without a market mapping. */ }
 
   const exclByStatId = new Map(Object.entries(payload.exclByStatId ?? {}));
+  const effects = mapping?.uniqueEffects;
+  for (const [id, effect] of effects?.verified ?? []) exclByStatId.set(id, [effect.owner.en]);
   const exclBySkel = new Map(Object.entries(payload.exclBySkel ?? {}));
   const mergeIndexedRows = (rows, owner) => mergeTradeStatRows(rows, mapping, m => m.en, (parts, text) => {
     const first = parts[0];
@@ -334,6 +338,16 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   const byNameLower = new Map();
   const uniques = payload.uniques.map(u => {
     const chronicle = lookupPoE2DBItemNames(baseRoot, dataDir, { uniqueName: u.n, baseName: u.b });
+    const info = effects?.byOwner.get(u.n);
+    // The PoB template can include an illustrative variant. Only real item
+    // snapshots should carry a preselected option into the editor.
+    const rawExp = Array.isArray(u.exp) ? u.exp : [];
+    const currentVersion = rawExp.filter(m => /^Version:/.test(m.en)).findIndex(m => /^Version: Current$/.test(m.en)) + 1;
+    const exp = rawExp.filter(m => {
+      const version = m.tags?.find(tag => tag.startsWith('version:'));
+      if (currentVersion && version && !version.slice(8).split(',').includes(String(currentVersion))) return false;
+      return !/^Version:/.test(m.en) && uniqueEffectOwner(m.statId) !== u.n;
+    });
     const rec = {
       name: u.n,
       poe2dbId: chronicle.id,
@@ -343,11 +357,13 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       bases: { en: u.b, tw: chronicle.bases?.tw || u.btw || u.b, cn: chronicle.bases?.cn || u.bcn || u.btw || u.b },
       category: u.cat || null,
       imp: mergeIndexedRows(Array.isArray(u.imp) ? u.imp : [], u.n),
-      exp: mergeIndexedRows(Array.isArray(u.exp) ? u.exp : [], u.n),
+      exp: mergeIndexedRows(exp, u.n),
+      effectGroups: info?.groups ?? [],
       searchBlob: [u.n, u.tw, u.cn, u.b, u.btw, u.bcn, chronicle.id, chronicle.names?.tw, chronicle.names?.cn,
-        chronicle.bases?.tw, chronicle.bases?.cn].filter(Boolean).join(' ').toLowerCase(),
+        chronicle.bases?.tw, chronicle.bases?.cn, ...(info?.aliases ?? [])].filter(Boolean).join(' ').toLowerCase(),
     };
     byNameLower.set(u.n.toLowerCase(), rec);
+    for (const alias of info?.aliases ?? []) byNameLower.set(alias.toLowerCase(), rec);
     if (u.tw) byNameLower.set(u.tw.toLowerCase(), rec);
     if (u.cn) byNameLower.set(u.cn.toLowerCase(), rec);
     return rec;
@@ -360,6 +376,7 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
 
   const compiled = {
     indexVersion: payload.indexVersion || '1.0.0',
+    effects,
     uniqueCount: uniques.length,
     uniques,
     byNameLower,
@@ -579,6 +596,7 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     affixPartsByStat.set(part.id, parts);
   }
   const searchable = [];
+  const uniqueEffects = uniqueEffectCatalog(payload.stats);
   let maxStatLines = 2;
 
   for (const raw of payload.stats) {
@@ -592,7 +610,9 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     };
     // Only add display names for actual Trade2 options. Preserve source text
     // and the full option ID for matching, tier lookup and query compilation.
-    const displayTexts = raw.id.includes('|') && raw.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(raw.en)
+    const effect = uniqueEffects.verified.get(raw.id);
+    const displayTexts = effect && !effect.rewards && effect.names.en === raw.en ? effect.names
+      : raw.id.includes('|') && raw.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(raw.en)
       ? Object.fromEntries(Object.entries(texts).map(([lang, text]) => [
           lang, /(?:Lesser|Moderate|Greater) .+ Affinity\b/.test(text) ? translateAffinityLine(raw.en, lang) ?? text : text,
         ]))
@@ -606,6 +626,7 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       skeleton: skel,
       texts,
       displayTexts,
+      effect,
       aliases,
       popular: preferredAliases.length > 0,
       options: Array.isArray(raw.opt) ? raw.opt : null,
@@ -626,6 +647,7 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
 
   const compiled = {
     source,
+    uniqueEffects,
     mappingVersion: payload.mappingVersion || '1.0.0',
     fingerprint,
     gamePatch: payload.gamePatch || '1.0.0',
@@ -651,6 +673,15 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
 
 export function getTradeMappingRevision(ctx) {
   return loadTradeMapping(ctx).fingerprint;
+}
+
+export function getUniqueEffectDirectory(ctx) {
+  try {
+    return loadTradeMapping(ctx).uniqueEffects;
+  } catch {
+    // Preserve the local descriptions when no valid market package is present.
+    return uniqueEffectCatalog([]);
+  }
 }
 
 export function pickDefaultLeague(leagues, fallback = 'Standard') {
@@ -730,6 +761,7 @@ export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
     mappingSource: db.source,
     statCount: db.statCount,
     uniqueCount: uIdx.uniqueCount ?? 0,
+    uniqueEffects: [...db.uniqueEffects.byOwner.values()],
     baseCount: bIdx.baseCount ?? 0,
     dataBundle: {
       tradeRules: { version: rules.rulesVersion, source: rules.source },
@@ -1022,6 +1054,17 @@ function buildRowTierLadder(row, target, ctx = {}) {
 
   if (target?.isUnique) {
     const uRec = target.uniqueName ? uIdx.byNameLower.get(String(target.uniqueName).toLowerCase()) : null;
+    const effect = uIdx.effects?.verified.get(row.statId);
+    if (effect && uRec?.name === effect.owner.en) {
+      const { group, description, rewards, tags, names, inlineDescription } = effect;
+      return {
+        poolChecked: true, available: true, isUniqueRoll: true, fixed: false,
+        slugs: [], affixType: 'unique', pool: 'unique', isRangeMod: false,
+        minRoll: null, maxRoll: null, hybridMax: null, combinedMaxRoll: null, rangeText: null,
+        tierCount: 0, tiers: [], exclusiveOwners, foreignUnique: false, foreignOwners: [],
+        uniqueEffect: { group, description, rewards, tags, names, inlineDescription },
+      };
+    }
     const matchedMod = findMatchingModOnUnique(uRec, row);
     if (matchedMod) {
       const hasRange = matchedMod.min !== null && matchedMod.min !== undefined && matchedMod.max !== null && matchedMod.max !== undefined;
@@ -1187,14 +1230,16 @@ export function searchTradeUniques(ctx, { query = '', category = null, limit = 2
         bases: u.bases,
         category: u.category,
         modCount: u.imp.length + u.exp.length,
+        effectCount: u.effectGroups.reduce((n, g) => n + g.count, 0),
       })),
     };
   }
 
-  const tokens = raw.split(/\s+/).filter(Boolean);
+  const tokens = foldSearchText(raw).split(' ').filter(Boolean);
   const scored = [];
   for (const u of uIdx.uniques) {
-    if (!tokens.every(tok => u.searchBlob.includes(tok))) continue;
+    u.foldedSearchBlob ??= foldSearchText(u.searchBlob);
+    if (!tokens.every(tok => u.foldedSearchBlob.includes(tok))) continue;
     let score = 0;
     if (u.name.toLowerCase() === raw || u.names.tw.toLowerCase() === raw || u.names.cn.toLowerCase() === raw) score += 120;
     else if (u.name.toLowerCase().startsWith(raw) || u.names.tw.toLowerCase().startsWith(raw) || u.names.cn.toLowerCase().startsWith(raw)) score += 70;
@@ -1212,6 +1257,7 @@ export function searchTradeUniques(ctx, { query = '', category = null, limit = 2
       bases: u.bases,
       category: u.category,
       modCount: u.imp.length + u.exp.length,
+      effectCount: u.effectGroups.reduce((n, g) => n + g.count, 0),
     })),
   };
 }
@@ -1277,6 +1323,7 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
   return {
     name: rec.name,
     poe2dbId: rec.poe2dbId,
+    effectGroups: rec.effectGroups,
     names: rec.names,
     baseName: rec.baseName,
     bases: rec.bases,
@@ -1400,7 +1447,7 @@ export function buildTradeDraftFromItem(item, {
       isHybridPart: isHybridPart || undefined,
       hybridGroupId: hybridGroupId || undefined,
       originUnique: isUnique ? uniqueName : null,
-      defaultOnUnique: isUnique,
+      defaultOnUnique: isUnique && !db.uniqueEffects.verified.has(matched.statId),
       tagKeys: Array.isArray(affix.tagKeys) ? affix.tagKeys : [],
       origin: affix.origin ?? null,
       tier: affix.tier ?? null,
@@ -1420,7 +1467,7 @@ export function buildTradeDraftFromItem(item, {
       max: null,
       weight: 1,
       groupRole: 'main',
-      textByLang: displayByLang,
+      textByLang: db.uniqueEffects.verified.has(matched.statId) ? db.byId.get(matched.statId).displayTexts : displayByLang,
       officialTextByLang: matched.officialTexts ?? null,
     };
     const tierLadder = buildRowTierLadder(baseRow, target, ctx);
@@ -1806,8 +1853,8 @@ export function statCategoryIds(text) {
   return ids.length ? ids : ['other'];
 }
 
-export function statCategoryFacets(rows) {
-  const categories = STAT_CATEGORIES.map(({ id, labels }) => ({ id, labels, count: 0, availableCount: 0 }));
+export function statCategoryFacets(rows, extra = []) {
+  const categories = [...extra, ...STAT_CATEGORIES].map(({ id, labels }) => ({ id, labels, count: 0, availableCount: 0 }));
   const byId = new Map(categories.map(c => [c.id, c]));
   for (const row of rows) for (const id of row.categoryIds) {
     const category = byId.get(id);
@@ -1853,6 +1900,7 @@ export function searchTradeStats(ctx, {
     db.searchSlots.set(targetKey, new Map());
   }
   const slotCache = db.searchSlots.get(targetKey);
+  const unique = isUnique && uniqueName ? loadUniquesIndex(ctx).byNameLower.get(String(uniqueName).toLowerCase()) : null;
   const slotFor = entry => {
     if (slotCache.has(entry.id)) return slotCache.get(entry.id);
     const ladder = ladderFor(entry);
@@ -1870,10 +1918,13 @@ export function searchTradeStats(ctx, {
     return info;
   };
   const tokens = raw.split(/\s+/).filter(Boolean);
+  const foldedTokens = tokens.map(foldSearchText);
   const scored = [];
   for (const entry of db.searchable) {
     if (domain && entry.domain !== domain) continue;
-    if (!tokens.every(token => entry.searchBlob.includes(token))) continue;
+    const effect = entry.effect;
+    if (!tokens.every((token, i) => entry.searchBlob.includes(token)
+      || effect?.searchNames.some(name => name.includes(foldedTokens[i])))) continue;
 
     let score = !raw && entry.popular ? 120 : 0;
     if (raw && entry.aliases.some(a => a.toLowerCase() === raw)) score += 120;
@@ -1886,8 +1937,15 @@ export function searchTradeStats(ctx, {
     if (!entry.options) score += 5;
     score -= Math.min(35, Math.floor(entry.texts.en.length / 4));
     const slotInfo = slotFor(entry);
+    const categoryIds = statCategoryIds(effect
+      ? [entry.texts.en, effect.description?.en, ...(effect.rewards ?? []).map(reward => reward.en)].join(' ')
+      : entry.texts.en);
+    if (effect && unique?.name === effect.owner.en) {
+      score += 500;
+      categoryIds.push(effect.group.id);
+    }
     scored.push({ entry, score, slotInfo, available: Boolean(slotInfo?.poolChecked && slotInfo.available),
-      categoryIds: statCategoryIds(entry.texts.en) });
+      categoryIds });
   }
   if (includeAffixes) {
     for (const affix of findTradeAffixes(ctx, { ...target, query: raw, domain, allowEmpty: true })) {
@@ -1900,7 +1958,7 @@ export function searchTradeStats(ctx, {
   const typeFiltered = requestedAffixType
     ? scored.filter(item => (item.affix?.affixType ?? item.slotInfo?.affixType) === requestedAffixType)
     : scored;
-  const categories = statCategoryFacets(typeFiltered);
+  const categories = statCategoryFacets(typeFiltered, unique?.effectGroups);
   const availableTotal = typeFiltered.filter(item => item.available).length;
   const filtered = typeFiltered.filter(item => (!statCategory || item.categoryIds.includes(statCategory))
     && (!availableOnly || item.available));
@@ -2240,6 +2298,9 @@ export function compileTradeLink(spec, ctx = {}) {
     groupError('词条列表', 'stats 必须是词条对象数组。');
   }
   const enabledStats = [];
+  const selectedUnique = target.isUnique && target.uniqueName
+    ? loadUniquesIndex(ctx).byNameLower.get(String(target.uniqueName).toLowerCase()) : null;
+  const effectChoices = new Map();
   if (Array.isArray(rawStats)) {
     for (let i = 0; i < rawStats.length; i++) {
       const s = rawStats[i];
@@ -2289,6 +2350,14 @@ export function compileTradeLink(spec, ctx = {}) {
       continue;
     }
 
+    if (selectedUnique && db.uniqueEffects.unverified.has(row.statId)) {
+      groupError(row.statId, {
+        cn: '市集选项与效果目录不一致，请更新数据后重新选择。',
+        tw: '市集選項與效果目錄不一致，請更新資料後重新選擇。',
+        en: 'The market option differs from the local effect directory. Update the data and select it again.',
+      }[lang]);
+      continue;
+    }
     const entry = db.byId.get(row.statId);
     if (!entry) {
       unresolvedFilters.push({
@@ -2310,7 +2379,30 @@ export function compileTradeLink(spec, ctx = {}) {
       continue;
     }
 
-    const ladder = row.tierLadder ?? buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
+    // Recheck option ownership and capacity against today's mapping, including
+    // saved drafts whose ladder belongs to a different unique or older version.
+    if (entry.effect && selectedUnique && ['and', 'count'].includes(effectiveRowGroup)) {
+      const { owner, group } = entry.effect;
+      if (owner.en !== selectedUnique.name) {
+        groupError(entry.displayTexts[lang], {
+          cn: `仅适用于「${owner.cn}」。`, tw: `僅適用於「${owner.tw}」。`, en: `Only available on ${owner.en}.`,
+        }[lang]);
+        continue;
+      }
+      if (!effectChoices.has(group.id)) effectChoices.set(group.id, { group, and: new Set(), count: new Set() });
+      const picked = effectChoices.get(group.id)[effectiveRowGroup];
+      if (picked.has(entry.id)) {
+        warnings.push({
+          cn: `「${entry.displayTexts.cn}」按效果种类检索，已合并重复条件。`,
+          tw: `「${entry.displayTexts.tw}」按效果種類檢索，已合併重複條件。`,
+          en: `Trade filters by effect type. Merged duplicate filters for ${entry.displayTexts.en}.`,
+        }[lang]);
+        continue;
+      }
+      picked.add(entry.id);
+    }
+    const ladder = !entry.effect && row.tierLadder ? row.tierLadder
+      : buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
     const resolvedGroup = classifyTradeRowGroup({ ...row, domain: entry.domain }, ladder, target.isUnique);
     if (!target.isUnique && effectiveRowGroup === 'and' && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {
       const slotUnitKey = row.hybridGroupId || row.rowId || entry.id;
@@ -2339,7 +2431,7 @@ export function compileTradeLink(spec, ctx = {}) {
       groupRole: rowRole,
       effectiveGroup: effectiveRowGroup,
       isFixedOption,
-      texts: entry.texts,
+      texts: entry.effect ? entry.displayTexts : entry.texts,
       min: isFixedOption ? null : minVal,
       max: isFixedOption ? null : maxVal,
       weight: isWeightedRow ? weightVal : null,
@@ -2349,6 +2441,18 @@ export function compileTradeLink(spec, ctx = {}) {
   }
 
   const enabledPrefixCount = enabledPrefixKeys.size;
+  let excessCountOptions = 0;
+  for (const { group, and, count } of effectChoices.values()) {
+    if (and.size > group.max) {
+      groupError(group.labels[lang], {
+        cn: `最多同时具备 ${group.max} 种，已必选 ${and.size} 种。若任选其一，请改用 COUNT 并设最少 1 条。`,
+        tw: `最多同時具備 ${group.max} 種，已必選 ${and.size} 種。若任選其一，請改用 COUNT 並設最少 1 條。`,
+        en: `At most ${group.max} can occur together. You require ${and.size}. For alternatives, use COUNT with a minimum of 1.`,
+      }[lang]);
+    }
+    const extraChoices = [...count].filter(id => !and.has(id)).length;
+    excessCountOptions += Math.max(0, extraChoices - Math.max(0, group.max - and.size));
+  }
   const enabledSuffixCount = enabledSuffixKeys.size;
 
   const mainStats = appliedStats.filter(s => s.groupRole === 'main' || (requestedGroupType === 'and' && s.groupRole === 'and') || (requestedGroupType === 'if' && s.groupRole === 'if') || (requestedGroupType === 'not' && s.groupRole === 'not'));
@@ -2375,6 +2479,13 @@ export function compileTradeLink(spec, ctx = {}) {
       groupError('COUNT 上限', `最多 ${rawMax} 条小于最少 ${min} 条。`);
     } else if (min > mainStats.length && (rawMin !== null || mainStats.length > 0 || enabledStats.some(row => (row.groupRole ?? 'main') === 'main'))) {
       groupError('COUNT 下限', `要求至少 ${min} 条，当前只有 ${mainStats.length} 条可用的计数词条。`);
+    } else if (min > mainStats.length - excessCountOptions && excessCountOptions > 0) {
+      const maxPossible = mainStats.length - excessCountOptions;
+      groupError('COUNT', {
+        cn: `受暗金效果档位限制，最多同时满足 ${maxPossible} 条，无法满足至少 ${min} 条。`,
+        tw: `受暗金效果階級限制，最多同時滿足 ${maxPossible} 條，無法滿足至少 ${min} 條。`,
+        en: `The selected unique can match at most ${maxPossible} of these filters. The minimum is ${min}.`,
+      }[lang]);
     } else if (mainStats.length === 0) {
       warnings.push(
         lang === 'en'

@@ -9,7 +9,8 @@ import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeRe
 import { L10N_FILES, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from '../l10n-store.mjs';
 import { buildUniquesIndex } from './build-uniques-index.mjs';
 import { buildBasesIndex } from './build-bases-index.mjs';
-import { buildTradeDraftFromItem, compileTradeLink, reloadTradeMapping } from '../trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, evaluateTradeStats, reloadTradeMapping } from '../trade-search.mjs';
+import { uniqueEffectCatalog } from '../unique-effects.mjs';
 import { clearAffixCache } from '../mod-affixes.mjs';
 import { validateAssetsPackage } from '../updater.mjs';
 
@@ -48,6 +49,20 @@ export async function auditTradeRoundTrips(files, treeBytes) {
     const byId = new Map(market.stats.map(stat => [stat.id, stat]));
     const errors = [];
     let queries = 0;
+    const effects = uniqueEffectCatalog(market.stats);
+    for (const id of effects.unverified) {
+      errors.push({ code: 'unique-option', location: id, message: '暗金选项新增、缺失或定义变动，请复核效果目录及官方 ID' });
+    }
+    for (const [id, effect] of effects.verified) {
+      const spec = { realm: 'intl', league: 'Standard', isUnique: true, uniqueName: effect.owner.en, stats: [{ statId: id }] };
+      const [row] = evaluateTradeStats(spec, ctx).stats;
+      const compiled = compileTradeLink(spec, ctx);
+      const [filter] = compiled.queryPayload?.query?.stats?.[0]?.filters ?? [];
+      if (row.tierLadder?.uniqueEffect?.group.id !== effect.group.id || !compiled.ready || filter?.id !== id || filter.value) {
+        errors.push({ code: 'unique-roundtrip', location: id, message: '暗金选项的所属物品、分组或官方检索条件不一致' });
+      }
+      queries++;
+    }
     for (const id of new Set([...Object.values(links.links).flatMap(link => link.parts.map(part => part.id)),
       ...Object.values(links.gems ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
       ...Object.values(passiveTreeIndexes(links)).flatMap(tree => Object.values(tree.passives).flatMap(entry => entry.tradeOptionIds ?? []))])) {

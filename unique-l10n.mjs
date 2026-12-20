@@ -1,3 +1,27 @@
+// PoE2DB /Mageblood, keyed by Trade2 option number. Basalt and Granite have
+// different effects despite overlapping translations in the source material.
+export const legacies = [
+  [1, 'Amethyst', '紫晶', '紫晶', '混沌抗性 +45%', '混沌抗性 +45%', '+45% to Chaos Resistance', '混抗'],
+  [2, 'Basalt', '坚岩', '堅岩', '护甲提高 150%', '增加 150% 護甲', '150% increased Armour', '玄武岩遗产'],
+  [3, 'Bismuth', '灰岩', '灰岩', '全部元素抗性 +45%', '全部元素抗性 +45%', '+45% to all Elemental Resistances', '全抗'],
+  [4, 'Diamond', '宝钻', '寶鑽', '暴击几率提高 75%', '增加 75% 暴擊率', '75% increased Critical Hit Chance', '钻石遗产 暴击率'],
+  [5, 'Gold', '黄金', '黃金', '物品稀有度提高 45%', '增加 45% 物品稀有度', '45% increased Rarity of Items found', '打宝'],
+  [6, 'Granite', '石化', '石化', '护甲 +2000', '護甲 +2000', '+2000 to Armour', '坚岩遗产'],
+  [7, 'Jade', '翠玉', '翠玉', '闪避值 +2000', '閃避值 +2000', '+2000 to Evasion Rating', '青玉遗产'],
+  [8, 'Quicksilver', '水银', '水銀', '移动速度提高 30%', '增加 30% 移動速度', '30% increased Movement Speed', '跑速 移速'],
+  [9, 'Ruby', '红玉', '紅玉', '火焰抗性 +60%，火焰抗性上限 +5%', '火焰抗性 +60%，火焰抗性上限 +5%', '+60% to Fire Resistance and +5% to Maximum Fire Resistance', '火抗 火抗上限'],
+  [10, 'Sapphire', '蓝玉', '藍玉', '冰霜抗性 +60%，冰霜抗性上限 +5%', '冰冷抗性 +60%，冰冷抗性上限 +5%', '+60% to Cold Resistance and +5% to Maximum Cold Resistance', '冰抗 冰抗上限'],
+  [11, 'Silver', '真银', '真銀', '技能速度提高 30%', '增加 30% 技能速度', '30% increased Skill Speed', '白银遗产'],
+  [12, 'Stibnite', '迷雾', '迷霧', '闪避值提高 150%', '增加 150% 閃避值', '150% increased Evasion Rating', '黑锑遗产'],
+  [13, 'Sulphur', '硫磺', '硫磺', '伤害提高 60%，静止时周围 2.5 米形成奉献地面', '增加 60% 傷害，靜止時周圍 2.5 公尺形成奉獻地面', '60% increased Damage. While stationary, the area within 2.5 metres of you is Consecrated Ground.'],
+  [14, 'Topaz', '黄玉', '黃玉', '闪电抗性 +60%，闪电抗性上限 +5%', '閃電抗性 +60%，閃電抗性上限 +5%', '+60% to Lightning Resistance and +5% to Maximum Lightning Resistance', '电抗 电抗上限 雷抗'],
+];
+
+const legacyNames = new Map(legacies.map(([, en, cn, tw]) => ['Legacy of ' + en, { cn: cn + '之遗', tw: tw + '之遺' }]));
+export function translateLegacyLine(line, lang) {
+  return legacyNames.get(line)?.[lang] ?? null;
+}
+
 // Companion names for the affinity branches listed on the PoE2DB item page.
 // The Chinese pages still use English branch names. These are project translations.
 const affinityRanks = { Lesser: ['次級', '次级'], Moderate: ['中階', '中阶'], Greater: ['高階', '高阶'] };

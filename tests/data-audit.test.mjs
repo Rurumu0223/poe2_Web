@@ -244,6 +244,11 @@ test('publication verifies consumed IDs against current official definitions wit
   const market = decodeDataFile(TRADE_MAPPING_FILE, files.get(TRADE_MAPPING_FILE));
   const official = new Map(market.stats.map(stat => [stat.id, { id: stat.id, domain: stat.d, text: stat.en }]));
   assert.equal(auditOfficialTradeStats(files, official).ok, true);
+  const legacyId = 'explicit.stat_264262054|9';
+  const legacy = official.get(legacyId);
+  official.set(legacyId, { ...legacy, text: 'Legacy of Gold' });
+  assert.ok(auditOfficialTradeStats(files, official).errors.some(row => row.code === 'official-definition' && row.location === legacyId));
+  official.set(legacyId, legacy);
   const id = Object.values(decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE)).links)[0].parts[0].id;
   const original = official.get(id);
   official.set(id, { ...original, text: original.text.toUpperCase().replace(/ /g, '  ') });

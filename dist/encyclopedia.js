@@ -59,6 +59,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
 
   function renderFilters() {
     $('encyclopedia-query').placeholder = type === 'weights' ? '输入部位、词条或组合，如 戒指 生命'
+      : type === 'unique' ? '搜索暗金、分支或效果，如 法血 火抗、亲和 暴击'
       : type === 'affinity' ? '搜索苍白王谕的分支、标签或奖励'
       : '简体、繁体、English 名称均可搜索与混合输入';
     const selectedClass = $('encyclopedia-class').value;
@@ -72,13 +73,13 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       ...entries.map(entry => new Option(namesText(entry.names), entry.name)));
     $('encyclopedia-ascendancy').value = entries.some(entry => entry.name === selectedAscendancy) ? selectedAscendancy : '';
     if ($('encyclopedia-subkind')) {
-      $('encyclopedia-subkind').replaceChildren(new Option('全部分类', ''),
+      $('encyclopedia-subkind').replaceChildren(new Option(type === 'unique' ? '全部暗金' : '全部分类', ''),
         ...subKinds.map(sk => new Option(`${pickName(sk.names)} (${sk.count})`, sk.id)));
       $('encyclopedia-subkind').value = subKinds.some(sk => sk.id === selectedSubKind) ? selectedSubKind : '';
     }
     $('encyclopedia-class-field').hidden = type !== 'passive';
     $('encyclopedia-ascendancy-field').hidden = type !== 'passive';
-    if ($('encyclopedia-subkind-field')) $('encyclopedia-subkind-field').hidden = type !== 'currency';
+    if ($('encyclopedia-subkind-field')) $('encyclopedia-subkind-field').hidden = !['currency', 'unique'].includes(type);
     $('encyclopedia-version').disabled = type !== 'passive';
   }
 
@@ -713,6 +714,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     if (!entry) {
       const hints = { weights: '从左侧选择部位，查看各来源的词条、品阶和权重。也可以直接搜索「戒指 生命」。',
         affinity: '选择苍白王谕的亲和分支，查看对应标签和每档件数奖励。',
+        unique: '按暗金或效果搜索，选择分支查看具体效果、触发条件和市集选项。',
         currency: '选择通货，查看各部位新增词条、权重和可搭配的预兆。' };
       host.append(make('p', 'encyclopedia-hint', hints[type] || '选择天赋或宝石，查看简繁英名称与具体效果。'));
       return;
@@ -721,7 +723,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       renderCurrencyDetail(host, entry, loading);
       return;
     }
-    host.append(make('p', 'encyclopedia-kind', entry.kind), make('h2', '', entry.names[getLang()] || entry.names.en));
+    host.append(make('p', 'encyclopedia-kind', effectLabel(entry)), make('h2', '', entry.names[getLang()] || entry.names.en));
     if (entry.type === 'weights') {
       if (entry.detailMessage) host.append(make('p', 'encyclopedia-hint', entry.detailMessage));
       if (loading) host.append(make('p', 'encyclopedia-hint', '正在读取词条权重…'));
@@ -732,9 +734,11 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       }
       return;
     }
-    if (entry.type === 'affinity') {
-      host.append(make('p', 'enc-cur-notice enc-affinity-note',
-        '苍白王谕 · 按带有对应词缀标签的装备件数查看奖励。同一件装备的相同标签只计一次。此处仅供查阅，分支名采用项目补译。'));
+    if (entry.owner) {
+      host.append(make('p', 'enc-cur-notice enc-affinity-note', pickName(entry.note)));
+      if (entry.type === 'affinity') host.append(make('p', 'encyclopedia-hint', pickName({
+        cn: '亲和分支名采用项目补译。', tw: '親和分支名稱採用專案補譯。', en: 'Chinese branch names are project translations.',
+      })));
     }
     if (loading) host.append(make('p', 'encyclopedia-hint', '正在核对宝石效果与品质…'));
     const languages = [getLang(), ...['cn', 'tw', 'en'].filter(lang => lang !== getLang())];
@@ -754,6 +758,8 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
           list.append(li);
         });
         column.append(list);
+      } else if (entry.owner) {
+        column.append(make('p', 'encyclopedia-description', entry.description[lang]));
       } else if (db || offline) {
         const useDb = db?.sections.length || (db && !offline?.sections.length);
         const card = useDb ? db : offline;
@@ -780,6 +786,14 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
       columns.append(column);
     }
     host.append(columns);
+    if (entry.owner) {
+      host.append(make('p', 'encyclopedia-hint', entry.tradeId
+        ? namesText(entry.owner) + ' · Trade2 ' + entry.tradeId : pickName({
+          cn: '当前市集映射未核对通过，仅供查阅。', tw: '目前市集對應未通過核對，僅供查閱。',
+          en: 'The current market option is unverified. This entry is for reference only.',
+        })));
+      return;
+    }
     if (entry.ascendancy) host.append(make('p', 'encyclopedia-hint', '所属升华 ' + namesText(classes.flatMap(c => c.ascendancies).find(a => a.name === entry.ascendancy)?.names)));
     if (entry.requirements?.length) host.append(make('p', 'encyclopedia-hint', '此天赋需要先解锁前置天赋 ' + entry.requirements.join('、')));
     if (entry.detailMessage) host.append(make('p', 'encyclopedia-hint', entry.detailMessage));
@@ -818,7 +832,7 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     }
     if (overrides.pool) curPool = overrides.pool;
     const token = ++detailRequest;
-    loadingDetail = !['passive', 'affinity'].includes(entry.type);
+    loadingDetail = entry.type !== 'passive' && !entry.owner;
     renderResults();
     renderDetail(selected, loadingDetail);
     if (!loadingDetail) return;
@@ -849,6 +863,11 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
     }
   }
 
+  function effectLabel(entry) {
+    if (!entry.owner) return entry.kind;
+    return [pickName(entry.owner), pickName(entry.group.labels), pickName(entry.tags)].filter(Boolean).join(' · ');
+  }
+
   function renderResults() {
     $('encyclopedia-results').replaceChildren(...(result?.items ?? []).map(entry => {
       const button = make('button', 'encyclopedia-result', '');
@@ -865,7 +884,9 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
         );
         button.append(makeArtIcon(entry, 'sm'), textWrap);
       } else {
-        button.append(make('strong', '', entry.names[getLang()] || entry.names.en), make('span', '', namesText(entry.names)), make('small', '', entry.kind));
+        button.append(make('strong', '', pickName(entry.names)), make('span', '', namesText(entry.names)),
+          make('small', '', effectLabel(entry)));
+        if (entry.owner && entry.description) button.append(make('span', 'enc-effect-summary', pickName(entry.description)));
       }
       button.addEventListener('click', () => select(entry));
       return button;
@@ -934,6 +955,10 @@ export function setupEncyclopedia({ $, make, api, getLang }) {
   }
   for (const button of $('encyclopedia-types').querySelectorAll('[data-type]')) {
     button.addEventListener('click', () => {
+      if (type !== button.dataset.type) {
+        subKinds = [];
+        if ($('encyclopedia-subkind')) $('encyclopedia-subkind').value = '';
+      }
       type = button.dataset.type;
       for (const tab of $('encyclopedia-types').querySelectorAll('[data-type]')) {
         tab.classList.toggle('active', tab === button);

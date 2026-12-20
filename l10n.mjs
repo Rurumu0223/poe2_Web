@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
-import { translateAffinityLine } from './unique-l10n.mjs';
+import { translateAffinityLine, translateLegacyLine } from './unique-l10n.mjs';
 
 const dictCache = new Map();
 const sbiCache = new Map();
@@ -422,8 +422,8 @@ function translateFromIndex(index, text) {
 function translateSingleLine(engineDir, installRoot, rawLine, lang, itemContext) {
   const line = cleanMarkup(rawLine);
   if (!line || lang === 'en') return line;
-  const affinity = translateAffinityLine(line, lang);
-  if (affinity) return affinity;
+  const uniqueOption = translateLegacyLine(line, lang) ?? translateAffinityLine(line, lang);
+  if (uniqueOption) return uniqueOption;
   const augmentSockets = line.match(/^Has (\d+) Augment Sockets?$/);
   if (augmentSockets) return lang === 'tw'
     ? `具有 ${augmentSockets[1]} 個增幅插槽` : `具有 ${augmentSockets[1]} 个增幅器插槽`;

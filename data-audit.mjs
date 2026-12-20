@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib';
 import { affixLinkKey, buildGemLinks, buildPassiveLinks, decodeReviewedMappings, hashData, reviewedSourceChanged, tradePartRolls, tradeRolls, tradeSkeleton, validateTradeAffixLinks, passiveTreeIndexes, reviewedItemCatalog, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
 import { MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, TRADE_LINKS_FILE } from './l10n-store.mjs';
 import { validateMappingPayload } from './trade-search.mjs';
+import { uniqueEffectCatalog } from './unique-effects.mjs';
 import { validateRulesPayload } from './trade-rules.mjs';
 
 export const DATA_AUDIT_SCHEMA = 1;
@@ -290,6 +291,7 @@ export function auditOfficialTradeStats(files, official) {
     ...Object.values(links.gems ?? {}).flatMap(entry => entry.tradeOptionIds ?? []),
     ...Object.values(passiveTreeIndexes(links)).flatMap(tree => Object.values(tree.passives).flatMap(entry => entry.tradeOptionIds ?? [])),
     ...uniques.uniques.flatMap(item => [...item.imp, ...item.exp].map(mod => mod.statId).filter(Boolean)),
+    ...uniqueEffectCatalog(market.stats).verified.keys(),
   ]);
   const normalize = text => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   for (const id of ids) {

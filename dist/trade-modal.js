@@ -718,8 +718,10 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   let statBrowserOpen = false;
   let activeStatCategory = '';
   let activeStatAffixType = '';
+  let effectOwner = '';
   let baseBrowserSeq = 0;
   let uniqueSearchTimer = null;
+  let uniqueSearchSeq = 0;
   let gemSearchTimer = null;
   const isGemDraft = () => Boolean(draft && (draft.isGem || String(draft.category || '').startsWith('gem')));
   const isWeaponDraft = () => Boolean(draft && !isGemDraft() && (!draft.category || /^weapon(?:\.|$)/.test(draft.category)));
@@ -835,6 +837,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   function formatStatText(row) {
     const l = lang();
+    const effect = row.tierLadder?.uniqueEffect;
+    if (effect && effect.names.en === row.officialTextByLang?.en) return effect.names[l];
     return row.textByLang?.[l]
       || row.officialTextByLang?.[l]
       || row.textByLang?.en
@@ -864,6 +868,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   function updateGroupCounters() {
     renderAddedDamageSummary();
     if (!draft) return;
+    syncSelectedEffects();
     for (const { check, rows } of hybridGroupChecks) {
       check.checked = rows.every(row => row.enabled);
       check.indeterminate = !check.checked && rows.some(row => row.enabled);
@@ -1123,8 +1128,80 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
   }
 
+  function renderEffectPicker() {
+    const host = $('trade-unique-effects');
+    if (!host) return;
+    const info = draft?.isUnique ? meta?.uniqueEffects?.find(item =>
+      Object.values(item.names).includes(draft.uniqueName) || item.aliases.includes(draft.uniqueName)) : null;
+    const owner = info?.names.en || '';
+    if (effectOwner !== owner) {
+      effectOwner = owner;
+      activeStatCategory = '';
+      activeStatAffixType = '';
+      $('trade-stat-search').value = '';
+      invalidateStatCandidates();
+    }
+    host.hidden = !info;
+    host.replaceChildren();
+    if (!info) return;
+    const l = lang();
+    const row = make('div', 'trade-effect-groups');
+    row.append(make('strong', '', { cn: '添加专属效果', tw: '新增專屬效果', en: 'Add unique effects' }[l]));
+    for (const group of info.groups) {
+      const button = make('button', 'trade-base-sub-pill', group.labels[l] + ' · ' + group.count);
+      button.type = 'button';
+      button.dataset.effectGroup = group.id;
+      button.setAttribute('aria-controls', 'trade-stat-browser');
+      button.addEventListener('click', () => {
+        activeStatCategory = group.id;
+        activeStatAffixType = '';
+        $('trade-stat-search').value = '';
+        setStatBrowserOpen(true);
+      });
+      row.append(button);
+    }
+    host.append(row, make('p', '', info.note[l]));
+    syncEffectPicker();
+  }
+
+  function syncEffectPicker() {
+    for (const button of $('trade-unique-effects')?.querySelectorAll('[data-effect-group]') ?? []) {
+      const active = statBrowserOpen && button.dataset.effectGroup === activeStatCategory;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  function syncSelectedEffects() {
+    if (!effectOwner) return;
+    const enabled = new Set(draft.stats.filter(row => row.enabled).map(row => row.statId));
+    for (const button of dialog.querySelectorAll('.trade-effect-option')) {
+      const selected = enabled.has(button.dataset.statId);
+      button.classList.toggle('is-selected', selected);
+      button.querySelector('.trade-domain-badge').textContent = selected
+        ? { cn: '✓ 已选', tw: '✓ 已選', en: '✓ Added' }[lang()] : button.dataset.domainLabel;
+    }
+  }
+
+  function renderEffectText(host, effect) {
+    if (!effect) return;
+    const l = lang();
+    const box = make('div', 'trade-effect-text');
+    if (effect.rewards) {
+      for (const [i, reward] of effect.rewards.entries()) {
+        const line = make('div', 'trade-effect-reward');
+        line.append(make('strong', '', (i + 1) + (l === 'en' ? ' pc' : ' 件')), make('span', '', reward[l]));
+        box.append(line);
+      }
+    } else if (effect.description && !effect.inlineDescription) {
+      box.textContent = effect.description[l];
+    } else return;
+    host.append(box);
+  }
+
   function renderItemBanner() {
     if (!draft) return;
+    renderEffectPicker();
     const l = lang();
     const t = ui();
     const src = draft.source ?? {};
@@ -1363,6 +1440,11 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       return;
     }
 
+    if (ladder?.uniqueEffect) {
+      const { group, tags } = ladder.uniqueEffect;
+      refs.badgeSlot.append(make('span', 'trade-unique-badge', [group.labels[lang()], tags?.[lang()]].filter(Boolean).join(' · ')));
+      return;
+    }
     if (res.status === 'unique_roll') {
       refs.badgeSlot.append(make('span', 'trade-unique-badge', res.rangeText ? t.uniqueRollBadge(res.rangeText) : t.uniqueBadge));
       if (res.rangeText && res.maxRoll != null) {
@@ -1478,6 +1560,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
     lineTop.append(statTextEl);
     body.append(lineTop);
+    renderEffectText(body, row.tierLadder?.uniqueEffect);
 
     const ladderHintEl = make('div', 'trade-ladder-hint');
     ladderHintEl.hidden = true;
@@ -1486,7 +1569,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const subParts = [];
     if (row.actualValues?.length) {
       subParts.push(`${t.actualValue}: ${row.actualValues.join(' – ')}`);
-    } else if (row.group !== 'custom' && !row.defaultOnUnique) {
+    } else if (row.group !== 'custom' && !row.defaultOnUnique && !row.tierLadder?.uniqueEffect) {
       subParts.push(t.noActualValue);
     }
     if (row.officialTextByLang?.en && row.officialTextByLang.en !== formatStatText(row)) {
@@ -1664,7 +1747,10 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     bounds.append(roleBtn);
     if (weightWrap) bounds.append(weightWrap);
     if (isFixedOption) {
-      bounds.append(make('span', 'trade-fixed-opt-pill', l === 'en' ? 'Fixed' : l === 'tw' ? '固定選項' : '固定选项'), delBtn);
+      const kind = row.tierLadder?.uniqueEffect
+        ? { cn: '可选效果', tw: '可選效果', en: 'Variant' }[l]
+        : { cn: '固定选项', tw: '固定選項', en: 'Fixed' }[l];
+      bounds.append(make('span', 'trade-fixed-opt-pill', kind), delBtn);
     } else {
       bounds.append(minIn, make('span', 'trade-dash', '–'), maxIn, delBtn);
     }
@@ -1985,6 +2071,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   }
 
   function reevaluateDraftStats(autoDisableForeign = true, edited = true) {
+    // Reset the previous unique's category before issuing a new search.
+    renderEffectPicker();
     refreshStatCandidates();
     pendingTarget = refreshDraftStats(autoDisableForeign, edited);
     return pendingTarget;
@@ -2034,6 +2122,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   }
 
   function selectUniqueItem(uniqueName) {
+    closeUniqueResults();
     pendingTarget = applyUniqueItem(uniqueName);
     return pendingTarget;
   }
@@ -2102,7 +2191,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
   }
 
+  function closeUniqueResults() {
+    ++uniqueSearchSeq;
+    clearTimeout(uniqueSearchTimer);
+    $('trade-unique-results').hidden = true;
+  }
+
   async function runUniqueSearch(q) {
+    const seq = ++uniqueSearchSeq;
     const box = $('trade-unique-results');
     const l = lang();
     const t = ui();
@@ -2110,6 +2206,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       const params = new URLSearchParams({ q, limit: '20' });
       if (draft?.category) params.set('category', draft.category);
       const res = await api('/api/trade/uniques/search?' + params.toString());
+      if (seq !== uniqueSearchSeq || uniqueInput.value !== q || !dialog.open) return;
       if (!res.items?.length) {
         box.replaceChildren(make('div', 'trade-search-empty', t.noUniqueResults));
         box.hidden = false;
@@ -2123,7 +2220,9 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         const primary = u.names?.[l] || u.name;
         left.append(make('span', 'trade-unique-badge', t.rarityLabels.UNIQUE), make('strong', '', primary));
         if (primary !== u.name) left.append(make('span', 'trade-unique-en', u.name));
-        top.append(left, make('span', 'trade-search-slot-pill', t.uniqueModCount(u.modCount)));
+        const countLabel = u.effectCount ? u.effectCount + { cn: ' 种可选效果', tw: ' 種可選效果', en: ' variants' }[l]
+          : t.uniqueModCount(u.modCount);
+        top.append(left, make('span', 'trade-search-slot-pill', countLabel));
         btn.append(top);
         const baseDisp = u.bases?.[l] && u.bases[l] !== u.baseName ? `${u.bases[l]} (${u.baseName})` : u.baseName;
         btn.append(make('small', '', baseDisp));
@@ -2132,7 +2231,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       }));
       box.hidden = false;
     } catch {
-      box.hidden = true;
+      if (seq === uniqueSearchSeq) box.hidden = true;
     }
   }
 
@@ -2141,6 +2240,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const hybridGroupId = item.parts?.length > 1 ? `hyb_${crypto.randomUUID()}` : null;
     for (const part of (item.parts ?? [item])) {
       const ladder = part.tierLadder || null;
+      if (ladder?.uniqueEffect) {
+        const existing = draft.stats.find(row => row.statId === part.id);
+        if (existing) {
+          existing.enabled = true;
+          existing.tierLadder = ladder;
+          continue;
+        }
+      }
       let targetGroup = 'other';
       if (item.kind === 'affix') targetGroup = item.affixType;
       else if (ladder?.foreignUnique) targetGroup = 'other';
@@ -2203,7 +2310,12 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const left = make('div', 'trade-search-opt-left');
     left.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
     top.append(left);
-    if (info?.foreignUnique && info.exclusiveOwners?.length) {
+    const effect = item.tierLadder?.uniqueEffect;
+    if (effect) {
+      btn.classList.add('trade-effect-option');
+      btn.dataset.domainLabel = dom;
+      top.append(make('span', 'trade-search-slot-pill is-effect', [effect.group.labels[l], effect.tags?.[l]].filter(Boolean).join(' · ')));
+    } else if (info?.foreignUnique && info.exclusiveOwners?.length) {
       top.append(make('span', 'trade-search-slot-pill is-foreign-unique', t.searchUniqueExcl(formatOwnerList(info.exclusiveOwners))));
     } else if (info?.poolChecked) {
       let pillText = t.searchUnavailable;
@@ -2223,16 +2335,19 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
     btn.append(top);
     if (secondary) btn.append(make('small', '', secondary));
+    renderEffectText(btn, effect);
     btn.addEventListener('click', () => addStatOption(item));
     return btn;
   }
 
   function renderStatCandidates() {
+    syncEffectPicker();
     const t = ui();
     const data = statSearchData;
     const box = statBrowserOpen ? $('trade-stat-grid') : $('trade-search-results');
     const scrollTop = box.scrollTop;
     box.replaceChildren(...(data?.options ?? []).map(makeStatOption));
+    syncSelectedEffects();
     if (!data?.options?.length) box.append(make('div', 'trade-search-empty', statSearchPending ? t.statLoading : t.noResults));
     const more = $('trade-stat-more');
     more.hidden = !statBrowserOpen || data?.nextOffset == null;
@@ -2256,7 +2371,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const only = $('trade-stat-available-only');
     only.disabled = !data?.poolScoped;
     const allCount = only.checked ? data?.availableTotal : data?.allCount;
-    const categories = [{ id: '', labels: { [lang()]: t.baseAllSub(allCount ?? 0) } }, ...(data?.categories ?? [])];
+    const categories = [{ id: '', labels: { [lang()]: t.baseAllSub(allCount ?? 0) } },
+      ...(data?.categories ?? []).filter(category => !category.id.startsWith('unique:'))];
     $('trade-stat-categories').replaceChildren(...categories.map(category => {
       const count = only.checked ? category.availableCount : category.count;
       const label = category.labels?.[lang()] || category.labels?.en || category.id;
@@ -2278,6 +2394,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const label = $('trade-stat-affix-label');
     const container = $('trade-stat-affix-types');
     if (!label || !container) return;
+    const filter = container.closest('.trade-stat-affix-filter');
+    if (filter) filter.hidden = activeStatCategory.startsWith('unique:');
     const t = ui();
     label.textContent = t.statAffixTypeLabel;
     const options = [
@@ -2318,6 +2436,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   function setStatBrowserOpen(open) {
     statBrowserOpen = Boolean(open);
+    syncEffectPicker();
     $('trade-stat-browser').hidden = !statBrowserOpen;
     $('trade-open-stat-browser').setAttribute('aria-expanded', String(statBrowserOpen));
     $('trade-open-stat-browser').textContent = statBrowserOpen ? ui().statBrowserClose : ui().statBrowserOpen;
@@ -3088,7 +3207,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (!uniqueInput.value.trim()) runUniqueSearch('');
   });
   uniqueInput.addEventListener('input', () => {
-    clearTimeout(uniqueSearchTimer);
+    closeUniqueResults();
     uniqueSearchTimer = setTimeout(() => runUniqueSearch(uniqueInput.value), 160);
   });
 
@@ -3118,7 +3237,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       return;
     }
     backdropPointerDown = false;
-    if (!event.target.closest('.trade-unique-search-wrap')) $('trade-unique-results').hidden = true;
+    if (!event.target.closest('.trade-unique-search-wrap')) closeUniqueResults();
     if (!event.target.closest('.trade-gem-search-wrap')) {
       const gr = $('trade-gem-results');
       if (gr) gr.hidden = true;
@@ -3148,6 +3267,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   });
 
   function resetDialogChrome(wishlistId = null, initialLabel = '') {
+    effectOwner = '';
+    closeUniqueResults();
     editingWishlistId = wishlistId;
     isDirty = false;
     isSavingWishlist = false;
