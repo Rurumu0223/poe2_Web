@@ -18,6 +18,74 @@ function uniqueItem(title, baseName, type, lines, implicitCount = 0) {
   return { rarity: 'UNIQUE', title, baseName, type, raw: [`Implicits: ${implicitCount}`, ...lines].join('\n') };
 }
 
+test('Heart of the Well, Prism and passive options localize only the actual jewel rolls', () => {
+  const item = uniqueItem('Heart of the Well', 'Diamond', 'Jewel', [
+    '{desecrated}{range:1}(1-2)% increased Movement Speed',
+    '{desecrated}{range:0.666667}Gain (9-15)% of Damage as Extra Cold Damage',
+    '{desecrated}{range:0}(2-3)% increased Cast Speed',
+    '{desecrated}{range:0.6}(15-25)% increased Exposure Effect',
+  ]);
+  const enriched = enrichItemAffixes({ rootDir }, item);
+  for (const lang of ['tw', 'cn']) {
+    const result = jewelModsByLang(enriched, lang);
+    assert.equal(result.translated.length, 4);
+    assert.ok(result.translated.every(text => /\p{Script=Han}/u.test(text)));
+    assert.deepEqual(result.translated.map(text => Number(text.match(/\d+/)[0])), [2, 13, 2, 21]);
+  }
+  const draft = buildTradeDraftFromItem({ ...item, ...enriched }, { ctx });
+  assert.ok(draft.stats.every(x => x.statId.startsWith('desecrated.stat_')));
+  assert.deepEqual(draft.stats.map(x => x.min), [2, 13, 2, 21]);
+  for (const [name, line, id] of [
+    ['Megalomaniac', '{enchant}Allocates Vial of Blood', 'enchant.stat_2954116742|6475'],
+    ['Prism of Belief', '{range:0.5}+(1-3) to Level of all Firestorm Skills', 'explicit.stat_448592698|29'],
+  ]) {
+    const input = uniqueItem(name, 'Diamond', 'Jewel', [line], name === 'Megalomaniac' ? 1 : 0);
+    const jewel = enrichItemAffixes({ rootDir }, input);
+    for (const lang of ['cn', 'tw']) assert.doesNotMatch(jewelModsByLang(jewel, lang).translated[0], /[a-z]{3}/i);
+    assert.equal(buildTradeDraftFromItem({ ...input, ...jewel }, { ctx }).stats[0].statId, id);
+  }
+});
+
+test('PoB group and version selections exclude old or inactive jewel effects', () => {
+  const item = uniqueItem('The Adorned', 'Diamond', 'Jewel', [
+    '{version:1}Historical',
+    '{version:2}{variant:1}{group:1}Inactive',
+    '{version:2}{variant:2}{group:1}{range:0.5}(3-29)% increased Effect of Jewel Socket Passive Skills',
+    '{version:2}{variant:2}{group:1}containing Corrupted Rare Jewels',
+  ]);
+  item.raw = 'Selected Version: 2\nSelected Variant Group: 1=2\n' + item.raw;
+  const jewel = enrichItemAffixes({ rootDir }, item);
+  const { stats, translated } = jewelModsByLang(jewel, 'cn');
+  assert.equal(stats.length, 2);
+  assert.match(translated[0], /16%/);
+  assert.match(translated[1], /稀有/);
+  assert.doesNotMatch(translated.join(''), /魔法/);
+});
+
+test('all eight ordinary and time-lost jewel pools render both Chinese locales from rolled PoB templates', () => {
+  const { classes } = JSON.parse(gunzipSync(readFileSync(join(rootDir, 'l10n/poe2db-mods.json.gz'))));
+  const slugs = Object.keys(classes).filter(k => /^(?:Time-Lost_)?(?:Ruby|Emerald|Diamond|Sapphire)$/.test(k));
+  assert.equal(slugs.length, 8);
+  for (const slug of slugs) for (const [pool, rows] of Object.entries(classes[slug])) for (const row of rows) {
+    const implicit = pool.startsWith('corrupt');
+    const tags = (implicit ? '{corrupted}' : '') + (pool === 'normal' ? '' : '{' + pool + '}')
+      + (row.g === 1 ? '{prefix}' : row.g === 2 ? '{suffix}' : '');
+    const lines = row.en.replace('minion area of effect +% [3,6]', 'Minions have (3-6)% increased Area of Effect').split('\n');
+    const item = { rarity: 'RARE', baseName: slug.replaceAll('_', ' '), type: 'Jewel',
+      raw: ['Implicits: ' + (implicit ? lines.length : 0), ...lines.map(l => tags + '{range:0.5}' + l)].join('\n') };
+    const result = enrichItemAffixes({ rootDir }, item);
+    assert.equal(result.affixData.slug, slug);
+    const records = Object.values(result.affixData.groups).flat();
+    assert.equal(records.length, 1, row.en);
+    assert.equal(records[0].pool, pool, row.en);
+    for (const lang of ['cn', 'tw']) {
+      const { stats, translated } = jewelModsByLang(result, lang);
+      assert.equal(stats.length, lines.length, row.en);
+      assert.ok(translated.every(s => /\p{Script=Han}/u.test(s) && !/[a-z]{3}|\(\d+-\d+\)/i.test(s)), row.en + ' / ' + translated);
+    }
+  }
+});
+
 test('all 97 named affinity options keep distinct English identities, Chinese names and Trade2 IDs', () => {
   const { stats } = JSON.parse(gunzipSync(readFileSync(join(rootDir, 'l10n', tradeFile))));
   const options = stats.filter(row => row.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(row.en));

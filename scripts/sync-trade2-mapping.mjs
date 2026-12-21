@@ -160,7 +160,8 @@ export async function buildTrade2Mapping({ outDir = l10nDir, log = true, install
   for (const [id, entry] of intlMap) {
     const previousRecord = previousStats.get(id);
     const previousText = previousRecord?.en === entry.text && previousRecord.d === entry.domain ? previousRecord : null;
-    const twText = twMap.get(id)?.text ?? previousText?.tw ?? null;
+    const remoteTw = twMap.get(id)?.text;
+    const twText = remoteTw && remoteTw !== entry.text ? remoteTw : previousText?.tw ?? null;
     const offlineMatches = normalizeDefinition(offlineEnglish.get(id)?.text) === normalizeDefinition(entry.text);
     const cnDirect = (offlineMatches ? cnMap.get(id)?.text : null) ?? previousText?.cn ?? null;
     const cnText = cnDirect || (twText ? foldTwToCn(twText, t2s) : null);

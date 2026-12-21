@@ -2,11 +2,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
-import { buildPoE2DBUrls, lookupPoE2DBItemNames } from './l10n.mjs';
+import { buildPoE2DBUrls, lookupPoE2DBItemNames, translateJewelOption } from './l10n.mjs';
 import { translateAffinityLine } from './unique-l10n.mjs';
 import { uniqueEffectCatalog, uniqueEffectOwner } from './unique-effects.mjs';
 import { foldSearchText } from './search-fold.mjs';
-import { lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
+import { jewelTemplateLabels, lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
 import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
@@ -611,12 +611,19 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     // Only add display names for actual Trade2 options. Preserve source text
     // and the full option ID for matching, tier lookup and query compilation.
     const effect = uniqueEffects.verified.get(raw.id);
-    const displayTexts = effect && !effect.rewards && effect.names.en === raw.en ? effect.names
+    let displayTexts = effect && !effect.rewards && effect.names.en === raw.en ? effect.names
       : raw.id.includes('|') && raw.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(raw.en)
       ? Object.fromEntries(Object.entries(texts).map(([lang, text]) => [
           lang, /(?:Lesser|Moderate|Greater) .+ Affinity\b/.test(text) ? translateAffinityLine(raw.en, lang) ?? text : text,
         ]))
       : texts;
+    if (/^(?:explicit\.stat_448592698|(?:enchant|explicit|crafted|fractured)\.stat_2954116742)\|/.test(raw.id)) {
+      for (const lang of ['tw', 'cn']) {
+        if (!/[a-z]{3}/i.test(texts[lang])) continue;
+        const localized = translateJewelOption(raw.en, lang, { rootDir: baseRoot, dataDir });
+        if (localized) displayTexts = { ...displayTexts, [lang]: localized };
+      }
+    }
     const preferredAliases = Array.isArray(raw.a) ? raw.a : [];
     const aliases = [...new Set([...preferredAliases, ...(links?.aliases?.[raw.id] ?? [])])];
     const entry = {
@@ -858,7 +865,7 @@ function resolveLinkedAffix(db, affix, rawLines, rules) {
       affix: { ...affix, text, lines, linesByLang },
       match: {
         matchStatus: 'matched', statId: entry.id, domain: entry.domain, officialTexts: entry.texts,
-        actualValues: rolls.map(([value]) => value), reason: null, candidates: [], matchMethod: 'affix-id',
+        actualValues: rolls.map(([value]) => value), upperBound: part.negate, reason: null, candidates: [], matchMethod: 'affix-id',
       },
     });
   }
@@ -893,6 +900,17 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
   const matchedEntries = exactMatches?.map(({ entry }) => entry) ?? skeletonMatches;
 
   if (!matchedEntries.length) {
+    // These PoB reductions use a signed Trade2 "increased" stat. Require
+    // the verified hash, wording and domain before reversing the bound.
+    const reduction = /^(\d+(?:\.\d+)?)% reduced (Attribute Requirements|Recovery rate|maximum Charges)$/i.exec(joined);
+    if (reduction) {
+      const hash = { 'attribute requirements': '3639275092', 'recovery rate': '173226756', 'maximum charges': '1366840608' }[reduction[2].toLowerCase()];
+      const entry = db.byId.get(domains[0] + '.stat_' + hash);
+      if (entry && entry.texts.en.toLowerCase() === ('#% increased ' + reduction[2]).toLowerCase()) {
+        return { matchStatus: 'matched', statId: entry.id, domain: entry.domain, officialTexts: entry.texts,
+          actualValues: [-Number(reduction[1])], upperBound: true, candidates: [], reason: null };
+      }
+    }
     return {
       matchStatus: 'unmatched',
       statId: null,
@@ -1281,10 +1299,12 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
     const candidates = (m.candidateIds ?? (m.statId ? [m.statId] : [])).map(id => db.byId.get(id)).filter(Boolean);
     const entry = candidates[0];
     const ambiguous = candidates.length > 1;
+    const jewel = !entry && rec.category === 'jewel'
+      ? jewelTemplateLabels(ctx, rec.name, m.en, isImp ? 'implicit' : 'explicit') : null;
     const textByLang = {
       en: m.en,
-      tw: entry?.texts?.tw || m.tw || m.en,
-      cn: entry?.texts?.cn || m.cn || m.tw || m.en,
+      tw: entry?.displayTexts?.tw || m.tw || jewel?.tw || m.en,
+      cn: entry?.displayTexts?.cn || m.cn || jewel?.cn || m.tw || m.en,
     };
     const baseRow = {
       rowId: `uniq_${isImp ? 'imp' : 'exp'}_${idx + 1}_${rec.name.replace(/[^a-z0-9]/gi, '').slice(0, 8)}`,
@@ -1416,6 +1436,7 @@ export function buildTradeDraftFromItem(item, {
 
   const buildDraftRow = (affix, matched, rowId, { isHybridPart = false, hybridGroupId = null } = {}) => {
     const lineText = (Array.isArray(affix.lines) && affix.lines.length ? affix.lines.join(' ') : (affix.text || ''));
+    if (affix.unresolvedRoll) matched = { ...matched, actualValues: [], reason: '只有词缀范围，未提供实际数值，请手动确认筛选条件。' };
     const multiNonRange = matched.actualValues.length > 1 && !isDamageRangeLine(lineText);
     const rawMin = suggestInitialMin(matched.actualValues, lineText);
     const min = rawMin != null && ratio !== 1 ? Math.floor(rawMin * ratio) : rawMin;
@@ -1426,7 +1447,7 @@ export function buildTradeDraftFromItem(item, {
     if (matchStatus === 'matched' && multiNonRange) {
       reason = '该词条包含多个数值，官方市集单一数值筛选语义需由玩家确认后手动填写下限。';
     }
-    const enabled = !isUnique && matchStatus === 'matched' && !isRune && !multiNonRange;
+    const enabled = !affix.unresolvedRoll && !isUnique && matchStatus === 'matched' && !isRune && !multiNonRange;
     const displayByLang = affix.linesByLang
       ? {
           tw: (affix.linesByLang.tw ?? []).filter(Boolean).join(' / '),
@@ -1463,8 +1484,8 @@ export function buildTradeDraftFromItem(item, {
       reason,
       candidates: matched.candidates,
       actualValues: matched.actualValues,
-      min,
-      max: null,
+      min: matched.upperBound ? null : min,
+      max: matched.upperBound && rawMin != null ? Math.ceil(rawMin * ratio) : null,
       weight: 1,
       groupRole: 'main',
       textByLang: db.uniqueEffects.verified.has(matched.statId) ? db.byId.get(matched.statId).displayTexts : displayByLang,
@@ -2431,7 +2452,7 @@ export function compileTradeLink(spec, ctx = {}) {
       groupRole: rowRole,
       effectiveGroup: effectiveRowGroup,
       isFixedOption,
-      texts: entry.effect ? entry.displayTexts : entry.texts,
+      texts: entry.displayTexts,
       min: isFixedOption ? null : minVal,
       max: isFixedOption ? null : maxVal,
       weight: isWeightedRow ? weightVal : null,

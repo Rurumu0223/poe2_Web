@@ -91,6 +91,13 @@ export async function auditTradeRoundTrips(files, treeBytes) {
       if (draft.stats.length !== link.parts.length || draft.stats.some((row, index) => row.statId !== link.parts[index]?.id || row.matchMethod !== 'affix-id')) {
         errors.push({ code: 'import-roundtrip', location: `${slug}/${key}`, message: '导入物品后未保持已验证的词缀 ID 关联' });
       }
+        for (const [i, part] of link.parts.entries()) {
+          if (!part.negate) continue;
+          const actual = draft.stats[i];
+          if (actual?.min !== null || actual?.max !== part.ranges[0][1]) {
+            errors.push({ code: 'import-signed', location: slug + '/' + key, message: '降低词条未转换为官方提高词条的负值上限' });
+          }
+        }
       imports++;
     }
     return { queries, imports, errors };

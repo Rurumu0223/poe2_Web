@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { getTree } from '../tree.mjs';
-import { nodeDetails } from '../dist/passive-data.js';
+import { collectTreeNodes, nodeDetails, passivePointCounts } from '../dist/passive-data.js';
 import { encyclopediaEntry, searchEncyclopedia } from '../encyclopedia.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -67,6 +67,56 @@ test('engine compatibility trees reposition remote ascendancies and retain legac
   assert.equal(nodeDetails({ ...input, ...graph }, graph.nodes[0], 1, 'en').name, 'Monk');
   const legacy = await getTree(engineDir, '9_9', { className: 'Shadow', allocatedNodes: [] });
   assert.equal(legacy.classStart, 1);
+});
+
+test('PoB quest rewards keep the official layout, pictures and stats for both weapon sets', async t => {
+  const engineDir = await mkdtemp(join(tmpdir(), 'poe2-reward-layout-'));
+  t.after(() => rm(engineDir, { recursive: true, force: true }));
+  const dir = join(engineDir, 'PoE2', 'TreeData', '1_0');
+  await mkdir(dir, { recursive: true });
+  const node = (id, name, icon, flag, stat = '') => [
+    `\t\t[${id}]={`, `\t\t\tname="${name}",`, `\t\t\ticon="${icon}",`,
+    '\t\t\tgroup=1,', '\t\t\torbit=0,', '\t\t\torbitIndex=0,', `\t\t\t${flag}=true,`,
+    '\t\t\tstats={', ...(stat ? [`\t\t\t\t[1]="${stat}"`] : []), '\t\t\t},', '\t\t},',
+  ];
+  const art = 'Art/2DArt/SkillIcons/passives/';
+  await writeFile(join(dir, 'tree.lua'), [
+    'return {', '\tconstants={', '\t\torbitRadii={', '\t\t\t[1]=0,', '\t\t},',
+    '\t\torbitAnglesByOrbit={', '\t\t\t[1]={', '\t\t\t\t[1]=0,', '\t\t\t},', '\t\t},', '\t},',
+    '\tgroups={', '\t\t[1]={', '\t\t\tx=584,', '\t\t\ty=-1513,', '\t\t},', '\t},', '\tnodes={',
+    ...node(34570, 'Head of the Winter Wolf', 'a1wolfhead.dds', 'isQuestReward', '+10% to Cold Resistance'),
+    ...node(7855, 'Tattoo of Ngamahu', 'a4tattoostr.dds', 'isQuestReward'),
+    ...node(13254, 'Minion Damage', art + 'Bloodmage/BloodMageNode.dds', 'isNotable'),
+    ...node(240, 'Lightning Mastery', art + 'MasteryGroupLightning.dds', 'isOnlyImage'),
+    ...node(344, 'Jewel Socket', art + 'MasteryBlank.dds', 'isJewelSocket'),
+    ...node(4, 'Changed artwork', art + 'Missing.dds', 'isNotable'),
+    '\t}', '}', '',
+  ].join('\n'));
+  const base = { className: 'Sorceress', ascendClassName: 'Stormweaver', allocatedNodes: [4] };
+  const original = await getTree('', '1_0', base);
+  const input = { ...base, allocatedNodes: [4, 34570, 7855],
+    overrides: { 7855: { name: 'Fire Tattoo of Ngamahu', stats: ['+5% to Fire Resistance'] } } };
+  const graph = await getTree(engineDir, '1_0', input);
+  assert.deepEqual(graph.atlases, original.atlases);
+  assert.deepEqual(graph.edges, original.edges);
+  assert.equal(graph.ascendancyStart, original.ascendancyStart);
+  assert.deepEqual(graph.nodes.filter(n => !n.isQuestReward).map(n => n.icon), original.nodes.map(n => n.icon));
+  assert.deepEqual(graph.nodes.filter(n => n.isQuestReward).map(n => n.id).sort((a, b) => a - b), [7855, 34570]);
+  const tree = { ...input, ...graph };
+  const selected = collectTreeNodes(tree, 'en');
+  assert.deepEqual(selected.get(34570).stats, ['+10% to Cold Resistance']);
+  assert.deepEqual(selected.get(7855).stats, ['+5% to Fire Resistance']);
+  assert.equal(passivePointCounts(tree, selected).common, 1);
+
+  // An actual new passive in the other weapon set still requires the PoB layout.
+  const fallback = await getTree(engineDir, '1_0', { ...input, weaponSetState: { nodeModes: { 13254: 2 } } });
+  const byId = new Map(fallback.nodes.map(n => [n.id, n]));
+  assert.deepEqual(fallback.atlases, original.atlases);
+  assert.equal(byId.get(13254).icon[0], 0);
+  assert.equal(byId.get(240).icon[0], 1);
+  assert.equal(byId.get(344).icon[0], 2);
+  assert.equal(byId.get(4).icon, undefined, 'a reused ID must not inherit unrelated artwork');
+  assert.equal(byId.get(34570).isQuestReward, true);
 });
 
 test('encyclopedia resolves mixed-script names, gem categories, class overrides and pagination without an engine', async () => {

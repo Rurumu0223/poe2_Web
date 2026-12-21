@@ -41,6 +41,7 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
     stats: stats.map(passiveText).filter(Boolean),
     translated: translated.map(passiveText),
     weaponMode: Number(tree?.weaponSetState?.nodeModes?.[id]) || 0,
+    isQuestReward: Boolean(graphNode?.isQuestReward),
     ascendancy: Boolean(graphNode?.ascendancy || tree?.ascendancyNotables?.some(node => node.nodeId === id)),
     isRenamedOverride,
     dbUrls: isRenamedOverride ? (override?.dbUrls ?? null) : (override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null),
@@ -168,7 +169,7 @@ export function collectTreeNodes(tree, lang = 'tw') {
 export function passivePointCounts(tree, nodes = collectTreeNodes(tree)) {
   const counts = { common: 0, weapon1: 0, weapon2: 0, ascendancy: 0 };
   for (const node of nodes.values()) {
-    if (node.id === tree?.classStart || node.id === tree?.ascendancyStart) continue;
+    if (node.isQuestReward || node.id === tree?.classStart || node.id === tree?.ascendancyStart) continue;
     if (node.ascendancy) counts.ascendancy++;
     else if (node.weaponMode === 1) counts.weapon1++;
     else if (node.weaponMode === 2) counts.weapon2++;

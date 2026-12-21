@@ -101,7 +101,7 @@ function treeIdentity(classes, nodes, tree) {
   return { classEntry, classId: resolvedClassId, ascendancy };
 }
 
-function buildOfficialTree(source, tree, version, { includeLocked = false } = {}) {
+function buildOfficialTree(source, tree, version, { includeLocked = false, questRewards = [] } = {}) {
   const { data } = source;
   const allocated = new Set(allocatedPassiveIds(tree));
   const rawNodes = Object.values(data.nodes);
@@ -181,6 +181,9 @@ function buildOfficialTree(source, tree, version, { includeLocked = false } = {}
         ...(effectiveNode.unlockConstraint ? { unlockConstraint: effectiveNode.unlockConstraint } : {}),
       };
     });
+  // PoB also allocates standalone campaign rewards. Keep their stats and positions
+  // without discarding the official class overrides, icons and curved connections.
+  nodes.push(...questRewards);
   const visible = new Set(nodes.map(node => node.id));
   if ([...allocated].some(id => !visible.has(id))) return;
 
@@ -268,15 +271,26 @@ async function parseTree(engineDir, version) {
     const orbit = numberField(body, 'orbit', 3);
     const angle = angles.get(orbit)?.[numberField(body, 'orbitIndex', 3)];
     if (!group?.every(Number.isFinite) || !Number.isFinite(angle) || !Number.isFinite(radii[orbit])) continue;
+    const isKeystone = /^\t{3}isKeystone=true/m.test(body);
+    const isNotable = /^\t{3}isNotable=true/m.test(body);
+    const isJewelSocket = /^\t{3}isJewelSocket=true/m.test(body);
+    const isMastery = /^\t{3}(?:isOnlyImage|isMastery)=true/m.test(body);
+    const isQuestReward = /^\t{3}isQuestReward=true/m.test(body);
     nodes.push({
       id: Number(id),
       x: Math.round(group[0] + Math.sin(angle) * radii[orbit]),
       y: Math.round(group[1] - Math.cos(angle) * radii[orbit]),
       name: stringField(body, 'name', 3),
+      iconPath: stringField(body, 'icon', 3)?.replace(/\.dds$/i, '.png'),
+      ...(isKeystone ? { isKeystone } : {}),
+      ...(isNotable ? { isNotable } : {}),
+      ...(isJewelSocket ? { isJewelSocket } : {}),
+      ...(isMastery ? { isMastery } : {}),
+      ...(isQuestReward ? { isQuestReward } : {}),
       ascendancy: stringField(body, 'ascendancyName', 3),
       isAscendancyStart: /^\t{3}isAscendancyStart=true/m.test(body),
       classesStart: [...section(body, 'classesStart', 3).matchAll(/\[\d+\]="([^"]+)"/g)].map(match => match[1]),
-      notable: /^\t{3}(?:isNotable|isKeystone|isJewelSocket)=true/m.test(body),
+      notable: isNotable || isKeystone || isJewelSocket,
       stats: [...section(body, 'stats', 3).matchAll(/\[\d+\]="((?:[^"\\]|\\.)*)"/g)]
         .map(match => match[1].replace(/\\(["\\])/g, '$1').replace(/\\n/g, '\n')),
       connections: [...section(body, 'connections', 3).matchAll(/^\t{5}id=(\d+),?/gm)].map(match => Number(match[1])),
@@ -287,7 +301,17 @@ async function parseTree(engineDir, version) {
   return { nodes, classes };
 }
 
-function buildEngineTree(source, tree, version) {
+function engineNode({ iconPath, ...node }, official) {
+  if (!official || node.isQuestReward) return node;
+  // PoB uses DDS paths. Masteries use a separate background image, which
+  // is safe to reuse only for the same node and artwork in this tree version.
+  const original = official.data.nodes[node.id];
+  const activeEffectImage = original?.icon === iconPath ? original?.activeEffectImage : undefined;
+  const icon = iconFrame({ ...node, icon: iconPath, activeEffectImage }, official);
+  return { ...node, icon, major: Boolean(node.isKeystone || node.isMastery || node.isAscendancyStart || node.classesStart.length) };
+}
+
+function buildEngineTree(source, tree, version, official) {
   const { classEntry, ascendancy } = treeIdentity(source.classes, [], tree);
   const classStart = source.nodes.find(node => node.classesStart.some(name =>
     identityKey(name) === identityKey(classEntry?.name || tree.className)));
@@ -301,7 +325,7 @@ function buildEngineTree(source, tree, version) {
   const dy = ascendancyStart && classStart ? classStart.y * .9 - ascendancyStart.y : 0;
   const nodes = source.nodes.filter(node => !node.ascendancy
     || identityKey(node.ascendancy) === identityKey(ascendancyName))
-    .map(node => ({ ...node, x: node.x + (node.ascendancy ? dx : 0), y: node.y + (node.ascendancy ? dy : 0) }));
+    .map(node => ({ ...engineNode(node, official), x: node.x + (node.ascendancy ? dx : 0), y: node.y + (node.ascendancy ? dy : 0) }));
   const byId = new Map(nodes.map(node => [node.id, node]));
   const edges = new Map();
   for (const node of nodes) {
@@ -444,12 +468,7 @@ export async function getPassiveCatalog(version, { engineDir, installRoot, baseR
     { baseRoot, dataDir, treeVersion: version }) };
 }
 
-export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
-  if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
-  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version });
-  const source = await officialTreeSource(version, { baseRoot, dataDir });
-  const graph = source && buildOfficialTree(source, tree, version);
-  if (graph) return { ...graph, ...metaExtra, nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }) };
+function engineTreeSource(engineDir, version) {
   const key = join(engineDir, version);
   if (!cache.has(key)) {
     cache.set(key, parseTree(engineDir, version).catch(error => {
@@ -457,10 +476,25 @@ export async function getTree(engineDir, version, tree, { installRoot, baseRoot,
       throw error;
     }));
   }
-  const fallback = buildEngineTree(await cache.get(key), tree, version);
+  return cache.get(key);
+}
+
+export async function getTree(engineDir, version, tree, { installRoot, baseRoot, dataDir } = {}) {
+  if (!/^\d+_\d+(?:_\d+)?$/.test(version ?? '')) throw new Error('当前配装没有可用的天赋树版本。');
+  const metaExtra = enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version });
+  const source = await officialTreeSource(version, { baseRoot, dataDir });
+  let questRewards = [];
+  if (source && allocatedPassiveIds(tree).some(id => !source.data.nodes[id])) {
+    const engine = await engineTreeSource(engineDir, version);
+    questRewards = engine.nodes
+      .filter(node => node.isQuestReward && !source.data.nodes[node.id] && !node.connections.length)
+      .map(node => engineNode(node, source));
+  }
+  const graph = (source && buildOfficialTree(source, tree, version, { questRewards }))
+    || buildEngineTree(await engineTreeSource(engineDir, version), tree, version, source);
   return {
-    ...fallback,
-    nodes: enrichTreeNodes(fallback.nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }),
+    ...graph,
+    nodes: enrichTreeNodes(graph.nodes, engineDir, installRoot, { baseRoot, dataDir, treeVersion: version }),
     ...metaExtra,
   };
 }

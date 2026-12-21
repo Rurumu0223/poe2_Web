@@ -109,6 +109,7 @@ function routeTo(id, parents) {
 export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, makeInlineCopyButton, pickDbUrl, getLang }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
+  const rewardMark = new Path2D('M0 -1 L.29 -.29 L1 0 L.29 .29 L0 1 L-.29 .29 L-1 0 L-.29 -.29 Z');
   const loadedImages = new Map();
   const jewelImages = new Map();
   const camera = { x: 0, y: 0, zoom: 1, fit: 1, overview: false };
@@ -226,6 +227,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function nodeRadius(node, active) {
     if (jewelSockets.has(node.id)) return cap(camera.zoom * 71, 6, 22);
+    if (node.isQuestReward) return cap(camera.zoom * 57, 3, 18);
     const size = node.major ? 76 : node.notable ? 57 : 39;
     return cap(camera.zoom * size, active ? 1.8 : 1.15, 23);
   }
@@ -238,7 +240,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const color = left ? nodeColor(node.id, 0) : right ? nodeColor(node.id, 1) : '#617376';
     context.beginPath();
     context.arc(x, y, radius, 0, Math.PI * 2);
-    context.fillStyle = showIcon ? '#111a1c' : color;
+    context.fillStyle = showIcon || node.isQuestReward ? '#111a1c' : color;
     context.fill();
     if (showIcon) {
       context.save();
@@ -246,8 +248,15 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       if (!lit) context.globalAlpha *= .72;
       context.drawImage(image, sx, sy, sw, sh, x - radius, y - radius, radius * 2, radius * 2);
       context.restore();
+    } else if (node.isQuestReward) {
+      context.save();
+      context.translate(x, y);
+      context.scale(radius * .8, radius * .8);
+      context.fillStyle = color;
+      context.fill(rewardMark);
+      context.restore();
     }
-    if (showIcon || lit) stroke(contextPath(x, y, radius), lit ? color : '#84909390', lit ? 1.5 : .65,
+    if (showIcon || node.isQuestReward || lit) stroke(contextPath(x, y, radius), lit ? color : '#84909390', lit ? 1.5 : .65,
       right && !left ? [3, 2] : undefined);
     if (left && right) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), nodeColor(node.id, 1), 1.8, [3, 2]);
   }
@@ -822,7 +831,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const main = nodeDetails(trees[side], node, node.id, lang);
     const other = routeView === 'all' && left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
     const changes = other && (String(main.stats) !== String(other.stats) || main.weaponMode !== other.weaponMode);
-    const scopeName = details => details.ascendancy ? '升华' : ['共用天赋', '武器组 1', '武器组 2'][details.weaponMode];
+    const scopeName = details => details.isQuestReward ? (lang === 'en' ? 'Quest reward' : lang === 'tw' ? '劇情獎勵' : '剧情奖励')
+      : details.ascendancy ? '升华' : ['共用天赋', '武器组 1', '武器组 2'][details.weaponMode];
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
     const tradePassive = main.tradeOptionIds?.length ? {
       id: node.id,
@@ -839,7 +849,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       titleEn: main.rawName,
       copyEnText: main.rawName,
       subtitle: (left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点')
-        + (left || right ? ' · ' + scopeName(main) : ''),
+        + (left || right || main.isQuestReward ? ' · ' + scopeName(main) : ''),
       dbUrls: main.dbUrls,
       tradePassive,
       tradeSide: side === 0 ? 'current' : 'reference',

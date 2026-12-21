@@ -559,7 +559,7 @@ export function extractItemAffixLines(item) {
       if (!Array.isArray(list)) continue;
       for (let idx = 0; idx < list.length; idx++) {
         const entry = list[idx];
-        if (!isEffectiveAffix(entry)) continue;
+        if (!isEffectiveAffix(entry) || entry.unresolvedRoll) continue;
         const enLines = Array.isArray(entry.lines) && entry.lines.length
           ? entry.lines
           : (entry.text ? [entry.text] : []);

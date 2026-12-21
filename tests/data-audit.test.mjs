@@ -232,12 +232,18 @@ test('reduced Readied penalty on desecrated swords stays out of positive Trade2 
   }
 });
 
-test('current more spell damage stays separate from increased damage while the official filter is unavailable', () => {
+test('more spell damage keeps the correct official ID for each weapon and stays separate from increased damage', () => {
   const pool = enumerateClassAffixes({ rootDir: root }, { slug: 'Wands', pools: ['normal'], itemLevel: 82 });
   const more = pool.affixes.find(row => row.families.includes('WeaponCasterDamagePrefix') && row.ilvlReq === 80);
   assert.match(more.lines[0], /more Spell Damage/);
   assert.notEqual(parseModifierLine('57% more Spell Damage').rowKey, parseModifierLine('57% increased Spell Damage').rowKey);
-  assert.equal(more.tradeStatIds, null);
+  assert.deepEqual(more.tradeStatIds, ['explicit.stat_586295982']);
+  for (const [slug, expected] of [['Staves', 'explicit.stat_2886964002'], ['Foci', 'explicit.stat_3217704906']]) {
+    const options = enumerateClassAffixes({ rootDir: root }, { slug, pools: ['normal'], itemLevel: 82 }).affixes
+      .filter(row => row.families.includes('WeaponCasterDamagePrefix') && row.lines.length === 1 && /more Spell Damage/.test(row.lines[0]));
+    assert.ok(options.length > 0);
+    for (const row of options) assert.deepEqual(row.tradeStatIds, [expected]);
+  }
 });
 
 test('publication verifies consumed IDs against current official definitions without remapping changed semantics', () => {

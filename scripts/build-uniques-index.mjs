@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { decodeReviewedMappings, hashData, reviewedItemCatalog, tradeRolls } from '../trade-affix-links.mjs';
+import { loadTradeRules } from '../trade-rules.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
@@ -163,7 +164,7 @@ function buildTradeLookup(marketBytes) {
   return { bySkel, gamePatch: payload.gamePatch || '1.0.0' };
 }
 
-function matchTradeStat(bySkel, text, isImplicit) {
+function matchTradeStat(bySkel, text, isImplicit, category, rules) {
   const skel = normalizeSkeleton(text);
   let hits = bySkel.get(skel);
   if (!hits?.length && /\breduced\b/i.test(skel)) {
@@ -186,8 +187,13 @@ function matchTradeStat(bySkel, text, isImplicit) {
   if (!pool.length) pool = hits;
   const nonOpt = pool.filter(h => !Array.isArray(h.opt));
   if (nonOpt.length) pool = nonOpt;
-  const nonLocal = pool.filter(h => !/\(Local\)/i.test(h.en));
-  const picked = nonLocal.length === 1 ? nonLocal[0] : pool[0];
+  const group = rules.categoryById.get(category)?.localGroup;
+  const local = (group === 'armour' && rules.armourLocalRegex.test(text))
+    || (group === 'weapon' && rules.weaponLocalRegex.test(text) && !rules.weaponExcludeRegex.test(text));
+  const scoped = pool.filter(h => /\(Local\)/i.test(h.en) === local);
+  const candidates = scoped.length ? scoped : pool;
+  if (candidates.length !== 1) return null;
+  const [picked] = candidates;
   return {
     id: picked.id,
     d: picked.d || 'explicit',
@@ -215,9 +221,9 @@ function inferTwoHandCategory(file, baseName) {
   return FILE_TO_CATEGORY[file] || null;
 }
 
-const META_SKIP = /^(?:League:|Source:|Requires |Limited to:|Sockets:|Radius:|Armour:|Evasion:|Energy Shield:|Block Chance:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Quality:|Charm Slots:|Item Level:|Has Alt Variant|Selected Variant:|Selected Alt Variant:|LevelReq:|Shaper Item|Elder Item|Fractured Item|Corrupted|Mirrored|Split|Sanctified)/i;
+const META_SKIP = /^(?:League:|Base Type Id:|Source:|Requires |Limited to:|Sockets:|Radius:|Armour:|Evasion:|Energy Shield:|Block Chance:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Quality:|Charm Slots:|Item Level:|Has Alt Variant|Selected Variant:|Selected Alt Variant:|LevelReq:|Shaper Item|Elder Item|Fractured Item|Corrupted|Mirrored|Split|Sanctified)/i;
 
-function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels }) {
+function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels, rules }) {
   const rawLines = blockText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   if (rawLines.length < 2) return null;
   const name = rawLines[0];
@@ -265,6 +271,7 @@ function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUni
     break;
   }
   if (!baseName) return null;
+  const category = catalogByName.get(name)?.cat ?? inferTwoHandCategory(fileName, baseName);
   const startIdx = Math.max(implicitsIdx, baseIndex) + 1;
 
   const implicits = [];
@@ -283,7 +290,7 @@ function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUni
     if (isImp && !versions.length) remImp--;
 
     const skel = normalizeSkeleton(text);
-    const matched = matchTradeStat(bySkel, text, isImp);
+    const matched = matchTradeStat(bySkel, text, isImp, category, rules);
     const rangeInfo = extractModRanges(text, matched?.en);
     const isExclusive = !isImp && Boolean(skel) && !normalSkels.has(skel);
 
@@ -313,7 +320,7 @@ function parseUniqueBlock(blockText, fileName, { catalogByName, twUniques, cnUni
     base: baseName,
     baseTw: twItems[baseName] || baseName,
     baseCn: cnItems[baseName] || twItems[baseName] || baseName,
-    cat: inferTwoHandCategory(fileName, baseName),
+    cat: category,
     imp: implicits,
     exp: explicits,
   };
@@ -337,11 +344,12 @@ export function buildUniquesIndex({ engineDir, modsBytes, marketBytes, reviewedB
   const catalog = reviewedItemCatalog(mods, reviewed);
   const catalogByName = new Map(Object.values(catalog?.uniques ?? {}).map(entry => [entry.name, entry]));
   const uniquesByName = new Map();
+  const rules = loadTradeRules({ rootDir });
   const files = readdirSync(uniquesDir).filter(f => f.endsWith('.lua')).sort();
   for (const file of files) {
     const content = readFileSync(join(uniquesDir, file), 'utf8');
     for (const match of content.matchAll(/\[\[\r?\n([\s\S]*?)\]\]/g)) {
-      const parsed = parseUniqueBlock(match[1], file, { catalogByName, twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels });
+      const parsed = parseUniqueBlock(match[1], file, { catalogByName, twUniques, cnUniques, twItems, cnItems, bySkel, normalSkels, rules });
       if (!parsed) continue;
       // Keep latest/richer definition if duplicated name across variants
       if (!uniquesByName.has(parsed.name) || parsed.exp.length > uniquesByName.get(parsed.name).exp.length) {

@@ -140,6 +140,7 @@ export function resolveItemEffects(parsed, { db, slug, type, installRoot, bonded
     if (parsed.runes.length && !sockets.length) continue;
     const isBonded = entry.tags.includes('bonded') || bondedPrefix.test(entry.text);
     const text = entry.text.replace(bondedPrefix, '');
+    if (/^(?:display additional socketable mods for idols|local maximum mods allowed \+) \[\d+\]$/i.test(text)) continue;
     const normalized = effectText(text);
     const key = effectKey(normalized);
     const bucket = isBonded ? 'bonded' : 'socketable';

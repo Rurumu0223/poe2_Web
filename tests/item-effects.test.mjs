@@ -5,12 +5,96 @@ import { normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
 import { affixTagLabel } from '../dist/affix-origin.js';
 import { hasBondedModifiers } from '../item-effects.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
+import { resolvePoBRoll } from '../pob-rolls.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildWeaponSetModifierLedgers, extractItemAffixLines } from '../modifier-ledger.mjs';
-import { buildTradeDraftFromItem } from '../trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeLink } from '../trade-search.mjs';
 import { buildUpgradeProblem } from '../upgrade-planner.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ctx = { rootDir: root, baseRoot: root, installRoot: root, dataDir: root };
+
+test('PoB format precision and corruption scaling apply only to scalable values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-roll-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const data = join(dir, 'PoE2', 'Data');
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, 'ModScalability.lua'), [
+    '["#% Critical Hit Chance"] = { { isScalable = true, formats = { "divide_by_one_hundred" } } },',
+    '["Gain # Life every 4 seconds"] = { { isScalable = true } },',
+    '["#% fixed"] = { { isScalable = false } },',
+  ].join('\n'));
+  const flags = '{range:0.25}{corruptedRange:1.2}';
+  assert.equal(resolvePoBRoll('+(2-3)% Critical Hit Chance', flags, dir), '+2.7% Critical Hit Chance');
+  assert.equal(resolvePoBRoll('Gain (40-60) Life every 4 seconds', flags, dir), 'Gain 54 Life every 4 seconds');
+  assert.equal(resolvePoBRoll('(40-60)% fixed', flags, dir), '45% fixed');
+});
+
+test('PoB 0.27 ranges become observed rolls in the item, ledger, tier and Trade2 draft', () => {
+  const mods = ['{prefix}{range:0.473684}+(140-159) to maximum Life', '{suffix}{range:0}+(21-25)% to Fire Resistance',
+    '{suffix}{range:0.469388}(13.1-18) Life Regeneration per second'];
+  const item = equipment('Boots', [], [], mods);
+  const { prefixes, suffixes } = item.affixData.groups;
+  assert.deepEqual(item.mods, mods);
+  assert.deepEqual(prefixes[0].values, [149]);
+  assert.equal(prefixes[0].tier, 1);
+  assert.equal(prefixes[0].rollPct, 47);
+  assert.deepEqual(suffixes.map(r => r.values), [[21], [15.4]]);
+  assert.match(prefixes[0].linesByLang.cn[0], /149/);
+  assert.equal(extractItemAffixLines(item)[0].en, '+149 to maximum Life');
+  const life = buildTradeDraftFromItem(item, { ctx }).stats[0];
+  assert.deepEqual([life.statId, life.min, life.max], ['explicit.stat_3299347043', 149, null]);
+  const copy = enrichItemAffixes(ctx, { ...item, raw: '' });
+  assert.deepEqual(copy.affixData.groups.prefixes, prefixes);
+  assert.equal(resolvePoBRoll('(2-4) Life Regeneration per second', '{range:0.45}'), '2.9 Life Regeneration per second');
+  assert.equal(resolvePoBRoll('Adds (1-4) to (9-12) Fire Damage', '{range:0,1}'), 'Adds 1 to 12 Fire Damage');
+  assert.equal(resolvePoBRoll('Adds (1-4) to (9-12) Fire Damage', '{range:1}'), 'Adds 4 to 12 Fire Damage');
+  assert.equal(resolvePoBRoll('-(20-5)% to Fire Resistance', '{range:0.4}'), '-14% to Fire Resistance');
+  assert.equal(resolvePoBRoll('(-10--5)% increased Damage', '{range:0.5}'), '8% reduced Damage');
+});
+
+test('missing and malformed range data never creates a roll from endpoints', () => {
+  for (const prefix of ['', '{range:}', '{range:no}', '{range:0,1}']) {
+    const item = equipment('Boots', [], [], [prefix + '+(140-159) to maximum Life']);
+    const record = item.affixData.groups.prefixes[0];
+    assert.equal(record.unresolvedRoll, true);
+    assert.deepEqual(record.values, []);
+    assert.equal(record.rollPct, null);
+    assert.match(record.linesByLang.cn[0], /140-159/);
+    assert.deepEqual(extractItemAffixLines(item), []);
+    const [row] = buildTradeDraftFromItem(item, { ctx }).stats;
+    assert.deepEqual([row.enabled, row.min, row.max], [false, null, null]);
+  }
+});
+
+test('an interleaved mana hybrid retains two values, one slot and its source flags', () => {
+  const mods = ['{prefix}{range:0.333333}(39-42)% increased Energy Shield',
+    '{prefix}{range:0.578947}+(160-179) to maximum Life', '{prefix}{range:0}+(33-39) to maximum Mana',
+    '{prefix}{range:0}(16-19)% increased Rarity of Items found'];
+  const item = equipment('Helmet', [], [], mods);
+  const { prefixes } = item.affixData.groups;
+  assert.equal(prefixes.length, 3);
+  assert.deepEqual(prefixes.map(r => r.values), [[40, 33], [171], [16]]);
+  assert.equal(prefixes[0].tier, 1);
+  assert.equal(prefixes[0].families[0], 'BaseLocalDefencesAndMana');
+  assert.equal(prefixes[2].families[0], 'ItemFoundRarityIncreasePrefix');
+  assert.deepEqual(buildTradeDraftFromItem(item, { ctx }).stats.map(r => r.min), [40, 33, 171, 16]);
+  mods[2] = '{fractured}' + mods[2];
+  assert.equal(equipment('Helmet', [], [], mods).affixData.groups.prefixes.length, 4);
+});
+
+test('verified reductions use signed upper bounds, including the fractured domain', () => {
+  for (const [flags, domain] of [['', 'explicit'], ['{fractured}', 'fractured']]) {
+    const item = equipment('Staff', [], [], [flags + '{suffix}35% reduced Attribute Requirements']);
+    const draft = buildTradeDraftFromItem(item, { ctx, league: 'Standard' });
+    const [row] = draft.stats;
+    assert.deepEqual([row.statId, row.min, row.max], [domain + '.stat_3639275092', null, -35]);
+    assert.deepEqual(compileTradeLink(draft, ctx).queryPayload.query.stats[0].filters[0],
+      { id: row.statId, value: { max: -35 } });
+  }
+});
 
 function equipment(type, runes, effects, explicit = [], tree = null) {
   const item = { type, rarity: 'RARE', id: 1 };

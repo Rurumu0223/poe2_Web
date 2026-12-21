@@ -99,7 +99,7 @@ const bundled = {};
 const names = ['Fireball', 'Lightning Arrow', 'Spark', 'Arc', 'Frostbolt', 'Comet', 'Frost Bomb', 'Raise Zombie',
   'Herald of Ice', 'Cast on Critical', 'Abiding Hex', 'Rapid Attacks I', 'Rapid Attacks II', 'Frantic Rapid Attacks',
   'Arcane Surge', 'Controlled Destruction', 'Bloodlust', 'Soul Extraction', 'Soulrend',
-  'Daze', 'Reflection', 'Time Snap', 'Wild Protector', 'Azmerian Wolf',
+  'Daze', 'Reflection', 'Time Snap', 'Wild Protector', 'Azmerian Wolf', 'Abyssal Pact',
   'Skeletal Arsonist', 'Skeletal Sniper', 'Skeletal Reaver', 'Skeletal Brute', 'Skeletal Cleric',
   'Skeletal Frost Mage', 'Skeletal Storm Mage', ...required, ...extras];
 for (const en of new Set(names)) {

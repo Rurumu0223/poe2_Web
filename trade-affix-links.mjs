@@ -47,6 +47,16 @@ export function tradeRolls(officialText, actualText) {
 
 // Reviewed adapters keep historical input wording separate from the current official filter.
 export function tradePartRolls(part, officialText, actualText) {
+  if (part.negate) {
+    // The signed Trade2 form and PoB's positive reduction use opposite
+    // bound directions. Only accept this explicitly reviewed one-slot form.
+    if (part.officialText !== officialText || !/^#% increased /i.test(officialText)
+      || part.sourceText !== officialText.replace(/increased/i, 'reduced')
+      || tradeSkeleton(part.sourceText) !== tradeSkeleton(actualText)) return null;
+    const rolls = tradeRolls(part.sourceText, actualText);
+    if (rolls?.length !== 1 || rolls[0][0] < 0) return null;
+    return [[-rolls[0][1], -rolls[0][0]]];
+  }
   const template = part.sourceText && tradeSkeleton(part.sourceText) === tradeSkeleton(actualText) ? part.sourceText : officialText;
   if (tradeSkeleton(template) !== tradeSkeleton(actualText)) return null;
   return tradeRolls(template, actualText);

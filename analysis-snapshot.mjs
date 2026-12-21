@@ -63,6 +63,7 @@ function normalizeAffixRecord(record, lang = 'all') {
     lines,
     linesByLang,
     values: Array.isArray(record.values) ? record.values : [],
+    ...(record.unresolvedRoll ? { unresolvedRoll: true } : {}),
     dbUrl: record.dbUrl ?? record.dbUrls?.tw ?? null,
   };
 }

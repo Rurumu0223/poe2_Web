@@ -22,6 +22,33 @@ export function translateLegacyLine(line, lang) {
   return legacyNames.get(line)?.[lang] ?? null;
 }
 
+// PoB may split a jewel effect into rows. Keep each row's roll and condition
+// on that row. In particular the first row of The Adorned cannot imply rarity.
+const jewelLines = {
+  'The Adorned': [
+    [/^(\d+|\(\d+-\d+\))% increased Effect of Jewel Socket Passive Skills$/, '珠寶插槽天賦效果增加 $1%', '珠宝插槽天赋效果提高 $1%'],
+    [/^containing Corrupted Magic Jewels$/, '僅限鑲嵌已汙染魔法珠寶的插槽', '仅限镶嵌已腐化魔法珠宝的插槽'],
+    [/^containing Corrupted Rare Jewels$/, '僅限鑲嵌已汙染稀有珠寶的插槽', '仅限镶嵌已腐化稀有珠宝的插槽'],
+  ],
+  'Heart of the Well': [
+    [/^(\d+|\(\d+-\d+\))% reduced Slowing Potency of Debuffs on You$/, '你身上的減益效果緩速程度減少 $1%', '你身上减益效果的减速强度降低 $1%'],
+    [/^Recover (\d+|\(\d+-\d+\))% of maximum Mana on Kill$/, '擊殺時恢復最大魔力的 $1%', '击杀时恢复最大魔力的 $1%'],
+  ],
+  'Controlled Metamorphosis': [
+    [/^-(\d+|\(\d+-\d+\))% to all Elemental Resistances$/, '全元素抗性 -$1%', '所有元素抗性 -$1%'],
+    [/^-(\d+|\(\d+-\d+\))% to Chaos Resistance$/, '混沌抗性 -$1%', '混沌抗性 -$1%'],
+  ],
+  Voices: [
+    [/^Allocates (\d+) Sinister Jewel sockets$/, '配置 $1 個不祥珠寶插槽', '配置 $1 个不祥珠宝插槽'],
+  ],
+};
+
+export function translateJewelLine(title, line, lang) {
+  if (!Object.hasOwn(jewelLines, title)) return null;
+  const rule = jewelLines[title].find(([pattern]) => pattern.test(line));
+  return rule ? line.replace(rule[0], rule[lang === 'tw' ? 1 : 2]) : null;
+}
+
 // Companion names for the affinity branches listed on the PoE2DB item page.
 // The Chinese pages still use English branch names. These are project translations.
 const affinityRanks = { Lesser: ['次級', '次级'], Moderate: ['中階', '中阶'], Greater: ['高階', '高阶'] };
@@ -68,6 +95,40 @@ export function translateAffinityLine(line, lang) {
 // PoB exports some sentences in fragments. Keep the original rows and only
 // render these translations after verifying the entire contiguous sentence.
 const uniqueSentenceTranslations = [
+  {
+    pattern: /^Spells you cast remove (\d+)% of your maximum Life from a nearby\nMinion to deal (\d+)% more Damage$/,
+    tw: ['施放的法術會從附近一個召喚物扣除等同於你最大生命 $1% 的生命', '使該法術造成 $2% 更多傷害'],
+    cn: ['施放的法术会从附近一个召唤生物扣除等同于你生命上限 $1% 的生命', '使该法术造成 $2% 更多伤害'],
+  },
+  {
+    pattern: /^Attacks that consume Blood-Soaked deal (\d+) to (\d+) Added Physical\nDamage per (\d+) Blood Loss on you$/,
+    tw: ['消耗血浸的攻擊附加 $1 至 $2 物理傷害', '你每有 $3 點失血便套用一次'],
+    cn: ['消耗血浸的攻击附加 $1 至 $2 物理伤害', '你每有 $3 点失血便生效一次'],
+  },
+  {
+    pattern: /^Minions explode on death, dealing (\d+)% of their maximum\nlife as Physical Damage to enemies within (\d+) metres$/,
+    tw: ['召喚物死亡時爆炸，造成等同於其最大生命 $1% 的物理傷害', '影響 $2 公尺內的敵人'],
+    cn: ['召唤生物死亡时爆炸，造成等同于其生命上限 $1% 的物理伤害', '影响 $2 米内的敌人'],
+  },
+  {
+    pattern: /^When you cast a Spell, set a Mana Flask with greater than 50% of maximum Charges remaining to 50%\nThat Spell deals (\d+)% more Chaos Damage over Time per Flask Charge removed this way$/,
+    tw: ['施放法術時，將一個剩餘充能超過 50% 的魔力藥劑充能降至 50%', '每消耗一點此類充能，該法術造成 $1% 更多混沌持續傷害'],
+    cn: ['施放法术时，将一个剩余充能超过 50% 的魔力药剂充能降至 50%', '每消耗一点此类充能，该法术造成 $1% 更多混沌持续伤害'],
+  },
+  {
+    pattern: /^Ambushing Hits with this Weapon inflict Corrupted Blood on\nHit equal to (\d+)% of Damage dealt$/,
+    tw: ['使用此武器造成的伏擊擊中會施加腐化之血', '數值等同於所造成傷害的 $1%'],
+    cn: ['使用此武器造成的伏击击中会施加腐化之血', '数值等同于所造成伤害的 $1%'],
+  },
+  {
+    pattern: /^Incubating a new Modifier on drop$/,
+    tw: ['掉落時正在孵化一條新詞綴'], cn: ['掉落时正在孵化一条新词缀'],
+  },
+  ...[['Chilled', '冰緩', '冰缓'], ['Shocked', '感電', '感电']].map(([ground, tw, cn]) => ({
+    pattern: new RegExp('^Wind Skills which can be boosted by Elemental Ground Surfaces have (\\d+)% chance to count as being boosted by ' + ground + ' Ground$'),
+    tw: ['可被元素地面強化的疾風技能有 $1% 機率視為受到' + tw + '地面強化'],
+    cn: ['可被元素地面效果加持的风系技能有 $1% 的几率视作被' + cn + '地面加持'],
+  })),
   ...[['Ignited', '點燃'], ['Chilled', '冰緩'], ['Shocked', '感電']].map(([ground, name]) => ({
     pattern: new RegExp('^Wind Skills which can be boosted by Elemental Ground Surfaces count\\nas being boosted by ' + ground + ' Ground$'),
     tw: ['可被元素地面強化的疾風技能視為', '受到' + name + '地面強化'],
@@ -134,10 +195,11 @@ const missingTraditional = [
   [/^(\d+)% increased Spirit Reservation Efficiency$/, '增加 $1% 精魂保留效率'],
 ];
 
-export function translateUniqueSentences(records) {
+export function translateUniqueSentences(records, implicit = false) {
+  const eligible = r => implicit ? r.tagKeys.length === 1 && r.tagKeys[0] === 'implicit' : !r.tagKeys.length;
   for (let start = 0; start < records.length; start++) {
     const record = records[start];
-    if (record.tagKeys.length) continue;
+    if (!eligible(record)) continue;
     if (!/\p{Script=Han}/u.test(record.linesByLang.tw[0])) {
       const rule = missingTraditional.find(([pattern]) => pattern.test(record.text));
       if (rule) record.linesByLang.tw = [record.text.replace(...rule)];
@@ -145,7 +207,7 @@ export function translateUniqueSentences(records) {
     for (const rule of uniqueSentenceTranslations) {
       if (start + rule.tw.length > records.length) continue;
       const parts = records.slice(start, start + rule.tw.length);
-      if (parts.some(part => part.tagKeys.length)) continue;
+      if (!parts.every(eligible)) continue;
       const text = parts.map(part => part.text).join('\n');
       if (!rule.pattern.test(text)) continue;
       for (const lang of ['tw', 'cn']) {

@@ -43,6 +43,7 @@
 | --- | --- | --- |
 | [服务端](../../server.mjs) 与 [引擎 RPC](../../engine-rpc.mjs) | `summary / items / skills / tree inspect / status / config`，按槽读取 | 树、状态或配置读取失败可降级。引擎未启动、槽位未加载与属性为零分别判断 |
 | [物品解析](../../mod-affixes.mjs)、[翻译](../../l10n.mjs) | 原始物品 → `affixData.groups`、词池、阶级、三语名称和来源 | 运行时去掉引擎原始 `raw` 字段，需复查导入原文时找历史副本 |
+| [PoB 数值还原](../../pob-rolls.mjs) | 用导出的区间、取值比例和引擎精度还原装备和珠宝实值，保留原始 `mods` | 仅有区间时标记 `unresolvedRoll`，允许查看模板，台账不累计端点，市集不自动填入数值。跨行合并复合词缀须核对完整区间和来源标记 |
 | [词缀生效判断](../../item-effects.mjs)、[来源标签](../../dist/affix-origin.js) | 插槽、部位、物品标签、天赋授予 → 有效行与 `origin` | 确定未生效的羁绊要在数据层排除，UI 只负责表达证据 |
 | [属性来源](../../stat-sources.mjs) | PoB 属性拆解 → 装备、珠宝、技能、转化等来源说明 | 可为空。PoB 核验结果不可重复加到词条台账 |
 | [台账](../../modifier-ledger.mjs)、[共享投影](../../dist/modifier-projection.js)、[词条面板](../../dist/modifier-panel.js) | 组 1、组 2 各自汇总，按行和来源展示 | 改筛选只动投影。原始来源保留供详情、锁定和追溯 |

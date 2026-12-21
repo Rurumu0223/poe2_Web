@@ -242,7 +242,18 @@ export function setupJewelComparison(container, { make, art, makeDbLink, makeTra
       if (dbLink) actions.append(dbLink);
       const craftBtn = makeCraftButton?.(item, ui?.craftShort ?? '制作');
       if (craftBtn) actions.append(craftBtn);
-      card.append(head, actions);
+      card.append(head);
+      const { stats, translated } = jewelModsByLang(item, lang);
+      if (translated.length) {
+        const mods = make('div', 'jewel-card-mods');
+        translated.forEach((line, i) => {
+          const stat = make('div', '', line);
+          if (stats[i] !== line) stat.dataset.enOriginal = stats[i];
+          mods.append(stat);
+        });
+        card.append(mods);
+      }
+      card.append(actions);
       cards[side].set(jewel.nodeId, card);
       return card;
     }

@@ -10,6 +10,7 @@ import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FIL
 import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks, plainTradeText, tradeRolls, tradeSkeleton } from './trade-affix-links.mjs';
 import { loadTradeRules, stripBaseNamePrefix } from './trade-rules.mjs';
 import { resolveItemEffects, sourceNames, sourceSlug } from './item-effects.mjs';
+import { clearRollCache, resolvePoBRoll } from './pob-rolls.mjs';
 
 const poe2dbOrigins = {
   tw: 'https://poe2db.tw/tw/',
@@ -20,6 +21,8 @@ const propertyPattern = /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|En
 const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Rune:|Implicits:|ExplicitMods:|Locked:|Variant:|Selected Variant:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Radius:|Limited to:|Charm Slots:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Requirements?:)/i;
 const statusLines = new Set(['corrupted', 'twice corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
 const jewelSlugPattern = /^(?:Time-Lost_)?(?:Ruby|Emerald|Sapphire|Diamond)$/;
+const rollPattern = /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/;
+const templateKey = text => normalizeText(text).replace(/\+\(/g, '(').toLowerCase();
 
 export const tagI18n = {
   implicit: { tw: '基底', cn: '基底', en: 'Implicit' },
@@ -183,7 +186,7 @@ function normalizeText(text) {
     .trim();
 }
 
-function stripTags(line) {
+function stripTags(line, engineDir) {
   const tags = [];
   let rest = line.trim();
   while (rest.startsWith('{')) {
@@ -191,10 +194,11 @@ function stripTags(line) {
     if (end < 0) break;
     const rawTag = rest.slice(1, end).trim();
     const key = rawTag.split(':')[0].toLowerCase();
-    if (!['range', 'tags', 'variant'].includes(key)) tags.push(key);
+    if (!['range', 'corruptedrange', 'tags', 'variant', 'version', 'base', 'group'].includes(key)) tags.push(key);
     rest = rest.slice(end + 1).trim();
   }
-  return { tags, text: normalizeText(rest) };
+  const template = readableStat(normalizeText(rest));
+  return { tags, template, text: resolvePoBRoll(template, line.slice(0, line.length - rest.length), engineDir) };
 }
 
 function compileTemplate(rawStatText) {
@@ -260,6 +264,7 @@ function compileTemplate(rawStatText) {
 
 function lineSkeleton(text) {
   return normalizeText(text)
+    .replace(/\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g, '#')
     .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
     .toLowerCase()
     .replace(/\+#/g, '#')
@@ -314,8 +319,20 @@ export function fillLocalizedTemplate(templateText, values) {
   }));
 }
 
+// Keep the raw ModsView record for affixLinkKey. Only normalise display
+// markup and this untranslated Abyss jewel stat in the matching templates.
+function readableStat(text, lang = 'en') {
+  if (!text) return text;
+  return text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+    .replace(/^minion area of effect \+% \[3,6\]$/gm, {
+      en: 'Minions have (3-6)% increased Area of Effect',
+      tw: '召喚物增加(3-6)%範圍效果',
+      cn: '召唤生物的效果区域提高 (3-6)%',
+    }[lang]);
+}
+
 function normalizePoolRecord(raw, poolName) {
-  const en = raw.en ?? raw.stat_text ?? '';
+  const en = readableStat(raw.en ?? raw.stat_text ?? '');
   const g = raw.g ?? raw.gen_type_id ?? 0;
   const level = Number(raw.l ?? raw.level) || 1;
   const weight = Number(raw.w ?? raw.drop_chance) || 0;
@@ -324,8 +341,8 @@ function normalizePoolRecord(raw, poolName) {
   const modId = raw.mod_id ?? raw.id ?? (families[0] ? `${families[0]}_${level}` : `${poolName}_${level}`);
   return {
     en,
-    tw: raw.tw ?? null,
-    cn: raw.cn ?? null,
+    tw: readableStat(raw.tw, 'tw') ?? null,
+    cn: readableStat(raw.cn, 'cn') ?? null,
     modId,
     syntheticModId,
     name: raw.n ?? raw.name ?? '',
@@ -338,6 +355,8 @@ function normalizePoolRecord(raw, poolName) {
 
 function compileClassPools(poolsObj, reviewed) {
   const pools = new Map();
+  const hybrids = new Map();
+  let maxLines = 1;
   for (const [poolName, rawMods] of Object.entries(poolsObj ?? {})) {
     if (!Array.isArray(rawMods) || !rawMods.length) continue;
     const grouped = new Map();
@@ -391,7 +410,7 @@ function compileClassPools(poolsObj, reviewed) {
         if (!bySkeleton.has(entry.skeletonKey)) bySkeleton.set(entry.skeletonKey, []);
         bySkeleton.get(entry.skeletonKey).push(entry);
         const parts = reviewed?.affixes?.[entry.affixLinkKey]?.link?.parts;
-        if (parts?.length === 1 && parts[0].sourceText) {
+        if (parts?.length === 1 && parts[0].sourceText && !parts[0].negate) {
           let index = 0;
           const legacyText = parts[0].sourceText.replace(/#/g, () => {
             const range = parts[0].ranges[index++];
@@ -405,6 +424,12 @@ function compileClassPools(poolsObj, reviewed) {
           }
         }
         if (entry.lineCount > 1 && Array.isArray(entry.lineParts)) {
+          maxLines = Math.max(maxLines, entry.lineCount);
+          if (entry.lines.some(line => rollPattern.test(line))) {
+            const first = templateKey(entry.lines[0]);
+            if (!hybrids.has(first)) hybrids.set(first, []);
+            hybrids.get(first).push(entry);
+          }
           for (const part of entry.lineParts) {
             if (!part.skeleton) continue;
             if (!byHybridLine.has(part.skeleton)) byHybridLine.set(part.skeleton, []);
@@ -431,7 +456,7 @@ function compileClassPools(poolsObj, reviewed) {
       pool.bySkeleton.set(compiled.skeletonKey, aliases);
     }
   }
-  return { pools };
+  return { pools, hybrids, maxLines };
 }
 
 function resolveEssenceBranch(entry, normal) {
@@ -535,6 +560,7 @@ function loadDatabase(rootDir, installRoot, dataDir = rootDir) {
 }
 
 export function clearAffixCache() {
+  clearRollCache();
   dbCache.clear();
   basesIndexCache.clear();
   baseImplicitDictCache.clear();
@@ -619,8 +645,11 @@ function resolveSlug(db, item, properties) {
   return typeFallbacks[item.type] ?? null;
 }
 
-function parseRawItem(item) {
-  const rawLines = String(item.raw ?? '').split(/\r?\n/).map(line => line.trim());
+function parseRawItem(item, engineDir) {
+  const rawLines = String(item.raw ?? '').trim() ? String(item.raw).split(/\r?\n/).map(line => line.trim())
+    : [...(Array.isArray(item.properties) ? item.properties.filter(line => typeof line === 'string') : []),
+      'Implicits: ' + (item.implicitCount ?? item.affixData?.groups?.implicits?.length ?? 0),
+      ...(Array.isArray(item.mods) ? item.mods : []).map(mod => typeof mod === 'string' ? mod : mod?.raw ?? mod?.line ?? mod?.text ?? '')];
   const properties = [];
   const runes = [];
   let itemLevel = Number(item.itemLevel) || null;
@@ -628,6 +657,10 @@ function parseRawItem(item) {
   let implicitCount = 0;
   let implicitIndex = -1;
   const variants = new Map();
+  const groups = new Map();
+  const versions = rawLines.filter(line => /^Version:/i.test(line));
+  let version = versions.findIndex(line => /^Version:\s*Current$/i.test(line)) + 1 || versions.length;
+  let baseVariant;
 
   for (const [index, line] of rawLines.entries()) {
     if (!line || line.startsWith('<')) continue;
@@ -635,7 +668,13 @@ function parseRawItem(item) {
     if (ilvlMatch) itemLevel = Number(ilvlMatch[1]);
     const runeMatch = line.match(/^Rune:\s*(.+)$/i);
     if (runeMatch) runes.push(normalizeText(runeMatch[1]));
-    const selected = line.match(/^Selected (Alt )?Variant(\d*):\s*(\d+)/i);
+    const group = line.match(/^Selected Variant Group:\s*(\d+)\s*=\s*(\d+)/i);
+    if (group) groups.set(Number(group[1]), Number(group[2]));
+    const selectedVersion = line.match(/^Selected Version:\s*(\d+)/i);
+    if (selectedVersion) version = Number(selectedVersion[1]);
+    const selectedBase = line.match(/^Selected Base Variant:\s*(\d+)/i);
+    if (selectedBase) baseVariant = Number(selectedBase[1]);
+    const selected = line.match(/^Selected (Alt )?Variant(\d*| Two| Three| Four| Five):\s*(\d+)/i);
     if (selected) variants.set((selected[1] ? 'alt' : '') + selected[2], Number(selected[3]));
     const impMatch = line.match(/^Implicits:\s*(\d+)/i);
     if (impMatch && implicitIndex < 0) {
@@ -653,7 +692,21 @@ function parseRawItem(item) {
   // Count implicit lines before filtering, otherwise a removed effect can
   // turn the first explicit affix into an implicit.
   const selectedVariant = line => {
+    const idsOf = tag => line.match(new RegExp('\\{' + tag + ':([\\d, ]+)\\}', 'i'))?.[1].split(',').map(Number);
+    const allowedVersions = idsOf('version');
+    if (allowedVersions && version && !allowedVersions.includes(version)) return false;
+    const allowedBases = idsOf('base');
+    if (allowedBases && baseVariant != null && !allowedBases.includes(baseVariant)) return false;
+    const groupIds = idsOf('group');
+    if (groupIds && groups.size) {
+      const choices = idsOf('variant');
+      return groupIds.some(id => choices?.includes(groups.get(id)));
+    }
     for (const [, alt, index, ids] of line.matchAll(/\{(alt)?variant(\d*):([\d, ]+)\}/gi)) {
+      if (!alt && !index && variants.size) {
+        if (![...variants.values()].some(value => ids.split(',').map(Number).includes(value))) return false;
+        continue;
+      }
       const selected = variants.get((alt ? 'alt' : '') + index);
       if (selected != null && !ids.split(',').map(Number).includes(selected)) return false;
     }
@@ -669,33 +722,34 @@ function parseRawItem(item) {
         if (rawLine.toLowerCase() === 'sanctified') sanctified = true;
         continue;
       }
-      const { tags, text } = stripTags(rawLine);
+      const entry = { ...stripTags(rawLine, engineDir), raw: rawLine };
+      const { text } = entry;
       if (!text) continue;
       if (remainingImplicits > 0) {
         remainingImplicits--;
-        if (selectedVariant(rawLine)) implicitEntries.push({ raw: rawLine, tags, text });
+        if (selectedVariant(rawLine)) implicitEntries.push(entry);
       } else if (!selectedVariant(rawLine)) {
         continue;
       } else if (explicitEntries.length && /^without being connected to your tree\b/i.test(text)) {
         explicitEntries[explicitEntries.length - 1].text += ' ' + text;
         explicitEntries[explicitEntries.length - 1].raw += ' ' + rawLine;
       } else {
-        explicitEntries.push({ raw: rawLine, tags, text });
+        explicitEntries.push(entry);
       }
     }
   } else {
     const firstMod = rawLines.findIndex(line => /^ExplicitMods:/i.test(line));
     for (let i = firstMod < 0 ? 2 : firstMod + 1; i < rawLines.length; i++) {
       const rawLine = rawLines[i];
-      if (!rawLine || rawLine.startsWith('<') || metaSkipPattern.test(rawLine)) continue;
+      if (!rawLine || rawLine.startsWith('<') || metaSkipPattern.test(rawLine)
+        || /^(?:Version:|Selected (?:Version|(?:Base |Alt )?Variant)\b|Base Type Id:|Has Alt Variant|Allow Duplicate Variants:)/i.test(rawLine)) continue;
       if (rawLine === item.baseName || rawLine === item.title || !selectedVariant(rawLine)) continue;
       if (statusLines.has(rawLine.toLowerCase())) {
         if (rawLine.toLowerCase() === 'sanctified') sanctified = true;
         continue;
       }
-      const { tags, text } = stripTags(rawLine);
-      if (!text) continue;
-      explicitEntries.push({ raw: rawLine, tags, text });
+      const entry = stripTags(rawLine, engineDir);
+      if (entry.text) explicitEntries.push({ raw: rawLine, ...entry });
     }
   }
 
@@ -750,16 +804,21 @@ function pickBestCandidate(candidates, texts, itemLevel, allowOutOfRange = false
   return null;
 }
 
-function findModMatch(compiledClass, texts, rawTags, itemLevel) {
+function findModMatch(compiledClass, texts, rawTags, itemLevel, templates = texts) {
   if (!compiledClass) return null;
   const taggedPool = rawTags.find(tag => tag === 'essence' || tag === 'perfect_essence');
+  const marked = rawTags.find(tag => ['breach_minion', 'breach_caster', 'breach_otherworldly', 'liquid', 'corruption_upgrade', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother'].includes(tag));
+  const side = rawTags.find(tag => tag === 'prefix' || tag === 'suffix');
   const order = taggedPool === 'essence' ? ['essence', 'perfect_essence'] : taggedPool ? [taggedPool]
+    : marked ? [marked]
     : rawTags.includes('desecrated') ? poolPriority.desecrated
     : rawTags.includes('corrupted') ? poolPriority.corrupted
     : poolPriority.default;
   const key = texts.map(lineSkeleton).join('\n');
+  const hasTemplate = templates.some(line => rollPattern.test(line));
+  const unresolved = texts.some(line => rollPattern.test(line));
 
-  for (const allowOut of (taggedPool ? [false] : [false, true])) {
+  for (const mode of [...(hasTemplate ? ['template'] : []), ...(unresolved ? [] : taggedPool ? ['value'] : ['value', 'outside'])]) {
     for (const poolName of order) {
       const pool = compiledClass.pools.get(poolName);
       if (!pool) continue;
@@ -767,9 +826,17 @@ function findModMatch(compiledClass, texts, rawTags, itemLevel) {
       if (!candidates?.length) continue;
       // PoE2DB also puts alloys in perfect_essence. An explicit essence
       // marker must never resolve to an alloy just because its range fits.
-      const eligible = taggedPool && poolName === 'perfect_essence'
-        ? candidates.filter(entry => !entry.sourceSlug?.endsWith('_Alloy')) : candidates;
-      const hit = pickBestCandidate(eligible, texts, itemLevel, allowOut);
+      const eligible = candidates.filter(entry => (!taggedPool || poolName !== 'perfect_essence' || !entry.sourceSlug?.endsWith('_Alloy'))
+        && (!side || side === entry.affixType)
+        && (mode !== 'template' || entry.lines.every((line, i) => {
+          if (templateKey(line) === templateKey(templates[i])) return true;
+          if (!unresolved || rollPattern.test(templates[i])) return false;
+          const values = texts[i].match(entry.lineRegexes[i])?.slice(1).map(Number);
+          return values && valuesInRange(values, entry.lineParts[i].ranges);
+        })));
+      if (!eligible.length) continue;
+      const hit = unresolved ? { entry: eligible[0], values: [], outOfRange: null }
+        : pickBestCandidate(eligible, texts, itemLevel, mode === 'outside');
       if (!hit) continue;
       // Both Abyss mark positions have the same PoB text. Text alone
       // cannot tell us which slot the next desecration must replace.
@@ -790,6 +857,42 @@ function findModMatch(compiledClass, texts, rawTags, itemLevel) {
     }
   }
   return null;
+}
+
+// PoB sorts by stat order, so a hybrid's two components can be separated
+// by another prefix. Only join across a gap when the exact template and
+// source flags identify one possible group, never from close numeric rolls.
+function matchExplicit(compiled, list, itemLevel) {
+  const first = list[0];
+  const flags = first.tags.join('|');
+  const match = entries => findModMatch(compiled, entries.map(e => e.text), first.tags, itemLevel, entries.map(e => e.template));
+  const options = new Map();
+  for (const row of compiled?.hybrids.get(templateKey(first.template)) ?? []) {
+    const indices = [0];
+    for (const line of row.lines.slice(1)) {
+      const hits = list.flatMap((candidate, i) => i > indices.at(-1) && candidate.tags.join('|') === flags &&
+        templateKey(candidate.template) === templateKey(line) ? [i] : []);
+      if (hits.length !== 1) break;
+      indices.push(hits[0]);
+    }
+    if (indices.length !== row.lineCount) continue;
+    const entries = indices.map(i => list[i]);
+    const hit = match(entries);
+    if (hit?.entry.affixLinkKey === row.affixLinkKey && hit?.entry.pool === row.pool && !hit.outOfRange) {
+      options.set(indices.join(','), { indices, match: hit });
+    }
+  }
+  if (options.size === 1) return options.values().next().value;
+  for (let count = Math.min(list.length, compiled?.maxLines ?? 1); count > 1; count--) {
+    const entries = list.slice(0, count);
+    if (!entries.every(e => e.tags.join('|') === flags)) continue;
+    const hit = match(entries);
+    if (!hit || hit.outOfRange) continue;
+    if (!entries.some(e => rollPattern.test(e.text)) && entries.some(e => rollPattern.test(e.template)) &&
+      !hit.entry.lines.every((line, i) => templateKey(line) === templateKey(entries[i].template))) continue;
+    return { indices: entries.map((_, i) => i), match: hit };
+  }
+  return { indices: [0], match: match([first]) };
 }
 
 function craftOrigin(rawTags, match) {
@@ -833,11 +936,25 @@ function loadUniqueDisplayTemplates({ rootDir, dataDir }) {
     try {
       const { stats } = JSON.parse(gunzipSync(readFileSync(path)));
       if (!Array.isArray(stats) || !stats.length) continue;
-      for (const row of stats) {
-        if (typeof row?.en !== 'string' || row.opt || !['explicit', 'implicit'].includes(row.d)) continue;
+      const add = row => {
         const key = row.d + ':' + tradeSkeleton(row.en);
         if (!templates.has(key)) templates.set(key, []);
         templates.get(key).push(row);
+      };
+      for (const row of stats) {
+        if (typeof row?.en !== 'string' || row.opt || !['explicit', 'implicit', 'desecrated', 'enchant', 'augment', 'skill'].includes(row.d)) continue;
+        add(row);
+        // Each line in these two Trade2 descriptions is a standalone clause
+        // in PoB, with the seed and owner bound together on the first line.
+        if (row.d !== 'explicit' || !/^(?:Remembrancing # songworthy deeds by the line of |Glorifying the defilement of # souls in tribute to )/.test(row.en)) continue;
+        const en = row.en.split('\n');
+        const tw = row.tw?.split('\n');
+        const cn = row.cn?.split('\n');
+        if (en.length !== tw?.length || en.length !== cn?.length) continue;
+        const jewel = en.length === 2 && en[1] === 'Passives in radius are Conquered by the Kalguur' ? 'Heroic Tragedy'
+          : en.length === 3 && en[1] === 'Passives in radius are Conquered by the Abyssals'
+            && en[2] === 'Desecration makes this item unstable' ? 'Undying Hate' : null;
+        if (jewel) en.forEach((text, i) => add({ d: row.d, jewel, en: text, tw: tw[i], cn: cn[i] }));
       }
       break;
     } catch { /* try the next data generation */ }
@@ -851,11 +968,98 @@ function fixedDisplayNumbers(text) {
     .map(match => Number(match[0])).sort((a, b) => a - b).join(',');
 }
 
+// Bind complete Trade2 sentences after source filtering. Keep each original
+// row available for the ledger and refuse partial or ambiguous translations.
+function translateGroupedLines(records, ctx, domain) {
+  const templates = loadUniqueDisplayTemplates(ctx);
+  for (let i = 0; i < records.length; i++) {
+    const first = records[i];
+    if (domain === 'augment' ? first.affixType !== 'rune' : first.tagKeys.length) continue;
+    for (let size = Math.min(4, records.length - i); size >= 2; size--) {
+      const group = records.slice(i, i + size);
+      if (group.some(row => row.tagKeys.join() !== first.tagKeys.join() || row.unresolvedRoll ||
+        row.origin?.slug !== first.origin?.slug)) continue;
+      const en = group.map(row => row.text).join('\n');
+      const rows = templates.get(domain + ':' + tradeSkeleton(en)) ?? [];
+      const matched = rows.filter(row => row.en.split('\n').length === size && tradeRolls(row.en, en));
+      if (matched.length !== 1) continue;
+      const [row] = matched;
+      const values = tradeRolls(row.en, en);
+      if (values.some(([a, b]) => a !== b || a < 0)) continue;
+      for (const lang of ['tw', 'cn']) {
+        const template = row[lang];
+        if (!template || fixedDisplayNumbers(row.en) !== fixedDisplayNumbers(template)
+          || (template.match(/#/g) ?? []).length !== values.length) continue;
+        let pos = 0;
+        const translated = template.replace(/#/g, () => values[pos++][0]).split('\n').map(normalizeText);
+        if (translated.length !== size || !translated.every(line => /\p{Script=Han}/u.test(line))) continue;
+        if (values.length > 1 && !group.every((r, j) => fixedDisplayNumbers(r.text) === fixedDisplayNumbers(translated[j]))) continue;
+        if (group.every(r => /\p{Script=Han}/u.test(r.linesByLang[lang][0]))) continue;
+        group.forEach((r, j) => { r.linesByLang[lang] = [translated[j]]; });
+      }
+      i += size - 1;
+      break;
+    }
+  }
+}
+
+const socketSentences = [
+  ['Gain Maximum Energy Shield equal to 50% of total\nStrength Requirements of Equipped Armour Items',
+    '獲得等同於所裝備護甲物品\n總力量需求 50% 的最大能量護盾', '获得的能量护盾上限等同于\n所装备护甲物品力量需求总和的 50%'],
+  ['Gain 1% of Damage as Extra Damage of a random Element per\nRune Socketed in Equipped Items',
+    '獲得等同於傷害 1% 的額外隨機元素傷害\n裝備上每鑲嵌一個符文便套用一次', '获得等同于伤害 1% 的额外随机元素伤害\n装备上每镶嵌一个符文便生效一次'],
+  ["On Hitting an enemy, gains maximum added Lightning damage equal to\nthe enemy's Power for 20 seconds, up to a total of 120",
+    '擊中敵人時，獲得等同於敵人強度的\n最大附加閃電傷害，持續 20 秒，最高總計 120', '击中敌人时，获得等同于敌人威力值的\n附加闪电伤害上限，持续 20 秒，最多总共获得 120'],
+  ['12% chance when collecting an Elemental Infusion to gain an\nadditional Elemental Infusion of the same type',
+    '拾取元素灌注時有 12% 機率\n額外獲得一個相同類型的元素灌注', '收集元素灌注时有 12% 的几率\n额外获得一个同类型的元素灌注'],
+  ['+1 to maximum Mana per 3 Item Armour on Equipped Helmet', '裝備的頭盔每有 3 點物品護甲值，+1 最大魔力', '装备的头盔每有 3 点物品护甲，魔力上限 +1'],
+  ['Every five Rage also grants you 1% increased Movement Speed', '每五點盛怒也使你的移動速度增加 1%', '每五点怒火也使你的移动速度提高 1%'],
+  ['companions gain onslaught when you parry [1]', '招架時夥伴獲得猛攻', '招架时伙伴获得猛攻'],
+].map(([en, tw, cn]) => ({ en: en.split('\n'), tw: tw.split('\n'), cn: cn.split('\n') }));
+
+function translateSocketLines(records, ctx, pools) {
+  const runes = records.filter(r => r.affixType === 'rune');
+  if (!runes.length) return;
+  for (const r of runes) {
+    const pool = r.origin?.kind === 'bonded' ? 'bonded' : 'socketable';
+    for (const lang of ['tw', 'cn']) {
+      if (/\p{Script=Han}/u.test(r.linesByLang[lang][0])) continue;
+      const candidates = new Set();
+      for (const row of pools?.[pool] ?? []) {
+        if (!row[lang] || (r.origin?.slug && sourceSlug(row) !== r.origin.slug)) continue;
+        const en = row.en.split('\n');
+        const local = row[lang].split('\n');
+        const index = en.indexOf(r.text);
+        const line = en.length === local.length && index >= 0 ? local[index] : normalizeText(row.en) === r.text ? normalizeText(row[lang]) : null;
+        if (line && /\p{Script=Han}/u.test(line) && fixedDisplayNumbers(line) === fixedDisplayNumbers(r.text)) candidates.add(line);
+      }
+      const prefix = pool === 'bonded' ? 'Bonded: ' : '';
+      const translated = candidates.size === 1 ? [...candidates][0]
+        : translateUniqueTradeLine(prefix + r.text, lang, ctx, 'augment')?.replace(/^(?:命定|羈絆|羁绊)[:：]\s*/, '');
+      if (translated) r.linesByLang[lang] = [readableStat(translated, lang)];
+    }
+  }
+  translateGroupedLines(records, ctx, 'augment');
+  for (const [index, first] of records.entries()) {
+    if (first.affixType !== 'rune') continue;
+    for (const rule of socketSentences) {
+      if (!rule.en.every((line, i) => records[index + i]?.text === line
+        && records[index + i].affixType === 'rune' && records[index + i].origin?.kind === first.origin?.kind
+        && records[index + i].origin?.slug === first.origin?.slug)) continue;
+      for (const lang of ['tw', 'cn']) rule.en.forEach((_, i) => {
+        records[index + i].linesByLang[lang] = [rule[lang][i]];
+      });
+    }
+  }
+}
+
 function translateUniqueTradeLine(line, lang, ctx, domain) {
   const key = domain + ':' + tradeSkeleton(line);
   const candidates = loadUniqueDisplayTemplates(ctx).get(key) ?? [];
   const translations = new Set();
   for (const row of candidates) {
+    if (row.jewel && row.jewel !== ctx.uniqueJewel) continue;
+    if (ctx.uniqueJewel && /\(Local\)/i.test(row.en)) continue;
     const rolls = tradeRolls(row.en, line);
     if (!rolls) continue;
     // Use only unambiguous numeric bindings. Multiple placeholders can be
@@ -869,9 +1073,12 @@ function translateUniqueTradeLine(line, lang, ctx, domain) {
       const [[lo, hi]] = rolls;
       const enSign = row.en.match(/([+-])#/)?.[1];
       const localizedSign = localized.match(/([+-])#/)?.[1];
-      if (lo !== hi || !Number.isFinite(lo) || (enSign === '+' && lo < 0) || (enSign === '-' && lo > 0)
-        || (localizedSign === '+' && lo < 0) || (localizedSign === '-' && lo > 0)) return null;
-      rendered = localized.replace('#', String(localizedSign ? Math.abs(lo) : lo));
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || (enSign === '+' && lo < 0) || (enSign === '-' && hi > 0)
+        || (localizedSign === '+' && lo < 0) || (localizedSign === '-' && hi > 0)) return null;
+      const range = line.match(/\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/)?.[0];
+      if (range && (!ctx.uniqueJewel || /\(\d/.test(row.en))) return null;
+      if (lo !== hi && !range) return null;
+      rendered = localized.replace('#', range ?? String(localizedSign ? Math.abs(lo) : lo));
     }
     translations.add(rendered);
   }
@@ -882,11 +1089,38 @@ function resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDispl
   const en = texts;
   const localize = (line, lang) => {
     const pobText = translateStatFallback(engineDir, installRoot, line, lang, uniqueDisplay?.ctx);
+    if (uniqueDisplay && /^Grants Skill:/.test(line) && /[a-z]{3}/i.test(pobText)) {
+      return translateUniqueTradeLine(line, lang, uniqueDisplay.ctx, 'skill') ?? pobText;
+    }
     if (!uniqueDisplay || /\p{Script=Han}/u.test(pobText)) return pobText;
     return translateUniqueTradeLine(line, lang, uniqueDisplay.ctx, uniqueDisplay.domain) ?? pobText;
   };
-  let tw = match?.entry?.twTemplate ? fillLocalizedTemplate(match.entry.twTemplate, match.values) : null;
-  let cn = match?.entry?.cnTemplate ? fillLocalizedTemplate(match.entry.cnTemplate, match.values) : null;
+  const localizedTemplate = template => {
+    if (!template) return null;
+    const ranges = match.entry.ranges;
+    if (!match.values.length && texts.some(line => rollPattern.test(line))) {
+      const lines = template.split(/\r?\n/);
+      if (lines.length === texts.length) return lines.map((line, i) => {
+        const observed = texts[i].match(match.entry.lineRegexes[i]);
+        return observed ? fillLocalizedTemplate(line, observed.slice(1).map(Number))?.[0] ?? line : line;
+      });
+    }
+    const slots = [...template.matchAll(/\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g)];
+    if (slots.length && match.values.length === ranges.length) {
+      // "eight seconds" becomes "8 秒" before the benefit in Chinese.
+      // Only replace rolling slots when their intervals match.
+      const rolls = ranges.flatMap(([lo, hi], i) => lo !== hi ? [{ lo, hi, value: match.values[i] }] : []);
+      if (slots.length === rolls.length && slots.every(([, a, b], i) =>
+        Math.min(+a, +b) === rolls[i].lo && Math.max(+a, +b) === rolls[i].hi)) {
+        let i = 0;
+        return template.replace(new RegExp(rollPattern, 'g'), () => formatNumber(rolls[i++].value))
+          .split(/\r?\n/).map(normalizeText).filter(Boolean);
+      }
+    }
+    return fillLocalizedTemplate(template, match.values);
+  };
+  let tw = localizedTemplate(match?.entry?.twTemplate);
+  let cn = localizedTemplate(match?.entry?.cnTemplate);
   if (!tw) tw = texts.map(line => localize(line, 'tw'));
   if (!cn) {
     cn = texts.map((line, index) => {
@@ -897,6 +1131,15 @@ function resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDispl
     });
   }
   return { tw, cn, en };
+}
+
+// The unique item index can contain a fragment of a pre-patch jewel effect.
+// Localize that fragment for display only, without manufacturing a Trade2 ID.
+export function jewelTemplateLabels({ baseRoot, dataDir, installRoot }, title, line, domain) {
+  const localized = resolveLocalizedLines([line], null, null, installRoot, {
+    domain, ctx: { rootDir: baseRoot, dataDir, uniqueJewel: title },
+  });
+  return { tw: localized.tw[0], cn: localized.cn[0] };
 }
 
 function extractLineNumbers(lines) {
@@ -920,7 +1163,8 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     en: tagKeys.map(k => tagI18n[k].en),
   };
   const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay);
-  const values = Array.isArray(match?.values) && match.values.length
+  const unresolvedRoll = texts.some(line => rollPattern.test(line));
+  const values = unresolvedRoll ? [] : Array.isArray(match?.values) && match.values.length
     ? match.values.map(Number).filter(Number.isFinite)
     : extractLineNumbers(texts);
 
@@ -932,7 +1176,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
   const rollPct = entry && !match?.outOfRange ? computeRollPct(match.values, entry.ranges) : null;
   const affixType = isImplicit
     ? (rawTags.includes('rune') ? 'rune' : rawTags.includes('enchant') ? 'enchant' : rawTags.includes('corrupted') ? 'corrupted' : 'implicit')
-    : (match?.ambiguousPosition ? 'other' : entry?.affixType ?? 'other');
+    : (match?.ambiguousPosition ? 'other' : entry?.affixType ?? rawTags.find(tag => tag === 'prefix' || tag === 'suffix') ?? 'other');
   const namedSource = ['rune', 'bonded', 'essence', 'perfect_essence', 'alloy'].includes(origin?.kind);
   const sourceUrls = namedSource && dbUrlsFor(origin.slug || origin.names?.en);
   const dbUrls = sourceUrls || modDbUrls || (slug ? dbUrlsFor(poe2dbAffixPage(slug), 'ModifiersCalc') : fallbackUrls);
@@ -942,6 +1186,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     lines: texts,
     linesByLang,
     values,
+    ...(unresolvedRoll ? { unresolvedRoll: true } : {}),
     affixType,
     pool: entry?.pool ?? null,
     families: entry?.families?.slice() ?? [],
@@ -983,16 +1228,20 @@ export function matchBaseImplicit(base, record) {
 }
 
 export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir, bonded = false }, item) {
-  const raw = parseRawItem(item);
+  const raw = parseRawItem(item, engineDir);
   const db = loadDatabase(rootDir, installRoot, dataDir);
   const slug = resolveSlug(db, item, raw.properties);
   const parsed = resolveItemEffects(raw, { db, slug, type: item.type, installRoot, bonded });
   const isJewel = item.type === 'Jewel' || jewelSlugPattern.test(slug ?? '');
   const isUnique = item.rarity === 'UNIQUE';
-  const uniqueDisplayFor = (domain, tags) => isUnique && tags.every(tag => tag === 'implicit' || tag === 'corrupted')
-    ? { domain, ctx: { rootDir, dataDir } } : null;
-  const compiledClass = !isUnique ? getCompiledClass(db, slug) : null;
   const uniqueName = isUnique ? (item.title || item.name) : null;
+  const uniqueDisplayFor = (domain, tags) => {
+    if (!isUnique || !tags.every(tag => tag === 'implicit' || tag === 'corrupted' || tag === 'prefix' || tag === 'suffix'
+      || (isJewel && ['desecrated', 'enchant', 'version', 'group'].includes(tag)))) return null;
+    const displayDomain = tags.includes('desecrated') ? 'desecrated' : tags.includes('enchant') ? 'enchant' : domain;
+    return { domain: displayDomain, ctx: { rootDir, dataDir, uniqueJewel: isJewel ? uniqueName : null } };
+  };
+  const compiledClass = !isUnique ? getCompiledClass(db, slug) : null;
   const baseDbUrls = dbUrlsFor(item.baseName);
   const dbUrls = isUnique
     ? (dbUrlsFor(uniqueName) ?? baseDbUrls)
@@ -1006,7 +1255,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
 
   for (const imp of parsed.implicitEntries) {
     const impMatch = !isUnique && imp.tags.includes('corrupted')
-      ? findModMatch(compiledClass, [imp.text], ['corrupted'], parsed.itemLevel)
+      ? findModMatch(compiledClass, [imp.text], imp.tags, parsed.itemLevel, [imp.template])
       : null;
     const record = formatModRecord({
       texts: [imp.text],
@@ -1028,6 +1277,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     }
     groups.implicits.push(record);
   }
+  translateSocketLines(groups.implicits, { rootDir, dataDir }, db.rawClasses[slug]);
 
   if (isUnique) {
     for (const exp of parsed.explicitEntries) {
@@ -1045,25 +1295,15 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         installRoot,
       }));
     }
+    translateUniqueSentences(groups.implicits, true);
     translateUniqueSentences(groups.others);
+    translateGroupedLines(groups.others, { rootDir, dataDir }, 'explicit');
   } else {
-    const list = parsed.explicitEntries;
-    let i = 0;
-    while (i < list.length) {
-      let consumed = 1;
-      let match = null;
-      if (i + 1 < list.length && list[i].tags.join('|') === list[i + 1].tags.join('|')) {
-        const pairTags = [...new Set([...list[i].tags, ...list[i + 1].tags])];
-        const pairMatch = findModMatch(compiledClass, [list[i].text, list[i + 1].text], pairTags, parsed.itemLevel);
-        if (pairMatch && !pairMatch.outOfRange) {
-          match = pairMatch;
-          consumed = 2;
-        }
-      }
-      if (!match) {
-        match = findModMatch(compiledClass, [list[i].text], list[i].tags, parsed.itemLevel);
-      }
-      const slice = list.slice(i, i + consumed);
+    const list = [...parsed.explicitEntries];
+    while (list.length) {
+      const { indices, match } = matchExplicit(compiledClass, list, parsed.itemLevel);
+      const slice = indices.map(i => list[i]);
+      for (const i of indices.reverse()) list.splice(i, 1);
       const record = formatModRecord({
         texts: slice.map(entry => entry.text),
         rawTags: [...new Set(slice.flatMap(entry => entry.tags))],
@@ -1079,7 +1319,6 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       if (record.affixType === 'prefix') groups.prefixes.push(record);
       else if (record.affixType === 'suffix') groups.suffixes.push(record);
       else groups.others.push(record);
-      i += consumed;
     }
   }
 

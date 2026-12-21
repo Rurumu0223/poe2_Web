@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
-import { translateAffinityLine, translateLegacyLine } from './unique-l10n.mjs';
+import { translateAffinityLine, translateJewelLine, translateLegacyLine } from './unique-l10n.mjs';
 
 const dictCache = new Map();
 const sbiCache = new Map();
@@ -42,7 +42,10 @@ function normalizeKey(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-const statParameter = /[+-]?\{(\d+)(?::\+?d)?\}|[+-]?\d+(?:\.\d+)?/g;
+// PoB may export a roll as a range, e.g. +(1-3) or (1-1.5). It binds
+// to one parameter, even if a later constant in the sentence is numeric.
+const statNumber = /[+-]?(?:\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)|\d+(?:\.\d+)?)/g;
+const statParameter = new RegExp(String.raw`[+-]?\{(\d+)(?::\+?d)?\}|` + statNumber.source, 'g');
 
 function statSkeleton(text) {
   return String(text ?? '')
@@ -394,14 +397,14 @@ function translateFromIndex(index, text) {
   if (!candidates) return null;
   // PoB parameter numbers are identities, not positions in the English text.
   // For example the duration {1} may precede the maximum {0}.
-  const numbers = text.match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
+  const numbers = text.match(statNumber) ?? [];
   for (const { source, template } of candidates) {
     const tokens = [...source.matchAll(statParameter)];
     if (tokens.length !== numbers.length) continue;
     const bindings = new Map();
     const compatible = tokens.every(([literal, id], i) => {
       const value = numbers[i];
-      if (id == null) return Number(literal) === Number(value);
+      if (id == null) return literal === value || Number(literal) === Number(value);
       if (bindings.has(id) && bindings.get(id) !== value) return false;
       bindings.set(id, value);
       return true;
@@ -419,10 +422,35 @@ function translateFromIndex(index, text) {
   return null;
 }
 
+export function translateJewelOption(line, lang, { rootDir, dataDir, uniqueJewel } = {}) {
+  if (!rootDir || lang === 'en') return null;
+  const tw = lang === 'tw';
+  const skill = line.match(/^(\+(?:#|\d+|\(\d+-\d+\))) to Level of all (.+) Skills$/);
+  if (skill) {
+    const gem = loadPoE2DBGemPack(rootDir, dataDir)?.get(foldAccentKey(skill[2]));
+    const name = gem?.[lang] || (skill[2] === 'Cloak of Darkness' && tw ? '黑暗斗篷' : null);
+    if (!/\p{Script=Han}/u.test(name ?? '')) return null;
+    return tw ? `全部${name}技能${skill[1]}等級` : `所有${name}技能等级 ${skill[1]}`;
+  }
+  const alloc = /^Allocates (.+)$/.exec(line);
+  const radius = /^Passives in Radius of (.+?) can be Allocated(?: without being connected to your tree)?$/i.exec(line);
+  if (!alloc && !radius && uniqueJewel !== 'Flesh Crucible') return null;
+  const passive = loadPoE2DBPassivePack(rootDir, dataDir)?.get(foldAccentKey(alloc?.[1] ?? radius?.[1] ?? line));
+  const name = passive?.[lang] || (lang === 'cn' && passive?.en === 'Blademaster' ? '刀剑宗师' : null);
+  if (!/\p{Script=Han}/u.test(name ?? '')) return null;
+  if (alloc) return '配置' + name;
+  if (radius) return tw
+    ? `無需與你的天賦樹相連即可配置「${name}」範圍內的天賦`
+    : `无需与你的天赋树相连即可配置「${name}」范围内的天赋`;
+  return passive.k === 'keystone' ? name : null;
+}
+
 function translateSingleLine(engineDir, installRoot, rawLine, lang, itemContext) {
   const line = cleanMarkup(rawLine);
   if (!line || lang === 'en') return line;
-  const uniqueOption = translateLegacyLine(line, lang) ?? translateAffinityLine(line, lang);
+  const uniqueOption = translateLegacyLine(line, lang) ?? translateAffinityLine(line, lang)
+    ?? (itemContext?.uniqueJewel && (translateJewelLine(itemContext.uniqueJewel, line, lang)
+      ?? translateJewelOption(line, lang, itemContext)));
   if (uniqueOption) return uniqueOption;
   const augmentSockets = line.match(/^Has (\d+) Augment Sockets?$/);
   if (augmentSockets) return lang === 'tw'
@@ -446,6 +474,7 @@ function translateSingleLine(engineDir, installRoot, rawLine, lang, itemContext)
       const tw = lookupName(twDict, 'passives', notable);
       if (tw) zh = foldToSimplified(tw, installRoot);
     }
+    if (itemContext?.uniqueJewel && !/\p{Script=Han}/u.test(zh ?? '')) return line;
     return '配置 ' + (zh || notable);
   }
 
