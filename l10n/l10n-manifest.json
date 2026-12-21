@@ -9,19 +9,19 @@
   "file": "poe2db-mods.json.gz",
   "size": 1761847,
   "sha256": "27ce0aa591f43b9a6a2c799e417bc07c2cbd767773a66f931bb076f09d18defd",
-  "dataRevision": 6,
+  "dataRevision": 7,
   "companions": {
     "trade2-mapping.json.gz": {
       "size": 333428,
       "sha256": "15145a99306a0b35b13856cbcbd0ec73d662590e281680d2673c8ae7a6931043"
     },
     "trade-affix-links.json.gz": {
-      "size": 223797,
-      "sha256": "87fd0530b4222530b55cf14809a457a7e8fdca2aaee0ef8131e4317dce3343c4"
+      "size": 238927,
+      "sha256": "a366eb6d22dc0f219a4641b1e6a88c546a17ee549b771d77fb7b11997f09bcbc"
     },
     "reviewed-mappings.json": {
-      "size": 2273875,
-      "sha256": "fc476d6dc8edd310d717f36e23fc9154f347ef3e66b883bf3bfab49e7ae87416"
+      "size": 2504176,
+      "sha256": "4fa1e446702ee50fdde71e53726187d0ca7d96124c544f9e4b2aa23ab80d03b3"
     },
     "trade-rules.json": {
       "size": 11601,
@@ -39,11 +39,11 @@
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-21T15:39:54.147Z",
+    "checkedAt": "2026-12-21T15:57:50.494Z",
     "checked": {
       "records": 24282,
-      "links": 1840,
-      "parts": 2109,
+      "links": 2018,
+      "parts": 2287,
       "gems": 1244,
       "passives": 2643,
       "bases": 1046,
@@ -61,16 +61,16 @@
     },
     "coverage": {
       "total": 11441,
-      "linked": 9320,
-      "missing": 2121,
-      "localizedById": 9267,
-      "ratio": 0.8146141071584652,
+      "linked": 9723,
+      "missing": 1718,
+      "localizedById": 9670,
+      "ratio": 0.849838300847828,
       "ambiguous": 0
     },
     "warnings": 85,
     "roundTrips": {
-      "queries": 3596,
-      "imports": 1840
+      "queries": 3769,
+      "imports": 2018
     }
   }
 }

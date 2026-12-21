@@ -72,6 +72,29 @@ test('reviewed current IDs preserve historical PoB2 wording and use the latest j
   }
 });
 
+test('jewel, radius, charm and cooldown rolls keep their scoped Trade2 IDs through import and search', () => {
+  const ctx = { baseRoot: root, rootDir: root, dataDir: root };
+  for (const [baseName, line, id, min] of [
+    ['Sapphire', 'Recover 2% of maximum Mana on Kill', 'explicit.stat_1604736568', 2],
+    ['Diamond', 'Recover 1% of maximum Mana on Kill', 'explicit.stat_1604736568', 1],
+    ['Time-Lost Emerald', 'Small Passive Skills in Radius also grant 2% increased Accuracy Rating', 'explicit.stat_533892981', 2],
+    ['Charms', '39% increased Duration', 'explicit.stat_2541588185', 39],
+    ['Crossbows', '{suffix}Grenade Skills have +2 Cooldown Uses', 'explicit.stat_2250681686', 2],
+    ['Crossbows', '{desecrated}{prefix}Grenade Skills have +1 Cooldown Uses', 'desecrated.stat_2250681686', 1],
+    ['One Hand Maces', 'Warcries Empower 1 additional Attacks', 'explicit.stat_1434716233', null],
+  ]) {
+    const item = enrichItemAffixes(ctx, { baseName, rarity: 'RARE', raw: `Item Level: 85\nImplicits: 0\n${line}` });
+    const draft = buildTradeDraftFromItem(item, { ctx, league: 'Standard' });
+    const [row] = draft.stats;
+    assert.equal(row.statId, id, line);
+    assert.equal(row.matchMethod, 'affix-id', line);
+    assert.equal(row.min, min, line);
+    const [filter] = compileTradeLink(draft, ctx).queryPayload.query.stats[0].filters;
+    assert.equal(filter.id, id, line);
+    assert.equal(filter.value?.min ?? null, min, line);
+  }
+});
+
 test('stable gem identities follow renamed official options and reused passive IDs stay distinct', () => {
   const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
   const { gemsById } = getSnapshotHydrationContext({ baseRoot: root });
