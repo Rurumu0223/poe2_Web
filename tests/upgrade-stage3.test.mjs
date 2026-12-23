@@ -814,7 +814,7 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
             slug: 'Wands',
             itemLevel: 70,
             affixes: [{
-              affixType: 'prefix',
+              affixType: 'suffix', // Wands roll explicit cast speed only as a suffix.
               pool: 'normal',
               modId: 'Cast_T3',
               tier: 3,
@@ -831,6 +831,7 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
     lang: 'cn',
   });
   assert.equal(revalSolveOut.status, 200);
+  assert.ok(revalSolveOut.json.solution.plans.length, 'expected a legal wand cast speed plan');
   const revalPlan = revalSolveOut.json.solution.plans[0];
   assert.equal(revalPlan.validated.feasibility, 'feasible');
   assert.equal(revalPlan.difficulty.relaxedThresholdsByPos.W[0][0].min, 25);
