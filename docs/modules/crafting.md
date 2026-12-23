@@ -2,7 +2,7 @@
 
 [开发首页](../README.md) · [完整产品设计与证据](../crafting-currency-design.md) · [本机接口](../interfaces.md) · [制作通货联动和概率核查](crafting-coverage.md)
 
-单件装备规划从左侧菜单的「通货制作」进入[工作台](../../dist/craft-planner-ui.js)。客户端输入想要的随机结果，服务端验证已知条件，返回可能损失的词缀和需要进一步核实的部分。规划不操作游戏，不消耗游戏物品。已实现等机会移除和破溃选择的单步概率。随机加词权重、浮动数值及多分支结果缺证据时返回待核，不伪造综合概率。步骤保留材料、预兆、概率依据及前后快照。界面复用[市集底材索引](../../trade-search.mjs)。
+单件装备规划从左侧菜单的「通货制作」进入[工作台](../../dist/craft-planner-ui.js)。界面有定向规划和随机模拟两种独立模式。定向规划让用户指定想要的结果，服务端验证合法路径。随机模拟按可用规则抽取实际结果，再判断是否命中期望节点。规划和模拟都不操作游戏、不消耗游戏物品，也不改写角色配装。随机新增权重与数值范围按估算标记，缺少分布证据的动作返回待核。两种模式均记录装备快照，模拟另存尝试、材料累计和底子数量。界面复用[市集底材索引](../../trade-search.mjs)。
 
 ## 玩家操作
 
@@ -15,6 +15,10 @@
 先从 `targets` 取新增目标，删除直接用装备快照的 `instanceId`。两者都用 `actions` 携带操作和目标 ID 查询，只显示可行路线。选择主通货后用 `auxiliaries` 按同一目标查询可选预兆。界面按返回的结果 ID 和可行删除组合带入选择，仅补问必要的信息，例如再删哪条或还要添加什么。强效剥离需要两个不同实例。点金石清空原词缀时单独提示。删除概率按原始候选集的等机会模型展示，不受玩家指定的目标影响。
 
 「更多方式」保留按材料浏览和按数值反查。切换目标、提交、撤销、重做或恢复时丢弃旧预览，防止旧结果写入下一步。
+
+在预览区可启动随机模拟。首版以当前装备快照、已选主通货和辅助预兆为起点，目标只用于判定结果是否命中。每次尝试由服务端先按装备状态生成完整合法候选，再抽取一个实际结果并保存前后快照、概率证据和消耗。失败后可在当前装备继续，或按阶段设置重置到阶段起始底子。到达目标后可定义下一阶段的材料与目标。单个模拟最多记录 10,000 次尝试，每次请求最多运行 500 次。
+
+模拟由[随机结果模块](../../craft-simulation.mjs)和[规划接口](../../craft-planner.mjs)实现，保存到本机 `.craft-plans/simulations`，使用独立的 `simulationId` 和版本，不进入定向规划历史。恢复时从原始输入、随机种子和操作阶段确定性重放，并校验每条已保存尝试。普通词池权重抽样和数值抽样均标为估算。亵渎、揭示、腐化、摧毁及缺证据的来源会返回待核，当前不会执行这些随机分支。模拟面板目前显示装备快照、最近 20 条尝试和材料总量，尚无逐步动画、动画跳过及多底子批量统计。
 
 ## 通货分类与装备状态
 
@@ -123,6 +127,22 @@ state = call('redo', ref(state));
 - `selection.adds[]` 填 `{id, values}`。反查结果可带 `goal: {component, targetRange: [min, max]}`，预览和提交都会检查指定分量。剥离和随机替换填 `removeId`，破裂填 `targetId`，神圣石填 `rolls`。`keepIds` 限制可接受的损失，游戏内的随机池保持不变。普通身躯精华把魔法装备升到稀有并加词，保留原有词缀。完美精华和合金替换时需指定删除实例。
 - 预兆目录由 `start` 和 `actions` 返回。用 `actionIds` 和 `exclusiveWith` 查看可搭配的通货与预兆。
 
+## 随机模拟接口
+
+模拟是规划会话旁的独立记录。启动仍需当前规划的 `planId, snapshotId, revision, generation`，后续请求仅带 `simulationId`。每个阶段至少包含一个命中条件。`requiredAffixes` 数组中的每一项都必须满足，单项的 `outcomeIds` 或 `instanceIds` 数组代表候选中任意一项；`absentInstanceIds`、`affixCount`、`affixCounts`、`corrupted` 和 `rarity` 用于状态目标。
+
+| 操作 | 请求 | 说明 |
+| --- | --- | --- |
+| `simulate-start` | 当前规划标识、`actionId, target`，可选 `selection, seed, resetOnMiss` | 从当前快照建立模拟并返回 `simulationId`。`selection` 只接受辅助预兆，具体结果由模拟器抽取。 |
+| `simulate-run` | `simulationId`，可选 `limit` | 运行 1–500 次，停止于目标命中、阻断、待核、单次请求上限或总计 10,000 次。只记录成功执行的尝试。 |
+| `simulate-resume` | `simulationId` | 从磁盘重放并校验模拟记录。规则或词库版本不匹配返回 409。 |
+| `simulate-next` | `simulationId, actionId, target`，可选 `selection, resetOnMiss` | 仅在阶段结束或停止后，从当前结果添加下一阶段，最多 100 阶段。当前 UI 支持携带上一阶段已命中的词缀条件。 |
+| `simulate-targets` | `simulationId, actionId, operation, filter`，可选 `selection` | 先按当前主通货与辅助预兆计算合法候选，再搜索和分页；同时返回本次 `requiredAdds`，不修改模拟结果。 |
+
+模拟响应包含 `item, status, attemptCount, attempts, materialTotals, baseUnitsUsed, stageIndex`。`attempts[]` 保留该次操作、目标、前后装备、抽样模型、材料及目标命中状态。`models[].status` 为 `known` 时只代表当前规则下已采用的模型，`estimated` 表示编年史相对权重或数值分布估算。`pending` 或 `blocked` 不记录消耗，不推进随机状态。种子和随机状态在本地记录，用于确定性恢复。
+
+候选搜索只影响候选列表。添加目标可将多条候选保存为一个“任一命中”组，也可建立多个组并要求“全部满足”。每阶段最多 6 条 `requiredAffixes`。破裂候选多选表示任一实例被锁定。移除与重掷的多选条件按“全部满足”处理。具体 T 阶可通过候选中的单独词缀阶行表达。模拟目标接口支持 `valueRanges`，但工作台暂未提供逐分量数值目标输入。
+
 ## 前端接入约定（规则第 4 版）
 
 [主菜单和装备快捷入口](../../dist/app.js)使用同一工作区。服务端通过[概率模块](../../craft-probability.mjs)提供受影响范围与概率依据。下面列出接口字段的用途，供界面按需读取。
@@ -156,4 +176,4 @@ state = call('redo', ref(state));
 
 PoB 互斥组和编年史词族分别保存。同族或同一已知 PoB 组都拦截。只有跨来源键名重合时保留待核。立项时的离线比对及未建模机制详见[制作设计](../crafting-currency-design.md)。
 
-[词组回归](../../tests/craft-groups.test.mjs)核对组上限、来源和复合占位。[规则回归](../../tests/craft-planner.test.mjs)核对定向来源、数值边界、真实导入格式、缓存淘汰、重启恢复及记录异常。[制作页面回归](../../tests/craft-planner-ui.test.mjs)核对静态资源路由、底子模板、指定路径估算、空白底材开局、暗金底材回退及恢复流程。[本机 HTTP 回归](../../tests/upgrade-stage3.test.mjs)覆盖 14 个操作、同源与 JSON 格式检查及过期重放。
+[词组回归](../../tests/craft-groups.test.mjs)核对组上限、来源和复合占位。[定向规则回归](../../tests/craft-planner.test.mjs)核对来源、数值边界、导入格式、恢复及记录异常。[随机模拟回归](../../tests/craft-simulation.test.mjs)核对目标重试、分阶段恢复、概率标记、双手法杖破裂与混沌石路线。[制作页面回归](../../tests/craft-planner-ui.test.mjs)核对定向工作台、模拟目标搜索、重绘状态及底子模板。[本机 HTTP 回归](../../tests/upgrade-stage3.test.mjs)覆盖 14 个操作、同源与 JSON 格式检查及过期重放。

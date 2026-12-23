@@ -452,6 +452,16 @@
             <button class="button" id="tree-overview">全图</button>
           </div>
         </div>
+        <div class="tree-search" id="tree-search">
+          <label for="tree-search-input" id="tree-search-label">搜索天赋</label>
+          <div class="tree-search-box">
+            <input id="tree-search-input" type="search" autocomplete="off" spellcheck="false"
+              aria-label="搜索天赋名称" aria-controls="tree-search-results" aria-expanded="false"
+              placeholder="输入英文、简体、繁体或拼音…" disabled>
+            <div id="tree-search-results" class="tree-search-results" role="listbox" aria-label="天赋搜索结果" hidden></div>
+          </div>
+          <span id="tree-search-status" class="tree-search-status" aria-live="polite">载入天赋盘后可搜索</span>
+        </div>
         <div class="tree-layout">
           <div class="canvas-wrap">
             <canvas id="tree-canvas" aria-label="天赋图，拖动平移、滚轮缩放，亮色节点为已分配天赋"></canvas>

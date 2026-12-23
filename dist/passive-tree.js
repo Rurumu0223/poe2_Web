@@ -1,5 +1,6 @@
 import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, passivePointCounts, treeVersion } from './passive-data.js';
 import { jewelIconNames, jewelMods, jewelName } from './jewel-compare.js';
+import { searchPassiveNodes } from './passive-search.js';
 
 const routeColors = [
   ['#e4bb69', '#ef6475', '#46d895'],
@@ -109,6 +110,9 @@ function routeTo(id, parents) {
 export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTooltip, isTooltipPinned, makeDbLink, makePassiveTradeButton, makeInlineCopyButton, pickDbUrl, getLang }) {
   const canvas = $('tree-canvas');
   const context = canvas.getContext('2d');
+  const treeSearchInput = $('tree-search-input');
+  const treeSearchResults = $('tree-search-results');
+  const treeSearchStatus = $('tree-search-status');
   const rewardMark = new Path2D('M0 -1 L.29 -.29 L1 0 L.29 .29 L0 1 L-.29 .29 L-1 0 L-.29 -.29 Z');
   const loadedImages = new Map();
   const jewelImages = new Map();
@@ -133,6 +137,132 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   let routeParents = [[], []];
   let highlightedNodes = [new Set(), new Set()];
   let highlightedEdges = [new Set(), new Set()];
+  let treeSearchEntries = [];
+
+  function treeSearchCopy() {
+    const lang = getLang?.() ?? 'tw';
+    if (lang === 'en') return {
+      label: 'Search passives', placeholder: 'Search English, Simplified, Traditional, or pinyin…',
+      inputLabel: 'Search passive skill names', resultsLabel: 'Passive skill search results',
+      empty: 'Load a passive tree to search', nodes: count => `${count} nodes in this tree`,
+      matches: count => `${count} matches`, limited: (shown, count) => `Showing ${shown} of ${count}. Add more letters to narrow the results.`,
+      none: 'No matching passive skills',
+    };
+    if (lang === 'cn') return {
+      label: '搜索天赋', placeholder: '输入英文、简体、繁体或拼音…',
+      inputLabel: '搜索天赋名称', resultsLabel: '天赋搜索结果',
+      empty: '载入天赋盘后可搜索', nodes: count => `当前盘共 ${count} 个天赋`,
+      matches: count => `匹配 ${count} 条`, limited: (shown, count) => `共 ${count} 条，显示前 ${shown} 条，可继续输入缩小范围。`,
+      none: '没有匹配的天赋',
+    };
+    return {
+      label: '搜尋天賦', placeholder: '輸入英文、簡體、繁體或拼音…',
+      inputLabel: '搜尋天賦名稱', resultsLabel: '天賦搜尋結果',
+      empty: '載入天賦盤後可搜尋', nodes: count => `目前天賦盤共 ${count} 個節點`,
+      matches: count => `符合 ${count} 項`, limited: (shown, count) => `共 ${count} 項，顯示前 ${shown} 項，可繼續輸入縮小範圍。`,
+      none: '沒有符合的天賦',
+    };
+  }
+
+  function rebuildTreeSearchIndex() {
+    const entries = [];
+    const nodeMaps = trees.map(tree => new Map((tree?.nodes ?? []).map(node => [node.id, node])));
+    for (const node of graph.nodes) {
+      const sides = [0, 1].filter(side => canFocusNode(node.id, side));
+      if (!sides.length) continue;
+      const names = {};
+      for (const lang of ['en', 'cn', 'tw']) {
+        const candidates = sides.map(side => {
+          const treeNode = nodeMaps[side].get(node.id);
+          const detailTree = Object.create(trees[side]);
+          detailTree.nodes = { find: predicate => treeNode && predicate(treeNode) ? treeNode : undefined };
+          return nodeDetails(detailTree, node, node.id, lang).name;
+        }).filter(Boolean);
+        const unique = [...new Set(candidates)];
+        if (unique.length) names[lang] = unique.join(' / ');
+      }
+      entries.push({ id: node.id, node, names, sides });
+    }
+    treeSearchEntries = entries;
+  }
+
+  function renderTreeSearch() {
+    if (!treeSearchInput || !treeSearchResults || !treeSearchStatus) return;
+    const copy = treeSearchCopy();
+    treeSearchInput.placeholder = copy.placeholder;
+    treeSearchInput.setAttribute('aria-label', copy.inputLabel);
+    $('tree-search-label').textContent = copy.label;
+    treeSearchResults.setAttribute('aria-label', copy.resultsLabel);
+    treeSearchInput.disabled = treeSearchEntries.length === 0;
+    treeSearchResults.replaceChildren();
+
+    const query = treeSearchInput.value;
+    if (!query.trim()) {
+      treeSearchResults.hidden = true;
+      treeSearchInput.setAttribute('aria-expanded', 'false');
+      treeSearchStatus.textContent = treeSearchEntries.length ? copy.nodes(treeSearchEntries.length) : copy.empty;
+      return;
+    }
+
+    const { items, count } = searchPassiveNodes(treeSearchEntries, query, 40);
+    treeSearchStatus.textContent = count > items.length ? copy.limited(items.length, count) : copy.matches(count);
+    treeSearchResults.hidden = items.length === 0;
+    treeSearchInput.setAttribute('aria-expanded', String(items.length > 0));
+    if (!items.length) {
+      treeSearchStatus.textContent = copy.none;
+      return;
+    }
+
+    const lang = getLang?.() ?? 'tw';
+    for (const entry of items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tree-search-result';
+      button.setAttribute('role', 'option');
+      button.setAttribute('aria-selected', String(selectedNode?.id === entry.id));
+      button.dataset.nodeId = String(entry.id);
+      const labels = [
+        ['English', entry.names.en], ['简体', entry.names.cn], ['繁體', entry.names.tw],
+      ].filter(([, value]) => Boolean(value));
+      const primary = entry.names[lang] || entry.names.en || labels[0]?.[1] || String(entry.id);
+      const accessible = labels.map(([label, value]) => `${label}: ${value}`).join(', ');
+      button.setAttribute('aria-label', `${accessible}, node ${entry.id}`);
+      const name = document.createElement('strong');
+      name.className = 'tree-search-result-name';
+      name.textContent = primary;
+      button.append(name);
+      const aliases = [...new Set(labels.map(([, value]) => value).filter(value => value !== primary))];
+      if (aliases.length) {
+        const secondary = document.createElement('span');
+        secondary.className = 'tree-search-result-aliases';
+        secondary.textContent = aliases.join(' · ');
+        button.append(secondary);
+      }
+      const id = document.createElement('span');
+      id.className = 'tree-search-result-id';
+      id.textContent = '#' + entry.id;
+      button.append(id);
+      button.addEventListener('click', () => {
+        const preferred = routeView === 'reference' ? 1 : 0;
+        const side = entry.sides.includes(preferred) ? preferred : entry.sides[0];
+        focusNode(entry.id, side);
+        treeSearchInput.focus({ preventScroll: true });
+      });
+      button.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          treeSearchInput.focus();
+          return;
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        event.preventDefault();
+        const buttons = [...treeSearchResults.querySelectorAll('.tree-search-result')];
+        const index = buttons.indexOf(button);
+        buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+      });
+      treeSearchResults.append(button);
+    }
+  }
 
   function transform(node) {
     return [node.x * camera.zoom + camera.x, node.y * camera.zoom + camera.y];
@@ -425,6 +555,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     if (!canFocusNode(id, side)) return;
     const node = graph.nodeMap.get(id);
     selectedNode = { id, side, flashUntil: performance.now() + 1000 };
+    renderTreeSearch();
     clearPreview();
     camera.overview = false;
     centerAt(node.x, node.y, Math.max(camera.zoom, .16));
@@ -731,6 +862,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const sameLayout = comparable && JSON.stringify(a?.atlases) === JSON.stringify(b?.atlases);
     graphTrees = [a, a && !sameLayout ? null : b];
     graph = makeGraph(graphTrees, allocations);
+    rebuildTreeSearchIndex();
+    renderTreeSearch();
     jewelSockets = new Map();
     for (const [side, jewels] of socketed.entries()) {
       for (const jewel of jewels ?? []) {
@@ -870,6 +1003,26 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   $('tree-in').addEventListener('click', () => zoom(1.28));
   $('tree-reset').addEventListener('click', () => reset());
   $('tree-overview').addEventListener('click', () => reset(true));
+  treeSearchInput.addEventListener('input', renderTreeSearch);
+  treeSearchInput.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      if (!treeSearchInput.value) return;
+      treeSearchInput.value = '';
+      renderTreeSearch();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      const first = treeSearchResults.querySelector('.tree-search-result');
+      if (!first) return;
+      event.preventDefault();
+      first.focus();
+    } else if (event.key === 'Enter') {
+      const first = treeSearchResults.querySelector('.tree-search-result');
+      if (!first) return;
+      event.preventDefault();
+      first.click();
+    }
+  });
   canvas.addEventListener('wheel', event => {
     if (!graph.nodes.length) return;
     event.preventDefault();

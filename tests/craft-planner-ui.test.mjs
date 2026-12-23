@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { relations } from '../craft-effects.mjs';
 import { createCraftWorkspace } from '../craft-planner.mjs';
+import { craftCatalog } from '../craft-catalog.mjs';
 import { queryTradeBases, getTradeMeta } from '../trade-search.mjs';
 import { setupCraftPlannerUI } from '../dist/craft-planner-ui.js';
 
@@ -66,6 +67,7 @@ function createElement(tag) {
       return el.children[0] ?? null;
     },
     get selectedOptions() {
+      if (el.multiple) return el.children.filter(c => c.selected);
       const match = el.children.find(c => c.value === el.value) || el.children[0];
       return match ? [match] : [];
     },
@@ -345,6 +347,87 @@ function createRealHarness(storageDir) {
     tick: () => new Promise(resolve => setTimeout(resolve, 15)),
   };
 }
+
+test('simulation target search preserves its query while the panel rerenders', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-ui-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Gelid Staff' });
+    const choose = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text)
+      && row.affixType === side)[nth];
+    const rows = [
+      choose('Level of all Spell Skills', 'prefix'), choose('Gain (', 'prefix'),
+      choose('Critical Hit Chance for Spells', 'suffix', 1), choose('increased Cast Speed', 'suffix', 3),
+    ];
+    assert.ok(rows.every(Boolean));
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', { item: { baseName: 'Gelid Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
+      template: rows.map(row => ({ id: row.id, values: row.ranges.map(([min]) => min) })) }, ctx);
+    const target = plan.item.affixes.find(mod => mod.modId === rows[0].pobModId);
+    const started = workspace('simulate-start', { planId: plan.planId, snapshotId: plan.snapshotId,
+      generation: plan.generation, revision: plan.revision, actionId: 'Fracturing_Orb', seed: 1, resetOnMiss: true,
+      target: { requiredAffixes: [{ instanceIds: [target.instanceId], affixType: 'prefix', fractured: true }] } }, ctx);
+    const finished = workspace('simulate-run', { simulationId: started.simulationId, limit: 1 }, ctx);
+    assert.equal(finished.status, 'complete');
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    h.storage.set('poe2.crafting.activeSimulation', started.simulationId);
+    await h.controller.setVisible(true);
+    h.apiCalls.length = 0;
+    const action = h.pageEl.querySelector('#craft-sim-next-action');
+    action.value = 'Exalted_Orb';
+    await action.trigger('change');
+    const query = h.pageEl.querySelector('#craft-sim-target-query');
+    assert.ok(query);
+    query.value = 'Spell';
+    await query.trigger('input');
+    const search = h.pageEl.querySelectorAll('.craft-simulation-search-row')[0].children[1];
+    await search.trigger('click');
+    assert.equal(query.value, 'Spell');
+    const request = h.apiCalls.find(call => call.path === '/api/crafting/simulate-targets');
+    assert.equal(request?.body?.filter?.query, 'Spell');
+    assert.equal(request?.body?.actionId, 'Exalted_Orb', 'candidate search must use the selected stage action');
+    const targets = h.pageEl.querySelector('#craft-sim-target-select');
+    assert.ok(targets && targets.children.length >= 2);
+    targets.children[0].selected = true;
+    targets.children[1].selected = true;
+    const groups = h.pageEl.querySelectorAll('.craft-simulation-target-groups')[0];
+    await groups.children.at(-1).trigger('click');
+    assert.match(h.pageEl.querySelectorAll('.craft-simulation-target-groups')[0].textContent, /目标组 1/);
+    const stagePanel = h.pageEl.querySelectorAll('.craft-simulation-next-stage')[0];
+    await stagePanel.children.at(-1).trigger('click');
+    const nextRequest = h.apiCalls.find(call => call.path === '/api/crafting/simulate-next');
+    assert.equal(nextRequest?.body?.target?.requiredAffixes?.length, 2);
+    assert.equal(nextRequest?.body?.target?.requiredAffixes?.[1]?.outcomeIds?.length, 2,
+      'one-result actions must treat selected options as alternatives, not simultaneous requirements: ' + JSON.stringify(nextRequest?.body));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a pending simulation can configure a different next stage', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-pending-ui-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 64 } }, ctx);
+    const started = workspace('simulate-start', { planId: plan.planId, snapshotId: plan.snapshotId,
+      generation: plan.generation, revision: plan.revision, actionId: 'Gnawed_Collarbone', seed: 4,
+      target: { affixCount: 0 } }, ctx);
+    const pending = workspace('simulate-run', { simulationId: started.simulationId, limit: 5 }, ctx);
+    assert.equal(pending.status, 'pending');
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    h.storage.set('poe2.crafting.activeSimulation', started.simulationId);
+    await h.controller.setVisible(true);
+    assert.ok(h.pageEl.querySelectorAll('.craft-simulation-next-stage').length,
+      'terminal pending states should offer a way to select a supported next action');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('real pool: unreachable goal blocked, component-1 goal preserved across apply & resume, expansion works', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-ui-real-'));
@@ -1325,6 +1408,7 @@ test('template browser sets four existing mods and shows the same fracture and c
     await h.tick();
   };
   await h.controller.setVisible(true);
+  assert.equal(el('step-badge').hidden, true);
   await click(el('template-toggle'));
   assert.equal(el('base-rarity').value, 'rare');
   assert.ok(rows('template-base').length);
@@ -1336,6 +1420,18 @@ test('template browser sets four existing mods and shows the same fracture and c
   await el('base-search').trigger('input');
   await click(rows('template-base').find(b => b.dataset.name === 'Paralysing Staff'));
   assert.match(el('template-bases').textContent, /智/);
+  const tplCatBtn = id => rows('pill-btn').find(b => b.dataset.templateCategory === id);
+  const allTplCatBtn = () => rows('pill-btn').find(b => b.textContent === '全部类别');
+  await click(tplCatBtn('speed'));
+  assert.equal(tplCatBtn('speed').getAttribute('aria-pressed'), 'true');
+  assert.equal(allTplCatBtn().getAttribute('aria-pressed'), 'false');
+  const speedCount = rows('template-option').length;
+  await click(tplCatBtn('attributes'));
+  assert.equal(tplCatBtn('speed').getAttribute('aria-pressed'), 'true');
+  assert.equal(tplCatBtn('attributes').getAttribute('aria-pressed'), 'true');
+  assert.ok(rows('template-option').length > speedCount);
+  await click(allTplCatBtn());
+  assert.equal(allTplCatBtn().getAttribute('aria-pressed'), 'true');
   for (const query of ['所有法术技能等级','魔力上限','法术暴击率','施法速度']) {
     el('template-search').value = query;
     await el('template-search').trigger('input');

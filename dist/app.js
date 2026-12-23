@@ -342,19 +342,71 @@ function mountEnPopoverHost() {
 
 function placeEnPopover(anchor) {
   if (!anchor || enPopover.hidden) return;
-  const rect = anchor.getBoundingClientRect();
-  if (!rect.width && !rect.height) {
+  const anchorRect = anchor.getBoundingClientRect();
+  if (!anchorRect.width && !anchorRect.height) {
     enPopover.hidden = true;
     return;
   }
   const margin = 8;
-  const pw = enPopover.offsetWidth;
-  const ph = enPopover.offsetHeight;
-  let left = rect.left;
-  if (left + pw > innerWidth - margin) left = Math.max(margin, innerWidth - pw - margin);
-  if (left < margin) left = margin;
-  let top = rect.top - ph - 4;
-  if (top < margin) top = Math.min(innerHeight - ph - margin, rect.bottom + 4);
+  const gap = 8;
+  const rowBox = anchor.closest('.affix-row, .tooltip-source')?.getBoundingClientRect();
+  const protectTop = rowBox ? Math.min(anchorRect.top, rowBox.top) : anchorRect.top;
+  const protectBottom = rowBox ? Math.max(anchorRect.bottom, rowBox.bottom) : anchorRect.bottom;
+
+  // Reset coordinates first so the previous position never constrains wrapping.
+  enPopover.style.left = margin + 'px';
+  enPopover.style.top = margin + 'px';
+
+  let box = enPopover.getBoundingClientRect();
+  let pw = Math.ceil(box.width);
+  let left = Math.max(margin, Math.min(anchorRect.left, innerWidth - pw - margin));
+  enPopover.style.left = Math.round(left) + 'px';
+
+  // Re-measure after applying left so height reflects final line wrapping.
+  box = enPopover.getBoundingClientRect();
+  pw = Math.ceil(box.width);
+  let ph = Math.ceil(box.height);
+  if (left + pw > innerWidth - margin) {
+    left = Math.max(margin, innerWidth - pw - margin);
+    enPopover.style.left = Math.round(left) + 'px';
+    box = enPopover.getBoundingClientRect();
+    pw = Math.ceil(box.width);
+    ph = Math.ceil(box.height);
+  }
+
+  let placement = 'top';
+  let top;
+  if (protectTop - ph - gap >= margin) {
+    placement = 'top';
+    top = protectTop - ph - gap;
+  } else if (protectBottom + gap + ph <= innerHeight - margin) {
+    placement = 'bottom';
+    top = protectBottom + gap;
+  } else if (anchorRect.right + gap + pw <= innerWidth - margin) {
+    placement = 'right';
+    left = anchorRect.right + gap;
+    enPopover.style.left = Math.round(left) + 'px';
+    ph = Math.ceil(enPopover.getBoundingClientRect().height);
+    top = Math.max(margin, Math.min(protectTop, innerHeight - ph - margin));
+  } else if (anchorRect.left - gap - pw >= margin) {
+    placement = 'left';
+    left = anchorRect.left - gap - pw;
+    enPopover.style.left = Math.round(left) + 'px';
+    ph = Math.ceil(enPopover.getBoundingClientRect().height);
+    top = Math.max(margin, Math.min(protectTop, innerHeight - ph - margin));
+  } else {
+    const spaceAbove = protectTop - margin;
+    const spaceBelow = innerHeight - margin - protectBottom;
+    if (spaceAbove >= spaceBelow) {
+      placement = 'top';
+      top = Math.max(margin, protectTop - ph - gap);
+    } else {
+      placement = 'bottom';
+      top = Math.min(innerHeight - ph - margin, protectBottom + gap);
+    }
+  }
+
+  enPopover.dataset.placement = placement;
   enPopover.style.left = Math.round(left) + 'px';
   enPopover.style.top = Math.round(top) + 'px';
 }
@@ -486,6 +538,10 @@ document.addEventListener('pointerout', event => {
 document.addEventListener('scroll', () => {
   if (enPopoverAnchor && !enPopover.hidden) placeEnPopover(enPopoverAnchor);
 }, true);
+
+window.addEventListener('resize', () => {
+  if (enPopoverAnchor && !enPopover.hidden) placeEnPopover(enPopoverAnchor);
+});
 
 document.addEventListener('close', () => hideEnPopover(), true);
 

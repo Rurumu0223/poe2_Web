@@ -81,7 +81,7 @@
 
 ## 通货制作
 
-使用同源 JSON 请求。起始底子试选用 `template`，新建用 `start`，恢复用 `resume`。其余操作须带当前 `planId, snapshotId, revision, generation`。新建、恢复、确认、撤销或重做成功后保存返回的四个值，并丢弃旧预览。前端需保留 `planId` 以便重启后恢复。[制作后台](modules/crafting.md)给出完整调用例子和筛选约定。
+使用同源 JSON 请求。起始底子试选用 `template`，新建用 `start`，恢复用 `resume`。定向规划操作须带当前 `planId, snapshotId, revision, generation`。随机模拟用 `simulate-start` 以当前规划快照启动，后续请求使用独立 `simulationId`。规划或模拟新建、恢复、确认、撤销或重做成功后按各自标识刷新状态。[制作后台](modules/crafting.md)给出完整调用例子和筛选约定。
 
 | 方法与路径 | 主要输入 | 输出或副作用 |
 | --- | --- | --- |
@@ -99,6 +99,11 @@
 | `POST /api/crafting/redo` | 当前规划标识 | 恢复下一步。改录后清除旧分支 |
 | `POST /api/crafting/history` | 当前规划标识，`offset, limit` | 返回起始帧、历史、游标、实际规划用量和可重做状态 |
 | `POST /api/crafting/compare` | 当前规划标识，`fromSnapshotId, toSnapshotId` | 两帧装备、词条与状态差异、期间操作及材料合计 |
+| `POST /api/crafting/simulate-start` | 当前规划标识，`actionId, target`，可选 `selection, seed, resetOnMiss` | 从当前装备启动独立随机模拟，返回 `simulationId`、装备、目标和阶段状态。目标不会被强制生成 |
+| `POST /api/crafting/simulate-run` | `simulationId`，可选 `limit` | 执行 1–500 次抽样，最多累计 10,000 次。逐次记录前后装备、结果模型、消耗和命中状态 |
+| `POST /api/crafting/simulate-resume` | `simulationId` | 从本机记录重放并校验随机状态和历史，规则或词库版本不符返回 409 |
+| `POST /api/crafting/simulate-next` | `simulationId, actionId, target`，可选 `selection, resetOnMiss` | 在阶段结束后，从当前结果建立下一阶段，最多 100 个阶段 |
+| `POST /api/crafting/simulate-targets` | `simulationId, actionId, operation, filter`，可选 `selection` | 按当前主通货和辅助预兆筛出真实可用候选，再做文本筛选和分页 |
 
 ## 提升规划
 

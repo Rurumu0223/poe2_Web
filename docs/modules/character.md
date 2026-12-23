@@ -48,7 +48,7 @@
 | [属性来源](../../stat-sources.mjs) | PoB 属性拆解 → 装备、珠宝、技能、转化等来源说明 | 可为空。PoB 核验结果不可重复加到词条台账 |
 | [台账](../../modifier-ledger.mjs)、[共享投影](../../dist/modifier-projection.js)、[词条面板](../../dist/modifier-panel.js) | 组 1、组 2 各自汇总，按行和来源展示 | 改筛选只动投影。原始来源保留供详情、锁定和追溯 |
 | [技能来源](../../skill-sources.mjs)、[技能对比](../../dist/skill-compare.js) | 技能组、宝石和辅助效果，匹配当前与参照 | 补充来源失败时保留原技能。对比关注等级、品质、腐化及武器组 |
-| [天赋树](../../tree.mjs)、[节点与收益](../../dist/passive-data.js)、[绘图](../../dist/passive-tree.js) | 树版本、职业、升华、分配和覆盖节点 → 坐标、图集、路线及收益 | 缺图检查同版本图集，升华错位检查职业映射及版本。缺失节点应反映到完整性 |
+| [天赋树](../../tree.mjs)、[节点与收益](../../dist/passive-data.js)、[绘图](../../dist/passive-tree.js)、[名称搜索](../../dist/passive-search.js)、[拼音数据](../../dist/passive-search-data.js) | 树版本、职业、升华、分配和覆盖节点 → 坐标、图集、路线、收益与名称索引 | 缺图检查同版本图集，升华错位检查职业映射及版本。搜索覆盖当前盘全部可定位节点，名称支持英简繁、拼音全拼和首字母 |
 | [珠宝对比](../../dist/jewel-compare.js) | 孔位与已装备珠宝 → 来源、收益、定位和市集入口 | 区分空孔、未分配孔与已插珠宝。一个珠宝贡献只算一次 |
 | [剧情判断](../../dist/campaign-rewards.js)、[奖励面板](../../dist/campaign-rewards-panel.js) | 1.0 任务清单、角色天赋节点和 PoB 配置 → `checks / unavailable / evidence` | 显示配装是否计入，游戏内完成情况仍需任务记录 |
 | [编年史服务](../../encyclopedia.mjs)、[搜索归一化](../../search-fold.mjs)、[界面](../../dist/encyclopedia.js) | 天赋、技能/辅助宝石与通货道具（基础通货/骸骨/精华/合金/预兆）混合检索及分部位词缀权重范围查询 | 目录候选与配装解耦。通货条目通过制作目录按部位与物等实时汇总词池权重与全池/同侧占比，不改写角色状态 |
@@ -75,4 +75,4 @@
 
 ## 验收入口
 
-[历史](../../tests/build-history.test.mjs) · [公开角色刷新](../../tests/poe-ninja-refresh.test.mjs) · [符文生效](../../tests/item-effects.test.mjs) · [台账](../../tests/modifier-ledger.test.mjs) · [树布局](../../tests/passive-layout.test.mjs) · [双组](../../tests/passive-weapon-sets.test.mjs) · [剧情](../../tests/campaign-rewards.test.mjs)
+[历史](../../tests/build-history.test.mjs) · [公开角色刷新](../../tests/poe-ninja-refresh.test.mjs) · [符文生效](../../tests/item-effects.test.mjs) · [台账](../../tests/modifier-ledger.test.mjs) · [树布局](../../tests/passive-layout.test.mjs) · [天赋名称搜索](../../tests/passive-search.test.mjs) · [双组](../../tests/passive-weapon-sets.test.mjs) · [剧情](../../tests/campaign-rewards.test.mjs)

@@ -10,6 +10,7 @@ import { additionPool, compileRelations, relations } from './craft-effects.mjs';
 import { intentScope, listTargets, matchesTarget, resolveIntent, supportsIntent } from './craft-intent.mjs';
 import { statCategoryFacets } from './trade-search.mjs';
 import { foldSearchText } from './search-fold.mjs';
+import { createRandom, simulateCraftTrial, simulationTargetMatches, validateSimulationTarget, validateSimulationTargetForItem, CRAFT_SIMULATION_VERSION } from './craft-simulation.mjs';
 
 const isPlainObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
@@ -260,15 +261,19 @@ function templateOptions({ item: input, template = [], filter = {} }, ctx, regis
   if (gate) return gate;
   const item = buildTemplateItem(input, template, catalog);
   requireInput(filter && typeof filter === 'object' && !Array.isArray(filter), '起始词缀筛选无效');
-  requireInput(Object.keys(filter).every(key => ['query', 'family', 'statCategory', 'affixType', 'offset', 'limit'].includes(key)),
+  requireInput(Object.keys(filter).every(key => ['query', 'family', 'statCategory', 'statCategories', 'affixType', 'offset', 'limit'].includes(key)),
     '起始词缀筛选条件无效');
-  const { affixType, statCategory, ...search } = filter;
+  const { affixType, statCategory, statCategories, ...search } = filter;
+  requireInput(statCategories == null || (Array.isArray(statCategories) && statCategories.every(id => typeof id === 'string')),
+    '起始词缀分类筛选无效');
+  const selectedCats = [...new Set([...(statCategories ?? []), ...(statCategory ? [statCategory] : [])].filter(Boolean))];
+  const matchesCategory = row => !selectedCats.length || selectedCats.some(id => row.categoryIds.includes(id));
   const available = [...catalog.byId.values()].filter(row => matchesCraftFilter(row, search)
     && !templateConflict(item, row, catalog));
-  const sideCounts = countSides(available.filter(row => !statCategory || row.categoryIds.includes(statCategory)));
+  const sideCounts = countSides(available.filter(matchesCategory));
   const matches = available.filter(row => !affixType || row.affixType === affixType);
   const categories = statCategoryFacets(matches).filter(c => c.count);
-  const result = page(matches.filter(row => !statCategory || row.categoryIds.includes(statCategory)), filter);
+  const result = page(matches.filter(matchesCategory), filter);
   return { status: 'available', item, capacity: capacity(item, catalog), sideCounts, categories, ...result,
     options: result.options.map(row => ({ ...row, sourceNames: catalog.directed.get(row.material)?.names })) };
 }
@@ -432,11 +437,243 @@ function readPlan(dir, planId, ctx, sessionId, registry) {
 export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData } = {}) {
   const registry = relationData === undefined ? relations : compileRelations(relationData);
   const plans = new Map();
+  const simulations = new Map();
   const sessionId = randomUUID();
   function cache(plan) {
     plans.delete(plan.planId);
     if (plans.size >= maxPlans) plans.delete(plans.keys().next().value);
     plans.set(plan.planId, plan);
+  }
+  function simulationView(simulation) {
+    return structuredClone({
+      simulationId: simulation.simulationId, sourcePlanId: simulation.sourcePlanId,
+      sourceSnapshotId: simulation.sourceSnapshotId, revision: simulation.revision,
+      actionId: simulation.actionId, target: simulation.target, resetOnMiss: simulation.resetOnMiss,
+      stageIndex: simulation.stageIndex, stages: simulation.stages.map(({ actionId, target, resetOnMiss }) => ({ actionId, target, resetOnMiss })),
+      seed: simulation.seed, item: simulation.item, initialItem: simulation.initialItem,
+      actions: simulation.actions.map(({ results, ...action }) => action),
+      omens: omenCatalog(simulation.actions, simulation.catalog.registry),
+      attemptCount: simulation.attemptCount, status: simulation.status, reason: simulation.reason ?? null,
+      baseUnitsUsed: simulation.baseUnitsUsed, materialTotals: [...simulation.materials.values()],
+      attempts: simulation.attempts,
+    });
+  }
+  function saveSimulation(simulation) {
+    if (!storageDir) return;
+    const dir = join(storageDir, 'simulations');
+    const file = join(dir, simulation.simulationId + '.json');
+    const temp = file + '.tmp';
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(temp, JSON.stringify({ version: CRAFT_SIMULATION_VERSION,
+        simulationId: simulation.simulationId, sourcePlanId: simulation.sourcePlanId,
+        sourceSnapshotId: simulation.sourceSnapshotId, revision: simulation.revision,
+        initialItem: simulation.initialItem, actionId: simulation.actionId,
+        selection: simulation.selection, target: simulation.target, resetOnMiss: simulation.resetOnMiss,
+        stageIndex: simulation.stageIndex, stages: simulation.stages,
+        seed: simulation.seed, rngState: simulation.rng.state, attemptCount: simulation.attemptCount,
+        item: simulation.item, status: simulation.status, reason: simulation.reason ?? null,
+        baseUnitsUsed: simulation.baseUnitsUsed, materials: [...simulation.materials.values()],
+        attempts: simulation.attempts }));
+      renameSync(temp, file);
+    } catch {
+      try { unlinkSync(temp); } catch { /* no pending write */ }
+      requireInput(false, '模拟记录未保存，请检查本地数据目录是否可写', 503);
+    }
+  }
+  function startSimulation(plan, request) {
+    requireInput(Object.keys(request).every(key => ['planId', 'snapshotId', 'generation', 'revision',
+      'actionId', 'selection', 'target', 'seed', 'resetOnMiss'].includes(key)), '模拟启动请求包含未知字段');
+    const action = plan.actions.find(row => row.id === request.actionId);
+    requireInput(action, '当前底材没有该制作动作');
+    const selection = request.selection ?? {};
+    requireInput(selection && typeof selection === 'object' && !Array.isArray(selection)
+      && Object.keys(selection).every(key => ['omen', 'omens'].includes(key)), '随机模拟只接受辅助预兆选择，结果由模拟器抽取');
+    const readiness = evaluateCraft(current(plan).item, plan.catalog, action, selection, 'simulation-start', false);
+    requireInput(readiness.status === 'available', readiness.reason ?? '当前装备不满足模拟动作条件', 422);
+    requireInput(request.resetOnMiss == null || typeof request.resetOnMiss === 'boolean', '失败后重置选项无效');
+    const targetStatus = validateSimulationTarget(request.target, plan.catalog);
+    requireInput(targetStatus.status === 'available', targetStatus.reason, 422);
+    const seed = request.seed == null ? (Number.parseInt(randomUUID().replaceAll('-', '').slice(0, 8), 16) >>> 0)
+      : request.seed;
+    requireInput(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, '随机种子须为 32 位非负整数');
+    const simulationId = 'craftsim-' + randomUUID();
+    const initialItem = structuredClone(current(plan).item);
+    const itemTargetStatus = validateSimulationTargetForItem(request.target, initialItem);
+    requireInput(itemTargetStatus.status === 'available', itemTargetStatus.reason, 422);
+    const simulation = { simulationId, sourcePlanId: plan.planId, sourceSnapshotId: current(plan).snapshotId,
+      revision: plan.revision, catalog: plan.catalog, actions: plan.actions,
+      initialItem, item: structuredClone(initialItem), actionId: action.id,
+      selection: structuredClone(selection), target: structuredClone(request.target),
+      resetOnMiss: Boolean(request.resetOnMiss), stages: [{ actionId: action.id, selection: structuredClone(selection),
+        target: structuredClone(request.target), resetOnMiss: Boolean(request.resetOnMiss), startItem: structuredClone(initialItem) }],
+      stageIndex: 0, seed, rng: createRandom(seed),
+      attemptCount: 0, attempts: [], materials: new Map(), baseUnitsUsed: 1,
+      status: 'ready', reason: null };
+    simulations.set(simulationId, simulation);
+    saveSimulation(simulation);
+    return simulationView(simulation);
+  }
+  function loadSimulation(simulationId, ctx) {
+    if (simulations.has(simulationId)) return simulations.get(simulationId);
+    if (!storageDir || typeof simulationId !== 'string' || !/^craftsim-[0-9a-f-]{36}$/.test(simulationId)) return null;
+    try {
+      const saved = JSON.parse(readFileSync(join(storageDir, 'simulations', simulationId + '.json'), 'utf8'));
+      requireInput(saved.version === CRAFT_SIMULATION_VERSION && saved.simulationId === simulationId,
+        '模拟记录版本或编号无效', 409);
+      const catalog = craftCatalog(ctx, saved.initialItem, registry);
+      requireInput(catalog && revisionOf(catalog) === saved.revision, '底材或规则已更新，模拟记录不能继续', 409);
+      const actions = craftActions(catalog);
+      const action = actions.find(row => row.id === saved.actionId);
+      requireInput(action && Number.isSafeInteger(saved.seed) && saved.seed >= 0 && saved.seed <= 0xffffffff
+        && Number.isSafeInteger(saved.attemptCount) && saved.attemptCount >= 0
+        && Array.isArray(saved.attempts) && saved.attempts.length === saved.attemptCount,
+      '模拟记录内容不完整', 409);
+      const targetStatus = validateSimulationTarget(saved.target, catalog);
+      requireInput(targetStatus.status === 'available', targetStatus.reason, 409);
+      requireInput(Array.isArray(saved.stages) && saved.stages.length > 0
+        && Number.isInteger(saved.stageIndex) && saved.stageIndex >= 0 && saved.stageIndex < saved.stages.length,
+      '模拟阶段记录无效', 409);
+      for (const stage of saved.stages) {
+        requireInput(actions.some(row => row.id === stage.actionId)
+          && validateSimulationTarget(stage.target, catalog).status === 'available'
+          && validateSimulationTargetForItem(stage.target, stage.startItem).status === 'available'
+          && stage.selection && typeof stage.selection === 'object' && !Array.isArray(stage.selection),
+        '模拟阶段无法按当前规则复验', 409);
+      }
+      const simulation = { ...saved, catalog, actions, rng: createRandom(saved.seed),
+        materials: new Map(), attempts: [], item: structuredClone(saved.initialItem),
+        attemptCount: 0, baseUnitsUsed: 1, status: 'ready', reason: null, stageIndex: 0 };
+      for (const expected of saved.attempts) {
+        if (expected.stageIndex !== simulation.stageIndex) {
+          const nextStage = saved.stages[expected.stageIndex];
+          requireInput(expected.stageIndex === simulation.stageIndex + 1
+            && ['complete', 'blocked', 'pending', 'stopped'].includes(simulation.status)
+            && nextStage && digest(nextStage.startItem) === digest(simulation.item), '模拟阶段无法衔接', 409);
+          simulation.stageIndex = expected.stageIndex;
+          simulation.actionId = nextStage.actionId;
+          simulation.selection = nextStage.selection;
+          simulation.target = nextStage.target;
+          simulation.resetOnMiss = nextStage.resetOnMiss;
+          simulation.status = 'ready';
+        }
+        const result = advanceSimulationAttempt(simulation);
+        requireInput(result?.status === 'available' && result.attempt, '模拟记录无法按当前规则重放', 409);
+        const changed = Object.keys({ ...result.attempt, ...expected }).filter(key => digest(result.attempt[key]) !== digest(expected[key]));
+        requireInput(!changed.length, '模拟历史校验失败（' + changed.join(', ') + '）', 409);
+      }
+      while (simulation.stageIndex < saved.stageIndex) {
+        const nextStage = saved.stages[simulation.stageIndex + 1];
+        requireInput(['complete', 'blocked', 'pending', 'stopped'].includes(simulation.status) && nextStage
+          && digest(nextStage.startItem) === digest(simulation.item), '模拟阶段无法衔接', 409);
+        simulation.stageIndex++;
+        simulation.actionId = nextStage.actionId;
+        simulation.selection = nextStage.selection;
+        simulation.target = nextStage.target;
+        simulation.resetOnMiss = nextStage.resetOnMiss;
+        simulation.status = 'ready';
+      }
+      requireInput(digest(simulation.item) === digest(saved.item) && simulation.rng.state === saved.rngState,
+        '模拟当前装备或随机状态校验失败', 409);
+      simulation.status = saved.status;
+      simulation.reason = saved.reason;
+      simulations.set(simulationId, simulation);
+      return simulation;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      if (error.status) throw error;
+      requireInput(false, '模拟记录无法读取或复验，原文件已保留', 409);
+    }
+  }
+  function advanceSimulationAttempt(simulation) {
+    if (simulation.status === 'complete') return { status: 'complete', reason: '已到达目标节点' };
+    const stage = simulation.stages[simulation.stageIndex];
+    const action = simulation.actions.find(row => row.id === stage.actionId);
+    const before = structuredClone(simulation.item);
+    const randomState = simulation.rng.state;
+    const result = simulateCraftTrial(before, simulation.catalog, action, stage.selection, simulation.rng,
+      simulation.simulationId + ':' + simulation.stageIndex + ':' + (simulation.attemptCount + 1));
+    if (result.status !== 'available' || !result.after) {
+      simulation.rng.state = randomState;
+      simulation.status = result.status;
+      simulation.reason = result.reason ?? '本次随机结果未能通过规则校验';
+      return { status: result.status, reason: simulation.reason };
+    }
+    const auxiliaries = selectedOmens(result.selection ?? stage.selection)
+      .map(id => simulation.catalog.registry.auxiliaries[id]).filter(Boolean);
+    const materials = [
+      ...(action.role === 'step' ? [] : [{ id: action.id, names: action.names, quantity: 1 }]),
+      ...auxiliaries.map(row => ({ id: row.id,
+        names: { cn: row.cn, ...(row.tw ? { tw: row.tw } : {}), en: row.en ?? row.id.replaceAll('_', ' ') }, quantity: 1 })),
+    ];
+    for (const material of materials) {
+      const previous = simulation.materials.get(material.id);
+      if (previous) previous.quantity += material.quantity;
+      else simulation.materials.set(material.id, { ...material });
+    }
+    const hit = simulationTargetMatches(result.after, stage.target);
+    const attempt = { index: simulation.attemptCount + 1, stageIndex: simulation.stageIndex,
+      actionId: action.id, target: stage.target, before, after: structuredClone(result.after),
+      selection: result.selection, models: result.models, materials, targetHit: hit };
+    simulation.attempts.push(attempt);
+    simulation.attemptCount++;
+    simulation.item = structuredClone(result.after);
+    simulation.status = hit ? 'complete' : 'ready';
+    simulation.reason = hit ? null : null;
+    if (!hit && stage.resetOnMiss) {
+      simulation.item = structuredClone(stage.startItem);
+      simulation.baseUnitsUsed++;
+    }
+    return { status: 'available', attempt };
+  }
+  function runSimulation(simulation, request) {
+    requireInput(Object.keys(request).every(key => ['simulationId', 'limit'].includes(key)), '模拟运行请求包含未知字段');
+    const limit = request.limit ?? 50;
+    requireInput(Number.isInteger(limit) && limit >= 1 && limit <= 500, '每次模拟最多执行 500 次');
+    const startIndex = simulation.attemptCount;
+    if (simulation.status !== 'complete') simulation.status = 'ready';
+    while (simulation.attemptCount - startIndex < limit && simulation.attemptCount < 10000) {
+      const result = advanceSimulationAttempt(simulation);
+      if (result.status !== 'available' || simulation.status === 'complete') break;
+    }
+    if (simulation.attemptCount >= 10000 && simulation.status !== 'complete') {
+      simulation.status = 'stopped';
+      simulation.reason = '单个模拟最多记录 10000 次尝试';
+    }
+    saveSimulation(simulation);
+    return simulationView(simulation);
+  }
+  function nextSimulationStage(simulation, request) {
+    requireInput(Object.keys(request).every(key => ['simulationId', 'actionId', 'selection', 'target', 'resetOnMiss'].includes(key)),
+      '下一階段請求包含未知欄位');
+    requireInput(['complete', 'blocked', 'pending', 'stopped'].includes(simulation.status),
+      '只有当前阶段完成或因规则停止后才能开始下一阶段', 409);
+    requireInput(simulation.stages.length < 100, '單次模拟最多支持 100 个阶段', 422);
+    const action = simulation.actions.find(row => row.id === request.actionId);
+    requireInput(action, '当前底材没有该制作动作');
+    const selection = request.selection ?? {};
+    requireInput(selection && typeof selection === 'object' && !Array.isArray(selection)
+      && Object.keys(selection).every(key => ['omen', 'omens'].includes(key)), '随机模拟只接受辅助预兆选择，结果由模拟器抽取');
+    const readiness = evaluateCraft(simulation.item, simulation.catalog, action, selection,
+      simulation.simulationId + ':stage:' + (simulation.stageIndex + 1), false);
+    requireInput(readiness.status === 'available', readiness.reason ?? '当前装备不满足模拟动作条件', 422);
+    requireInput(request.resetOnMiss == null || typeof request.resetOnMiss === 'boolean', '失败后重置选项无效');
+    const targetStatus = validateSimulationTarget(request.target, simulation.catalog);
+    requireInput(targetStatus.status === 'available', targetStatus.reason, 422);
+    const stage = { actionId: action.id, selection: structuredClone(selection), target: structuredClone(request.target),
+      resetOnMiss: Boolean(request.resetOnMiss), startItem: structuredClone(simulation.item) };
+    const itemTargetStatus = validateSimulationTargetForItem(stage.target, stage.startItem);
+    requireInput(itemTargetStatus.status === 'available', itemTargetStatus.reason, 422);
+    simulation.stages.push(stage);
+    simulation.stageIndex++;
+    simulation.actionId = stage.actionId;
+    simulation.selection = stage.selection;
+    simulation.target = stage.target;
+    simulation.resetOnMiss = stage.resetOnMiss;
+    simulation.status = 'ready';
+    simulation.reason = null;
+    saveSimulation(simulation);
+    return simulationView(simulation);
   }
   return (operation, request, ctx) => {
     requireInput(request && typeof request === 'object', '缺少制作请求体');
@@ -449,6 +686,63 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
       persistPlan(storageDir, plan);
       cache(plan);
       return view(plan);
+    }
+    if (operation === 'simulate-start') {
+      const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry);
+      requireInput(plan, '规划不存在或已过期，请重新建立规划', 404);
+      checkState(plan, request, ctx);
+      return startSimulation(plan, request);
+    }
+    if (operation === 'simulate-run' || operation === 'simulate-resume') {
+      requireInput(Object.keys(request).every(key => operation === 'simulate-run'
+        ? ['simulationId', 'limit'].includes(key) : ['simulationId'].includes(key)), '模拟请求包含未知字段');
+      const simulation = loadSimulation(request.simulationId, ctx);
+      requireInput(simulation, '模拟不存在或已过期', 404);
+      if (operation === 'simulate-resume') return simulationView(simulation);
+      return runSimulation(simulation, request);
+    }
+    if (operation === 'simulate-next') {
+      const simulation = loadSimulation(request.simulationId, ctx);
+      requireInput(simulation, '模拟不存在或已过期', 404);
+      return nextSimulationStage(simulation, request);
+    }
+    if (operation === 'simulate-targets') {
+      requireInput(Object.keys(request).every(key => ['simulationId', 'actionId', 'operation', 'selection', 'filter'].includes(key)), '模拟目标查询包含未知字段');
+      requireInput(['add', 'remove', 'lock', 'reroll'].includes(request.operation), '模拟目标操作无效');
+      const simulation = loadSimulation(request.simulationId, ctx);
+      requireInput(simulation, '模拟不存在或已过期', 404);
+      const action = simulation.actions.find(row => row.id === request.actionId);
+      requireInput(action, '模拟目标查询缺少有效主通货', 422);
+      const filter = request.filter ?? {};
+      requireInput(filter && typeof filter === 'object' && !Array.isArray(filter)
+        && Object.keys(filter).every(key => ['query', 'statCategory', 'family', 'affixType', 'offset', 'limit'].includes(key)),
+      '模拟目标筛选条件无效');
+      listTargets(request.operation, simulation.item, simulation.catalog, filter);
+      const selection = request.selection ?? {};
+      requireInput(selection && typeof selection === 'object' && !Array.isArray(selection)
+        && Object.keys(selection).every(key => ['omen', 'omens'].includes(key)), '模拟候选只接受辅助预兆选择');
+      const evaluation = evaluateCraft(simulation.item, simulation.catalog, action, selection,
+        simulation.simulationId + ':target:' + action.id, false);
+      const eligibleIds = request.operation === 'add'
+        ? (evaluation.options ?? []).filter(row => row.status === 'available').map(row => row.id)
+        : request.operation === 'remove' ? (evaluation.impact?.removal?.candidateIds ?? [])
+          : (evaluation.targetIds ?? []);
+      const listed = request.operation === 'add'
+        ? eligibleIds.map(id => simulation.catalog.byId.get(id)).filter(Boolean)
+        : listTargets(request.operation, simulation.item, simulation.catalog, filter)
+          .filter(row => eligibleIds.includes(row.instanceId));
+      const options = listed.filter(row => matchesCraftFilter(row, filter));
+      const hasEligible = eligibleIds.length > 0;
+      const status = evaluation.status !== 'available' ? evaluation.status
+        : hasEligible ? 'available' : (evaluation.options ?? []).some(row => row.status === 'pending') ? 'pending' : 'blocked';
+      return structuredClone({ operation: request.operation, actionId: action.id,
+        snapshotId: simulation.simulationId, status,
+        requiredAdds: evaluation.requiredAdds ?? action.count ?? 1,
+        ...(!hasEligible || evaluation.status !== 'available'
+          ? { reason: evaluation.reason ?? '当前动作没有可选目标' } : {}),
+        equipmentScope: equipmentScope(simulation.item, simulation.catalog),
+        ...(request.operation === 'add' ? { sideCounts: countSides(listed) } : {}),
+        ...page(options, filter) });
     }
     const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry);
     requireInput(plan, '规划不存在或已过期，请重新建立规划', 404);

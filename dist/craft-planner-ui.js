@@ -227,6 +227,8 @@ const I18N = {
     affixSide: { '': '全部位置', prefix: '前綴', suffix: '後綴' },
     onlyAvailableOutcomes: '僅看可用結果',
     catAll: '全部類別',
+    multiCatHint: '點擊可單選，再次點擊可多選疊加',
+    multiCatSelected: n => `已多選 ${n} 類`,
     outcomeStatus: { available: '可用', pending: '待核', blocked: '不可用' },
     prevPage: '上一頁',
     nextPage: '下一頁',
@@ -240,6 +242,40 @@ const I18N = {
     previewReady: '配置已完整，可提交執行此步製作',
     applyBtn: '確認執行此步',
     applyingBtn: '提交中…',
+    simStartBtn: '啟動隨機模擬',
+    simRunBtn: '繼續抽取',
+    simHeading: '隨機生成模擬',
+    simTargetMissing: '先選擇一個明確的詞綴或裝備狀態目標。',
+    simResetLabel: '未命中後重置到本階段起始裝備',
+    simLimitLabel: '最多抽取次數',
+    simRunSummary: (count, bases) => `已抽取 ${count} 次 · 底材計數 ${bases}`,
+    simHit: '命中期望節點',
+    simMiss: '未命中，使用實際結果繼續',
+    simBlocked: '模擬停止',
+    simMaterials: '累計材料',
+    simClose: '收起模擬',
+    simNextHeading: '下一個期望節點',
+    simActionLabel: '下一步通貨',
+    simGoalType: '目標方式',
+    simGoalCount: '裝備詞綴數量',
+    simGoalSpecific: '指定詞綴或狀態',
+    simSearchTarget: '搜尋候選',
+    simTargetQuery: '搜尋詞條名稱或詞族',
+    simSelectTargets: '可接受的候選（可多選）',
+    simTargetsAny: '選中的候選作為一組，命中其中任一項即可。',
+    simTargetsAll: '多選條件會同時檢查，必須全部滿足。',
+    simTargetsAdds: count => `本次動作預計新增 ${count} 條。每個目標組內任一候選可命中，多個目標組需同時滿足。`,
+    simAddTargetGroup: '把選中候選加入目標組',
+    simNoTargetGroups: '尚未添加目標組。每組任一候選命中即可，多組需要同時滿足。',
+    simTargetGroup: '目標組',
+    simRemoveTargetGroup: '移除',
+    simTargetGroupLimit: '每阶段最多添加 6 组词缀条件。',
+    simTotalAffixes: '顯性詞綴總數',
+    simPrefixCount: '前綴數',
+    simSuffixCount: '後綴數',
+    simCarryTarget: '保留上一階段已命中的指定詞綴條件',
+    simNextBtn: '建立下一階段',
+    simOmenLabel: '辅助预兆',
     uniqueFallbackNotice: base => `暗金裝備不支援直接洗詞，已改用相同底材「${base}」為你建立空白模擬。`,
     staleResumeNotice: '上次的規劃記錄已不存在或已過期，已清除舊索引。',
     conflictResumeNotice: '底材、詞池或製作規則已更新，舊記錄無法按原規則重放，請重新建立規劃。',
@@ -625,6 +661,8 @@ const I18N = {
     affixSide: { '': '全部位置', prefix: '前缀', suffix: '后缀' },
     onlyAvailableOutcomes: '仅看可用结果',
     catAll: '全部类别',
+    multiCatHint: '点击可单选，再次点击可多选叠加',
+    multiCatSelected: n => `已选 ${n} 类`,
     outcomeStatus: { available: '可用', pending: '待核', blocked: '不可用' },
     prevPage: '上一页',
     nextPage: '下一页',
@@ -638,6 +676,40 @@ const I18N = {
     previewReady: '配置已完整，可提交执行此步制作',
     applyBtn: '确认执行此步',
     applyingBtn: '提交中…',
+    simStartBtn: '启动随机模拟',
+    simRunBtn: '继续抽取',
+    simHeading: '随机生成模拟',
+    simTargetMissing: '先选择一个明确的词缀或装备状态目标。',
+    simResetLabel: '未命中后重置到本阶段起始装备',
+    simLimitLabel: '最多抽取次数',
+    simRunSummary: (count, bases) => `已抽取 ${count} 次 · 底材计数 ${bases}`,
+    simHit: '命中期望节点',
+    simMiss: '未命中，使用实际结果继续',
+    simBlocked: '模拟停止',
+    simMaterials: '累计材料',
+    simClose: '收起模拟',
+    simNextHeading: '下一个期望节点',
+    simActionLabel: '下一步通货',
+    simGoalType: '目标方式',
+    simGoalCount: '装备词缀数量',
+    simGoalSpecific: '指定词缀或状态',
+    simSearchTarget: '搜索候选',
+    simTargetQuery: '搜索词条名称或词族',
+    simSelectTargets: '可接受的候选（可多选）',
+    simTargetsAny: '选中的候选作为一组，命中其中任意一项即可。',
+    simTargetsAll: '多选条件会同时检查，必须全部满足。',
+    simTargetsAdds: count => `本次动作预计新增 ${count} 条。每个目标组内任一候选可命中，多个目标组需同时满足。`,
+    simAddTargetGroup: '把选中候选加入目标组',
+    simNoTargetGroups: '尚未添加目标组。每组任一候选命中即可，多组需要同时满足。',
+    simTargetGroup: '目标组',
+    simRemoveTargetGroup: '移除',
+    simTargetGroupLimit: '每阶段最多添加 6 组词缀条件。',
+    simTotalAffixes: '显性词缀总数',
+    simPrefixCount: '前缀数',
+    simSuffixCount: '后缀数',
+    simCarryTarget: '保留上一阶段已命中的指定词缀条件',
+    simNextBtn: '建立下一阶段',
+    simOmenLabel: '辅助预兆',
     uniqueFallbackNotice: base => `暗金装备不支持直接洗词，已改用相同底材「${base}」为你建立空白模拟。`,
     staleResumeNotice: '上次的规划记录已不存在或已过期，已清除旧索引。',
     conflictResumeNotice: '底材、词池或制作规则已更新，旧记录无法按原规则重放，请重新建立规划。',
@@ -847,6 +919,8 @@ const I18N = {
     pathUnknown: 'Unknown distribution, no combined chance', weightRatio: 'Target weight / eligible weight', candidates: 'Candidates',
     pathNoRoll: 'The guaranteed modifier excludes exact rolls.', templatePending: 'This base still needs pool or rule review. Select another base.',
     catAny: 'All Categories',
+    multiCatHint: 'Click to toggle single or multi-select',
+    multiCatSelected: n => `${n} selected`,
     rarityLabel: 'Rarity',
     ilvlLabel: 'Item Level',
     allSubtypes: 'All Subtypes',
@@ -1029,6 +1103,40 @@ const I18N = {
     previewReady: 'Configuration complete — ready to apply',
     applyBtn: 'Apply Craft Step',
     applyingBtn: 'Applying…',
+    simStartBtn: 'Start Random Simulation',
+    simRunBtn: 'Continue Rolling',
+    simHeading: 'Random Crafting Simulation',
+    simTargetMissing: 'Select a specific affix or item-state target first.',
+    simResetLabel: 'Reset to this stage’s starting item after a miss',
+    simLimitLabel: 'Maximum rolls',
+    simRunSummary: (count, bases) => `${count} rolls · ${bases} base item(s) counted`,
+    simHit: 'Target reached',
+    simMiss: 'Target missed, continue from the actual result',
+    simBlocked: 'Simulation stopped',
+    simMaterials: 'Materials used',
+    simClose: 'Close simulation',
+    simNextHeading: 'Next Expected State',
+    simActionLabel: 'Next currency',
+    simGoalType: 'Goal type',
+    simGoalCount: 'Affix counts',
+    simGoalSpecific: 'Specific modifier or state',
+    simSearchTarget: 'Search candidates',
+    simTargetQuery: 'Search modifier or family',
+    simSelectTargets: 'Accepted candidates (multi-select)',
+    simTargetsAny: 'Selected candidates form one group. Any option in the group can count as a hit.',
+    simTargetsAll: 'Selected conditions are checked together and must all be met.',
+    simTargetsAdds: count => `This action adds ${count} modifier(s). Any candidate in each group can hit, and all groups must be met.`,
+    simAddTargetGroup: 'Add selected candidates as a target group',
+    simNoTargetGroups: 'No target groups added. Any candidate within a group can hit, and all groups must be met.',
+    simTargetGroup: 'Target group',
+    simRemoveTargetGroup: 'Remove',
+    simTargetGroupLimit: 'A stage can contain at most 6 modifier groups.',
+    simTotalAffixes: 'Total explicit affixes',
+    simPrefixCount: 'Prefix count',
+    simSuffixCount: 'Suffix count',
+    simCarryTarget: 'Keep the previous stage’s hit modifier conditions',
+    simNextBtn: 'Create next stage',
+    simOmenLabel: 'Auxiliary omen',
     uniqueFallbackNotice: base => `Unique items cannot be modified directly. Started a blank "${base}" craft instead.`,
     staleResumeNotice: 'Previous saved plan no longer exists on the server and was cleared.',
     conflictResumeNotice: 'Base, mod pool, or rules changed since this plan was created. Please start a fresh plan.',
@@ -1383,7 +1491,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let templateSeq = 0;
   let templateTimer;
   let baseOffset = 0;
-  let templateFilter = { query: '', affixType: '', statCategory: '', offset: 0, limit: 24 };
+  let templateFilter = { query: '', affixType: '', statCategory: '', statCategories: [], offset: 0, limit: 24 };
   let applying = false;
 
   let centerMode = 'targets';
@@ -1448,6 +1556,19 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let historyAllFrames = [];
   let historyOffset = 0;
   let historySeq = 0;
+  let simulationData = null;
+  let simulationBusy = false;
+  let simulationSeq = 0;
+  let simulationActionId = '';
+  let simulationTargetRows = [];
+  let simulationTargetGroups = [];
+  let simulationTargetOperation = '';
+  let simulationTargetRequiredAdds = 1;
+  let simulationTargetQuery = '';
+  let simulationNextOmenId = '';
+  let simulationCarryTarget = true;
+  let simulationNextResetOnMiss = null;
+  let simulationGoalMode = 'specific';
   let compareFromId = '';
   let compareToId = '';
   let compareData = null;
@@ -1660,6 +1781,248 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+  }
+
+  function simulationTargetFromCurrent() {
+    const target = chosenTarget;
+    const selectedAdds = selection.adds || [];
+    if (target?.operation === 'add') {
+      if (selectedAdds.length) {
+        const requiredAffixes = selectedAdds.map(selected => {
+          const criterion = { outcomeIds: [selected.id],
+            affixType: selectedRowsMeta.get(selected.id)?.affixType ?? target.row?.affixType };
+          if (selected?.goal?.targetRange && Number.isInteger(selected.goal.component ?? 0)) {
+            const row = selectedRowsMeta.get(selected.id);
+            if (row?.ranges?.length) {
+              criterion.valueRanges = row.ranges.map((range, component) => component === (selected.goal.component ?? 0)
+                ? [...selected.goal.targetRange] : [...range]);
+            }
+          } else if (selected?.values?.length) {
+            criterion.valueRanges = selected.values.map(value => [value, value]);
+          }
+          return criterion;
+        });
+        return { requiredAffixes };
+      }
+      const variantIds = new Set((target.row?.variants || []).map(row => row.id));
+      const availableIds = (outcomesData?.options || []).filter(row => row.status === 'available'
+        && variantIds.has(row.id)).map(row => row.id);
+      if (!availableIds.length) return null;
+      return { requiredAffixes: [{ outcomeIds: availableIds, affixType: target.row?.affixType }] };
+    }
+    if (target?.operation === 'remove' && target.row?.instanceId) return { absentInstanceIds: [target.row.instanceId] };
+    if (target?.operation === 'lock' && target.row?.instanceId) {
+      return { requiredAffixes: [{ instanceIds: [target.row.instanceId], affixType: target.row.affixType, fractured: true }] };
+    }
+    if (target?.operation === 'reroll' && target.row?.instanceId && selection.rolls?.[target.row.instanceId]) {
+      return { requiredAffixes: [{ instanceIds: [target.row.instanceId], affixType: target.row.affixType,
+        valueRanges: selection.rolls[target.row.instanceId].map(value => [value, value]) }] };
+    }
+    if (selectedActionMeta?.kind === 'fracture' && selection.targetId) {
+      const row = plan?.item.affixes.find(mod => mod.instanceId === selection.targetId);
+      return row ? { requiredAffixes: [{ instanceIds: [row.instanceId], affixType: row.affixType, fractured: true }] } : null;
+    }
+    if (selectedActionMeta?.kind === 'remove') {
+      const ids = selection.removeIds || (selection.removeId ? [selection.removeId] : []);
+      return ids.length ? { absentInstanceIds: ids } : null;
+    }
+    if (selectedAdds.length) return { requiredAffixes: selectedAdds.map(row => ({ outcomeIds: [row.id] })) };
+    return null;
+  }
+
+  async function runSimulationBatch(limit) {
+    if (!simulationData || simulationBusy) return;
+    simulationBusy = true;
+    const seq = ++simulationSeq;
+    renderSimulationPanel();
+    try {
+      const result = await craftCall('simulate-run', { simulationId: simulationData.simulationId, limit });
+      if (seq !== simulationSeq) return;
+      simulationData = result;
+      renderSimulationPanel();
+    } catch (error) {
+      if (seq === simulationSeq) setLocalNotice(error?.message || '隨機模擬失敗', 'error');
+    } finally {
+      simulationBusy = false;
+      renderSimulationPanel();
+    }
+  }
+
+  async function startSimulationFromCurrent() {
+    if (!plan || !selectedActionId || simulationBusy) return;
+    const target = simulationTargetFromCurrent();
+    if (!target) {
+      setLocalNotice(ui().simTargetMissing, 'warn');
+      return;
+    }
+    simulationBusy = true;
+    const seq = ++simulationSeq;
+    renderSimulationPanel();
+    try {
+      const started = await craftCall('simulate-start', { ...tokenPayload(), actionId: selectedActionId,
+        selection: omenSelectionPayload(), target,
+        resetOnMiss: selectedActionMeta?.kind === 'fracture' });
+      if (seq !== simulationSeq) return;
+      simulationData = started;
+      try { localStorage.setItem('poe2.crafting.activeSimulation', started.simulationId); } catch { /* optional */ }
+      renderSimulationPanel();
+      const result = await craftCall('simulate-run', { simulationId: started.simulationId,
+        limit: Number(root.querySelector('#craft-sim-limit')?.value) || 100 });
+      if (seq !== simulationSeq) return;
+      simulationData = result;
+      renderSimulationPanel();
+    } catch (error) {
+      if (seq === simulationSeq) setLocalNotice(error?.message || '無法啟動隨機模擬', 'error');
+    } finally {
+      simulationBusy = false;
+      renderSimulationPanel();
+    }
+  }
+
+  async function restoreActiveSimulation() {
+    if (simulationData) return;
+    let id = '';
+    try { id = localStorage.getItem('poe2.crafting.activeSimulation') || ''; } catch { /* optional */ }
+    if (!id) return;
+    const seq = ++simulationSeq;
+    try {
+      const result = await craftCall('simulate-resume', { simulationId: id });
+      if (seq !== simulationSeq) return;
+      simulationData = result;
+      renderSimulationPanel();
+    } catch {
+      try { localStorage.removeItem('poe2.crafting.activeSimulation'); } catch { /* optional */ }
+    }
+  }
+
+  function simulationTargetOperationFor(action) {
+    if (action?.kind === 'fracture') return 'lock';
+    if (action?.kind === 'remove') return 'remove';
+    if (action?.kind === 'divine') return 'reroll';
+    if (['corrupt', 'double'].includes(action?.kind)) return '';
+    return 'add';
+  }
+
+  async function searchSimulationTargets() {
+    if (!simulationData || !simulationActionId) return;
+    simulationTargetQuery = root.querySelector('#craft-sim-target-query')?.value?.trim() || '';
+    const omenId = root.querySelector('#craft-sim-next-omen')?.value || simulationNextOmenId;
+    simulationNextOmenId = omenId;
+    const action = simulationData.actions.find(row => row.id === simulationActionId);
+    simulationTargetOperation = simulationTargetOperationFor(action);
+    if (!simulationTargetOperation) return;
+    const seq = ++simulationSeq;
+    simulationBusy = true;
+    renderSimulationPanel();
+    try {
+      const result = await craftCall('simulate-targets', { simulationId: simulationData.simulationId,
+        actionId: simulationActionId, operation: simulationTargetOperation,
+        ...(omenId ? { selection: { omen: omenId } } : {}),
+        filter: { query: simulationTargetQuery, limit: 100, offset: 0 } });
+      if (seq !== simulationSeq) return;
+      simulationTargetRows = result.options || [];
+      simulationTargetRequiredAdds = result.requiredAdds ?? action.count ?? 1;
+    } catch (error) {
+      if (seq === simulationSeq) setLocalNotice(error?.message || '读取模拟目标候选失败', 'error');
+    } finally {
+      simulationBusy = false;
+      renderSimulationPanel();
+    }
+  }
+
+  function addSimulationTargetGroup() {
+    const carried = simulationCarryTarget ? simulationData?.target?.requiredAffixes?.length ?? 0 : 0;
+    if (carried + simulationTargetGroups.length >= 6) return setLocalNotice(ui().simTargetGroupLimit, 'warn');
+    const selected = [...(root.querySelector('#craft-sim-target-select')?.selectedOptions || [])]
+      .map(option => simulationTargetRows.find(row => row.id === option.value)).filter(Boolean);
+    if (!selected.length) return setLocalNotice(ui().simTargetMissing, 'warn');
+    const criterion = { outcomeIds: selected.map(row => row.id) };
+    const sides = [...new Set(selected.map(row => row.affixType).filter(Boolean))];
+    if (sides.length === 1) criterion.affixType = sides[0];
+    const names = selected.map(row => `${row.affixType === 'prefix' ? '前缀' : row.affixType === 'suffix' ? '后缀' : ''} ${row.tier ? 'T' + row.tier + ' · ' : ''}${row.templates?.[lang()] || row.templates?.cn || row.templates?.en || row.id}`);
+    simulationTargetGroups.push({ criterion, label: names.join(' / ') });
+    renderSimulationPanel();
+  }
+
+  function removeSimulationTargetGroup(index) {
+    simulationTargetGroups.splice(index, 1);
+    renderSimulationPanel();
+  }
+
+  async function startNextSimulationStage() {
+    if (!simulationData || simulationBusy) return;
+    const actionId = root.querySelector('#craft-sim-next-action')?.value || '';
+    const action = simulationData.actions.find(row => row.id === actionId);
+    const mode = root.querySelector('#craft-sim-goal-type')?.value || 'specific';
+    if (!action) return setLocalNotice(ui().simTargetMissing, 'warn');
+    const carry = root.querySelector('#craft-sim-carry-target')?.checked;
+    const omenId = root.querySelector('#craft-sim-next-omen')?.value || simulationNextOmenId;
+    const resetOnMiss = Boolean(root.querySelector('#craft-sim-reset')?.checked);
+    const target = {};
+    if (carry) {
+      target.requiredAffixes = (simulationData.target?.requiredAffixes || []).map(row => structuredClone(row));
+      if (simulationData.target?.absentInstanceIds?.length) target.absentInstanceIds = [...simulationData.target.absentInstanceIds];
+    }
+    if (mode === 'count') {
+      const total = root.querySelector('#craft-sim-affix-count')?.value;
+      const prefix = root.querySelector('#craft-sim-prefix-count')?.value;
+      const suffix = root.querySelector('#craft-sim-suffix-count')?.value;
+      if (total !== '') target.affixCount = Number(total);
+      const counts = {};
+      if (prefix !== '') counts.prefix = Number(prefix);
+      if (suffix !== '') counts.suffix = Number(suffix);
+      if (Object.keys(counts).length) target.affixCounts = counts;
+    } else {
+      const select = root.querySelector('#craft-sim-target-select');
+      const selected = [...(select?.selectedOptions || [])].map(option => simulationTargetRows.find(row => row.id === option.value)).filter(Boolean);
+      const operation = simulationTargetOperationFor(action);
+      if (operation === 'add') {
+        if (!simulationTargetGroups.length && !selected.length) return setLocalNotice(ui().simTargetMissing, 'warn');
+        const selectedCriteria = simulationTargetGroups.length
+          ? simulationTargetGroups.map(group => structuredClone(group.criterion))
+          : [{ outcomeIds: selected.map(row => row.id) }];
+        target.requiredAffixes = [...(target.requiredAffixes || []), ...selectedCriteria];
+      } else if (operation === 'lock') {
+        if (!selected.length) return setLocalNotice(ui().simTargetMissing, 'warn');
+        target.requiredAffixes = [...(target.requiredAffixes || []), {
+          instanceIds: selected.map(row => row.instanceId), fractured: true,
+        }];
+      } else if (operation === 'remove') {
+        if (!selected.length) return setLocalNotice(ui().simTargetMissing, 'warn');
+        target.absentInstanceIds = [...new Set([...(target.absentInstanceIds || []), ...selected.map(row => row.instanceId)])];
+      } else if (operation === 'reroll') {
+        if (!selected.length) return setLocalNotice(ui().simTargetMissing, 'warn');
+        target.requiredAffixes = [...(target.requiredAffixes || []), ...selected.map(row => ({
+          instanceIds: [row.instanceId], affixType: row.affixType,
+          valueRanges: (row.values || []).map(value => [value, value]),
+        }))];
+      }
+    }
+    simulationBusy = true;
+    renderSimulationPanel();
+    const seq = ++simulationSeq;
+    try {
+      const next = await craftCall('simulate-next', { simulationId: simulationData.simulationId,
+        actionId, target, ...(omenId ? { selection: { omen: omenId } } : {}),
+        resetOnMiss });
+      if (seq !== simulationSeq) return;
+      simulationData = next;
+      simulationTargetRows = [];
+      simulationTargetGroups = [];
+      simulationActionId = '';
+      simulationTargetOperation = '';
+      simulationTargetQuery = '';
+      simulationTargetRequiredAdds = 1;
+      simulationNextOmenId = '';
+      simulationNextResetOnMiss = null;
+      simulationCarryTarget = true;
+      renderSimulationPanel();
+    } catch (error) {
+      if (seq === simulationSeq) setLocalNotice(error?.message || '建立随机模拟下一阶段失败', 'error');
+    } finally {
+      simulationBusy = false;
+      renderSimulationPanel();
+    }
   }
 
   function getSelectedOmenIds() {
@@ -2771,7 +3134,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   }
 
   function resetTemplateFilters() {
-    templateFilter = { ...templateFilter, query: '', affixType: '', statCategory: '', offset: 0 };
+    templateFilter = { ...templateFilter, query: '', affixType: '', statCategory: '', statCategories: [], offset: 0 };
     const input = root.querySelector('#craft-template-search');
     if (input) input.value = '';
   }
@@ -2882,7 +3245,11 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       children.push(caps);
     }
     if (error) children.push(make('div', 'craft-preview-reason is-blocked', error));
-    if (!templateRows.length) children.push(make('p', 'craft-empty-hint', t.template.empty));
+    if (!templateRows.length) {
+      const emptyBox = make('div', 'craft-template-empty-box');
+      emptyBox.append(make('p', 'craft-empty-hint', t.template.empty));
+      children.push(emptyBox);
+    }
     for (const [index, row] of templateRows.entries()) {
       const mod = make('div', 'craft-template-existing');
       const controls = make('div', 'craft-template-controls');
@@ -2946,18 +3313,39 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       return refreshTemplate();
     };
     const sides = sideTabs(templateFilter.affixType, data.sideCounts, affixType => change({ affixType }));
-    const cats = make('select', 'craft-template-category');
-    cats.setAttribute('aria-label', t.catAll);
-    const all = make('option', '', t.catAll);
-    all.value = '';
-    cats.append(all);
+    const selectedCats = [...new Set([...(templateFilter.statCategories ?? []), ...(templateFilter.statCategory ? [templateFilter.statCategory] : [])].filter(Boolean))];
+    const catWrap = make('div', 'craft-template-facet-wrap');
+    const catHead = make('div', 'craft-template-facet-head');
+    catHead.append(
+      make('span', '', selectedCats.length ? (t.multiCatSelected?.(selectedCats.length) || `${selectedCats.length}`) : (t.multiCatHint || '')),
+    );
+    const catBar = make('div', 'craft-cat-facets craft-template-facets');
+    catBar.setAttribute('role', 'group');
+    catBar.setAttribute('aria-label', t.catAll);
+    const setCats = nextCats => {
+      const clean = [...new Set(nextCats.filter(Boolean))];
+      return change({ statCategory: clean.length === 1 ? clean[0] : '', statCategories: clean });
+    };
+    const allBtn = make('button', 'craft-pill-btn' + (!selectedCats.length ? ' active' : ''), t.catAll);
+    allBtn.type = 'button';
+    allBtn.setAttribute('aria-pressed', String(!selectedCats.length));
+    allBtn.addEventListener('click', () => setCats([]));
+    catBar.append(allBtn);
     for (const cat of data.categories) {
-      const opt = make('option', '', pick(cat.labels) + ' (' + cat.count + ')');
-      opt.value = cat.id;
-      cats.append(opt);
+      const isSelected = selectedCats.includes(cat.id);
+      const btn = make('button', 'craft-pill-btn' + (isSelected ? ' active' : ''), `${pick(cat.labels, cat.id)} (${cat.count})`);
+      btn.type = 'button';
+      btn.dataset.templateCategory = cat.id;
+      btn.setAttribute('aria-pressed', String(isSelected));
+      btn.addEventListener('click', () => {
+        const next = isSelected
+          ? selectedCats.filter(id => id !== cat.id)
+          : [...selectedCats, cat.id];
+        return setCats(next);
+      });
+      catBar.append(btn);
     }
-    cats.value = templateFilter.statCategory;
-    cats.addEventListener('change', () => change({ statCategory: cats.value }));
+    catWrap.append(catHead, catBar);
     const list = make('div', 'craft-template-scroll');
     for (const row of data.options) {
       const button = make('button', 'craft-template-option');
@@ -2973,7 +3361,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       list.append(button);
     }
     if (!data.total) list.append(make('p', 'craft-empty-hint', starterRarity === 'normal' ? t.template.normal : t.noMatches));
-    zone.replaceChildren(sides, cats, templatePager(data.offset, data.limit, data.total, offset => change({ offset })), list);
+    zone.replaceChildren(sides, catWrap, templatePager(data.offset, data.limit, data.total, offset => change({ offset })), list);
   }
 
   async function refreshTemplate() {
@@ -3003,10 +3391,13 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         renderTemplateSelection(null, data.status === 'pending' ? ui().templatePending : data.reason);
         return;
       }
-      if ((templateFilter.statCategory && !data.categories.some(c => c.id === templateFilter.statCategory))
+      const validCatIds = new Set(data.categories.map(c => c.id));
+      const prevCats = [...new Set([...(templateFilter.statCategories ?? []), ...(templateFilter.statCategory ? [templateFilter.statCategory] : [])].filter(Boolean))];
+      const nextCats = prevCats.filter(id => validCatIds.has(id));
+      if (nextCats.length !== prevCats.length
         || (templateFilter.affixType && !data.sideCounts[templateFilter.affixType] && data.sideCounts.prefix + data.sideCounts.suffix)
         || (data.offset && data.offset >= data.total)) {
-        Object.assign(templateFilter, { statCategory: '', affixType: '', offset: 0 });
+        Object.assign(templateFilter, { statCategory: nextCats.length === 1 ? nextCats[0] : '', statCategories: nextCats, affixType: '', offset: 0 });
         return refreshTemplate();
       }
       renderTemplateOptions(data);
@@ -3023,18 +3414,20 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const editor = make('div', 'craft-template-editor');
     editor.id = 'craft-template-editor';
     const columns = make('div', 'craft-template-columns');
-    const column = (title, id) => {
+    const column = (stepNum, title, id) => {
       const panel = make('div', 'craft-template-column');
-      panel.append(make('h4', '', title));
+      const colHead = make('div', 'craft-template-col-head');
+      colHead.append(make('span', 'craft-tpl-step', String(stepNum)), make('h4', '', title));
+      panel.append(colHead);
       const zone = make('div', 'craft-template-zone');
       zone.id = id;
       columns.append(panel);
       return { panel, zone };
     };
-    const bases = column(t.template.bases, 'craft-template-bases');
+    const bases = column(1, t.template.bases, 'craft-template-bases');
     bases.panel.append(bases.zone);
-    const mods = column(t.template.mods, 'craft-template-options');
-    const search = make('input');
+    const mods = column(2, t.template.mods, 'craft-template-options');
+    const search = make('input', 'craft-search-input');
     search.type = 'search';
     search.id = 'craft-template-search';
     search.placeholder = t.outcomeSearchPh;
@@ -3048,7 +3441,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       templateTimer = setTimeout(refreshTemplate, 140);
     });
     mods.panel.append(search, mods.zone);
-    const selected = column(t.template.title, 'craft-template-selected');
+    const selected = column(3, t.template.title, 'craft-template-selected');
     const error = make('div', 'craft-preview-reason is-blocked', t.template.values);
     error.id = 'craft-template-error';
     error.hidden = true;
@@ -3202,7 +3595,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const metaLabel = root.querySelector('#craft-rules-meta');
     if (undoBtn) undoBtn.disabled = !plan?.canUndo;
     if (redoBtn) redoBtn.disabled = !plan?.canRedo;
-    if (stepBadge) stepBadge.textContent = plan ? t.stepLabel(plan.stepCount ?? 0) : '';
+    if (stepBadge) {
+      stepBadge.textContent = plan ? t.stepLabel(plan.stepCount ?? 0) : '';
+      stepBadge.hidden = !plan;
+    }
     if (copyIdBtn) copyIdBtn.hidden = !plan?.planId || centerMode === 'targets';
     if (metaLabel) {
       metaLabel.textContent = plan?.rules
@@ -5000,6 +5396,12 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     applyBtn.disabled = !previewData.complete || !previewData.previewId || applying || goalViolations.length > 0 || targetMismatch;
     applyBtn.addEventListener('click', applyStep);
     inner.append(applyBtn);
+    const simTarget = simulationTargetFromCurrent();
+    const simButton = make('button', 'button craft-simulation-start-btn', t.simStartBtn);
+    simButton.type = 'button';
+    simButton.disabled = !selectedActionId || !simTarget || simulationBusy;
+    simButton.addEventListener('click', startSimulationFromCurrent);
+    inner.append(simButton);
 
     box.replaceChildren(inner);
     renderStepper();
@@ -5020,6 +5422,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     rulesMeta.hidden = true;
     rulesMeta.id = 'craft-rules-meta';
     const stepBadge = make('span', 'setup-badge', '');
+    stepBadge.hidden = true;
     stepBadge.id = 'craft-step-badge';
     const undoBtn = make('button', 'button', t.undoBtn);
     undoBtn.id = 'craft-undo-btn';
@@ -5183,6 +5586,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     stepperBar.id = 'craft-stepper';
     stepperBar.hidden = true;
 
+    const simulationPanel = make('section', 'panel craft-simulation-panel');
+    simulationPanel.id = 'craft-simulation-panel';
+    simulationPanel.hidden = true;
+
     const grid = make('div', 'craft-workbench');
     const itemPanel = make('article', 'panel craft-panel craft-item-panel');
     itemPanel.id = 'craft-item-card';
@@ -5209,7 +5616,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     matPopover.hidden = true;
 
     bindPopoverDismiss();
-    root.replaceChildren(head, starterBar, materialsBar, noticeEl, stepperBar, grid, historyPanel, matPopover);
+    root.replaceChildren(head, starterBar, materialsBar, noticeEl, stepperBar, simulationPanel, grid, historyPanel, matPopover);
   }
 
   function bindPopoverDismiss() {
@@ -5593,6 +6000,206 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       return pill;
     });
     bar.replaceChildren(make('span', 'craft-field-label', t.materialsTotalHeading), ...chips);
+  }
+
+  function renderSimulationPanel() {
+    const panel = root.querySelector('#craft-simulation-panel');
+    if (!panel) return;
+    panel.hidden = !simulationData;
+    if (!simulationData) { panel.replaceChildren(); return; }
+    const t = ui();
+    const title = make('h3', 'craft-panel-heading', t.simHeading);
+    const heading = make('div', 'craft-simulation-heading');
+    heading.append(title, make('span', `craft-status-badge is-${simulationData.status}`,
+      simulationData.status === 'complete' ? t.simHit : ['blocked', 'pending', 'stopped'].includes(simulationData.status) ? t.simBlocked : t.simMiss));
+    const close = make('button', 'button craft-mini-btn', t.simClose);
+    close.type = 'button';
+    close.addEventListener('click', () => {
+      simulationSeq++;
+      simulationData = null;
+      try { localStorage.removeItem('poe2.crafting.activeSimulation'); } catch { /* optional */ }
+      renderSimulationPanel();
+    });
+    heading.append(close);
+    const summary = make('p', 'craft-counts-line', t.simRunSummary(simulationData.attemptCount, simulationData.baseUnitsUsed));
+    const itemCard = renderSnapshotMiniCard(simulationData.item, { role: 'after', cornerLabel: `i${simulationData.stageIndex + 1}` });
+    itemCard.classList.add('craft-simulation-result-card');
+    const materials = make('div', 'craft-simulation-materials');
+    materials.append(make('strong', '', t.simMaterials));
+    for (const material of simulationData.materialTotals || []) {
+      const pill = make('span', 'craft-material-pill');
+      pill.append(makeMaterialIcon(material, 'xs'), make('span', '', `${pick(material.names, material.id)} ×${material.quantity}`));
+      materials.append(pill);
+    }
+    if (!simulationData.materialTotals?.length) materials.append(make('span', 'craft-empty-hint', '—'));
+    const log = make('div', 'craft-simulation-attempts');
+    for (const attempt of (simulationData.attempts || []).slice(-20)) {
+      const row = make('article', 'craft-simulation-attempt' + (attempt.targetHit ? ' is-hit' : ''));
+      const label = make('strong', '', `#${attempt.index} · ${attempt.targetHit ? t.simHit : t.simMiss}`);
+      row.append(label);
+      const beforeIds = new Set([...(attempt.before.affixes || []), ...(attempt.before.implicits || [])].map(mod => mod.instanceId));
+      const afterIds = new Set([...(attempt.after.affixes || []), ...(attempt.after.implicits || [])].map(mod => mod.instanceId));
+      const changes = make('div', 'craft-simulation-attempt-diff');
+      for (const mod of [...(attempt.before.affixes || []), ...(attempt.before.implicits || [])]) {
+        if (!afterIds.has(mod.instanceId)) changes.append(make('span', 'craft-diff-line is-removed', '− ' + (pickLines(mod.linesByLang, mod.lines, mod.text).join(' / ') || mod.instanceId)));
+      }
+      for (const mod of [...(attempt.after.affixes || []), ...(attempt.after.implicits || [])]) {
+        if (!beforeIds.has(mod.instanceId)) changes.append(make('span', 'craft-diff-line is-added', '+ ' + (pickLines(mod.linesByLang, mod.lines, mod.text).join(' / ') || mod.instanceId)));
+        else {
+          const before = [...(attempt.before.affixes || []), ...(attempt.before.implicits || [])].find(row => row.instanceId === mod.instanceId);
+          if (before && JSON.stringify(before.values) !== JSON.stringify(mod.values)) changes.append(make('span', 'craft-diff-line is-changed', '~ ' + (pickLines(mod.linesByLang, mod.lines, mod.text).join(' / ') || mod.instanceId)));
+        }
+      }
+      if (!changes.childNodes.length) changes.append(make('span', 'craft-empty-hint', '—'));
+      row.append(changes);
+      const models = (attempt.models || []).map(model => model.status === 'estimated'
+        ? '≈ ' + formatPct(model.probability) : model.status === 'known' && Number.isFinite(model.probability)
+          ? formatPct(model.probability) : t.prob.goalPending);
+      if (models.length) row.append(make('small', 'craft-simulation-models', models.join(' · ')));
+      log.append(row);
+    }
+    const actions = make('div', 'craft-simulation-controls');
+    const limitLabel = make('label', 'craft-simulation-limit-label');
+    limitLabel.append(make('span', '', t.simLimitLabel));
+    const limit = make('input');
+    limit.id = 'craft-sim-limit'; limit.type = 'number'; limit.min = '1'; limit.max = '500'; limit.value = '100';
+    limitLabel.append(limit);
+    actions.append(limitLabel);
+    if (simulationData.status === 'ready' && !simulationBusy) {
+      const run = make('button', 'button primary', t.simRunBtn);
+      run.type = 'button'; run.addEventListener('click', () => runSimulationBatch(Number(limit.value) || 100));
+      actions.append(run);
+    }
+    let nextStage = '';
+    if (['complete', 'blocked', 'pending', 'stopped'].includes(simulationData.status)) {
+      const builder = make('div', 'craft-simulation-next-stage');
+      builder.append(make('h4', '', t.simNextHeading));
+      const actionLabel = make('label', 'craft-simulation-stage-field');
+      actionLabel.append(make('span', '', t.simActionLabel));
+      const actionSelect = make('select');
+      actionSelect.id = 'craft-sim-next-action';
+      actionSelect.append(make('option', '', '—'));
+      for (const action of simulationData.actions || []) {
+        const option = make('option', '', `${pick(action.names, action.id)} · ${action.id}`);
+        option.value = action.id;
+        actionSelect.append(option);
+      }
+      if (simulationActionId && simulationData.actions.some(row => row.id === simulationActionId)) actionSelect.value = simulationActionId;
+      actionSelect.addEventListener('change', () => {
+        simulationActionId = actionSelect.value;
+        simulationTargetRows = [];
+        simulationTargetGroups = [];
+        simulationTargetQuery = '';
+        simulationNextOmenId = '';
+        simulationTargetRequiredAdds = 1;
+        simulationNextResetOnMiss = simulationData.actions.find(row => row.id === simulationActionId)?.kind === 'fracture';
+        simulationTargetOperation = simulationTargetOperationFor(simulationData.actions.find(row => row.id === simulationActionId));
+        renderSimulationPanel();
+      });
+      actionLabel.append(actionSelect);
+      builder.append(actionLabel);
+
+      const goalLabel = make('label', 'craft-simulation-stage-field');
+      goalLabel.append(make('span', '', t.simGoalType));
+      const goalType = make('select');
+      goalType.id = 'craft-sim-goal-type';
+      for (const [value, text] of [['specific', t.simGoalSpecific], ['count', t.simGoalCount]]) {
+        const option = make('option', '', text); option.value = value; goalType.append(option);
+      }
+      goalType.value = simulationGoalMode;
+      goalType.addEventListener('change', () => { simulationGoalMode = goalType.value; renderSimulationPanel(); });
+      goalLabel.append(goalType);
+      builder.append(goalLabel);
+
+      if (simulationGoalMode === 'count') {
+        const counts = make('div', 'craft-simulation-count-fields');
+        for (const [id, labelText] of [['craft-sim-affix-count', t.simTotalAffixes], ['craft-sim-prefix-count', t.simPrefixCount], ['craft-sim-suffix-count', t.simSuffixCount]]) {
+          const field = make('label', 'craft-simulation-stage-field');
+          field.append(make('span', '', labelText));
+          const input = make('input'); input.id = id; input.type = 'number'; input.min = '0'; input.max = '12'; input.placeholder = '—';
+          field.append(input); counts.append(field);
+        }
+        builder.append(counts);
+      } else if (simulationActionId && simulationTargetOperation) {
+        const searchRow = make('div', 'craft-simulation-search-row');
+        const query = make('input'); query.id = 'craft-sim-target-query'; query.type = 'search';
+        query.placeholder = t.simTargetQuery; query.value = simulationTargetQuery;
+        query.addEventListener('input', () => { simulationTargetQuery = query.value; });
+        const search = make('button', 'button craft-mini-btn', t.simSearchTarget); search.type = 'button';
+        search.disabled = simulationBusy;
+        search.addEventListener('click', searchSimulationTargets);
+        searchRow.append(query, search);
+        builder.append(searchRow);
+        const targetsLabel = make('label', 'craft-simulation-stage-field');
+        targetsLabel.append(make('span', '', t.simSelectTargets));
+        const targetSelect = make('select');
+        targetSelect.id = 'craft-sim-target-select'; targetSelect.multiple = true; targetSelect.size = 5;
+        for (const row of simulationTargetRows) {
+          const name = row.templates?.[lang()] || row.templates?.cn || row.templates?.en || row.lines?.join(' / ') || row.id;
+          const option = make('option', '', `${row.affixType === 'prefix' ? '前缀' : row.affixType === 'suffix' ? '后缀' : ''} ${row.tier ? 'T' + row.tier + ' · ' : ''}${name}`);
+          option.value = row.id; targetSelect.append(option);
+        }
+        targetsLabel.append(targetSelect);
+        const acceptsAny = simulationTargetOperation === 'lock';
+        const hint = simulationTargetOperation === 'add' ? t.simTargetsAdds(simulationTargetRequiredAdds)
+          : acceptsAny ? t.simTargetsAny : t.simTargetsAll;
+        targetsLabel.append(make('small', 'craft-simulation-target-hint', hint));
+        builder.append(targetsLabel);
+        if (simulationTargetOperation === 'add') {
+          const groups = make('div', 'craft-simulation-target-groups');
+          groups.append(make('small', '', simulationTargetGroups.length ? t.simTargetsAll : t.simNoTargetGroups));
+          simulationTargetGroups.forEach((group, index) => {
+            const groupRow = make('div', 'craft-simulation-target-group');
+            groupRow.append(make('span', '', `${t.simTargetGroup} ${index + 1} · ${group.label}`));
+            const remove = make('button', 'button craft-mini-btn', t.simRemoveTargetGroup);
+            remove.type = 'button';
+            remove.addEventListener('click', () => removeSimulationTargetGroup(index));
+            groupRow.append(remove);
+            groups.append(groupRow);
+          });
+          const addGroup = make('button', 'button craft-mini-btn', t.simAddTargetGroup);
+          addGroup.type = 'button';
+          addGroup.disabled = simulationBusy;
+          addGroup.addEventListener('click', addSimulationTargetGroup);
+          groups.append(addGroup);
+          builder.append(groups);
+        }
+      }
+
+      const omenLabel = make('label', 'craft-simulation-stage-field');
+      omenLabel.append(make('span', '', t.simOmenLabel));
+      const omenSelect = make('select'); omenSelect.id = 'craft-sim-next-omen';
+      omenSelect.append(make('option', '', '—'));
+      const nextAction = simulationData.actions.find(row => row.id === simulationActionId);
+      for (const omen of (simulationData.omens || []).filter(row => !nextAction || row.actionIds?.includes(nextAction.id))) {
+        const option = make('option', '', pick(omen.names, omen.id)); option.value = omen.id; omenSelect.append(option);
+      }
+      omenSelect.value = simulationNextOmenId;
+      omenSelect.addEventListener('change', () => {
+        simulationNextOmenId = omenSelect.value;
+        simulationTargetRows = [];
+        simulationTargetGroups = [];
+        simulationTargetRequiredAdds = 1;
+        renderSimulationPanel();
+      });
+      omenLabel.append(omenSelect); builder.append(omenLabel);
+
+      const carryLabel = make('label', 'craft-simulation-check');
+      const carry = make('input'); carry.id = 'craft-sim-carry-target'; carry.type = 'checkbox'; carry.checked = simulationCarryTarget;
+      carry.addEventListener('change', () => { simulationCarryTarget = carry.checked; });
+      carryLabel.append(carry, make('span', '', t.simCarryTarget));
+      builder.append(carryLabel);
+      const resetLabel = make('label', 'craft-simulation-check');
+      const reset = make('input'); reset.id = 'craft-sim-reset'; reset.type = 'checkbox';
+      reset.checked = simulationNextResetOnMiss == null ? nextAction?.kind === 'fracture' : simulationNextResetOnMiss;
+      reset.addEventListener('change', () => { simulationNextResetOnMiss = reset.checked; });
+      resetLabel.append(reset, make('span', '', t.simResetLabel)); builder.append(resetLabel);
+      const nextBtn = make('button', 'button primary', t.simNextBtn); nextBtn.type = 'button'; nextBtn.disabled = simulationBusy;
+      nextBtn.addEventListener('click', startNextSimulationStage); builder.append(nextBtn);
+      nextStage = builder;
+    }
+    panel.replaceChildren(heading, summary, itemCard, materials, log,
+      simulationData.reason ? make('p', 'craft-preview-reason is-' + simulationData.status, simulationData.reason) : '', actions, nextStage);
   }
 
   async function refreshHistory({ followCursor = true } = {}) {
@@ -6188,6 +6795,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     renderBanner();
     renderStarterControls();
     renderMaterialsBar();
+    renderSimulationPanel();
     renderItemPanel();
     renderActionsPanel();
     renderOutcomesPanel();
@@ -6212,6 +6820,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       } else if (!plan) {
         renderAll();
       }
+      if (plan) await restoreActiveSimulation();
     } else {
       renderStarterControls();
     }

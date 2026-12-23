@@ -78,7 +78,7 @@ function buildApp() {
   for (const file of ['.gitignore', 'README.md', 'start.cmd', ...readdirSync(root).filter(name => name.endsWith('.mjs')).sort()]) {
     copyFileSync(join(root, file), join(staged, file));
   }
-  for (const dir of ['dist', 'agents', 'docs', 'scripts']) {
+  for (const dir of ['dist', 'agents', 'docs', 'scripts', 'licenses']) {
     cpSync(join(root, dir), join(staged, dir), { recursive: true });
   }
   const installedManifest = { ...appManifestBase, version, commit };

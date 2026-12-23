@@ -92,7 +92,7 @@ $appManifest = Join-Path $repo 'app-manifest.json'
 if (Test-Path -LiteralPath $appManifest -PathType Leaf) {
     Copy-Item -LiteralPath $appManifest -Destination $web
 }
-foreach ($directory in 'dist', 'assets', 'l10n', 'scripts') {
+foreach ($directory in 'dist', 'assets', 'l10n', 'scripts', 'licenses') {
     Copy-Item -LiteralPath (Join-Path $repo $directory) -Destination $web -Recurse
 }
 # The optional analysis modules are imported by newer web-server snapshots.
