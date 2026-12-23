@@ -655,7 +655,16 @@ const TRADE_UI = {
   },
 };
 
-const GROUP_ORDER = ['unique', 'implicit', 'rune', 'prefix', 'suffix', 'other'];
+const GROUP_ORDER = ['skill', 'unique', 'implicit', 'rune', 'prefix', 'suffix', 'other'];
+const GRANTED_SKILL = {
+  cn: { title: '装备自带技能等级', pick: '选择装备自带技能…', min: '最低等级', max: '最高等级', hint: '输入等级后自动启用', mismatch: '与当前装备不匹配', removed: '已清除与新装备不匹配的自带技能条件' },
+  tw: { title: '裝備自帶技能等級', pick: '選擇裝備自帶技能…', min: '最低等級', max: '最高等級', hint: '輸入等級後自動啟用', mismatch: '與目前裝備不符', removed: '已清除與新裝備不符的自帶技能條件' },
+  en: { title: 'Granted skill level', pick: 'Select a granted skill…', min: 'Min level', max: 'Max level', hint: 'Enter a level to enable', mismatch: 'Not matched to this item', removed: 'Removed granted skill filters that do not match the new item.' },
+};
+
+function grantedSkillName(texts, language) {
+  return (texts?.[language] || texts?.en || '').replace(/^.*?#\s*/, '').trim();
+}
 
 function resolveLiveTier(val, ladder) {
   if (ladder?.foreignUnique) return { status: 'foreign_unique', owners: ladder.foreignOwners || [] };
@@ -857,6 +866,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   }
 
   function getRowGroup(row) {
+    if (row.domain === 'skill') return 'skill';
     if (row.tierLadder?.foreignUnique) {
       return draft?.isUnique ? 'other' : 'other';
     }
@@ -1235,7 +1245,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const summaryParts = [
       sideLabel,
       gemMode ? catName : (src.slotKey || ''),
-      itemName,
+      !gemMode && baseDisplay && baseDisplay !== itemName && itemName === src.bases?.[l] ? '' : itemName,
       baseDisplay && baseDisplay !== itemName ? baseDisplay : '',
     ].filter(Boolean);
     const summaryEl = $('trade-item-summary');
@@ -1407,6 +1417,16 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     refs.ladderHintEl.className = 'trade-ladder-hint';
     refs.ladderHintEl.hidden = true;
 
+    if (row.domain === 'skill') {
+      if (ladder?.poolChecked && !ladder.available) {
+        refs.badgeSlot.append(make('span', 'trade-live-badge is-unavailable', GRANTED_SKILL[lang()].mismatch));
+      } else if (ladder?.maxRoll != null) {
+        const range = ladder.minRoll === ladder.maxRoll ? ladder.maxRoll : `${ladder.minRoll}–${ladder.maxRoll}`;
+        refs.badgeSlot.append(make('span', 'trade-live-badge', 'Lv ' + range));
+      }
+      return;
+    }
+
     if (res.status === 'foreign_unique') {
       const owners = formatOwnerList(res.owners);
       refs.rowEl.classList.add('is-foreign-unique');
@@ -1568,7 +1588,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     const badgeSlot = make('span', 'trade-live-badge-slot');
     lineTop.append(badgeSlot);
-    const statTextStr = formatStatText(row);
+    const statTextStr = row.domain === 'skill' && row.officialTextByLang
+      ? grantedSkillName(row.officialTextByLang, l) : formatStatText(row);
     const statTextEl = make('span', 'trade-stat-text', statTextStr);
     const statEn = row.officialTextByLang?.en || row.textByLang?.en || row.text || '';
     if (statEn && statEn !== statTextStr) {
@@ -1586,6 +1607,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const subParts = [];
     if (row.actualValues?.length) {
       subParts.push(`${t.actualValue}: ${row.actualValues.join(' – ')}`);
+    } else if (row.domain === 'skill') {
+      subParts.push(GRANTED_SKILL[l].hint);
     } else if (row.group !== 'custom' && !row.defaultOnUnique && !row.tierLadder?.uniqueEffect) {
       subParts.push(t.noActualValue);
     }
@@ -1725,6 +1748,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     maxIn.step = 'any';
     maxIn.placeholder = t.maxPlaceholder;
     maxIn.value = row.max ?? '';
+    if (row.domain === 'skill') {
+      for (const [field, key] of [[minIn, 'min'], [maxIn, 'max']]) {
+        field.min = '1';
+        field.step = '1';
+        field.placeholder = GRANTED_SKILL[l][key];
+        field.setAttribute('aria-label', statTextStr + ' · ' + field.placeholder);
+      }
+    }
 
     const delBtn = make('button', 'button icon-button trade-del-btn', '×');
     delBtn.type = 'button';
@@ -1823,6 +1854,55 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     $('trade-added-damage-sum').textContent = t.addedDamageSum;
   }
 
+  function grantedSkillOptions() {
+    if (!draft || draft.isUnique || isGemDraft()) return [];
+    const catalog = meta?.grantedSkills;
+    return (draft.limitBaseType && draft.baseName
+      ? catalog?.byBase?.[draft.baseName] : catalog?.byCategory?.[draft.category]) ?? [];
+  }
+
+  // Only run on a target change. Loading a wishlist or re-evaluating a row
+  // should not replace a player's manually specified skill filters.
+  function syncGrantedSkillsForTarget(templates = null) {
+    const grants = grantedSkillOptions();
+    const allowed = new Set(grants.map(skill => skill.id));
+    const locked = draft.limitBaseType && draft.baseName;
+    let removed = false;
+    draft.stats = draft.stats.filter(row => {
+      if (row.domain !== 'skill') return true;
+      if (templates ? templates.includes(row) : allowed.has(row.statId) || (!locked && !draft.category)) return true;
+      if (row.enabled) removed = true;
+      return false;
+    });
+    if (removed) onNotice?.(GRANTED_SKILL[lang()].removed);
+    if (!locked || grants.length !== 1 || draft.stats.some(row => row.statId === grants[0].id)) return;
+    const [skill] = grants;
+    draft.stats.push({
+      rowId: 'grant_' + crypto.randomUUID(), statId: skill.id, domain: 'skill', group: 'skill',
+      enabled: false, matchStatus: 'matched', groupRole: 'main', min: null, max: null, weight: 1,
+      actualValues: [], textByLang: skill.texts, officialTextByLang: skill.texts,
+    });
+  }
+
+  function grantPicker(options) {
+    const labels = GRANTED_SKILL[lang()];
+    const select = make('select', 'trade-grant-select');
+    select.setAttribute('aria-label', labels.title);
+    const placeholder = make('option', '', labels.pick);
+    placeholder.value = '';
+    select.append(placeholder);
+    for (const skill of options) {
+      const option = make('option', '', grantedSkillName(skill.texts, lang()));
+      option.value = skill.id;
+      select.append(option);
+    }
+    select.addEventListener('change', () => {
+      const skill = options.find(item => item.id === select.value);
+      if (skill) addStatOption(skill);
+    });
+    return select;
+  }
+
   function renderStatsList() {
     const listEl = $('trade-stats-list');
     if (!draft) return;
@@ -1830,7 +1910,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     groupHeaderCounters.clear();
     hybridGroupChecks.length = 0;
 
-    if (!draft.stats.length) {
+    const grants = grantedSkillOptions();
+    if (!draft.stats.length && !grants.length) {
       listEl.replaceChildren(make('p', 'trade-empty-stats', t.emptyStatsHint));
       updateGroupCounters();
       return;
@@ -1845,17 +1926,21 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const sections = [];
     for (const g of GROUP_ORDER) {
       const rows = buckets.get(g);
-      if (!rows.length) continue;
+      const skills = g === 'skill' ? grants.filter(skill => !rows.some(row => row.statId === skill.id)) : [];
+      if (!rows.length && !skills.length) continue;
 
       const sec = make('div', 'trade-group-card');
       sec.dataset.group = g;
 
       const head = make('div', 'trade-group-head');
       const titleWrap = make('div', 'trade-group-title-wrap');
-      titleWrap.append(make('span', 'trade-group-dot'), make('strong', 'trade-group-title', t.groups[g] || g));
+      titleWrap.append(make('span', 'trade-group-dot'), make('strong', 'trade-group-title',
+        g === 'skill' ? GRANTED_SKILL[lang()].title : t.groups[g] || g));
       head.append(titleWrap);
 
-      if (g === 'prefix' || g === 'suffix') {
+      if (skills.length) {
+        head.append(grantPicker(skills));
+      } else if (g === 'prefix' || g === 'suffix') {
         const counter = make('span', 'trade-slot-counter');
         groupHeaderCounters.set(g, counter);
         head.append(counter);
@@ -2196,6 +2281,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       });
       draft.poolSlugs = [];
       draft.stats = [...templateRows, ...previousRows];
+      syncGrantedSkillsForTarget(templateRows);
       $('trade-unique-search').value = '';
       $('trade-unique-results').hidden = true;
       renderItemBanner();
@@ -2255,9 +2341,25 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   function addStatOption(item) {
     if (!draft) return;
+    if (!statBrowserOpen) {
+      $('trade-stat-search').value = '';
+      invalidateStatCandidates();
+    }
+    if (item.domain === 'skill') {
+      const existing = draft.stats.find(row => row.statId === item.id && row.matchStatus === 'matched');
+      if (existing) {
+        existing.enabled = true;
+        renderStatsList();
+        focusGrantedSkill(existing);
+        scheduleCompile();
+        return;
+      }
+    }
     const hybridGroupId = item.parts?.length > 1 ? `hyb_${crypto.randomUUID()}` : null;
     for (const part of (item.parts ?? [item])) {
-      const ladder = part.tierLadder || null;
+      const ladder = part.tierLadder ?? (part.domain === 'skill' && part.min != null ? {
+        pool: 'skill', available: true, poolChecked: true, minRoll: part.min, maxRoll: part.max, tiers: [],
+      } : null);
       if (ladder?.uniqueEffect) {
         const existing = draft.stats.find(row => row.statId === part.id);
         if (existing) {
@@ -2267,7 +2369,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         }
       }
       let targetGroup = 'other';
-      if (item.matchMethod === 'affix-total') targetGroup = 'other';
+      if (part.domain === 'skill') targetGroup = 'skill';
+      else if (item.matchMethod === 'affix-total') targetGroup = 'other';
       else if (item.kind === 'affix') targetGroup = item.affixType;
       else if (ladder?.foreignUnique) targetGroup = 'other';
       else if (draft.isUnique || draft.rarity === 'unique') targetGroup = 'unique';
@@ -2304,12 +2407,14 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         tierLadder: ladder,
       });
     }
-    if (!statBrowserOpen) {
-      $('trade-stat-search').value = '';
-      invalidateStatCandidates();
-    }
     renderStatsList();
+    if (item.domain === 'skill') focusGrantedSkill(draft.stats.at(-1));
     scheduleCompile();
+  }
+
+  function focusGrantedSkill(row) {
+    const el = [...$('trade-stats-list').querySelectorAll('.trade-stat-row')].find(n => n.dataset.rowId === row.rowId);
+    el?.querySelector('.trade-num-input')?.focus();
   }
 
   function makeStatOption(item) {
@@ -2444,7 +2549,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const container = $('trade-stat-affix-types');
     if (!label || !container) return;
     const filter = container.closest('.trade-stat-affix-filter');
-    if (filter) filter.hidden = activeStatCategory.startsWith('unique:');
+    if (filter) filter.hidden = activeStatCategory.startsWith('unique:') || activeStatCategory === 'granted_skill';
     const t = ui();
     label.textContent = t.statAffixTypeLabel;
     const options = [
@@ -2561,6 +2666,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     };
     $('trade-category').value = draft.category || '';
     $('trade-limit-base').checked = true;
+    syncGrantedSkillsForTarget();
     reevaluateDraftStats(true);
     renderBaseBrowserGrid();
   }
@@ -2614,6 +2720,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         draft.slug = null;
         draft.source = { ...(draft.source ?? {}), slug: activeSubObj.slug };
         $('trade-limit-base').checked = false;
+        syncGrantedSkillsForTarget();
         reevaluateDraftStats(true);
         renderBaseBrowserGrid();
       };
@@ -2673,7 +2780,10 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       if (statsRow.childNodes.length) card.append(statsRow);
 
       if (b.imp) {
-        card.append(make('div', 'trade-base-imp', b.imp));
+        const skills = meta?.grantedSkills?.byBase?.[b.name];
+        const skill = skills?.length === 1 && !b.imp.includes(' / ') ? skills[0] : null;
+        card.append(make('div', 'trade-base-imp', skill
+          ? (skill.texts[l] || skill.texts.en).replace('#', `${skill.min}–${skill.max}`) : b.imp));
       }
 
       card.addEventListener('click', () => selectBaseItem(b));
@@ -2717,7 +2827,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       const base = row.actualValues.length === 1
         ? row.actualValues[0]
         : Math.round(((row.actualValues[0] + row.actualValues[1]) / 2) * 10) / 10;
-      row.min = pct === 100 ? base : Math.floor(base * ratio);
+      if (row.domain !== 'skill' || pct === 100) row.min = pct === 100 ? base : Math.floor(base * ratio);
     }
     renderStatsList();
     scheduleCompile();
@@ -2962,6 +3072,13 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       draft.limitBaseType = false;
       $('trade-limit-base').checked = false;
     }
+    // A base from the previous category must not be re-lockable on the new one.
+    if (prevCategory !== draft.category) {
+      draft.baseName = null;
+      draft.source = { ...draft.source, slug: null, names: {}, bases: {} };
+      $('trade-base-filter').value = '';
+    }
+    syncGrantedSkillsForTarget();
     reevaluateDraftStats(true);
     if (baseBrowserOpen) loadBaseBrowser();
   });
@@ -2971,6 +3088,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (draft.isUnique && draft.rarity !== 'unique') {
       draft.isUnique = false;
       draft.uniqueName = null;
+      syncGrantedSkillsForTarget();
     }
     reevaluateDraftStats(true);
   });
@@ -3105,12 +3223,16 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     draft.limitBaseType = false;
     draft.lockPoolSlug = false;
     $('trade-limit-base').checked = false;
+    syncGrantedSkillsForTarget();
     reevaluateDraftStats(true);
   });
   $('trade-limit-base').addEventListener('change', () => {
     if (!draft) return;
     draft.limitBaseType = $('trade-limit-base').checked;
-    if (draft.limitBaseType) draft.lockPoolSlug = false;
+    if (draft.limitBaseType) {
+      draft.lockPoolSlug = false;
+      syncGrantedSkillsForTarget();
+    }
     reevaluateDraftStats(true);
   });
   $('trade-ilvl').addEventListener('input', () => {

@@ -264,7 +264,13 @@ export function queryTradeBases(ctx, { category = null, subType = null, query = 
   let filtered = subType ? inCat.filter(b => b.subType === subType) : inCat;
   if (raw) {
     const tokens = raw.split(/\s+/).filter(Boolean);
-    filtered = filtered.filter(b => tokens.every(tok => b.searchBlob.includes(tok)));
+    const folded = tokens.map(foldSearchText);
+    let grants;
+    if (inCat.some(b => b.imp?.includes('Grants Skill: Level'))) {
+      try { grants = grantedSkillIndex(ctx).byBase; } catch { /* Keep base lookup available without Trade2. */ }
+    }
+    filtered = filtered.filter(b => tokens.every((tok, i) => b.searchBlob.includes(tok)
+      || grants?.get(b.name)?.some(skill => Object.values(skill.texts).some(s => foldSearchText(s).includes(folded[i])))));
   }
 
   return {
@@ -737,6 +743,58 @@ export async function refreshLiveLeaguesIfStale(force = false) {
   return cache.pending;
 }
 
+// Trade2 gives item-granted skills their own skill.* IDs. Only a levelled
+// implicit or an indexed unique is evidence for a base-specific match.
+function grantedSkillIndex(ctx) {
+  const db = loadTradeMapping(ctx);
+  if (db.grantedSkills) return db.grantedSkills;
+  const byBase = new Map(), byCategory = new Map(), byUnique = new Map();
+  const byText = new Map();
+  for (const entry of db.searchable) {
+    if (entry.domain !== 'skill') continue;
+    if (!byText.has(entry.texts.en)) byText.set(entry.texts.en, []);
+    byText.get(entry.texts.en).push(entry);
+  }
+  function add(map, key, entry, min, max) {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    const list = map.get(key);
+    if (!list.some(x => x.id === entry.id)) list.push({ id: entry.id, domain: 'skill', texts: entry.texts, min, max });
+  }
+  for (const base of loadBasesIndex(ctx).bases) {
+    for (const line of base.imp?.split(' / ') ?? []) {
+      const grant = /^(?:\{variant:[^}]+\})?Grants Skill: Level \((\d+)-(\d+)\) (.+)$/.exec(line);
+      if (!grant) continue;
+      const matches = byText.get('Grants Skill: Level # ' + grant[3]) ?? [];
+      // These bases grant the active skill, not the triggered unique variant.
+      const activeId = { 'Voltaic Staff': 'skill.lightning_bolt', 'Acrid Wand': 'skill.corpse_cloud' }[base.name];
+      const entry = matches.length === 1 ? matches[0] : matches.find(x => x.id === activeId);
+      if (!entry) continue;
+      add(byBase, base.name, entry, Number(grant[1]), Number(grant[2]));
+      add(byCategory, base.category, entry, Number(grant[1]), Number(grant[2]));
+    }
+  }
+  for (const item of loadUniquesIndex(ctx).uniques) {
+    for (const mod of [...item.imp, ...item.exp]) {
+      const entry = db.byId.get(mod.statId);
+      if (entry?.domain !== 'skill' || mod.candidateIds?.length) continue;
+      add(byUnique, item.name, entry, mod.min, mod.max);
+    }
+  }
+  db.grantedSkills = { byBase, byCategory, byUnique };
+  return db.grantedSkills;
+}
+
+function targetSkills(target, ctx) {
+  const index = grantedSkillIndex(ctx);
+  if (target.isUnique && target.uniqueName) {
+    const item = loadUniquesIndex(ctx).byNameLower.get(String(target.uniqueName).toLowerCase());
+    return index.byUnique.get(item?.name) ?? [];
+  }
+  if (target.limitBaseType && target.baseName) return index.byBase.get(target.baseName) ?? [];
+  return index.byCategory.get(target.category) ?? [];
+}
+
 export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
@@ -769,6 +827,10 @@ export async function getTradeMeta(ctx, { refreshLeagues = false } = {}) {
     statCount: db.statCount,
     uniqueCount: uIdx.uniqueCount ?? 0,
     uniqueEffects: [...db.uniqueEffects.byOwner.values()],
+    grantedSkills: {
+      byBase: Object.fromEntries(grantedSkillIndex(ctx).byBase),
+      byCategory: Object.fromEntries(grantedSkillIndex(ctx).byCategory),
+    },
     baseCount: bIdx.baseCount ?? 0,
     dataBundle: {
       tradeRules: { version: rules.rulesVersion, source: rules.source },
@@ -992,6 +1054,7 @@ function getMaxAffixPerSide(category, rules) {
 }
 
 function classifyTradeRowGroup(row, ladder, isUnique) {
+  if (row?.domain === 'skill') return 'skill';
   const tags = new Set(row?.tagKeys ?? []);
   const domain = row?.domain || '';
   const affixType = row?.affixType || '';
@@ -1067,6 +1130,15 @@ function resolveTierForMinValue(val, ladder) {
 }
 
 function buildRowTierLadder(row, target, ctx = {}) {
+  if (row?.domain === 'skill' || (typeof row?.statId === 'string' && row.statId.startsWith('skill.'))) {
+    const options = targetSkills(target, ctx);
+    const matched = options.find(skill => skill.id === row.statId);
+    return {
+      pool: 'skill', poolChecked: options.length > 0, available: !options.length || Boolean(matched),
+      affixType: 'skill', tierCount: 0, tiers: [], slugs: [],
+      minRoll: matched?.min ?? null, maxRoll: matched?.max ?? null, combinedMaxRoll: matched?.max ?? null,
+    };
+  }
   const uIdx = loadUniquesIndex(ctx);
   const exclusiveOwners = resolveExclusiveOwners(uIdx, row);
   const originUnique = row?.originUnique || null;
@@ -1310,7 +1382,7 @@ export function getTradeUniqueTemplate(ctx, { name = '' } = {}) {
     const baseRow = {
       rowId: `uniq_${isImp ? 'imp' : 'exp'}_${idx + 1}_${rec.name.replace(/[^a-z0-9]/gi, '').slice(0, 8)}`,
       enabled: false,
-      group: isImp ? 'implicit' : 'unique',
+      group: entry?.domain === 'skill' ? 'skill' : isImp ? 'implicit' : 'unique',
       affixType: isImp ? 'implicit' : 'unique',
       originUnique: rec.name,
       defaultOnUnique: true,
@@ -1437,10 +1509,16 @@ export function buildTradeDraftFromItem(item, {
 
   const buildDraftRow = (affix, matched, rowId, { isHybridPart = false, hybridGroupId = null } = {}) => {
     const lineText = (Array.isArray(affix.lines) && affix.lines.length ? affix.lines.join(' ') : (affix.text || ''));
+    if (matched.domain === 'skill' && matched.matchStatus === 'ambiguous' && !isUnique) {
+      const ids = new Set(targetSkills(target, ctx).map(skill => skill.id));
+      const candidates = matched.candidates.filter(c => ids.has(c.id));
+      if (candidates.length === 1) matched = { ...matched, matchStatus: 'matched', reason: null,
+        statId: candidates[0].id, officialTexts: candidates[0].texts, candidates };
+    }
     if (affix.unresolvedRoll) matched = { ...matched, actualValues: [], reason: '只有词缀范围，未提供实际数值，请手动确认筛选条件。' };
     const multiNonRange = matched.actualValues.length > 1 && !isDamageRangeLine(lineText);
     const rawMin = suggestInitialMin(matched.actualValues, lineText);
-    const min = rawMin != null && ratio !== 1 ? Math.floor(rawMin * ratio) : rawMin;
+    const min = rawMin != null && ratio !== 1 && matched.domain !== 'skill' ? Math.floor(rawMin * ratio) : rawMin;
     const isRune = (affix.tagKeys ?? []).includes('rune') || affix.affixType === 'rune';
     // When a single line has multiple non-range numbers and Trade2 numeric semantics cannot be inferred, prompt user explicitly instead of guessing
     let matchStatus = matched.matchStatus;
@@ -1855,10 +1933,15 @@ export function buildTradeDraftFromPassive(node, {
   };
 }
 
+const GRANTED_SKILL_TERMS = new Set([
+  '自带技能', '自带技能等级', '附带技能', '附带技能等级', '装备自带技能', '装备自带技能等级',
+  '装备附带技能', '装备附带技能等级', '赋予技能', '赋予技能等级', 'granted', 'skills',
+]);
 const STAT_CATEGORIES = [
   { id: 'added_damage', labels: { cn: '点伤', tw: '點傷', en: 'Added damage' }, pattern: /\b(?:adds? .+? damage|added .+? damage)\b/i },
   { id: 'speed', labels: { cn: '速度', tw: '速度', en: 'Speed' }, pattern: /\b(?:speed|action time|cooldown recovery|reload time)\b/i },
   { id: 'level', labels: { cn: '技能等级', tw: '技能等級', en: 'Skill levels' }, pattern: /\b(?:level of .*(?:skills?|gems?)|(?:skills?|gems?) (?:have |has )?.*level)\b/i },
+  { id: 'granted_skill', labels: { cn: '装备自带技能', tw: '裝備自帶技能', en: 'Granted skills' } },
   { id: 'damage', labels: { cn: '伤害', tw: '傷害', en: 'Damage' }, pattern: /\b(?:damage|penetrat|exposure|impale)\w*\b/i },
   { id: 'defence', labels: { cn: '防御', tw: '防禦', en: 'Defence' }, pattern: /\b(?:armour|armor|evasion|energy shield|ward|block|defen[cs]e|damage (?:taken|reduction)|avoid|suppress|stun threshold)\w*\b/i },
   { id: 'resistance', labels: { cn: '抗性', tw: '抗性', en: 'Resistances' }, pattern: /\bresistan\w*\b/i },
@@ -1871,6 +1954,7 @@ const STAT_CATEGORIES = [
 ];
 
 export function statCategoryIds(text) {
+  if (/^Grants Skill: Level # /i.test(text)) return ['granted_skill'];
   const ids = STAT_CATEGORIES.filter(category => category.pattern?.test(text)).map(category => category.id);
   return ids.length ? ids : ['other'];
 }
@@ -1914,7 +1998,7 @@ export function searchTradeStats(ctx, {
   const checkSlot = isUnique ? Boolean(uniqueName) : resolveSlugsForTradeTarget(modCtx, target).length > 0;
   // Select the side before ranking tiers. A shared Trade2 ID can have two
   // different ladders, e.g. ring rarity rolls 16–19 on a prefix and 15–18 on a suffix.
-  const requestedAffixType = ['prefix', 'suffix'].includes(affixType) ? affixType : '';
+  const requestedAffixType = statCategory !== 'granted_skill' && ['prefix', 'suffix'].includes(affixType) ? affixType : '';
   const ladderFor = (entry, side = requestedAffixType) => checkSlot ? buildRowTierLadder({
     statId: entry.id, domain: entry.domain, officialTextByLang: entry.texts,
     ...(side ? { matchMethod: 'affix-side', affixType: side } : {}),
@@ -1951,6 +2035,8 @@ export function searchTradeStats(ctx, {
     if (domain && entry.domain !== domain) continue;
     const effect = entry.effect;
     if (!tokens.every((token, i) => entry.searchBlob.includes(token)
+      || (entry.domain === 'skill' && foldedTokens[i] && (GRANTED_SKILL_TERMS.has(foldedTokens[i])
+        || (entry.foldedSearchBlob ??= foldSearchText(entry.searchBlob)).includes(foldedTokens[i])))
       || effect?.searchNames.some(name => name.includes(foldedTokens[i])))) continue;
 
     let score = !raw && entry.popular ? 120 : 0;
@@ -1985,6 +2071,12 @@ export function searchTradeStats(ctx, {
     ? scored.filter(item => (item.affix?.affixType ?? item.slotInfo?.affixType) === requestedAffixType)
     : scored;
   const categories = statCategoryFacets(typeFiltered, unique?.effectGroups);
+  if (requestedAffixType) {
+    const grants = scored.filter(row => row.entry?.domain === 'skill');
+    const facet = categories.find(c => c.id === 'granted_skill');
+    facet.count = grants.length;
+    facet.availableCount = grants.filter(row => row.available).length;
+  }
   const availableTotal = typeFiltered.filter(item => item.available).length;
   const filtered = typeFiltered.filter(item => (!statCategory || item.categoryIds.includes(statCategory))
     && (!availableOnly || item.available));
@@ -2381,6 +2473,12 @@ export function compileTradeLink(spec, ctx = {}) {
   for (const row of enabledStats) {
     const minVal = optionalTradeNumber(row.min);
     const maxVal = optionalTradeNumber(row.max);
+    const entry = db.byId.get(row.statId);
+    if (entry?.domain === 'skill' && [minVal, maxVal].some(v => v !== null && (!Number.isSafeInteger(v) || v < 1))) {
+      unresolvedFilters.push({ rowId: row.rowId, text: entry.texts[lang], blocking: true,
+        reason: { cn: '装备自带技能等级必须为正整数。', tw: '裝備自帶技能等級必須為正整數。', en: 'Granted skill levels must be positive integers.' }[lang] });
+      continue;
+    }
     if (row.groupRole != null && !['main', 'and', 'if', 'not'].includes(row.groupRole)) {
       unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: '不支持的词条角色，请设为跟随主组、必选、条件(IF)或排除。' });
       continue;
@@ -2399,7 +2497,8 @@ export function compileTradeLink(spec, ctx = {}) {
       continue;
     }
     if (minVal !== null && maxVal !== null && minVal > maxVal) {
-      unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId, reason: `最小值 (${minVal}) 大于最大值 (${maxVal})。` });
+      unresolvedFilters.push({ rowId: row.rowId, text: row.textByLang?.cn || row.textByLang?.en || row.statId,
+        blocking: entry?.domain === 'skill', reason: `最小值 (${minVal}) 大于最大值 (${maxVal})。` });
       continue;
     }
     if (isWeightedRow && (weightVal === null || !Number.isFinite(weightVal))) {
@@ -2424,7 +2523,6 @@ export function compileTradeLink(spec, ctx = {}) {
       }[lang]);
       continue;
     }
-    const entry = db.byId.get(row.statId);
     if (!entry) {
       unresolvedFilters.push({
         rowId: row.rowId,
@@ -2468,7 +2566,7 @@ export function compileTradeLink(spec, ctx = {}) {
       picked.add(entry.id);
     }
     const sideBound = ['affix-id', 'affix-side'].includes(row.matchMethod) && ['prefix', 'suffix'].includes(row.affixType);
-    const ladder = !entry.effect && !sideBound && row.matchMethod !== 'affix-total' && row.tierLadder ? row.tierLadder
+    const ladder = entry.domain !== 'skill' && !entry.effect && !sideBound && row.matchMethod !== 'affix-total' && row.tierLadder ? row.tierLadder
       : buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
     const resolvedGroup = classifyTradeRowGroup({ ...row, domain: entry.domain }, ladder, target.isUnique);
     if (!target.isUnique && effectiveRowGroup === 'and' && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {

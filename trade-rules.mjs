@@ -280,7 +280,30 @@ export function runFeasibilityPipeline({
   const issues = [];
 
   for (const item of evaluatedRows) {
-    const { row, entry, ladder, minVal, rowLabel } = item;
+    const { row, entry, ladder, minVal, maxVal, rowLabel } = item;
+    if (entry.domain === 'skill') {
+      if (!ladder?.poolChecked) continue;
+      const mismatch = !ladder.available;
+      const outside = (minVal != null && ladder.maxRoll != null && minVal > ladder.maxRoll)
+        || (maxVal != null && ladder.minRoll != null && maxVal < ladder.minRoll);
+      if (mismatch ? checks.enablePoolCheck !== false : outside && checks.enableSlotCap !== false) {
+        const range = `${ladder.minRoll}–${ladder.maxRoll}`;
+        issues.push({
+          code: mismatch ? 'granted_skill_mismatch' : 'granted_skill_range',
+          severity: 'warn', rowId: row.rowId, statId: entry.id, text: rowLabel,
+          message: mismatch ? {
+            cn: `当前装备的自带技能中未匹配到「${rowLabel}」，仍可搜索。`,
+            tw: `目前裝備的自帶技能中未匹配到「${rowLabel}」，仍可搜尋。`,
+            en: `No match for "${rowLabel}" among this item's granted skills. You can still search.`,
+          }[lang] : {
+            cn: `「${rowLabel}」的条件超出自带技能参考等级 ${range}，仍可搜索。`,
+            tw: `「${rowLabel}」的條件超出自帶技能參考等級 ${range}，仍可搜尋。`,
+            en: `"${rowLabel}" falls outside the reference level range ${range}. You can still search.`,
+          }[lang],
+        });
+      }
+      continue;
+    }
     if (checks.enableForeignUnique !== false && ladder?.foreignUnique) {
       const ownerStr = (ladder.foreignOwners ?? []).slice(0, 3).map(o => o[lang] || o.en).join(' / ');
       issues.push({

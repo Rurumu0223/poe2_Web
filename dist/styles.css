@@ -1132,6 +1132,15 @@ h1 .inline-copy-btn svg { width: 13px; height: 13px; }
 .trade-stats-list { display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
 .trade-empty-stats { margin: 4px 0; color: var(--muted); font-size: .83rem; }
 .trade-group-card { flex-shrink: 0; border-radius: 10px; border: 1px solid #263438; background: #0d1417; overflow: hidden; border-left: 3px solid #486066; }
+.trade-group-card[data-group="skill"] { border-color: #2a4b64; border-left-color: #75c3ff; background: #0e1923; }
+.trade-group-card[data-group="skill"] .trade-group-head { flex-wrap: wrap; }
+.trade-group-card[data-group="skill"] .trade-group-dot { background: #75c3ff; }
+.trade-group-card[data-group="skill"] .trade-group-title { color: #a5d8ff; }
+.trade-grant-select { max-width: min(100%, 300px); min-width: 0; padding: 5px 8px; border: 1px solid #355a75; border-radius: 6px; color: #c4e3fc; background: #0a141d; font: inherit; font-size: .82rem; }
+.trade-stat-row[data-group="skill"].is-disabled { opacity: .82; }
+.trade-stat-row[data-group="skill"] .trade-live-badge:not(.is-unavailable) { color: #a5d8ff; background: #18374d; }
+.trade-stat-row[data-group="skill"] .trade-num-input { width: 96px; border-color: #355a75; }
+.trade-stat-row[data-group="skill"] .trade-num-input:focus, .trade-grant-select:focus { outline: 2px solid #75c3ff; outline-offset: 1px; }
 .trade-group-card[data-group="unique"] { border-color: #5e381d; border-left-color: #df8949; background: #17110d; }
 .trade-group-card[data-group="implicit"] { border-color: #4f4224; border-left-color: #d6b663; }
 .trade-group-card[data-group="rune"] { border-color: #264857; border-left-color: #5ab9dc; }

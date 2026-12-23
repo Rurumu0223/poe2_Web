@@ -4,13 +4,124 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildTradeDraftFromItem, compileTradeBatch, compileTradeLink } from '../trade-search.mjs';
+import {
+  buildTradeDraftFromItem, compileTradeBatch, compileTradeLink, evaluateTradeStats,
+  getTradeMeta, getTradeUniqueTemplate, queryTradeBases, searchTradeStats,
+} from '../trade-search.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { buildAddedDamageSumSpec, summarizeAddedDamage } from '../dist/trade-stat-groups.js';
 import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
 const spec = { realm: 'intl', league: 'Standard', category: 'weapon.twosword', stats: [] };
+const staff = { ...spec, category: 'weapon.staff', baseName: 'Paralysing Staff', limitBaseType: true };
+
+test('granted skills follow the locked base or category, independently of prefix and suffix filters', async () => {
+  const { grantedSkills } = await getTradeMeta(ctx);
+  const { byCategory, byBase } = grantedSkills;
+  assert.ok(byCategory['weapon.staff'].length > 1);
+  assert.deepEqual(byBase['Paralysing Staff'].map(s => [s.id, s.min, s.max]), [['skill.enervating_nova', 1, 20]]);
+  assert.deepEqual(byBase['Chiming Staff'].map(s => s.id), ['skill.sigil_of_power']);
+  assert.ok(byBase['Portent Amulet'].length > 1);
+  assert.equal(byBase['Portent Amulet'].some(s => s.id.startsWith('skill.blink')), false);
+  assert.equal(byBase['Dark Staff'], undefined);
+  const filters = { statCategory: 'granted_skill', availableOnly: true, includeAffixes: true };
+  for (const affixType of ['', 'prefix', 'suffix']) {
+    const found = searchTradeStats(ctx, { ...staff, ...filters, affixType });
+    assert.deepEqual(found.options.map(s => s.id), ['skill.enervating_nova']);
+    assert.deepEqual(found.options[0].categoryIds, ['granted_skill']);
+    assert.equal(found.options[0].tierLadder.tiers.length, 0);
+    assert.equal(found.categories.find(c => c.id === 'granted_skill').availableCount, 1);
+  }
+  const bySlot = searchTradeStats(ctx, { ...staff, ...filters, limitBaseType: false });
+  assert.deepEqual(new Set(bySlot.options.map(s => s.id)), new Set(byCategory['weapon.staff'].map(s => s.id)));
+  const other = searchTradeStats(ctx, { ...staff, ...filters, baseName: 'Chiming Staff' });
+  assert.deepEqual(other.options.map(s => s.id), ['skill.sigil_of_power']);
+  assert.equal(searchTradeStats(ctx, { ...staff, ...filters, baseName: 'Dark Staff' }).total, 0);
+  assert.equal(searchTradeStats(ctx, { ...staff, query: 'Enervating Nova', statCategory: 'level' }).total, 0);
+  assert.ok(searchTradeStats(ctx, { statCategory: 'granted_skill' }).total > bySlot.total);
+});
+
+test('granted skills support multilingual search, including reverse lookup of their bases', () => {
+  const category = 'weapon.wand';
+  for (const query of ['电光领域', '電光領域', '電光领域', 'Galvanic Field']) {
+    const found = searchTradeStats(ctx, { category, query, statCategory: 'granted_skill', availableOnly: true });
+    assert.equal(found.total, 1);
+    assert.match(found.options[0].texts.en, /Galvanic Field/);
+    const { items } = queryTradeBases(ctx, { category, query });
+    assert.equal(items.length, 1);
+    assert.match(items[0].imp, /Galvanic Field/);
+  }
+  for (const query of ['装备自带技能等级', '裝備附帶技能等級', 'granted skills']) {
+    assert.equal(searchTradeStats(ctx, { ...staff, query, availableOnly: true }).options[0].id, 'skill.enervating_nova');
+  }
+  const unique = getTradeUniqueTemplate(ctx, { name: 'Ashcaller' });
+  const granted = unique.stats.filter(row => row.group === 'skill');
+  assert.ok(granted.length > 0 && granted.every(row => !row.enabled && row.tierLadder.available));
+  const matching = searchTradeStats(ctx, { isUnique: true, uniqueName: 'Ashcaller', statCategory: 'granted_skill', availableOnly: true });
+  assert.deepEqual(new Set(matching.options.map(row => row.id)), new Set(granted.map(row => row.statId)));
+});
+
+test('the native skill level survives relaxation and wishlist reload separately from the +spell levels affix', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-grants-'));
+  t.after(async () => { await unlink(join(dataDir, '.trade-wishlist.json')); await rmdir(dataDir); });
+  const localCtx = { ...ctx, dataDir };
+  const item = { baseName: staff.baseName, type: 'Staff', rarity: 'RARE',
+    raw: 'Item Level: 82\nImplicits: 1\nGrants Skill: Level 17 Enervating Nova\n+3 to Level of all Spell Skills' };
+  const draft = buildTradeDraftFromItem({ ...item, ...enrichItemAffixes({ rootDir: ctx.baseRoot }, item) },
+    { ctx: localCtx, league: 'Standard', relaxPct: 80 });
+  const skill = draft.stats.find(s => s.group === 'skill');
+  assert.equal(skill.enabled, true);
+  assert.equal(skill.min, 17);
+  skill.max = 20;
+  const verify = compiled => {
+    assert.equal(compiled.ready, true);
+    const { query } = JSON.parse(new URL(compiled.tradeUrl).searchParams.get('q'));
+    const filters = query.stats.flatMap(group => group.filters);
+    assert.deepEqual(filters.find(f => f.id === 'skill.enervating_nova')?.value, { min: 17, max: 20 });
+    assert.deepEqual(filters.find(f => f.id === 'explicit.stat_124131830')?.value, { min: 2 });
+    assert.equal(query.filters.misc_filters?.filters?.gem_level, undefined);
+    assert.equal(compiled.appliedSummary.prefixCount, 1);
+    assert.equal(compiled.appliedSummary.suffixCount, 0);
+    assert.match(compiled.copyChecklist, /超能新星.*17.*20/);
+  };
+  verify(compileTradeLink(draft, localCtx));
+  await upsertTradeWishlistItem(localCtx, { spec: draft });
+  const [saved] = (await listTradeWishlist(localCtx)).items;
+  verify(saved.compiled);
+  verify(compileTradeLink(saved.spec, localCtx));
+});
+
+test('same-name active and triggered skill IDs use the matching base and do not invent an ID for missing skills', () => {
+  for (const [baseName, name, id] of [
+    ['Voltaic Staff', 'Lightning Bolt', 'skill.lightning_bolt'],
+    ['Acrid Wand', 'Decompose', 'skill.corpse_cloud'],
+    ['Dark Staff', 'Dark Pact', null],
+  ]) {
+    const item = { baseName, type: baseName.endsWith('Staff') ? 'Staff' : 'Wand', rarity: 'RARE',
+      raw: 'Item Level: 82\nImplicits: 1\nGrants Skill: Level 18 ' + name };
+    const [row] = buildTradeDraftFromItem({ ...item, ...enrichItemAffixes({ rootDir: ctx.baseRoot }, item) }, { ctx }).stats;
+    assert.equal(row.statId, id);
+    assert.equal(row.enabled, Boolean(id));
+  }
+});
+
+test('invalid granted levels block search, stale skill ranges are reassessed, and reference ranges are advisory', () => {
+  const row = { statId: 'skill.enervating_nova', domain: 'skill', min: 17, tierLadder: { available: true, maxRoll: 100 } };
+  const compile = overrides => compileTradeLink({ ...staff, stats: [{ ...row, ...overrides }], allowDropUnresolved: true }, ctx);
+  for (const bounds of [{ min: 0 }, { min: -2 }, { min: 17.5 }, { min: 'x' }, { max: 16 }, { max: 18.1 }]) {
+    const result = compile(bounds);
+    assert.equal(result.tradeUrl, null);
+    assert.ok(result.unresolvedFilters.some(error => error.blocking));
+  }
+  assert.equal(compile({ enabled: false }).appliedSummary.stats.length, 0);
+  const high = compile({ min: 21 });
+  assert.equal(high.ready, true);
+  assert.equal(high.feasibilityIssues[0].code, 'granted_skill_range');
+  const switched = { ...staff, baseName: 'Chiming Staff', stats: [row] };
+  assert.equal(evaluateTradeStats(switched, ctx).stats[0].tierLadder.available, false);
+  assert.equal(compileTradeLink(switched, ctx).feasibilityIssues[0].code, 'granted_skill_mismatch');
+});
 
 test('charm links use the official flask.charm option while drafts and saved categories stay compatible', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'poe2-charm-'));
