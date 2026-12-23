@@ -47,6 +47,7 @@ let referenceWeaponSet = 1;
 let comparing = false;
 let tiledSkills = false;
 let statsMode = 'attributes';
+let campaignReference = false;
 let renderedSkillTiles;
 let importRole = 'current';
 let pinned = null;
@@ -1788,8 +1789,15 @@ function renderModifierPanel() {
 }
 
 function renderCampaignRewards() {
+  const canCompare = Boolean(comparing && reference);
+  const useReference = canCompare && campaignReference;
+  $('campaign-role').hidden = !canCompare;
+  for (const [id, active] of [['campaign-current', !useReference], ['campaign-reference', useReference]]) {
+    $(id).classList.toggle('active', active);
+    $(id).setAttribute('aria-pressed', String(active));
+  }
   renderCampaignRewardsPanel($('campaign-panel'), make, {
-    assessment: build?.campaignRewards,
+    assessment: (useReference ? reference : build)?.campaignRewards,
   });
 }
 
@@ -2241,6 +2249,7 @@ function readReference() {
 
 function showView(compare) {
   comparing = compare;
+  if (!compare) campaignReference = false;
   $('dashboard').classList.toggle('is-comparing', compare);
   $('gear-heading').textContent = compare ? '当前装备' : '装备';
   $('reference-panel').hidden = !compare;
@@ -2497,7 +2506,14 @@ $('skill-view-tiles').addEventListener('click', () => showSkillView(true));
 $('stats-mode-attributes').addEventListener('click', () => showStatsMode('attributes'));
 $('stats-mode-modifiers').addEventListener('click', () => showStatsMode('modifiers'));
 $('stats-mode-campaign').addEventListener('click', () => showStatsMode('campaign'));
-$('campaign-only-pending').addEventListener('change', renderCampaignRewards);
+for (const id of ['campaign-only-pending', 'campaign-only-choices']) {
+  $(id).addEventListener('change', () => {
+    renderCampaignRewards();
+    $('campaign-panel').querySelector('.campaign-chapters').scrollTop = 0;
+  });
+}
+$('campaign-current').addEventListener('click', () => { campaignReference = false; renderCampaignRewards(); });
+$('campaign-reference').addEventListener('click', () => { campaignReference = true; renderCampaignRewards(); });
 $('set-one').addEventListener('click', () => { weaponSet = 1; renderEquipment(); if (upgradePlannerOpen) upgradePlanner.setWeaponSet(1); else renderModifierPanel(); });
 $('set-two').addEventListener('click', () => { weaponSet = 2; renderEquipment(); if (upgradePlannerOpen) upgradePlanner.setWeaponSet(2); else renderModifierPanel(); });
 $('ref-set-one').addEventListener('click', () => { referenceWeaponSet = 1; renderEquipment(reference, true); renderModifierPanel(); });

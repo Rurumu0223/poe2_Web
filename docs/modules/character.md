@@ -50,7 +50,7 @@
 | [技能来源](../../skill-sources.mjs)、[技能对比](../../dist/skill-compare.js) | 技能组、宝石和辅助效果，匹配当前与参照 | 补充来源失败时保留原技能。对比关注等级、品质、腐化及武器组 |
 | [天赋树](../../tree.mjs)、[节点与收益](../../dist/passive-data.js)、[绘图](../../dist/passive-tree.js) | 树版本、职业、升华、分配和覆盖节点 → 坐标、图集、路线及收益 | 缺图检查同版本图集，升华错位检查职业映射及版本。缺失节点应反映到完整性 |
 | [珠宝对比](../../dist/jewel-compare.js) | 孔位与已装备珠宝 → 来源、收益、定位和市集入口 | 区分空孔、未分配孔与已插珠宝。一个珠宝贡献只算一次 |
-| [剧情判断](../../dist/campaign-rewards.js)、[奖励面板](../../dist/campaign-rewards-panel.js) | 1.0 任务清单和 PoB 配置 → `checks / unavailable` | 字段未导出时无法推断玩家是否领取 |
+| [剧情判断](../../dist/campaign-rewards.js)、[奖励面板](../../dist/campaign-rewards-panel.js) | 1.0 任务清单、角色天赋节点和 PoB 配置 → `checks / unavailable / evidence` | 显示配装是否计入，游戏内完成情况仍需任务记录 |
 | [编年史服务](../../encyclopedia.mjs)、[搜索归一化](../../search-fold.mjs)、[界面](../../dist/encyclopedia.js) | 天赋、技能/辅助宝石与通货道具（基础通货/骸骨/精华/合金/预兆）混合检索及分部位词缀权重范围查询 | 目录候选与配装解耦。通货条目通过制作目录按部位与物等实时汇总词池权重与全池/同侧占比，不改写角色状态 |
 
 ### 来源证据和实际生效
@@ -68,7 +68,10 @@
 ### 双组对比和奖励边界
 
 - 天赋图可同时显示两组。共享为金色，组 1 红色，组 2 绿色。当前实线，参照浅色虚线。实际计算只合并共享与当前组。交互细则见[天赋对比](../passive-tree-comparison.md)。
-- 配置有明确值时自动核对是否计入。`unsupported-tree`、`config-unavailable`、`not-modeled`、`not-exported`、`unknown-value` 分别代表树版本、配置、建模、缺字段和未识别值。武器组点数使用量不能证明某一项剧情奖励已经领取。
+- 角色面板的「剧情奖励」读取本次 `/api/build` 返回的 `campaignRewards`。对比模式可切换当前和参照角色，切换后只显示该角色的选择。支持将「只看多选一」与「只看未计入和未知」组合筛选。刷新后重新核对，不读取历史手填标记。
+- 按[编年史任务页](https://poe2db.tw/us/Quest)各奖励的 `PassiveSkillsHash` 对照 PoB 1.0 的 `isQuestReward`、节点原名和效果。六章 16 个节点中 7 个有分支，另有 3 个死境探险节点。仅有节点目录时保留旧配置回退。存在任务分配记录时按 `allocatedNodes` 判定，记录不完整时不把缺失节点算作未分配。任务节点从普通天赋点统计中排除。
+- 分支以父节点限定 `variantOverrides` 的 15 个选项。缺编号时可按 `overrides` 的整组效果核对。全部选项常驻，唯一匹配项高亮。编号与效果冲突、未知分支、节点变动分别标记 `conflicting-variant`、`unknown-variant`、`changed-node`，均不沿用旧选择。天赋与旧配置不同时以天赋为准，在 `evidence` 记录 `configDiffers`。
+- 12 本专精书和盲眼凶兽缺少逐项天赋记录，武器组点数上限及面板抗性不能证明领取。固定抗性、文身和死境探险分别显示，探险奖励不计入六章进度或 100 精魂上限。PoB 模拟勾选也会影响结果。
 
 ## 验收入口
 

@@ -362,13 +362,18 @@
             <div class="modifier-list" id="modifier-list"></div>
             <div id="planner-pool-content" class="planner-pool-content" hidden></div>
           </div>
-          <section id="campaign-panel" class="campaign-panel" aria-label="当前角色的剧情永久奖励" hidden>
+          <section id="campaign-panel" class="campaign-panel" aria-label="角色剧情永久奖励" hidden>
+            <div id="campaign-role" class="segmented" role="group" aria-label="查看剧情奖励的角色" hidden>
+              <button type="button" id="campaign-current" aria-pressed="true" class="active">当前角色</button>
+              <button type="button" id="campaign-reference" aria-pressed="false">参照角色</button>
+            </div>
             <div class="campaign-summary"></div>
             <div class="campaign-resistances" aria-label="自动识别的固定抗性与文身加成"></div>
             <p class="campaign-status" role="status"></p>
             <div class="campaign-toolbar">
               <span class="campaign-progress"></span>
-              <label><input class="campaign-pending" id="campaign-only-pending" type="checkbox"> 只看未计入和无法确认</label>
+              <label><input class="campaign-choices-only" id="campaign-only-choices" type="checkbox"> 只看多选一</label>
+              <label><input class="campaign-pending" id="campaign-only-pending" type="checkbox"> 只看未计入和未知</label>
             </div>
             <div class="campaign-chapters"></div>
             <a class="campaign-source" href="https://poe2db.tw/cn/Quest" target="_blank" rel="noopener noreferrer">1.0 剧情奖励资料 ↗</a>
