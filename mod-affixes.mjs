@@ -37,6 +37,7 @@ export const tagI18n = {
   corrupted: { tw: '腐化', cn: '腐化', en: 'Corrupted' },
   corruption_upgrade: { tw: '腐化強化', cn: '腐化强化', en: 'Corrupted+' },
   custom: { tw: '自訂', cn: '自定义', en: 'Custom' },
+  inferred_side: { tw: '前後綴推定', cn: '前后缀推定', en: 'Inferred side' },
   essence: { tw: '精髓', cn: '精华', en: 'Essence' },
   perfect_essence: { tw: '完美精髓', cn: '完美精华', en: 'Perfect Essence' },
   breach_minion: { tw: '起源·召喚', cn: '起源·召唤', en: 'Genesis Minion' },
@@ -895,6 +896,41 @@ function matchExplicit(compiled, list, itemLevel) {
   return { indices: [0], match: match([first]) };
 }
 
+// Some imports contain just two values with identical wording. Resolve these
+// together, after grouping hybrids, so the same family isn't assigned twice.
+function resolveSharedPositions(compiled, matched, itemLevel) {
+  const pool = compiled?.pools.get('normal');
+  if (!pool) return;
+  const groups = new Map();
+  for (const row of matched) {
+    if (row.slice.length !== 1 || row.match?.entry.pool !== 'normal' || row.match.outOfRange) continue;
+    const line = row.slice[0];
+    const key = lineSkeleton(line.text);
+    const entries = pool.bySkeleton.get(key) ?? [];
+    const families = new Map(entries.map(e => [e.family, e.affixType]));
+    if (families.size !== 2 || ![...families.values()].includes('prefix') || ![...families.values()].includes('suffix')) continue;
+    const options = {};
+    for (const side of ['prefix', 'suffix']) {
+      if (line.tags.includes(side === 'prefix' ? 'suffix' : 'prefix')) continue;
+      const eligible = entries.filter(e => e.affixType === side && (!itemLevel || e.level <= itemLevel)
+        && (!rollPattern.test(line.template) || templateKey(e.lines[0]) === templateKey(line.template)));
+      options[side] = pickBestCandidate(eligible, [line.text], itemLevel);
+    }
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ row, options });
+  }
+  for (const group of groups.values()) {
+    const [a, b] = group;
+    if (group.length === 1 && a.options.prefix && a.options.suffix) a.row.match.inferredSide = true;
+    if (group.length !== 2) continue;
+    const choices = [[a, b], [b, a]].filter(([p, s]) => p.options.prefix && s.options.suffix);
+    if (!choices.length) continue;
+    const [prefix, suffix] = choices[0];
+    prefix.row.match = { ...prefix.options.prefix, inferredSide: choices.length > 1 };
+    suffix.row.match = { ...suffix.options.suffix, inferredSide: choices.length > 1 };
+  }
+}
+
 function craftOrigin(rawTags, match) {
   const tagged = rawTags.find(key => ['desecrated', 'essence', 'perfect_essence', 'corrupted', 'crafted'].includes(key));
   const entry = match?.entry;
@@ -921,6 +957,7 @@ function buildTagKeys(rawTags, texts, match, isImplicit, origin) {
   if (rawTags.includes('fractured')) push('fractured');
   if (!rawTags.includes('rune')) push(origin?.kind);
   if (rawTags.includes('custom')) push('custom');
+  if (match?.inferredSide) push('inferred_side');
   if (isImplicit && !keys.length) push('implicit');
   if (match?.outOfRange === 'above') push('above_t1');
   if (match?.outOfRange === 'below') push('below_min');
@@ -1300,10 +1337,15 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     translateGroupedLines(groups.others, { rootDir, dataDir }, 'explicit');
   } else {
     const list = [...parsed.explicitEntries];
+    const matched = [];
     while (list.length) {
       const { indices, match } = matchExplicit(compiledClass, list, parsed.itemLevel);
       const slice = indices.map(i => list[i]);
       for (const i of indices.reverse()) list.splice(i, 1);
+      matched.push({ slice, match });
+    }
+    resolveSharedPositions(compiledClass, matched, parsed.itemLevel);
+    for (const { slice, match } of matched) {
       const record = formatModRecord({
         texts: slice.map(entry => entry.text),
         rawTags: [...new Set(slice.flatMap(entry => entry.tags))],
@@ -1432,9 +1474,9 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   const explicitPools = rules.affixRules.explicitPoolOrder?.length
     ? rules.affixRules.explicitPoolOrder
     : poolPriority.default.filter(p => p !== 'corrupted' && p !== 'corruption_upgrade');
-  const poolOrder = domain === 'desecrated'
-    ? ['desecrated', ...explicitPools.filter(p => p !== 'desecrated')]
-    : explicitPools;
+  // An abyssal prefix and a regular suffix may have identical wording, but
+  // their official filters belong to separate domains.
+  const poolOrder = domain === 'desecrated' ? ['desecrated'] : explicitPools.filter(p => p !== 'desecrated');
 
   let chosenPool = null;
   let collected = [];
@@ -1563,7 +1605,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   const minRoll = numericMins.length ? Math.min(...numericMins) : null;
   const maxRoll = numericMaxs.length ? Math.max(...numericMaxs) : null;
 
-  const isHybridOnly = collected.every(e => Boolean(e.isHybridOnly));
+  const isHybridOnly = filtered.every(e => Boolean(e.isHybridOnly));
   // Check if any multi-line hybrid mod in the same pool(s) also contributes this exact line (e.g. Spell Damage + Mana on Wands, ES% + Life on Helmets)
   let hybridMax = 0;
   if (!isHybridOnly) {
@@ -1572,9 +1614,16 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
       const pool = compiled?.pools?.get(chosenPool);
       if (!pool) continue;
       for (const h of getHits(pool, true)) {
-        if (h.affixType !== affixType) continue;
         const { max } = summarizeRanges(h.ranges);
-        if (Number.isFinite(max) && max > hybridMax) hybridMax = max;
+        if (!Number.isFinite(max)) continue;
+        if (h.affixType === affixType) hybridMax = Math.max(hybridMax, max);
+        // Stun threshold and accuracy can also come from a hybrid on the
+        // opposite side. Only count independently verified contributions.
+        else if (['prefix', 'suffix'].includes(h.affixType) && knownAffixes[h.affixLinkKey]?.domain === domain
+          && getHits(pool, false).some(e => e.affixType === affixType && knownAffixes[e.affixLinkKey]?.domain === domain
+            && !e.families.some(f => h.families.includes(f)))) {
+          maxByType.set(h.affixType, Math.max(maxByType.get(h.affixType) ?? -Infinity, max));
+        }
       }
     }
   }
@@ -1591,6 +1640,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     slugs,
     affixType,
     pool: chosenPool,
+    isHybridOnly,
     isRangeMod,
     minRoll,
     maxRoll,

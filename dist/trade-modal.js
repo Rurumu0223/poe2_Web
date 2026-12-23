@@ -205,10 +205,13 @@ const TRADE_UI = {
     ladderToggle: cnt => `T1–T${cnt} 階梯`,
     searchPrefix: max => `前綴 · 最高 ${max}`,
     searchSuffix: max => `後綴 · 最高 ${max}`,
+    bothSides: max => `前後綴合計 ≤ ${max}`,
+    sharedStat: '前後綴分開計算階級與欄位，官方市集只比對合計值。',
     searchAvail: max => max != null ? `可用 · 最高 ${max}` : '此部位可用',
     searchUnavailable: '此部位無常規詞池',
     searchUniqueExcl: owners => `暗金專屬：${owners}`,
     tagLabels: {
+      inferred_side: '前後綴推定',
       implicit: '基底', anoint: '塗油', enchant: '附魔', rune: '符文', bonded: '羈絆', alloy: '合金',
       fractured: '破裂', desecrated: '褻瀆', essence: '精髓', perfect_essence: '完美精髓',
       corrupted: '腐化', corruption_upgrade: '腐化強化', crafted: '工藝', above_t1: '超T1',
@@ -419,10 +422,13 @@ const TRADE_UI = {
     ladderToggle: cnt => `T1–T${cnt} 阶梯`,
     searchPrefix: max => `前缀 · 最高 ${max}`,
     searchSuffix: max => `后缀 · 最高 ${max}`,
+    bothSides: max => `前后缀合计 ≤ ${max}`,
+    sharedStat: '前后缀分开计算品阶和槽位，官方市集只匹配合计值。',
     searchAvail: max => max != null ? `可用 · 最高 ${max}` : '此部位可用',
     searchUnavailable: '此部位无常规词池',
     searchUniqueExcl: owners => `暗金专属：${owners}`,
     tagLabels: {
+      inferred_side: '前后缀推定',
       implicit: '基底', anoint: '涂油', enchant: '附魔', rune: '符文', bonded: '羁绊', alloy: '合金',
       fractured: '破裂', desecrated: '亵渎', essence: '精髓', perfect_essence: '完美精髓',
       corrupted: '腐化', corruption_upgrade: '腐化强化', crafted: '工艺', above_t1: '超T1',
@@ -633,10 +639,13 @@ const TRADE_UI = {
     ladderToggle: cnt => `T1–T${cnt}`,
     searchPrefix: max => `Prefix · max ${max}`,
     searchSuffix: max => `Suffix · max ${max}`,
+    bothSides: max => `Prefix + suffix ≤ ${max}`,
+    sharedStat: 'Tiers and slots are tracked separately. Trade only filters the total.',
     searchAvail: max => max != null ? `Valid · max ${max}` : 'Valid on slot',
     searchUnavailable: 'Not in slot pool',
     searchUniqueExcl: owners => `Unique-only: ${owners}`,
     tagLabels: {
+      inferred_side: 'Inferred side',
       implicit: 'Implicit', anoint: 'Anoint', enchant: 'Enchant', rune: 'Rune', bonded: 'Bonded', alloy: 'Alloy',
       fractured: 'Fractured', desecrated: 'Desecrated', essence: 'Essence', perfect_essence: 'Perfect Essence',
       corrupted: 'Corrupted', corruption_upgrade: 'Corrupted', crafted: 'Crafted', above_t1: 'T1+',
@@ -881,7 +890,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       const units = new Set(
         draft.stats
           .filter(r => r.enabled !== false && r.statId && r.matchStatus !== 'unmatched'
-            && (r.matchStatus !== 'ambiguous' || r.ambiguityConfirmed) && getRowGroup(r) === side
+            && (r.matchStatus !== 'ambiguous' || r.ambiguityConfirmed)
+            && (getRowGroup(r) === side || (r.tierLadder?.additionalAffixMax && r.min > r.tierLadder.maxRoll + (r.tierLadder.hybridMax || 0)))
             && (r.groupRole && r.groupRole !== 'main' ? r.groupRole : (draft.statGroupType || 'and')) === 'and')
           .map(r => r.hybridGroupId || r.rowId),
       );
@@ -1464,10 +1474,17 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       return;
     }
 
+    if (row.matchMethod === 'affix-total' && ladder?.additionalAffixMax) {
+      refs.badgeSlot.append(make('span', 'trade-live-badge is-hybrid', t.bothSides(ladder.combinedMaxRoll)));
+      refs.ladderHintEl.textContent = t.sharedStat;
+      refs.ladderHintEl.hidden = false;
+      return;
+    }
     if (res.status === 'hybrid_stack') {
       refs.rowEl.classList.add('is-hybrid-stack');
-      refs.badgeSlot.append(make('span', 'trade-live-badge is-hybrid', t.hybridBadge(res.maxRoll)));
-      refs.ladderHintEl.textContent = t.hybridHint(res.maxRoll, res.combinedMaxRoll);
+      const shared = ladder.additionalAffixMax > 0;
+      refs.badgeSlot.append(make('span', 'trade-live-badge is-hybrid', shared ? t.bothSides(res.combinedMaxRoll) : t.hybridBadge(res.maxRoll)));
+      refs.ladderHintEl.textContent = shared ? t.sharedStat : t.hybridHint(res.maxRoll, res.combinedMaxRoll);
       refs.ladderHintEl.classList.add('is-hybrid');
       refs.ladderHintEl.hidden = false;
       return;
@@ -1578,7 +1595,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (subParts.length) body.append(make('div', 'trade-stat-sub', subParts.join(' · ')));
 
     let chipsWrap = null;
-    if (row.tierLadder?.poolChecked && row.tierLadder?.available && !row.tierLadder?.isUniqueRoll && row.tierLadder.tiers?.length > 1) {
+    if (row.matchMethod !== 'affix-total' && row.tierLadder?.poolChecked && row.tierLadder?.available && !row.tierLadder?.isUniqueRoll && row.tierLadder.tiers?.length > 1) {
       const details = make('details', 'trade-ladder-drawer');
       const summary = make('summary', '', t.ladderToggle(row.tierLadder.tiers.length));
       chipsWrap = make('div', 'trade-tier-chips');
@@ -1721,6 +1738,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const refs = { rowEl: el, badgeSlot, ladderHintEl, minIn, maxIn, chipsWrap };
     minIn.addEventListener('input', () => {
       row.min = readNumericInput(minIn);
+      if (row.tierLadder?.additionalAffixMax) updateGroupCounters();
       // Typing a roll value into an unchecked non-foreign row auto-enables it for convenience
       if (minIn.value !== '' && !row.enabled && !row.tierLadder?.foreignUnique && row.matchStatus !== 'unmatched') {
         row.enabled = true;
@@ -2249,7 +2267,8 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         }
       }
       let targetGroup = 'other';
-      if (item.kind === 'affix') targetGroup = item.affixType;
+      if (item.matchMethod === 'affix-total') targetGroup = 'other';
+      else if (item.kind === 'affix') targetGroup = item.affixType;
       else if (ladder?.foreignUnique) targetGroup = 'other';
       else if (draft.isUnique || draft.rarity === 'unique') targetGroup = 'unique';
       else if (part.domain === 'rune' || part.domain === 'augment') targetGroup = 'rune';
@@ -2266,7 +2285,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         hybridGroupId,
         modId: item.modId ?? null,
         affixLinkKey: item.affixLinkKey ?? null,
-        matchMethod: item.kind === 'affix' ? 'affix-id' : null,
+        matchMethod: item.kind === 'affix' ? 'affix-id' : item.matchMethod ?? null,
         tagKeys: [],
         tier: null,
         tierLabel: null,
@@ -2310,6 +2329,33 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const left = make('div', 'trade-search-opt-left');
     left.append(make('span', 'trade-domain-badge', dom), make('span', '', primary));
     top.append(left);
+    if (item.sideLadders) {
+      const card = make('div', 'trade-search-option trade-side-option is-slot-available');
+      const choices = make('div', 'trade-side-choices');
+      for (const side of ['prefix', 'suffix']) {
+        const ladder = item.sideLadders[side];
+        const label = ladder.isHybridOnly ? t.hybridGroup[side] : t.groups[side];
+        const pill = make('button', 'trade-search-slot-pill is-' + side,
+          ladder.maxRoll == null ? label : `${label} · T1 ${ladder.tiers[0].rangeText}`);
+        pill.type = 'button';
+        pill.dataset.affixType = side;
+        pill.title = t.sharedStat;
+        pill.addEventListener('click', () => addStatOption({ ...item, affixType: side, matchMethod: 'affix-side', tierLadder: ladder }));
+        choices.append(pill);
+      }
+      card.append(top);
+      if (secondary) card.append(make('small', '', secondary));
+      if (item.tierLadder.additionalAffixMax > 0) {
+        const total = make('button', 'trade-search-slot-pill is-ok', t.bothSides(info.combinedMaxRoll));
+        total.type = 'button';
+        total.title = t.sharedStat;
+        total.addEventListener('click', () => addStatOption({ ...item, matchMethod: 'affix-total' }));
+        choices.append(total);
+      }
+      card.dataset.statId = item.id;
+      card.append(choices);
+      return card;
+    }
     const effect = item.tierLadder?.uniqueEffect;
     if (effect) {
       btn.classList.add('trade-effect-option');
@@ -2329,6 +2375,9 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         } else if (info.affixType === 'suffix') {
           pillText = info.maxRoll != null ? t.searchSuffix(info.maxRoll) : t.groups.suffix;
           pillCls = 'trade-search-slot-pill is-suffix';
+        }
+        if (item.tierLadder?.isHybridOnly) {
+          pillText = [t.hybridGroup[info.affixType], item.tierLadder.tiers[0]?.rangeText].filter(Boolean).join(' · ');
         }
       }
       top.append(make('span', pillCls, pillText));

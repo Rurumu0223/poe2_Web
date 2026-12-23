@@ -1013,6 +1013,7 @@ function classifyTradeRowGroup(row, ladder, isUnique) {
   if (isUnique) {
     return 'unique';
   }
+  if (row?.matchMethod === 'affix-total' && ladder?.additionalAffixMax) return 'other';
   if (ladder?.poolChecked && ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
     return ladder.affixType;
   }
@@ -1155,8 +1156,8 @@ function buildRowTierLadder(row, target, ctx = {}) {
     };
   }
 
-  const enText = row?.officialTextByLang?.en || row?.textByLang?.en || '';
   const linked = row.statId ? loadTradeMapping(ctx) : null;
+  const enText = linked?.byId.get(row.statId)?.texts.en || row?.officialTextByLang?.en || row?.textByLang?.en || '';
   const ladder = lookupStatTierLadder(
     { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot },
     {
@@ -1167,7 +1168,7 @@ function buildRowTierLadder(row, target, ctx = {}) {
       category: target?.category || null,
       enText,
       domain: row?.domain || 'explicit',
-      affixType: row?.matchMethod === 'affix-id' ? row.affixType : null,
+      affixType: ['affix-id', 'affix-side'].includes(row.matchMethod) ? row.affixType : null,
       linkedParts: linked?.affixPartsByStat.get(row.statId),
       knownAffixes: linked?.affixLinks,
     },
@@ -1477,7 +1478,7 @@ export function buildTradeDraftFromItem(item, {
       rangeText: isHybridPart ? null : (affix.rangeText ?? null),
       modId: affix.modId ?? null,
       affixLinkKey: affix.affixLinkKey ?? null,
-      matchMethod: matched.matchMethod ?? null,
+      matchMethod: matched.matchMethod ?? (['prefix', 'suffix'].includes(affix.affixType) ? 'affix-side' : null),
       statId: matched.statId,
       domain: matched.domain,
       matchStatus,
@@ -1911,11 +1912,16 @@ export function searchTradeStats(ctx, {
   const target = { category, baseName, limitBaseType, lockPoolSlug, slug, isUnique, uniqueName };
   const modCtx = { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot };
   const checkSlot = isUnique ? Boolean(uniqueName) : resolveSlugsForTradeTarget(modCtx, target).length > 0;
-  const ladderFor = entry => checkSlot ? buildRowTierLadder({ statId: entry.id, domain: entry.domain,
-    officialTextByLang: entry.texts }, target, ctx) : null;
+  // Select the side before ranking tiers. A shared Trade2 ID can have two
+  // different ladders, e.g. ring rarity rolls 16–19 on a prefix and 15–18 on a suffix.
+  const requestedAffixType = ['prefix', 'suffix'].includes(affixType) ? affixType : '';
+  const ladderFor = (entry, side = requestedAffixType) => checkSlot ? buildRowTierLadder({
+    statId: entry.id, domain: entry.domain, officialTextByLang: entry.texts,
+    ...(side ? { matchMethod: 'affix-side', affixType: side } : {}),
+  }, target, ctx) : null;
   // Cache compact pool assessments so typing and paging reuse the same target evaluation.
   db.searchSlots ??= new Map();
-  const targetKey = JSON.stringify(target);
+  const targetKey = JSON.stringify([target, requestedAffixType]);
   if (!db.searchSlots.has(targetKey)) {
     if (db.searchSlots.size >= 8) db.searchSlots.delete(db.searchSlots.keys().next().value);
     db.searchSlots.set(targetKey, new Map());
@@ -1975,7 +1981,6 @@ export function searchTradeStats(ctx, {
     }
   }
 
-  const requestedAffixType = ['prefix', 'suffix'].includes(affixType) ? affixType : '';
   const typeFiltered = requestedAffixType
     ? scored.filter(item => (item.affix?.affixType ?? item.slotInfo?.affixType) === requestedAffixType)
     : scored;
@@ -1990,8 +1995,20 @@ export function searchTradeStats(ctx, {
       const item = enrichTradeAffix(affix, target, ctx);
       return { ...item, slotInfo: { ...item.slotInfo, poolChecked: checkSlot }, categoryIds };
     }
+    const tierLadder = ladderFor(entry);
+    // Keep one paginated entry per official ID. Only materialize both choices
+    // for shared stats on the current page, never for the full catalogue.
+    let sideLadders;
+    if (!requestedAffixType && tierLadder?.available && ['prefix', 'suffix'].includes(tierLadder.affixType)) {
+      const other = ladderFor(entry, tierLadder.affixType === 'prefix' ? 'suffix' : 'prefix');
+      if (other.available) sideLadders = {
+        [tierLadder.affixType]: ladderFor(entry, tierLadder.affixType), [other.affixType]: other,
+      };
+    }
     return { id: entry.id, domain: entry.domain, isLocal: entry.isLocal, texts: entry.displayTexts,
-      aliases: entry.aliases, tierLadder: ladderFor(entry), slotInfo, categoryIds };
+      aliases: entry.aliases, tierLadder, slotInfo, categoryIds,
+      ...(sideLadders ? { sideLadders } : {}),
+      ...(requestedAffixType ? { affixType: requestedAffixType, matchMethod: 'affix-side' } : {}) };
   });
   return {
     mappingVersion: db.mappingVersion,
@@ -2252,6 +2269,34 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
   return lines.join('\n');
 }
 
+// Trade2 exposes one total, even when two independently chosen affixes
+// contribute to it. Preserve the original rows for side capacity and tier checks.
+function combineRequiredSides(stats, target, ctx) {
+  const byId = new Map();
+  for (const stat of stats) {
+    if (stat.effectiveGroup !== 'and' || stat.domain !== 'explicit') continue;
+    if (!byId.has(stat.id)) byId.set(stat.id, []);
+    byId.get(stat.id).push(stat);
+  }
+  for (const rows of byId.values()) {
+    if (rows.length !== 2 || !rows.every(r => r.sideLadder) || rows[0].group === rows[1].group) continue;
+    const [first, second] = rows[1].hybridGroupId ? [rows[1], rows[0]] : rows;
+    const total = buildRowTierLadder({ statId: first.id, domain: first.domain }, target, ctx);
+    if (!total.additionalAffixMax) continue;
+    const value = {};
+    for (const bound of ['min', 'max']) {
+      if (first[bound] == null && second[bound] == null) continue;
+      const a = first[bound] ?? first.sideLadder[bound + 'Roll'];
+      const b = second[bound] ?? second.sideLadder[bound + 'Roll'];
+      if (Number.isFinite(a) && Number.isFinite(b)) value[bound] = Number((a + b).toFixed(4));
+    }
+    first.min = value.min ?? null;
+    first.max = value.max ?? null;
+    first.filterObj = { id: first.id, ...(Object.keys(value).length ? { value } : {}) };
+    stats.splice(stats.indexOf(second), 1);
+  }
+}
+
 export function compileTradeLink(spec, ctx = {}) {
   const migrated = spec?.isUnique && migratedUnique(ctx, spec.uniqueName, spec.baseName);
   if (migrated) spec = { ...spec, uniqueName: migrated.name, baseName: migrated.baseName, category: migrated.category };
@@ -2422,12 +2467,16 @@ export function compileTradeLink(spec, ctx = {}) {
       }
       picked.add(entry.id);
     }
-    const ladder = !entry.effect && row.tierLadder ? row.tierLadder
+    const sideBound = ['affix-id', 'affix-side'].includes(row.matchMethod) && ['prefix', 'suffix'].includes(row.affixType);
+    const ladder = !entry.effect && !sideBound && row.matchMethod !== 'affix-total' && row.tierLadder ? row.tierLadder
       : buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
     const resolvedGroup = classifyTradeRowGroup({ ...row, domain: entry.domain }, ladder, target.isUnique);
     if (!target.isUnique && effectiveRowGroup === 'and' && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {
       const slotUnitKey = row.hybridGroupId || row.rowId || entry.id;
-      if (resolvedGroup === 'prefix') enabledPrefixKeys.add(slotUnitKey);
+      if (ladder.additionalAffixMax && minVal > ladder.maxRoll + (ladder.hybridMax || 0)) {
+        enabledPrefixKeys.add(slotUnitKey);
+        enabledSuffixKeys.add(slotUnitKey);
+      } else if (resolvedGroup === 'prefix') enabledPrefixKeys.add(slotUnitKey);
       else if (resolvedGroup === 'suffix') enabledSuffixKeys.add(slotUnitKey);
     }
     const rowLabel = row.textByLang?.[lang] || entry.texts?.[lang] || entry.texts.en;
@@ -2446,6 +2495,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
     appliedStats.push({
       id: entry.id,
+      sideLadder: sideBound && ladder.available && ladder.affixType === row.affixType ? ladder : null,
       hybridGroupId: row.hybridGroupId || null,
       domain: entry.domain,
       group: resolvedGroup,
@@ -2461,6 +2511,7 @@ export function compileTradeLink(spec, ctx = {}) {
     });
   }
 
+  if (!target.isUnique) combineRequiredSides(appliedStats, target, ctx);
   const enabledPrefixCount = enabledPrefixKeys.size;
   let excessCountOptions = 0;
   for (const { group, and, count } of effectChoices.values()) {

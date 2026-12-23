@@ -1109,6 +1109,10 @@ h1 .inline-copy-btn svg { width: 13px; height: 13px; }
 .trade-stat-grid .trade-search-opt-left { align-items: flex-start; overflow-wrap: anywhere; }
 .trade-stat-grid .trade-domain-badge { flex-shrink: 0; }
 .trade-stat-grid .trade-search-slot-pill { margin-left: auto; }
+.trade-search-option.trade-side-option { cursor: default; flex-shrink: 0; }
+.trade-side-choices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.trade-side-choices button.trade-search-slot-pill { margin: 0; padding: 4px 7px; cursor: pointer; }
+.trade-side-choices button:is(:hover, :focus-visible) { border-color: currentColor; filter: brightness(1.18); }
 .trade-stat-grid small { overflow-wrap: anywhere; }
 .trade-stat-more { padding: 7px 12px; font-size: .78rem; }
 .trade-stat-browser > .trade-stat-more { align-self: center; }
