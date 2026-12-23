@@ -160,5 +160,3 @@ test('two-hand staff simulation carries the fractured +4 through annuls and chao
   assert.ok(rolled.item.affixes.some(mod => critTargets.includes(mod.origin?.outcomeId)));
   assert.equal(rolled.materialTotals.find(row => row.id === 'Chaos_Orb').quantity, rolled.attempts.filter(row => row.stageIndex === 2).length);
 });
-
-\n
