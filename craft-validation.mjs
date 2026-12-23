@@ -230,7 +230,8 @@ export function validateCraft(item, catalog, act, sel, parent, result, events, d
     const row = pool.find(r => r.id === add.id);
     if (!row) return blocked('指定词缀不属于当前底材、动作、物等或位置');
     const draw = details ? nextDraw(index) : null;
-    if (draw) events.push(describeDraw(draw, [row.id], randomRemoval ? rawRemoveIds[0] : null));
+    if (draw) events.push(describeDraw(draw, [row.id], randomRemoval ? rawRemoveIds[0] : null,
+      randomRemoval && rawRemoveIds.length > 1 ? rawRemoveIds : null));
     const values = selectedValue(row, add);
     if (values == null) return needs(result, 'adds[' + index + '].values', '请指定新增词缀的完整数值');
     const invalid = checkValues(row, values);
@@ -276,7 +277,8 @@ export function validateCraft(item, catalog, act, sel, parent, result, events, d
     const status = valid.length ? available : failures.find(f => f.status === 'pending') ?? failures[0];
     const sets = kind === 'rebuild' ? [] : valid.map(p => p.removeIds).filter(set => set.length);
     return { ...row, ...status, removeIds: [...new Set(sets.flat())], removableSets: sets,
-      ...(draw && valid.length ? { chance: describeDraw(draw, [row.id]) } : {}) };
+      ...(draw && valid.length ? { chance: describeDraw(draw, [row.id], randomRemoval ? rawRemoveIds[0] : null,
+        randomRemoval && rawRemoveIds.length > 1 ? rawRemoveIds : null) } : {}) };
   });
   if (!result.options.some(row => row.status === 'available')) {
     const reason = result.options.find(row => row.status === 'pending') ?? result.options[0];

@@ -700,6 +700,15 @@ test('Live server HTTP endpoints (/api/upgrade/* & wishlist dedup) work end-to-e
   assert.equal(passive.json.stats[0].statId, 'enchant.stat_2954116742|44765');
 
   const craft = (operation, args) => postJson('/api/crafting/' + operation, args);
+  const base = { baseName: 'Iron Ring', rarity: 'magic', itemLevel: 82 };
+  const draft = await craft('template', { item:base, filter:{ family:'IncreasedLife', limit:1 } });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.json.planId, undefined);
+  const mod = draft.json.options[0];
+  const seeded = await craft('start', { item:base, template:[{ id:mod.id, values:mod.ranges.map(r => r[0]) }] });
+  assert.equal(seeded.json.item.affixes.length, 1);
+  assert.deepEqual(seeded.json.materialTotals, []);
+  assert.equal(seeded.json.stepCount, 0);
   const initial = await craft('start', { item: { baseName: 'Iron Ring', rarity: 'magic', itemLevel: 82 } });
   assert.equal(initial.status, 200);
   assert.equal((await craft('resume', { planId: initial.json.planId })).json.snapshotId, initial.json.snapshotId);

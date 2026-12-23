@@ -7,7 +7,7 @@ import { listTargets } from '../craft-intent.mjs';
 import { createCraftWorkspace } from '../craft-planner.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
 import { normalizeBuildSnapshot } from '../analysis-snapshot.mjs';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { checkAdd, normalizeCraftItem, plannedAffix, renderValues } from '../craft-item.mjs';
 import { craftActions, evaluateCraft, goalMatches } from '../craft-rules.mjs';
@@ -162,6 +162,8 @@ test('immutable previews, explicit rolls, rejection, undo, redo and changed hist
     id: body, names: { cn: '身躯精华', tw: '肉體精髓', en: 'Essence of the Body' }, quantity: 1,
   });
   assert.equal(applied.step.probability.status, 'pending');
+  assert.equal(applied.step.pathChance.probability, 1);
+  assert.ok(applied.step.pathChance.excludesValues);
   assert.ok(applied.step.probability.events.some(event => event.event === '随机数值命中指定分量'));
   assert.equal(p.call('actions').directed.rarityMatch, 7);
   assert.equal(p.move('undo').snapshotId, before.snapshotId);
@@ -610,6 +612,8 @@ test('Divine Orb rerolls true base implicits and explicit modifiers together, pr
   assert.deepEqual(p.outcomes(divine, { omen: 'Omen_of_the_Blessed' }).targetIds, ['implicit-0']);
   assert.equal(p.preview(divine, { rolls: { 'implicit-0': [31], 'original-0': [99] } }).status, 'blocked');
   const now = p.commit(divine, { rolls: { 'implicit-0': [28], 'original-0': [99] } });
+  assert.equal(now.step.pathChance.status, 'pending');
+  assert.equal(now.step.pathChance.probability, null);
   assert.equal(now.step.changed.length, 2);
   assert.deepEqual(now.item.implicits[0].values, [28]);
   assert.equal(now.item.implicits[0].rollPct, 80);
@@ -696,6 +700,10 @@ test('impact, multiselect and fracture probabilities refer to actual instance ID
   }
   const after = p.commit(action, { ...two, removeIds: ['mana','fire'] });
   assert.equal(after.step.probability.probability, 1/6);
+  assert.equal(after.step.pathChance.probability, 1/6);
+  assert.equal(after.step.pathChance.factors[0].model, 'uniform_subset_without_replacement');
+  assert.equal(after.step.pathChance.factors[0].combinationCount, 6);
+  assert.deepEqual(after.step.pathChance.factors[0].selectedIds, ['mana','fire']);
   assert.equal(after.step.probability.events[0].outcomes[0].probability, 1/2);
   assert.deepEqual(after.step.removed.map(x => x.instanceId), ['fire','mana']);
   assert.ok(after.item.affixes.some(x => x.instanceId === 'skill'));
@@ -728,6 +736,101 @@ test('chaos uses all post-removal pools and restricts whittling to eligible modi
   assert.equal(missing.outcomes(id, { omens }).status,'pending');
 });
 
+test('template is stateless, checks tiers, capacity, groups, fracture and rolls, and preserves base implicits', () => {
+  const api = createCraftWorkspace();
+  const item = { ...ring, baseName: 'Ruby Ring', rarity: 'rare', implicits: [{ values:[27] }] };
+  const draft = (template, filter, overrides) => api('template', { item:{ ...item, ...overrides }, template, filter }, ctx);
+  const opts = draft([], { family:'IncreasedLife', limit:1 });
+  assert.equal(draft([], {}, { baseName:'Grand Visage', slug:'Helmets_str_dex_int' }).status, 'pending');
+  assert.ok(!opts.planId && opts.total > 1 && opts.sideCounts.prefix === opts.total);
+  const row = opts.options[0];
+  const chosen = { ...pick(row, row.ranges.map(([lo]) => lo)), fractured:true };
+  const state = draft([chosen]);
+  assert.equal(state.item.implicits[0].lines[0], '+27% to Fire Resistance');
+  assert.ok(state.item.fractured);
+  assert.equal(draft([chosen], { family:'IncreasedLife' }).total, 0);
+  assert.equal(draft([chosen], {}, { rarity:'magic' }).sideCounts.prefix, 0);
+  const suffix = draft([chosen], { affixType:'suffix' }).options[0];
+  const fromSource = draft([], { limit:200, family:'IncreasedLife' }).options.find(x => x.material === body);
+  assert.ok(fromSource);
+  const sourced = api('start', { item, template:[pick(fromSource, [94])] }, ctx);
+  assert.equal(sourced.item.affixes[0].origin.slug, body);
+  assert.deepEqual(sourced.materialTotals, []);
+  for (const [entries, overrides] of [
+    [[chosen, chosen]], [[chosen, { ...pick(suffix, suffix.ranges.map(([lo]) => lo)), fractured:true }]],
+    [[chosen], { rarity:'normal' }], [[chosen], { itemLevel:row.level - 1 }],
+    [[{ ...chosen, values:[999] }]], [[{ ...chosen, affixType:'suffix' }]],
+    [[{ ...chosen, id:'made-up' }]], [[], { implicits:[{ values:[31] }] }],
+  ]) {
+    for (const op of ['template','start']) assert.throws(() => api(op, { item:{ ...item, ...overrides }, template:entries }, ctx),
+      e => [400,422].includes(e.status));
+  }
+});
+
+test('four existing mods cost zero, fracture and chaos store conditional path odds, replay recomputes legacy or edited evidence', () => {
+  const storageDir = mkdtempSync(join(tmpdir(), 'craft-template-'));
+  try {
+    const api = createCraftWorkspace({ storageDir });
+    const item = { slug:'Staves', baseName:'Paralysing Staff', rarity:'rare', itemLevel:82 };
+    const template = [];
+    for (const family of ['IncreaseSocketedGemLevel','IncreasedMana','SpellCriticalStrikeChanceIncrease','IncreasedCastSpeed']) {
+      const draft = api('template', { item, template, filter:{ family } }, ctx);
+      assert.equal(draft.item.affixes.length, template.length);
+      const row = draft.options[0];
+      template.push(pick(row, row.ranges.map(([lo]) => lo)));
+    }
+    assert.deepEqual(readdirSync(storageDir), []);
+    const initial = api('start', { item, template }, ctx);
+    assert.equal(initial.stepCount, 0);
+    assert.deepEqual(initial.materialTotals, []);
+    assert.equal(initial.item.affixes.length, 4);
+    assert.ok(initial.item.affixes.every(m => m.origin.evidence === 'template'));
+    let state = initial;
+    const commit = (actionId, selection) => {
+      const args = { ...state, actionId, selection };
+      const preview = api('preview', args, ctx);
+      assert.equal(preview.complete, true, preview.reason);
+      state = api('apply', { ...args, previewId:preview.previewId }, ctx);
+      assert.deepEqual(state.step.pathChance, preview.pathChance);
+      return preview.pathChance;
+    };
+    const [skill, mana, crit] = initial.item.affixes.map(m => m.instanceId);
+    assert.equal(commit('Fracturing_Orb', { targetId:skill }).probability, 1/4);
+    const options = (removeId, filter) => api('outcomes', { ...state, actionId:'Chaos_Orb', selection:{ removeId },
+      filter:{ availableOnly:true, limit:200, ...filter } }, ctx);
+    const pool = options(crit);
+    const row = pool.options.find(o => o.pobModId === 'Intelligence8');
+    const total = pool.options.reduce((sum, r) => sum + r.weight, 0);
+    assert.equal(pool.total, pool.options.length);
+    assert.equal(row.chance.conditionalOnRemoval, crit);
+    assert.equal(options(crit, { family:row.families[0], limit:1 }).options[0].chance.branches[0].totalWeight, total);
+    assert.notEqual(options(mana).options[0].chance.branches[0].totalWeight, total);
+    const path = commit('Chaos_Orb', { removeId:crit, adds:[pick(row, [32])] });
+    assert.equal(path.status, 'estimated');
+    assert.equal(path.probability, 1/3 * (row.weight / total));
+    assert.ok(path.excludesValues);
+    assert.equal(state.step.probability.status, 'pending');
+    assert.deepEqual(path.factors[0].candidateIds, initial.item.affixes.slice(1).map(m => m.instanceId));
+    assert.deepEqual(path.factors[1].removeIds, [crit]);
+    assert.equal(path.factors[1].candidateCount, pool.total);
+    assert.equal(path.factors[1].hitWeight, row.weight);
+    const file = join(storageDir, state.planId + '.json');
+    const saved = JSON.parse(readFileSync(file));
+    assert.deepEqual(saved.steps[1].pathChance, path);
+    delete saved.steps[0].pathChance;
+    saved.steps[1].pathChance.probability = 1;
+    writeFileSync(file, JSON.stringify(saved));
+    const replay = createCraftWorkspace({ storageDir });
+    const restored = replay('resume', { planId:state.planId }, ctx);
+    assert.deepEqual(restored.step.pathChance, path);
+    assert.equal(replay('history', restored, ctx).frames[1].step.pathChance.probability, 1/4);
+    const back = replay('undo', replay('undo', restored, ctx), ctx);
+    assert.deepEqual(back.materialTotals, []);
+    assert.equal(back.snapshotId, initial.snapshotId);
+    assert.equal(replay('redo', back, ctx).step.pathChance.probability, 1/4);
+  } finally { rmSync(storageDir, { recursive:true, force:true }); }
+});
+
 test('drop weight shares survive UI filtering, multi-add checks conflicts, and goal constraints are validated on submit', () => {
   const p = start({ ...rare, affixes: [] });
   const id = 'Exalted_Orb';
@@ -744,6 +847,10 @@ test('drop weight shares survive UI filtering, multi-add checks conflicts, and g
   assert.equal(p.preview(id, { omen, adds: [add,add] }).status, 'blocked');
   const second = p.outcomes(id, { omen, adds:[add] }, { availableOnly:true }).options[0];
   assert.equal(p.commit(id, { omen, adds: [add, pick(second, second.ranges.map(r=>r[0]))] }).step.added.length, 2);
+  assert.equal(p.state.step.pathChance.ordered, true);
+  assert.equal(p.state.step.pathChance.probability, raw.chance.weightShare * second.chance.weightShare);
+  assert.deepEqual(p.state.step.pathChance.factors.map(f => f.index), [0, 1]);
+  assert.equal(p.state.step.probability.status, 'pending');
   const directional = start({ ...rare, affixes: [fire, mod('cold', 'suffix', 'ColdResistance')] });
   const directedOmen = 'Omen_of_Dextral_Exaltation';
   const directedOptions = directional.outcomes(id, { omen: directedOmen }, { availableOnly: true });

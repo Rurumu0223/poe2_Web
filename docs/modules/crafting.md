@@ -6,6 +6,10 @@
 
 ## 玩家操作
 
+「设定底子模板」按市集类别、子类和底材名浏览图标列表。可从已有 1 至 4 条词缀的装备起步，也可按实际前后缀上限继续添加。选择普通底材时显性容量为零，魔法、稀有、珠宝和特殊底材使用同一套容量规则。编辑期间不创建规划，正式开始才写入第 0 帧，材料和步数均为零。空白开局及从配装带入仍可直接使用。
+
+`template` 和 `start` 共用[起始装备校验](../../craft-item.mjs)。传入 `item` 的底材、物等、稀有度及可选固有词分量，`template` 为已有词缀的 `{ id, values, fractured? }` 数组。服务端按底材词库还原词族、数值范围和来源，限制一条破裂词。普通池检查物等、生成标签和组互斥，稀有装备还能选择已核实的定向来源。未覆盖的特殊来源不进入候选。起始词不追溯其制作过程，来源标识为 `origin.evidence = 'template'`。`filter` 支持 `query, family, statCategory, affixType, offset, limit`。位置计数在分页前计算，双增选好第一条后按剩余位置和互斥组重算。
+
 默认工作台围绕词缀操作。装备卡上的「添加词缀」聚焦搜索，玩家选中具体词缀后只看到这件装备当前能使用的通货。已有显性词缀旁的「删除」直接带入对应实例，破裂词不可点。前缀、后缀、容量、互斥组和通货分类都由后台判断，玩家无需逐项选择。预览不会修改装备，确认后才写入规划。
 
 先从 `targets` 取新增目标，删除直接用装备快照的 `instanceId`。两者都用 `actions` 携带操作和目标 ID 查询，只显示可行路线。选择主通货后用 `auxiliaries` 按同一目标查询可选预兆。界面按返回的结果 ID 和可行删除组合带入选择，仅补问必要的信息，例如再删哪条或还要添加什么。强效剥离需要两个不同实例。点金石清空原词缀时单独提示。删除概率按原始候选集的等机会模型展示，不受玩家指定的目标影响。
@@ -110,6 +114,8 @@ state = call('redo', ref(state));
 
 - `status` 为 `available / blocked / pending`。`available` 表示有可选路径，仍可能需要选择结果。检查 `reason, warnings, requiredSelection`。后者标明下一项输入，如 `adds`、`adds[0].values`、`removeId` 或 `rolls`。只有 `preview.complete=true` 的结果可提交。
 - `probability` 描述当前选择关联的事件。状态为 `known` 时给出完整本步概率，`incomplete` 表示仍要指定随机目标，`pending` 表示至少一个随机机制缺少权重或数值分布证据，`not_applicable` 表示这一步被规则阻断。等机会的移除事件记录完整 `candidateIds` 和各个结果的分子、分母、概率。`keepIds` 和界面过滤不会缩小游戏实际随机池。破溃结果通过 `targetProbabilities` 返回每个可破裂词缀的 1/k。多个事件只有证据都完整时才相乘。
+- 完整预览和历史步骤另含 `pathChance`，按指定删除集合、添加顺序和词缀阶级计算。版本 1 使用 `ordered: true, excludesValues: true`，不含精确数值、其他顺序或上一步的概率。等机会模型为 `known`，使用编年史权重时为 `estimated`，任一必要分布未核实即为 `pending` 且概率为 `null`。例如四条可破裂词中指定一条为 1/4，下一步混沌石指定移除一条再新增某阶为 1/3 × 该阶权重 / 删后合法池总权重。双增按第一次结果重新计算第二次分母。
+- `pathChance.factors` 按顺序保留模型、分子分母、概率、候选数和选中实例或结果编号。加权项另有 `removeIds, hitWeight, totalWeight, pendingCount`。分解随选择写入本机记录，恢复时按绑定的规则和词库重新计算，不信任磁盘估算，也不改变旧版快照摘要。
 - 计划步骤的 `materialUse` 记录材料 ID、三语名和数量，`omen` 记录实际触发的预兆，`probability` 保留事件、结果与证据标签。`parentId` 对应变化前快照，下一帧 `snapshotId` 对应变化后快照。结果范围是玩家所选的计划分支，不代表随机制作必然得到该结果。
 - `outcomes.filter` 支持 `query, family, statCategory, affixType, availableOnly, offset, limit`。先匹配文本、词族和位置，统计 `categories` 中每类的三语 `labels`、`count` 和 `availableCount`。一个词可以属于多类。选定分类后统计 `counts`，再应用 `availableOnly`，按可用、待核、不可用的顺序分页。每页默认 40，最多 200，按 `total` 继续翻页。
 - `actions.materialQuery` 和 `goal.materialQuery` 筛选材料名。`goal.query` 匹配词缀，也支持精华与合金的精确全名。`goal` 还支持 `family, statCategory, affixType, min, max, component`。分量从 0 开始。按该分量的离散步长计算 `targetRange`，取整前消除浮点误差，保留真实的格间限制。
@@ -150,4 +156,4 @@ state = call('redo', ref(state));
 
 PoB 互斥组和编年史词族分别保存。同族或同一已知 PoB 组都拦截。只有跨来源键名重合时保留待核。立项时的离线比对及未建模机制详见[制作设计](../crafting-currency-design.md)。
 
-[词组回归](../../tests/craft-groups.test.mjs)核对组上限、来源和复合占位。[规则回归](../../tests/craft-planner.test.mjs)核对定向来源、数值边界、真实导入格式、缓存淘汰、重启恢复及记录异常。[制作页面回归](../../tests/craft-planner-ui.test.mjs)核对静态资源路由、空白底材开局、暗金底材回退及恢复流程。[本机 HTTP 回归](../../tests/upgrade-stage3.test.mjs)覆盖 13 个操作、同源与 JSON 格式检查及过期重放。
+[词组回归](../../tests/craft-groups.test.mjs)核对组上限、来源和复合占位。[规则回归](../../tests/craft-planner.test.mjs)核对定向来源、数值边界、真实导入格式、缓存淘汰、重启恢复及记录异常。[制作页面回归](../../tests/craft-planner-ui.test.mjs)核对静态资源路由、底子模板、指定路径估算、空白底材开局、暗金底材回退及恢复流程。[本机 HTTP 回归](../../tests/upgrade-stage3.test.mjs)覆盖 14 个操作、同源与 JSON 格式检查及过期重放。

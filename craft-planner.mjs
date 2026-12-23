@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { craftCatalog, digest, matchesCraftFilter } from './craft-catalog.mjs';
-import { capacity, normalizeCraftItem, requireInput } from './craft-item.mjs';
+import { buildTemplateItem, capacity, normalizeCraftItem, requireInput, templateConflict } from './craft-item.mjs';
 import { craftActions, evaluateCraft, goalMatches, omenCatalog, RULE_VERSION, selectedOmens } from './craft-rules.mjs';
 import { describeDraw } from './craft-probability.mjs';
-import { equipmentScope } from './craft-scope.mjs';
+import { equipmentGate, equipmentScope } from './craft-scope.mjs';
 import { additionPool, compileRelations, relations } from './craft-effects.mjs';
 import { intentScope, listTargets, matchesTarget, resolveIntent, supportsIntent } from './craft-intent.mjs';
 import { statCategoryFacets } from './trade-search.mjs';
@@ -124,12 +124,20 @@ function compare(plan, request) {
 }
 
 const revisionOf = catalog => digest([RULE_VERSION, catalog.version, catalog.base]);
-function createPlan(input, ctx, planId, registry) {
+function resolveBase(input, ctx, registry) {
   requireInput(input && typeof input === 'object' && !Array.isArray(input), '请提供装备或底材');
   const slug = input.slug ?? input.affixData?.slug;
-  const catalog = craftCatalog(ctx, { slug, baseName: input.baseName }, registry);
+  return craftCatalog(ctx, { slug, baseName: input.baseName }, registry);
+}
+
+function createPlan(input, ctx, planId, registry, template) {
+  const catalog = resolveBase(input, ctx, registry);
   requireInput(catalog && (!input.baseName || catalog.base), '底材与分类不对应或缺少词池');
-  const item = normalizeCraftItem(input, catalog);
+  if (template !== undefined) {
+    const gate = equipmentGate({ slug: catalog.slug }, catalog);
+    requireInput(!gate, gate?.reason, 422);
+  }
+  const item = template === undefined ? normalizeCraftItem(input, catalog) : buildTemplateItem(input, template, catalog);
   const revision = revisionOf(catalog);
   const display = sanitizeDisplayMeta(input);
   const frame = { item, snapshotId: digest([revision, item]), step: null };
@@ -165,13 +173,23 @@ function materialMatches(act, query) {
   return !query || Object.values(act.names ?? {}).some(name => foldSearchText(name).includes(foldSearchText(query)));
 }
 
+// Facet counts describe the whole matching list, before side selection and pagination.
+function countSides(rows) {
+  const counts = { prefix: 0, suffix: 0 };
+  for (const row of rows) if (Object.hasOwn(counts, row.affixType)) counts[row.affixType]++;
+  return counts;
+}
+
 function listCraftTargets(plan, { operation = 'add', filter = {} }) {
   requireInput(filter && typeof filter === 'object' && !Array.isArray(filter), '词缀筛选格式无效');
   const { item } = current(plan);
   requireInput(Object.keys(filter).every(key => ['query','statCategory','family','affixType','offset','limit'].includes(key)),
     '目标列表筛选条件无效');
   const options = listTargets(operation, item, plan.catalog, filter);
+  const all = operation === 'add' && filter.affixType
+    ? listTargets(operation, item, plan.catalog, { ...filter, affixType: undefined }) : options;
   return { operation, snapshotId: current(plan).snapshotId, equipmentScope: equipmentScope(item, plan.catalog),
+    ...(operation === 'add' ? { sideCounts: countSides(all) } : {}),
     ...page(options, filter) };
 }
 
@@ -235,6 +253,26 @@ function page(options, { offset = 0, limit = 40 }) {
 const statusOrder = { available: 0, pending: 1, blocked: 2 };
 const bestFirst = (a, b) => statusOrder[a.status] - statusOrder[b.status];
 
+function templateOptions({ item: input, template = [], filter = {} }, ctx, registry) {
+  const catalog = resolveBase(input, ctx, registry);
+  if (!catalog?.base) return { status: 'pending', reason: '此底材缺少已匹配的词池，请选择其他底材' };
+  const gate = equipmentGate({ slug: catalog.slug }, catalog);
+  if (gate) return gate;
+  const item = buildTemplateItem(input, template, catalog);
+  requireInput(filter && typeof filter === 'object' && !Array.isArray(filter), '起始词缀筛选无效');
+  requireInput(Object.keys(filter).every(key => ['query', 'family', 'statCategory', 'affixType', 'offset', 'limit'].includes(key)),
+    '起始词缀筛选条件无效');
+  const { affixType, statCategory, ...search } = filter;
+  const available = [...catalog.byId.values()].filter(row => matchesCraftFilter(row, search)
+    && !templateConflict(item, row, catalog));
+  const sideCounts = countSides(available.filter(row => !statCategory || row.categoryIds.includes(statCategory)));
+  const matches = available.filter(row => !affixType || row.affixType === affixType);
+  const categories = statCategoryFacets(matches).filter(c => c.count);
+  const result = page(matches.filter(row => !statCategory || row.categoryIds.includes(statCategory)), filter);
+  return { status: 'available', item, capacity: capacity(item, catalog), sideCounts, categories, ...result,
+    options: result.options.map(row => ({ ...row, sourceNames: catalog.directed.get(row.material)?.names })) };
+}
+
 function unavailableOptions(act, catalog, { status, reason }) {
   return additionPool(act, catalog).map(row => ({ ...row, status, reason,
     removeIds: [], removableSets: [], chance: null }));
@@ -245,18 +283,21 @@ export function listCraftOutcomes(plan, request) {
   const filter = request.filter ?? {};
   const intent = filter.targetId == null ? null : resolveIntent({ operation: 'add', targetId: filter.targetId,
     affixType: filter.affixType || undefined }, current(plan).item, plan.catalog);
-  const { statCategory, availableOnly, ...search } = filter;
+  const { statCategory, availableOnly, affixType, ...search } = filter;
   // A blocked step still has a source list. Keep these read-only entries
   // separate from the evaluated pool and from the event denominator.
   const act = plan.actions.find(candidate => candidate.id === request.actionId);
   const rows = !options.length && result.status !== 'available' && act.effects.add
     ? unavailableOptions(act, plan.catalog, result) : options;
-  const matches = rows.filter(row => (!intent || matchesTarget(row, intent)) && matchesCraftFilter(row, search));
+  const allSides = rows.filter(row => (!intent || matchesTarget(row, intent)) && matchesCraftFilter(row, search));
+  const matches = affixType ? allSides.filter(row => row.affixType === affixType) : allSides;
+  const sideCounts = countSides(allSides.filter(row => row.status === 'available'
+    && (!statCategory || row.categoryIds.includes(statCategory))));
   const categories = statCategoryFacets(matches);
   const selected = matches.filter(row => !statCategory || row.categoryIds.includes(statCategory));
   const counts = countByStatus(selected);
   const filtered = selected.filter(row => !availableOnly || row.status === 'available').sort(bestFirst);
-  return { ...result, equipmentScope: equipmentScope(current(plan).item, plan.catalog), complete: Boolean(after), counts, categories, ...page(filtered, filter) };
+  return { ...result, equipmentScope: equipmentScope(current(plan).item, plan.catalog), complete: Boolean(after), counts, sideCounts, categories, ...page(filtered, filter) };
 }
 
 export function findCraftActionsForGoal(plan, { goal, selection = {} }) {
@@ -323,6 +364,8 @@ export function previewCraftStep(plan, request) {
     warnings: result.warnings,
   };
   const nextId = digest([step, after]);
+  // Derived evidence must not invalidate existing v4 snapshots during replay.
+  step.pathChance = result.pathChance;
   const previewId = digest([plan.sessionId, plan.planId, plan.generation, nextId]);
   return { ...result, complete: true, previewId, next: { snapshotId: nextId, item: after, step } };
 }
@@ -337,15 +380,14 @@ export function applyCraftStep(plan, request) {
   return view(plan);
 }
 
-// Persist only the starting item and the player's choices. Never restore an
-// "after" snapshot without replaying each step against the current rules.
+// Store path factors for analysis. Replay always recomputes them from choices.
 function persistPlan(dir, plan) {
   if (!dir) return;
   const { planId, revision, generation, cursor, frames, display } = plan;
   const journal = { planId, revision, generation, cursor, initial: frames[0],
     ...(display ? { display } : {}),
     steps: frames.slice(1).map(({ snapshotId, step }) => ({
-      snapshotId, actionId: step.actionId, selection: step.selection,
+      snapshotId, actionId: step.actionId, selection: step.selection, pathChance: step.pathChance,
     })) };
   const file = join(dir, planId + '.json');
   const temp = file + '.' + plan.sessionId + '.tmp';
@@ -400,8 +442,9 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
     requireInput(request && typeof request === 'object', '缺少制作请求体');
     requireInput(!Object.hasOwn(request, 'relationData') && !Object.hasOwn(request, 'registry'),
       '制作分类仅由服务端加载');
+    if (operation === 'template') return structuredClone(templateOptions(request, ctx, registry));
     if (operation === 'start') {
-      const plan = createPlan(request.item, ctx, 'craft-' + randomUUID(), registry);
+      const plan = createPlan(request.item, ctx, 'craft-' + randomUUID(), registry, request.template);
       plan.sessionId = sessionId;
       persistPlan(storageDir, plan);
       cache(plan);

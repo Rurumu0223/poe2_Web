@@ -41,7 +41,15 @@ const I18N = {
     sub: '基於本機詞池與 PoB 互斥規則的單件裝備模擬製作台 · 不連網、不操作遊戲',
     fromBuildLabel: '從當前配裝帶入',
     loadBuildItem: '載入此裝備',
-    blankBaseLabel: '或選擇空白底材新建',
+    blankBaseLabel: '起始裝備',
+    template: { open: '設定底子模板', close: '收起模板', start: '以此底子開始製作', title: '第 0 步 · 已有詞綴',
+      hint: '先選底材，再點選已有詞綴。起始裝備不消耗通貨，確認後建立獨立規劃。', bases: '選擇底材', mods: '可選詞綴',
+      normal: '普通底材沒有顯性詞綴。請切換為魔法或稀有。', empty: '尚未加入已有詞綴', reset: '清空詞綴',
+      change: '更換底材會清空目前的起始詞綴，確定更換？', fracture: '已破裂', values: '請按標示的範圍填寫數值',
+      req: { str: '力', dex: '敏', int: '智' } },
+    pathOdds: '本步指定路徑', pathEstimate: '本步路徑估算', pathNote: '按指定順序及階級計算，採用編年史權重，不含具體數值。非官方機率。',
+    pathUnknown: '分布待核，無法合計', weightRatio: '目標權重 / 合法池總權重', candidates: '候選',
+    pathNoRoll: '定向結果僅保證詞綴，不含指定數值。', templatePending: '此底材的詞池或規則待核，請選擇其他底材。',
     catAny: '全部類別',
     rarityLabel: '稀有度',
     ilvlLabel: '物品等級',
@@ -203,6 +211,11 @@ const I18N = {
     outcomesHeading: '結果配置與詞池選擇',
     noActionSelected: '請先從中間通貨清單或目標反查中選擇一項製作動作。',
     selectedAddsTitle: (cur, req) => `已選新增詞綴（${cur} / ${req}）`,
+    addBoth: '剩餘兩個位置，須各選一條前綴和後綴',
+    addNext: (p, s) => `下一條可選　前綴 ${p} · 後綴 ${s}`,
+    addOnly: side => `下一條只能選${side}`,
+    sideFull: side => `${side}已滿`,
+    addReady: '本步詞綴已選齊',
     removeChip: '移除',
     fillMin: '最小',
     fillMid: '中位',
@@ -426,7 +439,15 @@ const I18N = {
     sub: '基于本机词池与 PoB 互斥规则的单件装备模拟制作台 · 不联网、不操作游戏',
     fromBuildLabel: '从当前配装带入',
     loadBuildItem: '载入此装备',
-    blankBaseLabel: '或选择空白底材新建',
+    blankBaseLabel: '起始装备',
+    template: { open: '设定底子模板', close: '收起模板', start: '以此底子开始制作', title: '第 0 步 · 已有词缀',
+      hint: '先选底材，再点选已有词缀。起始装备不消耗通货，确认后建立独立规划。', bases: '选择底材', mods: '可选词缀',
+      normal: '普通底材没有显性词缀。请切换为魔法或稀有。', empty: '尚未加入已有词缀', reset: '清空词缀',
+      change: '更换底材会清空当前起始词缀，确定更换？', fracture: '已破裂', values: '请按标示的范围填写数值',
+      req: { str: '力', dex: '敏', int: '智' } },
+    pathOdds: '本步指定路径', pathEstimate: '本步路径估算', pathNote: '按指定顺序及阶级计算，采用编年史权重，不含具体数值。非官方概率。',
+    pathUnknown: '分布待核，无法合计', weightRatio: '目标权重 / 合法池总权重', candidates: '候选',
+    pathNoRoll: '定向结果仅保证词缀，不含指定数值。', templatePending: '此底材的词池或规则待核，请选择其他底材。',
     catAny: '全部类别',
     rarityLabel: '稀有度',
     ilvlLabel: '物品等级',
@@ -588,6 +609,11 @@ const I18N = {
     outcomesHeading: '结果配置与词池选择',
     noActionSelected: '请先从通货列表或目标反查中选择一项制作动作。',
     selectedAddsTitle: (cur, req) => `已选新增词缀（${cur} / ${req}）`,
+    addBoth: '剩余两个位置，须各选一条前缀和后缀',
+    addNext: (p, s) => `下一条可选　前缀 ${p} · 后缀 ${s}`,
+    addOnly: side => `下一条只能选${side}`,
+    sideFull: side => `${side}已满`,
+    addReady: '本步词缀已选齐',
     removeChip: '移除',
     fillMin: '最小',
     fillMid: '中位',
@@ -811,7 +837,15 @@ const I18N = {
     sub: 'Single-item workbench backed by local mod pools & PoB exclusion groups · Offline only',
     fromBuildLabel: 'Load from active build',
     loadBuildItem: 'Load Item',
-    blankBaseLabel: 'Or start from a blank base',
+    blankBaseLabel: 'Starting item',
+    template: { open: 'Set up a base', close: 'Collapse setup', start: 'Start crafting with this item', title: 'Step 0 · Existing mods',
+      hint: 'Select a base and its existing mods. Confirm to start a new plan with no currency spent.', bases: 'Select base', mods: 'Eligible mods',
+      normal: 'Normal items have no explicit mods. Switch to Magic or Rare.', empty: 'No existing mods selected', reset: 'Clear mods',
+      change: 'Changing the base clears the selected starting mods. Continue?', fracture: 'Fractured', values: 'Enter values within the indicated ranges',
+      req: { str: 'Str', dex: 'Dex', int: 'Int' } },
+    pathOdds: 'Selected step', pathEstimate: 'Estimated step chance', pathNote: 'PoE2DB weights for the chosen order and tiers. Excludes exact rolls. Unofficial estimate.',
+    pathUnknown: 'Unknown distribution, no combined chance', weightRatio: 'Target weight / eligible weight', candidates: 'Candidates',
+    pathNoRoll: 'The guaranteed modifier excludes exact rolls.', templatePending: 'This base still needs pool or rule review. Select another base.',
     catAny: 'All Categories',
     rarityLabel: 'Rarity',
     ilvlLabel: 'Item Level',
@@ -966,6 +1000,11 @@ const I18N = {
     outcomesHeading: 'Step Configuration & Outcome Pool',
     noActionSelected: 'Select an action from the center currency list or Goal Search.',
     selectedAddsTitle: (cur, req) => `Selected Additions (${cur} / ${req})`,
+    addBoth: 'Two slots left. Choose one prefix and one suffix.',
+    addNext: (p, s) => `Next choice · Prefixes ${p} · Suffixes ${s}`,
+    addOnly: side => `Next choice · ${side} only`,
+    sideFull: side => `${side} slots full`,
+    addReady: 'All modifiers selected for this step',
     removeChip: 'Remove',
     fillMin: 'Min',
     fillMid: 'Mid',
@@ -1245,6 +1284,7 @@ function decimals(n) {
 function formatPct(prob) {
   if (!Number.isFinite(prob)) return '';
   const pct = prob * 100;
+  if (pct > 0 && pct < 0.1) return Number(pct.toPrecision(3)) + '%';
   if (pct >= 10) return pct.toFixed(1) + '%';
   if (pct >= 1) return pct.toFixed(2) + '%';
   return pct.toFixed(2) + '%';
@@ -1337,10 +1377,18 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let starterRarity = 'normal';
   let starterItemLevel = 82;
   let starterImplicitValues = []; // per implicitAffix index -> array of component values
+  let templateOpen = false;
+  let templateBase = '';
+  let templateRows = [];
+  let templateSeq = 0;
+  let templateTimer;
+  let baseOffset = 0;
+  let templateFilter = { query: '', affixType: '', statCategory: '', offset: 0, limit: 24 };
   let applying = false;
 
   let centerMode = 'targets';
   let targetQuery = '';
+  let targetSide = '';
   let targetPage = null;
   let targetOffset = 0;
   let targetSeq = 0;
@@ -1846,6 +1894,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     compareSeq++;
     compareData = null;
     if (newPlan) {
+      templateOpen = false;
+      templateSeq++;
       historyOpen = false;
       historyOffset = 0;
       compareFromId = '';
@@ -1856,6 +1906,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     invalidateGoalResults();
     resetTarget();
     targetQuery = '';
+    targetSide = '';
     targetOffset = 0;
     targetPage = null;
     plan = state;
@@ -1894,6 +1945,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!plan || chosenTarget || centerMode !== 'targets') return;
     const seq = ++targetSeq;
     const filter = { offset: targetOffset, limit: 30, query: targetQuery.trim() };
+    if (targetSide) filter.affixType = targetSide;
     try {
       const result = await craftCall('targets', { ...tokenPayload(), operation: 'add', filter });
       if (seq !== targetSeq) return;
@@ -2188,17 +2240,23 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (selection.removeId === id) delete selection.removeId;
       else selection.removeId = id;
     }
+    const redrawPool = ['replace', 'desecrate'].includes(currentActionObj()?.kind);
+    if (redrawPool) {
+      outcomeFilter.offset = 0;
+      outcomesData = { ...outcomesData, loading: true, options: [] };
+    }
     renderItemPanel();
     renderOutcomesPanel();
-    refreshPreview();
+    const preview = refreshPreview();
+    return redrawPool ? Promise.all([preview, refreshOutcomes()]) : preview;
   }
 
-  async function startPlan(item, fallbackBaseNotice = null) {
+  async function startPlan(item, fallbackBaseNotice = null, template) {
     if (applying) return;
     const seq = ++planSeq;
     setLocalNotice(null);
     try {
-      const state = await craftCall('start', { item });
+      const state = await craftCall('start', { item, template });
       if (seq !== planSeq) return;
       if (fallbackBaseNotice) setLocalNotice(fallbackBaseNotice, 'warn');
       await snapshotChanged(state, true);
@@ -2351,11 +2409,15 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   async function refreshOutcomes() {
     if (!plan || !selectedActionId) return;
     const seq = ++outcomesSeq;
+    const poolSelection = buildCleanSelection();
+    // On a replacement, browse alternatives after the selected loss but before
+    // the single addition. The preview still validates the full selection.
+    if (['replace', 'desecrate'].includes(currentActionObj()?.kind)) delete poolSelection.adds;
     try {
       const res = await craftCall('outcomes', {
         ...tokenPayload(),
         actionId: selectedActionId,
-        selection: buildCleanSelection(),
+        selection: poolSelection,
         filter: {
           ...(outcomeFilter.query.trim() ? { query: outcomeFilter.query.trim() } : {}),
           ...(outcomeFilter.statCategory ? { statCategory: outcomeFilter.statCategory } : {}),
@@ -2366,6 +2428,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         },
       });
       if (seq !== outcomesSeq) return;
+      if (outcomeFilter.offset && outcomeFilter.offset >= res.total) {
+        outcomeFilter.offset = 0;
+        return refreshOutcomes();
+      }
       outcomesData = res;
       renderOutcomesPanel();
       renderItemPanel();
@@ -2589,10 +2655,20 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     }
   }
 
+  function refreshMultiAddOptions() {
+    // Filters used to find one modifier should not hide the next one.
+    Object.assign(outcomeFilter, { query: '', statCategory: '', affixType: '', offset: 0 });
+    const search = root.querySelector('#craft-outcome-search');
+    if (search) search.value = '';
+    outcomesData = { requiredAdds: outcomesData.requiredAdds, options: [], loading: true };
+    refreshOutcomes();
+  }
+
   function pickOutcomeRow(row) {
+    if (outcomesData?.loading || row.status === 'blocked') return;
     const act = currentActionObj();
     const maxAdds = outcomesData?.requiredAdds ?? act?.count ?? 1;
-    if (route && selection.removeId && !row.removeIds?.includes(selection.removeId)) return;
+    if (selection.removeId && Array.isArray(row.removeIds) && !row.removeIds.includes(selection.removeId)) return;
     const current = Array.isArray(selection.adds) ? [...selection.adds] : [];
     if (route && chosenTarget?.operation === 'add' && (maxAdds === 1 || current.length === 0)) {
       const matchesTarget = Boolean(chosenTarget.row?.variants?.some(v => v.id === row.id))
@@ -2606,16 +2682,13 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const values = defaultValuesForRanges(row.ranges, row.targetRange);
     if (maxAdds === 1) {
       selection.adds = [{ id: row.id, values }];
-      if (!route && selection.removeId && Array.isArray(row.removeIds) && !row.removeIds.includes(selection.removeId)) {
-        delete selection.removeId;
-      }
     } else {
       if (current.some(item => item.id === row.id)) return;
       if (current.length >= maxAdds) return;
       current.push({ id: row.id, values });
       selection.adds = current;
     }
-    if (maxAdds > 1) { outcomeFilter.offset = 0; refreshOutcomes(); }
+    if (maxAdds > 1) refreshMultiAddOptions();
     refreshPreview();
     renderOutcomesPanel();
   }
@@ -2697,6 +2770,300 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     box.replaceChildren(...children);
   }
 
+  function resetTemplateFilters() {
+    templateFilter = { ...templateFilter, query: '', affixType: '', statCategory: '', offset: 0 };
+    const input = root.querySelector('#craft-template-search');
+    if (input) input.value = '';
+  }
+
+  function changeStarterBase(name) {
+    if (name !== starterBaseName) {
+      if (templateOpen && templateRows.length && !window.confirm(ui().template.change)) {
+        root.querySelector('#craft-base-select').value = starterBaseName;
+        return;
+      }
+      if (templateOpen) templateRows = [];
+      starterBaseName = name;
+      starterImplicitValues = [];
+      resetTemplateFilters();
+    }
+    const pool = root.querySelector('#craft-template-bases');
+    const top = pool?.lastElementChild?.scrollTop;
+    renderStarterControls();
+    if (top && pool.lastElementChild) pool.lastElementChild.scrollTop = top;
+  }
+
+  function templateItem() {
+    return { baseName: starterBaseName, slug: findSlugForBase(starterBaseName), rarity: starterRarity,
+      itemLevel: starterItemLevel, implicits: buildBaseImplicits(starterBaseName, starterImplicitValues) };
+  }
+
+  function templateChoices() {
+    return templateRows.map(({ id, values, fractured }) => ({ id, values, fractured }));
+  }
+
+  function templatePager(offset, limit, total, change) {
+    const t = ui();
+    const pager = make('div', 'craft-pagination');
+    const prev = smallButton('‹', 'craft-template-prev', () => change(offset - limit));
+    const next = smallButton('›', 'craft-template-next', () => change(offset + limit));
+    prev.title = t.prevPage;
+    next.title = t.nextPage;
+    prev.disabled = offset <= 0;
+    next.disabled = offset + limit >= total;
+    pager.append(prev, make('span', '', t.pageRange(offset, Math.min(limit, total - offset), total)), next);
+    return pager;
+  }
+
+  function renderTemplateBases(pool) {
+    const t = ui();
+    const zone = root.querySelector('#craft-template-bases');
+    const limit = 12;
+    if (baseOffset >= pool.length) baseOffset = 0;
+    const list = make('div', 'craft-template-scroll');
+    for (const base of pool.slice(baseOffset, baseOffset + limit)) {
+      const btn = make('button', 'craft-template-base');
+      btn.type = 'button';
+      btn.dataset.name = base.name;
+      btn.setAttribute('aria-pressed', String(base.name === starterBaseName));
+      const title = pick(base.names, base.name);
+      const desc = make('span', 'craft-template-name');
+      desc.append(make('strong', '', title));
+      if (title !== base.name) desc.append(make('small', '', base.name));
+      const req = Object.entries(base.requirements || {}).filter(([, v]) => v > 0)
+        .map(([key, value]) => (t.template.req[key] || key) + ' ' + value);
+      if (base.lvl) req.unshift('Lv. ' + base.lvl);
+      if (req.length) desc.append(make('small', 'craft-template-req', req.join(' · ')));
+      btn.append(makeArtThumb([base.name]), desc);
+      btn.addEventListener('click', () => changeStarterBase(base.name));
+      list.append(btn);
+    }
+    if (!pool.length) list.append(make('p', 'craft-empty-hint', t.noMatches));
+    zone.replaceChildren(templatePager(baseOffset, limit, pool.length, offset => {
+      baseOffset = offset;
+      renderTemplateBases(pool);
+    }), list);
+  }
+
+  function templateModTitle(row) {
+    const title = make('div', 'craft-template-mod-title');
+    const text = pick(row.templates, row.templates.en);
+    const tier = row.sourceNames ? pick(row.sourceNames) : ui().tierLabel(row.tier);
+    title.append(sideBadge(row.affixType), make('span', 'craft-template-tier', tier),
+      attachEnHover(make('span', '', text), row.templates.en, text));
+    return title;
+  }
+
+  function changeTemplateRows(rows) {
+    templateRows = rows;
+    templateBase = rows.length ? starterBaseName : '';
+    resetTemplateFilters();
+    return refreshTemplate();
+  }
+
+  function renderTemplateSelection(data, error) {
+    const t = ui();
+    const zone = root.querySelector('#craft-template-selected');
+    const base = baseCatalog.items.find(b => b.name === starterBaseName);
+    const children = [];
+    if (base) {
+      const head = make('div', 'craft-template-summary');
+      const title = make('div', 'craft-template-name');
+      title.append(make('strong', '', pick(base.names, base.name)), make('small', '', t.rarity[starterRarity] + ' · iLvl ' + starterItemLevel));
+      head.append(makeArtThumb([base.name]), title);
+      if (templateRows.length) head.append(smallButton(t.template.reset, '', () => changeTemplateRows([])));
+      children.push(head);
+    }
+    if (data) {
+      const caps = make('div', 'craft-affix-badges');
+      const count = side => templateRows.filter(r => r.affixType === side).length;
+      caps.append(sideBadge('prefix', 'span', t.prefixCap(count('prefix'), data.capacity.prefix)),
+        sideBadge('suffix', 'span', t.suffixCap(count('suffix'), data.capacity.suffix)));
+      children.push(caps);
+    }
+    if (error) children.push(make('div', 'craft-preview-reason is-blocked', error));
+    if (!templateRows.length) children.push(make('p', 'craft-empty-hint', t.template.empty));
+    for (const [index, row] of templateRows.entries()) {
+      const mod = make('div', 'craft-template-existing');
+      const controls = make('div', 'craft-template-controls');
+      const remove = smallButton(t.removeChip, 'craft-template-remove', () =>
+        changeTemplateRows(templateRows.filter(other => other !== row)));
+      const label = make('label', 'craft-template-lock');
+      const box = make('input', 'craft-template-fracture');
+      box.type = 'checkbox';
+      box.checked = !!row.fractured;
+      box.disabled = row.fixedFracture || row.mark || templateRows.some(r => r !== row && r.fractured);
+      box.addEventListener('change', () => {
+        row.fractured = box.checked;
+        return refreshTemplate();
+      });
+      label.append(box, make('span', '', t.template.fracture));
+      for (const [i, range] of row.ranges.entries()) {
+        const [lo, hi] = range;
+        if (lo === hi) continue;
+        const field = make('input', 'craft-template-value');
+        field.type = 'number';
+        field.min = String(lo);
+        field.max = String(hi);
+        field.step = String(stepSizeForRange(range));
+        field.value = String(row.values[i] ?? '');
+        field.title = lo + ' – ' + hi;
+        field.setAttribute('aria-label', (index + 1) + ' · ' + pick(row.templates) + ' · ' + field.title);
+        field.addEventListener('input', () => {
+          row.values[i] = field.value === '' ? null : Number(field.value);
+          validateTemplateValues();
+        });
+        field.addEventListener('change', () => {
+          if (validateTemplateValues() && root.querySelector('#craft-template-start').dataset.ready !== 'true') return refreshTemplate();
+        });
+        controls.append(field);
+      }
+      controls.append(label, remove);
+      mod.append(templateModTitle(row), controls);
+      children.push(mod);
+    }
+    zone.replaceChildren(...children);
+    validateTemplateValues(Boolean(data));
+  }
+
+  function validateTemplateValues(ready) {
+    const start = root.querySelector('#craft-template-start');
+    if (ready != null) start.dataset.ready = String(ready);
+    const invalid = templateRows.some(row => row.ranges.some((range, i) => {
+      const value = row.values[i];
+      return !Number.isFinite(value) || clampToRange(value, range) !== value;
+    }));
+    start.disabled = invalid || start.dataset.ready !== 'true';
+    root.querySelector('#craft-template-error').hidden = !invalid;
+    return !invalid;
+  }
+
+  function renderTemplateOptions(data) {
+    const t = ui();
+    const zone = root.querySelector('#craft-template-options');
+    const change = changes => {
+      Object.assign(templateFilter, { offset: 0 }, changes);
+      return refreshTemplate();
+    };
+    const sides = sideTabs(templateFilter.affixType, data.sideCounts, affixType => change({ affixType }));
+    const cats = make('select', 'craft-template-category');
+    cats.setAttribute('aria-label', t.catAll);
+    const all = make('option', '', t.catAll);
+    all.value = '';
+    cats.append(all);
+    for (const cat of data.categories) {
+      const opt = make('option', '', pick(cat.labels) + ' (' + cat.count + ')');
+      opt.value = cat.id;
+      cats.append(opt);
+    }
+    cats.value = templateFilter.statCategory;
+    cats.addEventListener('change', () => change({ statCategory: cats.value }));
+    const list = make('div', 'craft-template-scroll');
+    for (const row of data.options) {
+      const button = make('button', 'craft-template-option');
+      button.type = 'button';
+      button.dataset.id = row.id;
+      button.dataset.side = row.affixType;
+      button.append(templateModTitle(row));
+      button.addEventListener('click', () => {
+        if (!validateTemplateValues()) return;
+        return changeTemplateRows([...templateRows, { ...row, fixedFracture: row.fractured,
+          values: defaultValuesForRanges(row.ranges) }]);
+      });
+      list.append(button);
+    }
+    if (!data.total) list.append(make('p', 'craft-empty-hint', starterRarity === 'normal' ? t.template.normal : t.noMatches));
+    zone.replaceChildren(sides, cats, templatePager(data.offset, data.limit, data.total, offset => change({ offset })), list);
+  }
+
+  async function refreshTemplate() {
+    clearTimeout(templateTimer);
+    const seq = ++templateSeq;
+    if (!templateOpen || !baseCatalog) return;
+    const zone = root.querySelector('#craft-template-options');
+    const start = root.querySelector('#craft-template-start');
+    start.dataset.ready = 'false';
+    start.disabled = true;
+    zone.replaceChildren(make('span', 'craft-empty-hint', ui().loading));
+    if (!starterBaseName) {
+      zone.replaceChildren();
+      renderTemplateSelection(null, ui().noMatches);
+      return;
+    }
+    if (!Number.isInteger(starterItemLevel) || starterItemLevel < 1 || starterItemLevel > 100) {
+      zone.replaceChildren();
+      renderTemplateSelection(null, ui().ilvlLabel + ' · 1–100');
+      return;
+    }
+    try {
+      const data = await craftCall('template', { item: templateItem(), template: templateChoices(), filter: templateFilter });
+      if (seq !== templateSeq) return;
+      if (data.status !== 'available') {
+        zone.replaceChildren();
+        renderTemplateSelection(null, data.status === 'pending' ? ui().templatePending : data.reason);
+        return;
+      }
+      if ((templateFilter.statCategory && !data.categories.some(c => c.id === templateFilter.statCategory))
+        || (templateFilter.affixType && !data.sideCounts[templateFilter.affixType] && data.sideCounts.prefix + data.sideCounts.suffix)
+        || (data.offset && data.offset >= data.total)) {
+        Object.assign(templateFilter, { statCategory: '', affixType: '', offset: 0 });
+        return refreshTemplate();
+      }
+      renderTemplateOptions(data);
+      renderTemplateSelection(data);
+    } catch (err) {
+      if (seq !== templateSeq) return;
+      zone.replaceChildren();
+      renderTemplateSelection(null, err.message);
+    }
+  }
+
+  function buildTemplateEditor() {
+    const t = ui();
+    const editor = make('div', 'craft-template-editor');
+    editor.id = 'craft-template-editor';
+    const columns = make('div', 'craft-template-columns');
+    const column = (title, id) => {
+      const panel = make('div', 'craft-template-column');
+      panel.append(make('h4', '', title));
+      const zone = make('div', 'craft-template-zone');
+      zone.id = id;
+      columns.append(panel);
+      return { panel, zone };
+    };
+    const bases = column(t.template.bases, 'craft-template-bases');
+    bases.panel.append(bases.zone);
+    const mods = column(t.template.mods, 'craft-template-options');
+    const search = make('input');
+    search.type = 'search';
+    search.id = 'craft-template-search';
+    search.placeholder = t.outcomeSearchPh;
+    search.value = templateFilter.query;
+    search.addEventListener('input', () => {
+      templateFilter.query = search.value;
+      templateFilter.offset = 0;
+      templateSeq++;
+      clearTimeout(templateTimer);
+      mods.zone.replaceChildren();
+      templateTimer = setTimeout(refreshTemplate, 140);
+    });
+    mods.panel.append(search, mods.zone);
+    const selected = column(t.template.title, 'craft-template-selected');
+    const error = make('div', 'craft-preview-reason is-blocked', t.template.values);
+    error.id = 'craft-template-error';
+    error.hidden = true;
+    const start = smallButton(t.template.start, 'primary', async () => {
+      if (start.disabled || !validateTemplateValues()) return;
+      start.disabled = true;
+      await startPlan(templateItem(), null, templateChoices());
+    });
+    start.id = 'craft-template-start';
+    start.disabled = true;
+    selected.panel.append(selected.zone, error, start);
+    editor.append(make('div', 'craft-counts-line', t.template.hint), columns);
+    return editor;
+  }
+
   function renderStarterControls() {
     const t = ui();
     const l = lang();
@@ -2721,6 +3088,13 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const subSel = root.querySelector('#craft-base-sub');
     const baseSel = root.querySelector('#craft-base-select');
     const rarSel = root.querySelector('#craft-base-rarity');
+    const editor = root.querySelector('#craft-template-editor');
+    const toggle = root.querySelector('#craft-template-toggle');
+    editor.hidden = !templateOpen;
+    toggle.textContent = templateOpen ? t.template.close : t.template.open;
+    toggle.setAttribute('aria-expanded', String(templateOpen));
+    root.querySelector('#craft-start-blank').hidden = templateOpen;
+    root.querySelector('#craft-blank-grid').classList.toggle('is-template', templateOpen);
     if (catSel && baseCatalog) {
       const craftableItems = (baseCatalog.items || []).filter(b => Boolean(b.slug));
       const allowedCatIds = new Set(craftableItems.map(b => b.category));
@@ -2764,7 +3138,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         pool = pool.filter(b => [b.name, b.names?.tw, b.names?.cn, b.names?.en].some(n => String(n || '').toLowerCase().includes(q)));
       }
       const prevBase = starterBaseName || baseSel.value;
-      const baseOpts = pool.slice(0, 300).map(b => {
+      const selected = templateOpen && templateRows.length && baseCatalog.items.find(b => b.name === starterBaseName);
+      const selectPool = selected && !pool.includes(selected) ? [selected, ...pool] : pool;
+      const baseOpts = selectPool.map(b => {
         const display = pick(b.names, b.name);
         const text = display !== b.name ? `${display} (${b.name})` : b.name;
         const opt = make('option', '', text);
@@ -2773,7 +3149,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         return opt;
       });
       baseSel.replaceChildren(...baseOpts);
-      if (prevBase && pool.some(b => b.name === prevBase)) {
+      if (prevBase && selectPool.some(b => b.name === prevBase)) {
         baseSel.value = prevBase;
         starterBaseName = prevBase;
       } else {
@@ -2783,6 +3159,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         if (firstVal) baseSel.value = firstVal;
       }
       renderStarterImplicits();
+      if (templateOpen) {
+        renderTemplateBases(pool);
+        refreshTemplate();
+      }
     }
 
     if (rarSel) {
@@ -3184,8 +3564,15 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
     // Capacity meter with visual prefix/suffix slot pips
     const capRow = make('div', 'craft-cap-bar');
-    const buildCapPill = (labelText, mods, maxCap) => {
-      const wrap = make('span', 'craft-cap-pill');
+    const staged = currentActionObj()?.kind === 'add' && previewData?.status === 'available'
+      ? (selection.adds || []).map(a => selectedRowsMeta.get(a.id)?.affixType) : [];
+    const buildCapPill = (side, mods) => {
+      const maxCap = cap[side];
+      const added = staged.filter(s => s === side).length;
+      const used = added ? `${mods.length} → ${mods.length + added}` : mods.length;
+      const labelText = side === 'prefix' ? t.prefixCap(used, maxCap) : t.suffixCap(used, maxCap);
+      const wrap = make('span', 'craft-cap-pill craft-side-label');
+      wrap.dataset.side = side;
       wrap.append(make('span', '', labelText));
       if (maxCap > 0) {
         const pips = make('span', 'craft-slot-pips');
@@ -3193,15 +3580,14 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
           const m = mods[i];
           const pip = make('i', 'craft-slot-pip' + (m
             ? (m.fractured ? ' is-fractured' : m.unrevealed ? ' is-unrevealed' : m.desecrated ? ' is-desecrated' : ' is-filled')
-            : ' is-open'));
+            : i < mods.length + added ? ' is-planned' : ' is-open'));
           pips.append(pip);
         }
         wrap.append(pips);
       }
       return wrap;
     };
-    capRow.append(buildCapPill(t.prefixCap(prefixes.length, cap.prefix), prefixes, cap.prefix));
-    capRow.append(buildCapPill(t.suffixCap(suffixes.length, cap.suffix), suffixes, cap.suffix));
+    capRow.append(buildCapPill('prefix', prefixes), buildCapPill('suffix', suffixes));
     frag.append(capRow);
     const addBtn = make('button', 'button primary craft-add-affix', '+ ' + t.addAffix);
     addBtn.type = 'button';
@@ -3234,7 +3620,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     }
 
     const pSec = make('div', 'craft-affix-section');
-    pSec.append(make('h4', '', `${t.prefixHeading} (${prefixes.length}/${cap.prefix})`));
+    pSec.append(sideBadge('prefix', 'h4', `${t.prefixHeading} (${prefixes.length}/${cap.prefix})`));
     if (prefixes.length) {
       for (const p of prefixes) pSec.append(renderAffixCard(p, { impactState }));
     } else {
@@ -3243,7 +3629,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     frag.append(pSec);
 
     const sSec = make('div', 'craft-affix-section');
-    sSec.append(make('h4', '', `${t.suffixHeading} (${suffixes.length}/${cap.suffix})`));
+    sSec.append(sideBadge('suffix', 'h4', `${t.suffixHeading} (${suffixes.length}/${cap.suffix})`));
     if (suffixes.length) {
       for (const s of suffixes) sSec.append(renderAffixCard(s, { impactState }));
     } else {
@@ -3262,6 +3648,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (plan.step) {
       const stepBox = make('div', 'craft-step-diff');
       stepBox.append(make('h4', '', `${t.lastStepHeading} · ${stepActionName(plan.step)}`));
+      appendPathChance(stepBox, plan.step.pathChance);
       for (const r of plan.step.removed || []) {
         const txt = pickLines(r.linesByLang, r.lines, r.text).join(' / ') || r.instanceId;
         stepBox.append(make('div', 'craft-diff-line is-removed', `− [${t.stepRemoved}] ${txt}`));
@@ -3302,7 +3689,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       const cat = materialCategory(a);
       counts[cat] = (counts[cat] || 0) + 1;
     }
-    if (activeGroupTab !== 'all' && !counts[activeGroupTab] && !totalCounts[activeGroupTab]) {
+    if (activeGroupTab !== 'all' && !counts[activeGroupTab]) {
       activeGroupTab = 'all';
     }
     const pills = [];
@@ -3312,13 +3699,14 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       const pill = make('button', 'craft-pill-btn' + (activeGroupTab === gid ? ' active' : ''), `${label} (${count})`);
       pill.type = 'button';
       pill.dataset.groupId = gid;
+      pill.disabled = gid !== 'all' && count === 0;
       pill.addEventListener('click', () => {
         activeGroupTab = gid;
         renderActionsPanel();
       });
       pills.push(pill);
     }
-    groupRow.replaceChildren(...pills);
+    groupRow.replaceChildren(...pills.sort((a, b) => Number(a.disabled) - Number(b.disabled)));
   }
 
   function buildActionCard(act) {
@@ -3368,20 +3756,25 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (onlyAvailActions && a.status !== 'available') return false;
       return true;
     });
-    if (activeGroupTab === 'all' && filtered.length) {
+    // Keep the original category and tier order within each availability band.
+    for (const status of ['available', 'pending', 'blocked']) {
+      const band = filtered.filter(a => a.status === status);
+      if (!band.length) continue;
+      if (activeGroupTab !== 'all') {
+        for (const act of band) list.append(buildActionCard(act));
+        continue;
+      }
       for (const cat of CATEGORY_ORDER) {
-        const groupItems = filtered.filter(a => materialCategory(a) === cat);
+        const groupItems = band.filter(a => materialCategory(a) === cat);
         if (!groupItems.length) continue;
         const head = make('div', 'craft-action-group-head is-' + cat);
         head.append(
           make('span', 'craft-cat-badge is-' + cat, t.catLabels[cat] || cat),
-          make('span', 'craft-counts-line', String(groupItems.length))
+          make('span', 'craft-counts-line', `${t.statusText[status]} · ${groupItems.length}`)
         );
         list.append(head);
         for (const act of groupItems) list.append(buildActionCard(act));
       }
-    } else {
-      for (const act of filtered) list.append(buildActionCard(act));
     }
     if (!filtered.length) {
       list.append(make('p', 'craft-empty-hint', '—'));
@@ -3484,6 +3877,36 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     return button;
   }
 
+  function sideBadge(side, tag = 'span', label = ui().affixSide[side]) {
+    const badge = make(tag, 'craft-side-label', label);
+    badge.dataset.side = side;
+    return badge;
+  }
+
+  function sideTabs(active, counts, choose, onlyAvailable = true) {
+    const t = ui();
+    const bar = make('div', 'craft-side-tabs');
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', t.affixSide['']);
+    for (const side of ['', 'prefix', 'suffix']) {
+      const count = counts && (side ? counts[side] : counts.prefix + counts.suffix);
+      const button = sideBadge(side, 'button');
+      button.type = 'button';
+      button.classList.add('craft-side-tab');
+      button.setAttribute('aria-pressed', String(active === side));
+      if (count != null) {
+        button.append(make('span', 'craft-side-count', String(count)));
+        button.disabled = Boolean(side && !count && onlyAvailable && side !== active);
+      }
+      button.addEventListener('click', () => {
+        for (const option of bar.children) option.setAttribute('aria-pressed', String(option === button));
+        choose(side);
+      });
+      bar.append(button);
+    }
+    return bar;
+  }
+
   function renderTargetList(zone) {
     const t = ui();
     if (!targetPage) {
@@ -3491,17 +3914,22 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       return;
     }
     const { options, offset, limit, total } = targetPage;
+    const sides = sideTabs(targetSide, targetPage.sideCounts, side => {
+      targetSide = side;
+      targetOffset = 0;
+      refreshTargets();
+    });
     const list = make('div', 'craft-action-list craft-target-options');
     for (const row of options) {
       const btn = make('button', 'craft-action-card craft-target-row');
       btn.type = 'button';
+      btn.dataset.side = row.affixType;
       const titleEl = make('strong', '', affixText(row));
       attachEnHover(titleEl, row.templates?.en, titleEl.textContent);
-      btn.append(titleEl);
+      const title = make('div', 'craft-affix-badges');
+      title.append(sideBadge(row.affixType), titleEl);
+      btn.append(title);
       const metaBadges = make('div', 'craft-constraint-pills');
-      if (t.affixSide[row.affixType]) {
-        metaBadges.append(make('span', 'craft-constraint-pill is-side', t.affixSide[row.affixType]));
-      }
       const tiers = (row.variants || []).map(v => v.tier).filter(x => x != null);
       if (tiers.length) {
         const best = Math.min(...tiers);
@@ -3522,7 +3950,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       list.append(btn);
     }
     if (!options.length) list.append(make('p', 'craft-empty-hint', t.noMatches));
-    zone.replaceChildren(list);
+    zone.replaceChildren(sides, list);
     if (total <= limit) return;
     const changePage = step => {
       targetOffset = offset + step * limit;
@@ -3589,8 +4017,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const summary = make('div', 'craft-route-target');
     const summaryTitle = make('strong', '', affixText(row));
     attachEnHover(summaryTitle, row.templates?.en || row.lines?.[0], summaryTitle.textContent);
-    summary.append(make('small', 'craft-action-sub', operation === 'add' ? t.addAffix : t.willRemove),
-      summaryTitle, smallButton(t.changeAffix, 'craft-change-target', () => browseTargets(true)));
+    const summaryHead = make('div', 'craft-affix-badges');
+    summaryHead.append(sideBadge(row.affixType), make('small', 'craft-action-sub', operation === 'add' ? t.addAffix : t.willRemove));
+    summary.append(summaryHead, summaryTitle, smallButton(t.changeAffix, 'craft-change-target', () => browseTargets(true)));
     wrap.append(summary);
     if (!routes?.length) {
       wrap.append(make('p', 'craft-empty-hint', routes ? [t.noRoute, reason].filter(Boolean).join(' ') : t.loading));
@@ -3707,9 +4136,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (existingListZone && host.dataset.mode === centerMode && host.dataset.lang === lang() && host.dataset.hasPlan === String(Boolean(plan)) && centerMode === 'actions' && plan) {
       const existingOmenBox = host.querySelector('#craft-omen-box');
       if (existingOmenBox) renderOmenBoxContent(existingOmenBox);
-      renderActionsListZone(existingListZone);
       const groupRow = host.querySelector('#craft-group-pills');
       if (groupRow) renderActionGroupPills(groupRow);
+      renderActionsListZone(existingListZone);
       renderStepper();
       return;
     }
@@ -3798,14 +4227,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       matIn.addEventListener('input', () => { goalInput.materialQuery = matIn.value; });
 
       const row2 = make('div', 'craft-goal-row');
-      const sideSel = make('select');
-      for (const [val, lbl] of Object.entries(t.affixSide)) {
-        const opt = make('option', '', lbl);
-        opt.value = val;
-        sideSel.append(opt);
-      }
-      sideSel.value = goalInput.affixType;
-      sideSel.addEventListener('change', () => { goalInput.affixType = sideSel.value; });
+      const sideSel = sideTabs(goalInput.affixType, null, side => { goalInput.affixType = side; });
 
       const minIn = make('input');
       minIn.type = 'number';
@@ -3832,13 +4254,13 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
       const submitBtn = make('button', 'button primary', t.goalSearchBtn);
       submitBtn.type = 'submit';
-      row2.append(sideSel, minIn, maxIn, compIn, submitBtn);
+      row2.append(minIn, maxIn, compIn, submitBtn);
 
       form.addEventListener('submit', e => {
         e.preventDefault();
         runGoalSearch();
       });
-      form.append(qIn, matIn, row2);
+      form.append(qIn, matIn, sideSel, row2);
       wrap.append(form);
       wrap.append(make('p', 'craft-goal-hint', t.goalHint));
 
@@ -3880,13 +4302,15 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
             for (const opt of shownOpts) {
               const row = make('div', 'craft-goal-opt');
               const lines = pick(opt.templates, opt.templates?.en || opt.id);
-              const metaParts = [t.tierLabel(opt.tier), opt.level > 1 ? `L${opt.level}` : null, t.affixSide[opt.affixType] || opt.affixType, t.poolLabels?.[opt.pool] || opt.pool];
+              const metaParts = [t.tierLabel(opt.tier), opt.level > 1 ? `L${opt.level}` : null, t.poolLabels?.[opt.pool] || opt.pool];
               if (opt.targetRange) metaParts.push(t.targetRangeTag(opt.targetRange));
               if (opt.status !== 'available' && opt.reason) metaParts.push(humanizeReason(opt.reason));
               const info = make('div', 'craft-goal-opt-info');
               const optTextEl = make('div', 'craft-goal-opt-text', lines);
               attachEnHover(optTextEl, opt.templates?.en, lines);
-              info.append(optTextEl);
+              const title = make('div', 'craft-affix-badges');
+              title.append(sideBadge(opt.affixType), optTextEl);
+              info.append(title);
               info.append(make('small', '', metaParts.filter(Boolean).join(' · ')));
               row.append(info);
               const pickBtn = make('button', 'button craft-mini-btn', t.applyGoalPick);
@@ -3917,11 +4341,32 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     renderStepper();
   }
 
+  function addScopeHint(requiredAdds, selected) {
+    if (requiredAdds <= 1 || currentActionObj()?.kind !== 'add' || previewData?.status !== 'available') return '';
+    const t = ui();
+    if (selected.length === requiredAdds) return t.addReady;
+    const cap = previewData.capacityAfter;
+    const sides = [...plan.item.affixes.map(m => m.affixType), ...selected.map(a => selectedRowsMeta.get(a.id)?.affixType)];
+    if (!cap || sides.some(side => !side)) return '';
+    const free = side => cap[side] - sides.filter(s => s === side).length;
+    const p = free('prefix'), s = free('suffix');
+    if (p === 1 && s === 1 && requiredAdds - selected.length === 2) return t.addBoth;
+    if (!p || !s) {
+      const full = p ? 'suffix' : 'prefix';
+      const next = p ? 'prefix' : 'suffix';
+      return t.sideFull(t.affixSide[full]) + ' · ' + t.addOnly(t.affixSide[next]);
+    }
+    const counts = outcomesData?.sideCounts;
+    return counts && !outcomeFilter.query && !outcomeFilter.statCategory ? t.addNext(counts.prefix, counts.suffix) : '';
+  }
+
   function renderSelectedAddsEditor(requiredAdds) {
     const t = ui();
     const box = make('div', 'craft-selected-adds');
     const selected = selection.adds || [];
     box.append(make('div', 'craft-subhead', t.selectedAddsTitle(selected.length, requiredAdds)));
+    const hint = addScopeHint(requiredAdds, selected);
+    if (hint) box.append(make('div', 'craft-add-scope', hint));
     if (!selected.length) return box;
 
     for (const [idx, entry] of selected.entries()) {
@@ -3930,6 +4375,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       const chip = make('div', 'craft-selected-chip');
       const titleLine = make('div', 'craft-selected-chip-top');
       const titleGroup = make('div', 'craft-affix-badges');
+      if (rowMeta?.affixType) {
+        chip.dataset.side = rowMeta.affixType;
+        titleGroup.append(sideBadge(rowMeta.affixType));
+      }
       if (rowMeta?.tier != null) {
         const tb = make('span', 'affix-tier', t.tierLabel(rowMeta.tier));
         tb.dataset.tierTone = rowMeta.tier === 1 ? 'top' : rowMeta.tier <= 3 ? 'high' : 'mid';
@@ -3945,7 +4394,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       remBtn.addEventListener('click', () => {
         selection.adds.splice(idx, 1);
         if (!selection.adds.length) delete selection.adds;
-        if (requiredAdds > 1) refreshOutcomes();
+        if (requiredAdds > 1) refreshMultiAddOptions();
         refreshPreview();
         renderOutcomesPanel();
       });
@@ -4105,6 +4554,15 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       resZone.replaceChildren();
       return;
     }
+    if (outcomesData.loading || (outcomesData.complete && outcomesData.requiredAdds > 1)) {
+      resZone.replaceChildren();
+      return;
+    }
+    children.push(sideTabs(outcomeFilter.affixType, outcomesData.sideCounts, side => {
+      outcomeFilter.affixType = side;
+      outcomeFilter.offset = 0;
+      refreshOutcomes();
+    }, outcomeFilter.availableOnly));
     if (!route && outcomesData.categories?.length) {
       const catBar = make('div', 'craft-cat-facets');
       const allBtn = make('button', 'craft-pill-btn' + (!outcomeFilter.statCategory ? ' active' : ''), t.catAll);
@@ -4115,9 +4573,14 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         refreshOutcomes();
       });
       catBar.append(allBtn);
-      for (const cat of outcomesData.categories) {
+      const empty = cat => (cat.availableCount ?? cat.count) === 0;
+      const ordered = [...outcomesData.categories].sort((a, b) => Number(empty(a)) - Number(empty(b)));
+      for (const cat of ordered) {
         const btn = make('button', 'craft-pill-btn' + (outcomeFilter.statCategory === cat.id ? ' active' : ''), `${pick(cat.labels, cat.id)} (${cat.availableCount ?? cat.count})`);
         btn.type = 'button';
+        btn.dataset.category = cat.id;
+        btn.classList.toggle('is-empty', empty(cat));
+        btn.disabled = empty(cat) && (outcomeFilter.availableOnly || !cat.count);
         btn.addEventListener('click', () => {
           outcomeFilter.statCategory = cat.id;
           outcomeFilter.offset = 0;
@@ -4136,13 +4599,16 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const chosenIds = new Set((selection.adds || []).map(a => a.id));
     for (const row of outcomesData.options || []) {
       const itemBtn = make('button', `craft-outcome-row is-${row.status}` + (chosenIds.has(row.id) ? ' active' : ''));
+      itemBtn.dataset.side = row.affixType;
       itemBtn.type = 'button';
       itemBtn.disabled = row.status === 'blocked';
       const top = make('div', 'craft-outcome-top');
       const text = pick(row.templates, row.templates?.en || row.id);
       const titleEl = make('strong', '', text);
       attachEnHover(titleEl, row.templates?.en, text);
-      top.append(titleEl);
+      const title = make('div', 'craft-affix-badges');
+      title.append(sideBadge(row.affixType), titleEl);
+      top.append(title);
       const rightTags = make('div', 'craft-affix-badges');
       if (row.chance) {
         if (row.chance.model === 'directed' && row.chance.status === 'known') {
@@ -4164,7 +4630,6 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         metaRow.append(make('span', 'affix-tag is-pool-' + row.pool, t.poolLabels?.[row.pool] || row.pool));
       }
       if (row.level > 1) metaRow.append(make('span', 'affix-level-pill', `L${row.level}`));
-      if (t.affixSide[row.affixType]) metaParts.push(t.affixSide[row.affixType]);
       if (!route && row.pool && row.pool !== 'normal') metaParts.push(t.poolLabels?.[row.pool] || row.pool);
       if (!route && row.families?.length) metaParts.push(row.families.join(', '));
       if (row.pending) metaParts.push(row.pending);
@@ -4247,8 +4712,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const hasFilterBar = Boolean(host.querySelector('#craft-outcomes-filter-bar'));
     const needsOutcomesZone = Boolean(outcomesData);
     // Only refresh the result list while typing, so the text caret does not move.
-    if (route && existingResultsZone && host.dataset.actionId === act.id
-      && globalThis.document?.activeElement && globalThis.document.activeElement === host.querySelector('#craft-outcomes-filter-bar')?.querySelector('input')
+    if (existingResultsZone && host.dataset.actionId === act.id
+      && globalThis.document?.activeElement && globalThis.document.activeElement === host.querySelector('#craft-outcome-search')
       && (selection.adds?.length ?? 0) < (outcomesData?.requiredAdds ?? 1)) {
       renderOutcomesResultsZone(existingResultsZone);
       return;
@@ -4357,6 +4822,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         const fBar = make('div', 'craft-outcome-filters');
         fBar.id = 'craft-outcomes-filter-bar';
         const qIn = make('input');
+        qIn.id = 'craft-outcome-search';
         qIn.type = 'search';
         qIn.placeholder = t.outcomeSearchPh;
         qIn.value = outcomeFilter.query;
@@ -4366,19 +4832,6 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
           outcomeFilter.offset = 0;
           clearTimeout(fTimer);
           fTimer = setTimeout(() => refreshOutcomes(), 150);
-        });
-
-        const sideSel = make('select');
-        for (const [val, lbl] of Object.entries(t.affixSide)) {
-          const o = make('option', '', lbl);
-          o.value = val;
-          sideSel.append(o);
-        }
-        sideSel.value = outcomeFilter.affixType;
-        sideSel.addEventListener('change', () => {
-          outcomeFilter.affixType = sideSel.value;
-          outcomeFilter.offset = 0;
-          refreshOutcomes();
         });
 
         const availLbl = make('label', 'craft-inline-check');
@@ -4392,7 +4845,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         });
         availLbl.append(availChk, make('span', '', t.onlyAvailableOutcomes));
         if (route) fBar.append(qIn);
-        else fBar.append(qIn, sideSel, availLbl);
+        else fBar.append(qIn, availLbl);
         frag.append(fBar);
 
         const resZone = make('div');
@@ -4410,6 +4863,25 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     renderPreviewBox();
   }
 
+  function appendPathChance(host, path) {
+    if (!path) return;
+    const t = ui();
+    const box = make('div', 'craft-path-chance');
+    const weighted = path.factors.some(f => f.model === 'weight_share');
+    const label = weighted ? t.pathEstimate : t.pathOdds;
+    const formula = path.factors.map(f => f.denominator ? f.numerator + '/' + f.denominator : '?').join(' × ');
+    box.append(make('strong', '', label + ' · ' + (path.probability == null ? t.pathUnknown : formatPct(path.probability))));
+    if (formula && formula !== '?') box.append(make('span', 'craft-path-formula', formula));
+    if (weighted) {
+      const counts = path.factors.filter(f => f.model === 'weight_share').map(f => f.candidateCount ?? '?');
+      box.append(make('small', '', t.weightRatio + ' · ' + t.candidates + ' ' + counts.join(' → ')),
+        make('small', '', t.pathNote));
+    } else if (path.factors.some(f => f.model === 'directed' && f.probability === 1)) {
+      box.append(make('small', '', t.pathNoRoll));
+    }
+    host.append(box);
+  }
+
   function renderPreviewBox() {
     const box = root.querySelector('#craft-preview-box');
     if (!box) return;
@@ -4421,6 +4893,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     }
     const inner = make('div', 'craft-preview-inner');
     inner.append(make('h4', '', t.previewTitle));
+    appendPathChance(inner, previewData.pathChance);
     const events = previewData.probability?.events || [];
     const removal = events.find(event =>
       event.model?.startsWith('uniform_') && previewData.impact?.removal && !previewData.forcedRemoveId);
@@ -4591,23 +5064,38 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     buildGroup.append(buildRow);
 
     const blankGroup = make('div', 'craft-starter-group craft-starter-blank');
-    blankGroup.append(make('label', 'craft-field-label', t.blankBaseLabel));
+    const starterHead = make('div', 'craft-template-head');
+    const toggle = smallButton(t.template.open, 'craft-template-toggle', () => {
+      if (!templateOpen && templateRows.length && templateBase !== starterBaseName) {
+        if (!window.confirm(t.template.change)) return;
+        templateRows = [];
+        resetTemplateFilters();
+      }
+      templateOpen = !templateOpen;
+      templateSeq++;
+      if (templateOpen && starterRarity === 'normal' && !templateRows.length) starterRarity = 'rare';
+      renderStarterControls();
+    });
+    toggle.id = 'craft-template-toggle';
+    toggle.setAttribute('aria-controls', 'craft-template-editor');
+    starterHead.append(make('label', 'craft-field-label', t.blankBaseLabel), toggle);
+    blankGroup.append(starterHead);
     const blankRow = make('div', 'craft-starter-row craft-blank-grid');
+    blankRow.id = 'craft-blank-grid';
     const catSel = make('select', 'craft-blank-cat');
     catSel.id = 'craft-base-cat';
     catSel.addEventListener('change', () => {
       baseCatFilter = catSel.value;
       baseSubFilter = '';
-      starterBaseName = '';
-      starterImplicitValues = [];
+      baseOffset = 0;
+      baseQueryFilter = '';
       renderStarterControls();
     });
     const subSel = make('select', 'craft-blank-sub');
     subSel.id = 'craft-base-sub';
     subSel.addEventListener('change', () => {
       baseSubFilter = subSel.value;
-      starterBaseName = '';
-      starterImplicitValues = [];
+      baseOffset = 0;
       renderStarterControls();
     });
     const baseSearch = make('input', 'craft-blank-search');
@@ -4617,21 +5105,17 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     baseSearch.value = baseQueryFilter;
     baseSearch.addEventListener('input', () => {
       baseQueryFilter = baseSearch.value;
+      baseOffset = 0;
       renderStarterControls();
     });
     const baseSel = make('select', 'craft-blank-base');
     baseSel.id = 'craft-base-select';
-    baseSel.addEventListener('change', () => {
-      if (starterBaseName !== baseSel.value) {
-        starterBaseName = baseSel.value;
-        starterImplicitValues = [];
-      }
-      renderStarterImplicits();
-    });
+    baseSel.addEventListener('change', () => changeStarterBase(baseSel.value));
     const rarSel = make('select', 'craft-blank-rarity');
     rarSel.id = 'craft-base-rarity';
     rarSel.addEventListener('change', () => {
       starterRarity = rarSel.value || 'normal';
+      if (templateOpen) return refreshTemplate();
     });
     const ilvlWrap = make('label', 'craft-ilvl-field');
     ilvlWrap.title = t.ilvlLabel;
@@ -4646,6 +5130,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     ilvlIn.setAttribute('aria-label', t.ilvlLabel);
     ilvlIn.addEventListener('input', () => {
       const parsed = Number(ilvlIn.value);
+      if (templateOpen) {
+        starterItemLevel = parsed;
+        return refreshTemplate();
+      }
       if (Number.isFinite(parsed) && parsed > 0) starterItemLevel = Math.min(100, Math.max(1, Math.round(parsed)));
     });
     ilvlWrap.append(ilvlIn);
@@ -4667,7 +5155,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const baseImpBox = make('div', 'craft-base-implicits');
     baseImpBox.id = 'craft-base-implicits';
     baseImpBox.hidden = true;
-    blankGroup.append(blankRow, baseImpBox);
+    blankGroup.append(blankRow, baseImpBox, buildTemplateEditor());
 
     const recentGroup = make('div', 'craft-starter-group');
     recentGroup.append(make('label', 'craft-field-label', t.recentLabel));
@@ -5183,6 +5671,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   }
 
   function formatStepOddsBadge(step, t) {
+    const path = step?.pathChance;
+    if (path) return path.probability == null ? { text: t.prob.goalPending, tone: 'pending' }
+      : path.status === 'estimated' ? { text: '≈ ' + formatPct(path.probability), tone: 'weight' }
+        : { text: formatPct(path.probability), tone: 'known' };
     const events = step?.probability?.events || [];
     for (const ev of events) {
       if ((ev.model === 'uniform_choice' || ev.model === 'uniform_subset_without_replacement')
@@ -5532,6 +6024,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
             cornerLabel: t.timeline.initialFrame,
           }));
         } else {
+          appendPathChance(row, frame.step?.pathChance);
           const beforeFrame = allFrames[frame.index - 1];
           const diffSets = extractDiffSets(frame.step?.changes, frame.step);
           const stage = make('div', 'craft-step-compare-stage');

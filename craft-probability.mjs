@@ -54,10 +54,12 @@ export function buildDraw(act, paths, pool, verdict, index, count, coverage, rev
   return { model, index, count, branches, revealRerolls };
 }
 
-export function describeDraw(draw, rowIds, selectedRemoval = null) {
+export function describeDraw(draw, rowIds, selectedRemoval = null, exactRemovalIds = null) {
   const { model, branches, index, count } = draw;
-  const selected = selectedRemoval == null ? branches
-    : branches.filter(b => b.removeIds.includes(selectedRemoval));
+  const exact = exactRemovalIds == null ? null : new Set(exactRemovalIds);
+  const selected = exact ? branches.filter(b => b.removeIds.length === exact.size
+    && b.removeIds.every(id => exact.has(id)))
+    : selectedRemoval == null ? branches : branches.filter(b => b.removeIds.includes(selectedRemoval));
   const detail = selected.map(b => {
     const hits = rowIds.map(id => b.rows.get(id)).filter(Boolean);
     const hitWeight = b.totalWeight == null ? null : hits.reduce((n, row) => n + row.weight, 0);
@@ -67,7 +69,7 @@ export function describeDraw(draw, rowIds, selectedRemoval = null) {
   });
   const event = model === 'unveil' ? '揭示时出现指定词缀' : model === 'unrevealed' ? '生成指定位置的占位' : '选择新增词缀';
   const extra = { model, index, count, outcomeIds: rowIds, branches: detail,
-    conditionalOnRemoval: selectedRemoval, excludesValues: true };
+    conditionalOnRemoval: exactRemovalIds ? [...exactRemovalIds] : selectedRemoval, excludesValues: true };
   if (model === 'directed') {
     const certain = selected.length && selected.every((b, i) => b.candidateCount > 0 && !b.pendingCount
       && detail[i].matchedCount === b.candidateCount);
@@ -91,6 +93,39 @@ export function describeDraw(draw, rowIds, selectedRemoval = null) {
   return pendingChance(event, '亵渎位置概率待核', extra);
 }
 
+// A named path fixes the loss set and the order of additions, including tier.
+// A precise roll and the union over other possible orders are different events.
+function pathChance(events, kind) {
+  const factors = [];
+  for (const e of events) {
+    if (e.outcomeId && e.ranges) continue; // roll within an already selected tier
+    if (e.model === 'uniform_choice' || e.model === 'uniform_subset_without_replacement') {
+      factors.push({ model: e.model, operation: kind === 'fracture' ? 'fracture' : 'remove',
+        candidateIds: e.candidateIds, candidateCount: e.candidateIds.length, selectedIds: e.selectedIds,
+        selectionCount: e.selectionCount, combinationCount: e.combinationCount,
+        numerator: e.numerator, denominator: e.denominator,
+        probability: e.probability, evidence: e.evidence });
+    } else if (e.model === 'weight_share') {
+      const branch = e.branches.length === 1 ? e.branches[0] : null;
+      const available = branch?.matchedCount === 1 && branch.hitWeight > 0 && branch.totalWeight >= branch.hitWeight;
+      factors.push({ model: e.model, operation: 'add', index: e.index, outcomeIds: e.outcomeIds,
+        ...branch, basis: e.basis, numerator: available ? branch.hitWeight : null,
+        denominator: available ? branch.totalWeight : null, probability: available ? branch.weightShare : null,
+        ...(!available ? { reason: e.reason } : {}) });
+    } else if (e.status === 'known' && e.probability === 1) {
+      factors.push({ model: e.model, operation: 'add', index: e.index, outcomeIds: e.outcomeIds,
+        evidence: e.evidence, numerator: 1, denominator: 1, probability: 1 });
+    } else {
+      factors.push({ model: e.model ?? kind, probability: null, reason: e.reason,
+        ...(e.candidateIds ? { candidateIds: e.candidateIds } : {}), ...(e.outcomeIds ? { outcomeIds: e.outcomeIds } : {}) });
+    }
+  }
+  const complete = factors.length > 0 && factors.every(f => Number.isFinite(f.probability));
+  return { version: 1, ordered: true, excludesValues: true, factors,
+    status: !complete ? 'pending' : factors.some(f => f.model === 'weight_share') ? 'estimated' : 'known',
+    probability: complete ? factors.reduce((p, f) => p * f.probability, 1) : null };
+}
+
 export function describeProbability(act, selection, result, events) {
   if (result.status !== 'available') return chanceSummary([], false, true);
   const { kind } = act;
@@ -103,6 +138,7 @@ export function describeProbability(act, selection, result, events) {
   } else if (kind === 'corrupt' || kind === 'double') {
     events.push(pendingChance('指定腐化分支', '腐化分支及其权重未完整核实', { branch: selection.branch }));
   }
+  if (result.after) result.pathChance = pathChance(events, kind);
   if (result.requiredAdds > 1) events.push(pendingChance('完整新增组合', '逐次条件占比不能替代无序成品概率'));
   return chanceSummary(events, !result.after);
 }

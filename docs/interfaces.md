@@ -81,18 +81,19 @@
 
 ## 通货制作
 
-使用同源 JSON 请求。新建用 `start`，恢复用 `resume`。其余操作须带当前 `planId, snapshotId, revision, generation`。新建、恢复、确认、撤销或重做成功后保存返回的四个值，并丢弃旧预览。前端需保留 `planId` 以便重启后恢复。[制作后台](modules/crafting.md)给出完整调用例子和筛选约定。
+使用同源 JSON 请求。起始底子试选用 `template`，新建用 `start`，恢复用 `resume`。其余操作须带当前 `planId, snapshotId, revision, generation`。新建、恢复、确认、撤销或重做成功后保存返回的四个值，并丢弃旧预览。前端需保留 `planId` 以便重启后恢复。[制作后台](modules/crafting.md)给出完整调用例子和筛选约定。
 
 | 方法与路径 | 主要输入 | 输出或副作用 |
 | --- | --- | --- |
-| `POST /api/crafting/start` | `item` | 建立独立规划，返回装备、容量、规则版本和 `omens` |
+| `POST /api/crafting/template` | `item`，可选 `template, filter` | 按已有词缀校验底子，返回规范化装备、容量、分类、可选位置计数和分页候选，不创建规划。词池缺失或特殊规则未核实返回 `pending` |
+| `POST /api/crafting/start` | `item`，可选 `template` | 重新核验起始词缀，建立独立规划，返回第 0 步装备、容量、规则版本和 `omens` |
 | `POST /api/crafting/resume` | `planId` | 返回当前快照及可撤销、重做状态。无记录返回 404，版本不符或重放失败返回 409 |
 | `POST /api/crafting/targets` | `operation` 取 `add / remove / lock / reroll`，可选 `filter` | 按底材列目标词条或当前可供检查的物品实例，分页查询，不改变装备 |
 | `POST /api/crafting/actions` | 可选 `intent, availableOnly, selection, materialQuery` | 按新增、移除、锁定、重掷、装备状态筛选，返回 `scopeTags`、`equipmentScope` 和动态状态。`omens`、`omenIds` 是静态兼容目录 |
 | `POST /api/crafting/auxiliaries` | `actionId`，可选 `selection, intent, availableOnly` | 按主动作兼容标签逐一检查辅助材料，返回 `auxiliaries`、已选状态、可影响实例及不可用原因 |
 | `POST /api/crafting/outcomes` | `actionId, selection, filter` | 可用优先的分页结果、`categories, counts`、可删实例和适用时的 `capacityAfter` |
 | `POST /api/crafting/goal` | `goal, selection` | 可指定 `goal.targetId`，按单条新增词缀及分量反查材料、合法删除分支、目标区间及前置稀有度。`goal.materialQuery` 可限定材料名 |
-| `POST /api/crafting/preview` | `actionId, selection` | 待补选择见 `requiredSelection`。按事件返回 `probability, impact`，完整且合法时返回 `previewId, next`，不写入 |
+| `POST /api/crafting/preview` | `actionId, selection` | 待补选择见 `requiredSelection`。按事件返回 `probability, impact`，完整且合法时返回 `previewId, next, pathChance`，不写入 |
 | `POST /api/crafting/apply` | `actionId, selection, previewId` | 复验通过才加入规划。过期返回 409，结果不完整或不允许返回 422 |
 | `POST /api/crafting/undo` | 当前规划标识 | 恢复上一步装备，旧预览失效 |
 | `POST /api/crafting/redo` | 当前规划标识 | 恢复下一步。改录后清除旧分支 |

@@ -1077,9 +1077,7 @@ test('Acceptance #3 & #5: reverse unstack clears incompatible Whittling safely a
   await h.tick();
   await rows('craft-action-card').find(c => c.textContent.includes('崇高石')).trigger('click');
   await h.tick();
-  const sideSel = h.pageEl.querySelector('#craft-outcomes-filter-bar').children[1];
-  sideSel.value = 'prefix';
-  await sideSel.trigger('change');
+  await rows('craft-side-tab').find(b => b.dataset.side === 'prefix').trigger('click');
   await h.tick();
   await rows('craft-outcome-row')[0].trigger('click');
   await h.tick();
@@ -1294,15 +1292,12 @@ test('Acceptance Recheck: Greater Exaltation toggle, repeated switches, directed
     await rows2('craft-action-card').find(c => c.textContent.includes('崇高石')).trigger('click');
     await h2.tick();
 
-    const sideSel = h2.pageEl.querySelector('#craft-outcomes-filter-bar').children[1];
-    sideSel.value = 'prefix';
-    await sideSel.trigger('change');
+    await rows2('craft-side-tab').find(b => b.dataset.side === 'prefix').trigger('click');
     await h2.tick();
     await rows2('craft-outcome-row')[0].trigger('click');
     await h2.tick();
 
-    sideSel.value = 'suffix';
-    await sideSel.trigger('change');
+    await rows2('craft-side-tab').find(b => b.dataset.side === 'suffix').trigger('click');
     await h2.tick();
     await rows2('craft-outcome-row')[0].trigger('click');
     await h2.tick();
@@ -1318,6 +1313,125 @@ test('Acceptance Recheck: Greater Exaltation toggle, repeated switches, directed
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('template browser sets four existing mods and shows the same fracture and chaos calculation in preview and history', async () => {
+  const h = createRealHarness();
+  const el = id => h.pageEl.querySelector('#craft-' + id);
+  const rows = cls => h.pageEl.querySelectorAll('.craft-' + cls);
+  const click = async button => {
+    assert.ok(button && !button.disabled, button?.textContent);
+    await button.trigger('click');
+    await h.tick();
+  };
+  await h.controller.setVisible(true);
+  await click(el('template-toggle'));
+  assert.equal(el('base-rarity').value, 'rare');
+  assert.ok(rows('template-base').length);
+  await click(rows('template-next')[0]);
+  assert.match(el('template-bases').textContent, /13–24/);
+  el('base-cat').value = 'weapon.staff';
+  await el('base-cat').trigger('change');
+  el('base-search').value = '麻痹';
+  await el('base-search').trigger('input');
+  await click(rows('template-base').find(b => b.dataset.name === 'Paralysing Staff'));
+  assert.match(el('template-bases').textContent, /智/);
+  for (const query of ['所有法术技能等级','魔力上限','法术暴击率','施法速度']) {
+    el('template-search').value = query;
+    await el('template-search').trigger('input');
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await click(rows('template-option')[0]);
+  }
+  assert.equal(rows('template-existing').length, 4);
+  assert.equal(h.apiCalls.some(c => c.path.endsWith('/start')), false);
+  const input = rows('template-value')[0];
+  input.value = '9999';
+  await input.trigger('input');
+  assert.ok(el('template-start').disabled);
+  input.value = input.max;
+  await input.trigger('input');
+  const lock = rows('template-fracture')[0];
+  lock.checked = true;
+  await lock.trigger('change');
+  assert.ok(rows('template-fracture')[1].disabled);
+  const unlock = rows('template-fracture')[0];
+  unlock.checked = false;
+  await unlock.trigger('change');
+  el('base-ilvl').value = '60';
+  await el('base-ilvl').trigger('input');
+  assert.ok(el('template-start').disabled);
+  el('base-ilvl').value = '82';
+  await el('base-ilvl').trigger('input');
+  h.setLang('en');
+  await h.tick();
+  assert.equal(rows('template-value')[0].value, input.max);
+  h.setLang('cn');
+  await h.tick();
+  await click(el('template-start'));
+  assert.ok(el('template-editor').hidden);
+  assert.equal(h.apiCalls.find(c => c.path.endsWith('/start')).body.template.length, 4);
+  assert.match(el('step-badge').textContent, /第 0 步/);
+  await click(rows('more-methods')[0]);
+  const act = id => rows('action-card').find(b => b.dataset.action === id);
+  await click(act('Fracturing_Orb'));
+  await click(rows('special-editor')[0].children[1]);
+  assert.match(el('preview-box').textContent, /25\.0%1\/4/);
+  await click(rows('apply-btn')[0]);
+  await click(act('Chaos_Orb'));
+  const crit = () => rows('remove-chips')[0].children.find(b => b.textContent.includes('法术暴击率'));
+  const int = () => rows('outcome-row').find(r => r.textContent.includes('31-33') && r.textContent.includes('智慧'));
+  const original = int().textContent;
+  await click(crit());
+  const specific = int().textContent;
+  assert.notEqual(specific, original);
+  await click(crit());
+  assert.equal(int().textContent, original);
+  await click(crit());
+  await click(int());
+  assert.ok(specific.includes(el('preview-box').textContent.match(/普通词池权重占比：(\S+?%)/)[1]));
+  const formula = rows('path-formula').at(-1).textContent;
+  assert.match(formula, /^1\/3 × 1000\/\d+$/);
+  await click(rows('apply-btn')[0]);
+  assert.match(el('item-card').textContent, /本步路径估算/);
+  el('history-panel').open = true;
+  await el('history-panel').trigger('toggle');
+  await h.tick();
+  assert.equal(rows('history-frame').length, 3);
+  assert.ok(rows('history-frame')[2].textContent.includes(formula));
+});
+
+test('staff double exalt shows available actions and facets first and reserves the last suffix slot', async () => {
+  const h = createRealHarness();
+  const rows = cls => h.pageEl.querySelectorAll('.craft-' + cls);
+  await h.controller.setVisible(true);
+  await h.controller.openForItem({ baseName:'Paralysing Staff', slug:'Staves', rarity:'rare', itemLevel:82, affixes:[
+    {affixType:'prefix',fractured:true,family:'IncreaseSocketedGemLevel',pobGroup:'GlobalIncreaseSpellSkillGemLevelWeapon',values:[4]},
+    {affixType:'suffix',family:'SpellCriticalStrikeChanceIncrease',values:[100]},
+    {affixType:'suffix',family:'IncreasedCastSpeed',pobGroup:'CastSpeedDamageAsExtraColdHybrid',modId:'AlloyCastSpeedDamageAsExtraColdHybrid1',values:[14,43]},
+  ] });
+  await rows('more-methods')[0].trigger('click');
+  await h.tick();
+  await rows('action-card').find(c => c.dataset.action === 'Perfect_Exalted_Orb').trigger('click');
+  await h.tick();
+  await rows('omen-chip').find(b => b.dataset.omen === 'Omen_of_Greater_Exaltation').trigger('click');
+  await h.tick();
+  assert.deepEqual(rows('action-card').slice(0,3).map(c => c.dataset.action), ['Exalted_Orb','Greater_Exalted_Orb','Perfect_Exalted_Orb']);
+  const categories = rows('pill-btn').filter(b => b.dataset.category);
+  const firstEmpty = categories.findIndex(b => b.classList.contains('is-empty'));
+  assert.ok(firstEmpty > 0 && categories.slice(firstEmpty).every(b => b.classList.contains('is-empty')));
+  const side = id => rows('side-tab').find(b => b.dataset.side === id);
+  assert.equal(side('suffix').children[0].textContent, '22');
+  await side('suffix').trigger('click');
+  await h.tick();
+  assert.ok(rows('outcome-row').every(b => b.dataset.side === 'suffix'));
+  await rows('outcome-row').find(r => r.textContent.includes('智慧') && !r.disabled).trigger('click');
+  await h.tick();
+  assert.equal(side('suffix').children[0].textContent, '0');
+  assert.equal(side('prefix').children[0].textContent, '15');
+  assert.equal(side('').getAttribute('aria-pressed'), 'true');
+  assert.match(rows('cap-bar')[0].textContent, /后缀 2 → 3/);
+  assert.match(rows('add-scope')[0].textContent, /下一条只能选前缀/);
+  assert.ok(rows('outcome-row').filter(b => !b.disabled).every(b => b.dataset.side === 'prefix'));
 });
 
 test('3-layer UI: tiered Exalted Orbs show minLevel badges, share complete exalt omens, and filter outcomes by level', async () => {
@@ -1684,9 +1798,7 @@ test('linear card-style step comparison renders before/hub/after cards, diff hig
   await h.tick();
   await rows('craft-action-card').find(c => c.dataset.action === 'Orb_of_Transmutation').trigger('click');
   await h.tick();
-  const sideSel1 = h.pageEl.querySelector('#craft-outcomes-filter-bar').children[1];
-  sideSel1.value = 'prefix';
-  await sideSel1.trigger('change');
+  await rows('craft-side-tab').find(b => b.dataset.side === 'prefix').trigger('click');
   await h.tick();
   await rows('craft-outcome-row')[0].trigger('click');
   await h.tick();
@@ -1696,9 +1808,7 @@ test('linear card-style step comparison renders before/hub/after cards, diff hig
   // Step 2: Regal Orb -> add 1 suffix (magic -> rare)
   await rows('craft-action-card').find(c => c.dataset.action === 'Regal_Orb').trigger('click');
   await h.tick();
-  const sideSel2 = h.pageEl.querySelector('#craft-outcomes-filter-bar').children[1];
-  sideSel2.value = 'suffix';
-  await sideSel2.trigger('change');
+  await rows('craft-side-tab').find(b => b.dataset.side === 'suffix').trigger('click');
   await h.tick();
   await rows('craft-outcome-row')[0].trigger('click');
   await h.tick();

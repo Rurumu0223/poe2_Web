@@ -210,3 +210,45 @@ export function withoutIds(item, removeIds) {
 export function appendCraftAffix(item, mod) {
   return { ...item, affixes: [...item.affixes, mod], fractured: item.fractured || mod.fractured };
 }
+
+// An initial item records existing modifiers, without applying currencies or
+// inventing a sequence of rolls. Both browsing and starting use this check.
+export function templateConflict(item, row, catalog) {
+  if (row.pool === 'normal') {
+    if (row.level > item.itemLevel) return '词缀需要物等 ≥ ' + row.level;
+  } else if (item.rarity !== 'rare' || !catalog.directed.get(row.material)?.results.includes(row)) {
+    return '该来源不属于当前底材或稀有度的起始词池';
+  }
+  if (row.fractured && item.fractured) return '已有破裂词缀';
+  if (row.mark && item.affixes.some(m => m.mark)) return '已有深渊印记';
+  return checkAdd(item, row, catalog)?.reason;
+}
+
+export function buildTemplateItem(input, entries, catalog) {
+  requireInput(catalog.base && ['normal', 'magic', 'rare'].includes(input.rarity) && input.itemLevel != null,
+    '请指定底材、稀有度和物等');
+  requireInput(Array.isArray(entries) && entries.length <= 12, '起始词缀格式或数量无效');
+  const implicits = (catalog.base.implicitAffixes ?? []).map((base, i) => {
+    const ranges = base.rollRanges ?? [];
+    const values = input.implicits?.[i]?.values ?? ranges.map(([lo]) => lo);
+    const invalid = checkValues({ ranges }, values);
+    requireInput(!invalid, invalid?.reason);
+    return renderValues({ affixType: 'implicit', modId: base.modId, families: base.families,
+      pool: 'base_implicit', ranges, templates: base.templates ?? { en: base.template } }, values);
+  });
+  let item = normalizeCraftItem({ baseName: catalog.base.baseName, itemLevel: input.itemLevel,
+    rarity: input.rarity, implicits, affixes: [] }, catalog);
+  for (const [i, choice] of entries.entries()) {
+    const row = catalog.byId.get(choice?.id);
+    requireInput(row && Object.keys(choice).every(k => ['id', 'values', 'fractured'].includes(k))
+      && (choice.fractured === undefined || typeof choice.fractured === 'boolean'), '起始词缀编号或字段无效');
+    const reason = templateConflict(item, row, catalog) || checkValues(row, choice.values)?.reason;
+    requireInput(!reason, '第 ' + (i + 1) + ' 条起始词缀不可用，' + reason, 422);
+    const fractured = row.fractured || Boolean(choice.fractured);
+    requireInput(!fractured || (!item.fractured && !row.mark), '只能指定一条可破裂词缀', 422);
+    const origin = { evidence: 'template', outcomeId: row.id, proof: row.evidence, slug: row.material };
+    item = appendCraftAffix(item, plannedAffix(row, choice.values, { id: 'template' }, item.baseName, i,
+      { instanceId: 'original-' + i, origin, fractured }));
+  }
+  return item;
+}

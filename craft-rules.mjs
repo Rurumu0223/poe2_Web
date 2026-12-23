@@ -4,7 +4,7 @@ import { validateCraft, validateCraftSelection } from './craft-validation.mjs';
 import { executeCraft } from './craft-execution.mjs';
 
 export const RULE_VERSION = 4;
-export const CRAFT_OPERATIONS = ['start', 'resume', 'targets', 'actions', 'auxiliaries', 'outcomes', 'goal', 'preview', 'apply', 'undo', 'redo', 'history', 'compare'];
+export const CRAFT_OPERATIONS = ['template', 'start', 'resume', 'targets', 'actions', 'auxiliaries', 'outcomes', 'goal', 'preview', 'apply', 'undo', 'redo', 'history', 'compare'];
 export { craftActions, omenCatalog, selectedOmens } from './craft-effects.mjs';
 
 export { goalMatches } from './craft-validation.mjs';
