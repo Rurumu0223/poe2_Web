@@ -99,11 +99,12 @@
 | `POST /api/crafting/redo` | 当前规划标识 | 恢复下一步。改录后清除旧分支 |
 | `POST /api/crafting/history` | 当前规划标识，`offset, limit` | 返回起始帧、历史、游标、实际规划用量和可重做状态 |
 | `POST /api/crafting/compare` | 当前规划标识，`fromSnapshotId, toSnapshotId` | 两帧装备、词条与状态差异、期间操作及材料合计 |
-| `POST /api/crafting/simulate-start` | 当前规划标识，`actionId, target`，可选 `selection, seed, resetOnMiss` | 从当前装备启动独立随机模拟，返回 `simulationId`、装备、目标和阶段状态。目标不会被强制生成 |
+| `POST /api/crafting/simulate-start` | 当前规划标识，`actionId, target`，可选 `selection, seed, resetOnMiss` | 从当前装备启动独立随机模拟，`target` 支持 `{ anyOutcome: true }` 直接单抽；返回 `simulationId`、装备、目标和阶段状态。目标不会被强制生成 |
 | `POST /api/crafting/simulate-run` | `simulationId`，可选 `limit` | 执行 1–500 次抽样，最多累计 10,000 次。逐次记录前后装备、结果模型、消耗和命中状态 |
 | `POST /api/crafting/simulate-resume` | `simulationId` | 从本机记录重放并校验随机状态和历史，规则或词库版本不符返回 409 |
 | `POST /api/crafting/simulate-next` | `simulationId, actionId, target`，可选 `selection, resetOnMiss` | 在阶段结束后，从当前结果建立下一阶段，最多 100 个阶段 |
 | `POST /api/crafting/simulate-targets` | `simulationId, actionId, operation, filter`，可选 `selection` | 按当前主通货和辅助预兆筛出真实可用候选，再做文本筛选和分页 |
+| `POST /api/crafting/simulate-commit` | 当前规划标识，`simulationId` | 将已产生结果的模拟作为**单条步骤**写入规划（累计材料消耗与完整前后装备快照），支持撤销/重做与重启校验重放 |
 
 ## 提升规划
 

@@ -160,3 +160,70 @@ test('two-hand staff simulation carries the fractured +4 through annuls and chao
   assert.ok(rolled.item.affixes.some(mod => critTargets.includes(mod.origin?.outcomeId)));
   assert.equal(rolled.materialTotals.find(row => row.id === 'Chaos_Orb').quantity, rolled.attempts.filter(row => row.stageIndex === 2).length);
 });
+
+test('anyOutcome single roll and simulate-commit record one step with full materials and replay across restart', () => {
+  const storageDir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-commit-'));
+  try {
+    const firstApi = createCraftWorkspace({ storageDir });
+    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Paralysing Staff' });
+    const pickMod = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text) && row.affixType === side)[nth];
+    const template = [
+      pickMod('Level of all Spell Skills', 'prefix'),
+      pickMod('maximum Mana', 'prefix'),
+      pickMod('to Intelligence', 'suffix'),
+      pickMod('Attribute Requirements', 'suffix'),
+    ].map(row => ({ id: row.id, values: row.ranges.map(([min]) => min) }));
+    const plan = firstApi('start', { item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 }, template }, ctx);
+    const spellInstance = plan.item.affixes.find(mod => mod.modId === pickMod('Level of all Spell Skills', 'prefix').pobModId).instanceId;
+
+    // 1. Targeted fracturing simulation -> commit as single step
+    const sim = firstApi('simulate-start', { ...reference(plan), actionId: 'Fracturing_Orb', seed: 7, resetOnMiss: true,
+      target: { requiredAffixes: [{ instanceIds: [spellInstance], affixType: 'prefix', fractured: true }] } }, ctx);
+    // Reject committing before any attempt
+    assert.throws(() => firstApi('simulate-commit', { ...reference(plan), simulationId: sim.simulationId }, ctx), e => e.status === 422);
+
+    const done = firstApi('simulate-run', { simulationId: sim.simulationId, limit: 100 }, ctx);
+    assert.equal(done.status, 'complete');
+    assert.ok(done.attemptCount >= 1);
+
+    const afterCommit1 = firstApi('simulate-commit', { ...reference(plan), simulationId: sim.simulationId }, ctx);
+    assert.equal(afterCommit1.stepCount, 1, 'targeted simulation must collapse into a single plan step');
+    assert.equal(afterCommit1.item.affixes.find(m => m.instanceId === spellInstance).fractured, true);
+    assert.equal(afterCommit1.step.simulation.attemptCount, done.attemptCount);
+    assert.equal(afterCommit1.step.simulation.mode, 'targeted');
+    assert.equal(afterCommit1.materialTotals.find(m => m.id === 'Fracturing_Orb').quantity, done.attemptCount);
+
+    // Reject stale snapshot commit
+    assert.throws(() => firstApi('simulate-commit', { ...reference(plan), simulationId: sim.simulationId }, ctx), e => e.status === 409);
+
+    // 2. Free single roll (anyOutcome: true) without selecting target -> 1 roll completes immediately -> commit as step 2
+    const freeSim = firstApi('simulate-start', { ...reference(afterCommit1), actionId: 'Exalted_Orb', seed: 11, resetOnMiss: false,
+      target: { anyOutcome: true } }, ctx);
+    const freeDone = firstApi('simulate-run', { simulationId: freeSim.simulationId, limit: 1 }, ctx);
+    assert.equal(freeDone.status, 'complete');
+    assert.equal(freeDone.attemptCount, 1);
+    assert.equal(freeDone.item.affixes.length, afterCommit1.item.affixes.length + 1);
+
+    const afterCommit2 = firstApi('simulate-commit', { ...reference(afterCommit1), simulationId: freeSim.simulationId }, ctx);
+    assert.equal(afterCommit2.stepCount, 2);
+    assert.equal(afterCommit2.step.simulation.mode, 'single_roll');
+    assert.equal(afterCommit2.materialTotals.find(m => m.id === 'Exalted_Orb').quantity, 1);
+
+    // 3. Undo / redo & full restart replay verification
+    const undone = firstApi('undo', { ...reference(afterCommit2) }, ctx);
+    assert.equal(undone.stepCount, 1);
+    const redone = firstApi('redo', { ...reference(undone) }, ctx);
+    assert.equal(redone.stepCount, 2);
+
+    const secondApi = createCraftWorkspace({ storageDir });
+    const resumed = secondApi('resume', { planId: plan.planId }, ctx);
+    assert.equal(resumed.stepCount, 2);
+    assert.equal(resumed.snapshotId, afterCommit2.snapshotId);
+    const hist = secondApi('history', { ...reference(resumed), offset: 0, limit: 10 }, ctx);
+    assert.equal(hist.frames.length, 3);
+    assert.equal(hist.frames[1].step.simulation.attemptCount, done.attemptCount);
+    assert.equal(hist.frames[2].step.simulation.mode, 'single_roll');
+  } finally {
+    rmSync(storageDir, { recursive: true, force: true });
+  }
+});

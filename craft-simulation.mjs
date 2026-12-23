@@ -181,8 +181,9 @@ function rowId(mod) { return mod.origin?.outcomeId ?? null; }
 
 export function validateSimulationTarget(target, catalog) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) return { status: 'blocked', reason: '请指定模拟期望节点' };
-  const allowed = ['requiredAffixes', 'absentInstanceIds', 'affixCount', 'affixCounts', 'corrupted', 'rarity'];
+  const allowed = ['requiredAffixes', 'absentInstanceIds', 'affixCount', 'affixCounts', 'corrupted', 'rarity', 'anyOutcome'];
   if (Object.keys(target).some(key => !allowed.includes(key))) return { status: 'blocked', reason: '期望节点包含不支持的条件' };
+  if (target.anyOutcome != null && typeof target.anyOutcome !== 'boolean') return { status: 'blocked', reason: '随机抽取模式参数无效' };
   const criteria = target.requiredAffixes ?? [];
   if (!Array.isArray(criteria) || criteria.length > 6) return { status: 'blocked', reason: '期望词缀条件无效' };
   for (const criterion of criteria) {
@@ -216,7 +217,7 @@ export function validateSimulationTarget(target, catalog) {
   if (target.absentInstanceIds != null && (!Array.isArray(target.absentInstanceIds)
     || target.absentInstanceIds.some(id => typeof id !== 'string' || !id))) return { status: 'blocked', reason: '期望移除实例条件无效' };
   if (target.rarity != null && !['normal', 'magic', 'rare'].includes(target.rarity)) return { status: 'blocked', reason: '期望稀有度无效' };
-  if (!criteria.length && !target.absentInstanceIds?.length && target.affixCount == null && !target.affixCounts
+  if (!target.anyOutcome && !criteria.length && !target.absentInstanceIds?.length && target.affixCount == null && !target.affixCounts
       && target.corrupted == null && target.rarity == null) {
     return { status: 'blocked', reason: '期望节点至少需要一项状态或词缀条件' };
   }

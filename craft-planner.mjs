@@ -386,14 +386,63 @@ export function applyCraftStep(plan, request) {
 }
 
 // Store path factors for analysis. Replay always recomputes them from choices.
+function buildSimulationCommitFrame(plan, simulation) {
+  const { item: beforeItem, snapshotId } = current(plan);
+  const afterItem = structuredClone(simulation.item);
+  const action = plan.actions.find(row => row.id === simulation.actionId)
+    ?? simulation.actions.find(row => row.id === simulation.actionId);
+  const materialList = [...simulation.materials.values()].map(m => structuredClone(m));
+  const primaryMat = action && action.role !== 'step'
+    ? (materialList.find(m => m.id === action.id) ?? { id: action.id, names: action.names, quantity: 1 })
+    : null;
+  const triggeredIds = selectedOmens(simulation.selection ?? {});
+  const triggered = triggeredIds.map(id => plan.omens.find(o => o.id === id)).filter(Boolean);
+  const changes = stateDifferences(beforeItem, afterItem);
+  const simSummary = {
+    simulationId: simulation.simulationId,
+    mode: simulation.target?.anyOutcome ? 'single_roll' : 'targeted',
+    status: simulation.status,
+    targetHit: simulation.status === 'complete',
+    attemptCount: simulation.attemptCount,
+    baseUnitsUsed: simulation.baseUnitsUsed,
+    seed: simulation.seed,
+    stageCount: simulation.stages.length,
+    actionId: simulation.actionId,
+    materials: materialList,
+    target: structuredClone(simulation.target),
+  };
+  const step = {
+    actionId: simulation.actionId,
+    selection: structuredClone(simulation.selection ?? {}),
+    revision: plan.revision,
+    parentId: snapshotId,
+    materialUse: primaryMat,
+    omen: triggered.length === 1 ? triggered[0] : null,
+    omens: triggered,
+    materials: materialList,
+    probability: null,
+    changes,
+    impact: null,
+    removed: changes.removed,
+    added: changes.added,
+    changed: changes.modified,
+    warnings: [],
+    simulation: simSummary,
+  };
+  const nextId = digest([step, afterItem]);
+  return { snapshotId: nextId, item: afterItem, step };
+}
+
 function persistPlan(dir, plan) {
   if (!dir) return;
   const { planId, revision, generation, cursor, frames, display } = plan;
   const journal = { planId, revision, generation, cursor, initial: frames[0],
     ...(display ? { display } : {}),
-    steps: frames.slice(1).map(({ snapshotId, step }) => ({
-      snapshotId, actionId: step.actionId, selection: step.selection, pathChance: step.pathChance,
-    })) };
+    steps: frames.slice(1).map(({ snapshotId, step }) => (
+      step.simulation
+        ? { snapshotId, kind: 'simulation', simulationId: step.simulation.simulationId }
+        : { snapshotId, actionId: step.actionId, selection: step.selection, pathChance: step.pathChance }
+    )) };
   const file = join(dir, planId + '.json');
   const temp = file + '.' + plan.sessionId + '.tmp';
   try {
@@ -406,7 +455,7 @@ function persistPlan(dir, plan) {
   }
 }
 
-function readPlan(dir, planId, ctx, sessionId, registry) {
+function readPlan(dir, planId, ctx, sessionId, registry, resolveSimulation = null) {
   if (!dir || typeof planId !== 'string' || !/^craft-[0-9a-f-]{36}$/.test(planId)) return null;
   try {
     const saved = JSON.parse(readFileSync(join(dir, planId + '.json'), 'utf8'));
@@ -420,6 +469,17 @@ function readPlan(dir, planId, ctx, sessionId, registry) {
     const plan = { planId, sessionId, revision, display: sanitizeDisplayMeta(saved.display), catalog, actions, omens: omenCatalog(actions, catalog.registry),
       cursor: 0, generation, frames: [initial] };
     for (const step of steps) {
+      if (step.kind === 'simulation') {
+        const sim = resolveSimulation ? resolveSimulation(step.simulationId, ctx) : null;
+        requireInput(sim && sim.sourcePlanId === plan.planId
+          && sim.sourceSnapshotId === current(plan).snapshotId
+          && sim.attemptCount > 0, '随机模拟步骤无法按原结果重放', 409);
+        const next = buildSimulationCommitFrame(plan, sim);
+        requireInput(next.snapshotId === step.snapshotId, '随机模拟步骤校验不一致', 409);
+        plan.frames.push(next);
+        plan.cursor++;
+        continue;
+      }
       const preview = previewCraftStep(plan, step);
       requireInput(preview.complete && preview.next.snapshotId === step.snapshotId, '制作步骤无法按原结果重放', 409);
       plan.frames.push(preview.next);
@@ -688,10 +748,32 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
       return view(plan);
     }
     if (operation === 'simulate-start') {
-      const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry);
+      const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry, loadSimulation);
       requireInput(plan, '规划不存在或已过期，请重新建立规划', 404);
       checkState(plan, request, ctx);
       return startSimulation(plan, request);
+    }
+    if (operation === 'simulate-commit') {
+      requireInput(Object.keys(request).every(key => ['planId', 'snapshotId', 'generation', 'revision', 'simulationId'].includes(key)),
+        '确认模拟请求包含未知字段');
+      const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry, loadSimulation);
+      requireInput(plan, '规划不存在或已过期，请重新建立规划', 404);
+      checkState(plan, request, ctx);
+      const simulation = loadSimulation(request.simulationId, ctx);
+      requireInput(simulation, '模拟不存在或已过期', 404);
+      requireInput(simulation.sourcePlanId === plan.planId
+        && simulation.sourceSnapshotId === current(plan).snapshotId, '该模拟不基于当前装备快照，无法写入', 409);
+      requireInput(simulation.attemptCount > 0, '尚未产生任何模拟结果，无法写入', 422);
+      requireInput(simulation.status === 'complete' || !simulation.resetOnMiss,
+        '该模拟未命中期望目标且失败已重置底材，不能写入下一步', 422);
+      const updated = { ...plan, frames: plan.frames.slice() };
+      const next = buildSimulationCommitFrame(updated, simulation);
+      updated.frames.splice(updated.cursor + 1, Infinity, next);
+      updated.cursor++;
+      updated.generation++;
+      persistPlan(storageDir, updated);
+      cache(updated);
+      return view(updated);
     }
     if (operation === 'simulate-run' || operation === 'simulate-resume') {
       requireInput(Object.keys(request).every(key => operation === 'simulate-run'
@@ -744,7 +826,7 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
         ...(request.operation === 'add' ? { sideCounts: countSides(listed) } : {}),
         ...page(options, filter) });
     }
-    const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry);
+    const plan = plans.get(request.planId) ?? readPlan(storageDir, request.planId, ctx, sessionId, registry, loadSimulation);
     requireInput(plan, '规划不存在或已过期，请重新建立规划', 404);
     checkState(plan, operation === 'resume' ? null : request, ctx);
     cache(plan);

@@ -63,6 +63,9 @@ function createElement(tag) {
     get childNodes() {
       return el.children;
     },
+    get childElementCount() {
+      return el.children.filter(c => c.tagName && c.tagName !== '#text').length;
+    },
     get firstChild() {
       return el.children[0] ?? null;
     },
@@ -73,6 +76,7 @@ function createElement(tag) {
     },
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? null; },
+    removeAttribute(k) { attrs.delete(k); },
     append(...nodes) {
       for (const n of nodes) {
         if (!n) continue;
@@ -348,82 +352,135 @@ function createRealHarness(storageDir) {
   };
 }
 
-test('simulation target search preserves its query while the panel rerenders', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-ui-'));
+test('free single-roll simulation runs without target selection and commits as one step', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-free-ui-'));
   try {
-    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
-    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Gelid Staff' });
-    const choose = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text)
-      && row.affixType === side)[nth];
-    const rows = [
-      choose('Level of all Spell Skills', 'prefix'), choose('Gain (', 'prefix'),
-      choose('Critical Hit Chance for Spells', 'suffix', 1), choose('increased Cast Speed', 'suffix', 3),
-    ];
-    assert.ok(rows.every(Boolean));
-    const workspace = createCraftWorkspace({ storageDir: dir });
-    const plan = workspace('start', { item: { baseName: 'Gelid Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
-      template: rows.map(row => ({ id: row.id, values: row.ranges.map(([min]) => min) })) }, ctx);
-    const target = plan.item.affixes.find(mod => mod.modId === rows[0].pobModId);
-    const started = workspace('simulate-start', { planId: plan.planId, snapshotId: plan.snapshotId,
-      generation: plan.generation, revision: plan.revision, actionId: 'Fracturing_Orb', seed: 1, resetOnMiss: true,
-      target: { requiredAffixes: [{ instanceIds: [target.instanceId], affixType: 'prefix', fractured: true }] } }, ctx);
-    const finished = workspace('simulate-run', { simulationId: started.simulationId, limit: 1 }, ctx);
-    assert.equal(finished.status, 'complete');
-
     const h = createRealHarness(dir);
-    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
-    h.storage.set('poe2.crafting.activeSimulation', started.simulationId);
     await h.controller.setVisible(true);
-    h.apiCalls.length = 0;
-    const action = h.pageEl.querySelector('#craft-sim-next-action');
-    action.value = 'Exalted_Orb';
-    await action.trigger('change');
-    const query = h.pageEl.querySelector('#craft-sim-target-query');
-    assert.ok(query);
-    query.value = 'Spell';
-    await query.trigger('input');
-    const search = h.pageEl.querySelectorAll('.craft-simulation-search-row')[0].children[1];
-    await search.trigger('click');
-    assert.equal(query.value, 'Spell');
-    const request = h.apiCalls.find(call => call.path === '/api/crafting/simulate-targets');
-    assert.equal(request?.body?.filter?.query, 'Spell');
-    assert.equal(request?.body?.actionId, 'Exalted_Orb', 'candidate search must use the selected stage action');
-    const targets = h.pageEl.querySelector('#craft-sim-target-select');
-    assert.ok(targets && targets.children.length >= 2);
-    targets.children[0].selected = true;
-    targets.children[1].selected = true;
-    const groups = h.pageEl.querySelectorAll('.craft-simulation-target-groups')[0];
-    await groups.children.at(-1).trigger('click');
-    assert.match(h.pageEl.querySelectorAll('.craft-simulation-target-groups')[0].textContent, /目标组 1/);
-    const stagePanel = h.pageEl.querySelectorAll('.craft-simulation-next-stage')[0];
-    await stagePanel.children.at(-1).trigger('click');
-    const nextRequest = h.apiCalls.find(call => call.path === '/api/crafting/simulate-next');
-    assert.equal(nextRequest?.body?.target?.requiredAffixes?.length, 2);
-    assert.equal(nextRequest?.body?.target?.requiredAffixes?.[1]?.outcomeIds?.length, 2,
-      'one-result actions must treat selected options as alternatives, not simultaneous requirements: ' + JSON.stringify(nextRequest?.body));
+    await h.tick();
+
+    // Start rare Paralysing Staff with 4 mods
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Paralysing Staff' });
+    const pickMod = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text) && row.affixType === side)[nth];
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', {
+      item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
+      template: [
+        pickMod('Level of all Spell Skills', 'prefix'),
+        pickMod('maximum Mana', 'prefix'),
+        pickMod('to Intelligence', 'suffix'),
+        pickMod('Attribute Requirements', 'suffix'),
+      ].map(row => ({ id: row.id, values: row.ranges.map(([min]) => min) })),
+    }, ctx);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    const h2 = createRealHarness(dir);
+    h2.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    await h2.controller.setVisible(true);
+    await h2.tick();
+
+    await h2.pageEl.querySelectorAll('.craft-more-methods')[0].trigger('click');
+    await h2.tick();
+    await h2.pageEl.querySelectorAll('.craft-action-card').find(b => b.dataset.action === 'Exalted_Orb').trigger('click');
+    await h2.tick();
+
+    // Without picking any target affix, button switches to free single roll
+    const simStartBtn = h2.pageEl.querySelectorAll('.craft-simulation-start-btn')[0];
+    assert.ok(simStartBtn && !simStartBtn.disabled, 'free random roll must be enabled without selecting a target');
+    assert.match(simStartBtn.textContent, /随机抽取一次/);
+    await simStartBtn.trigger('click');
+    await h2.tick();
+
+    const modal = h2.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(modal.hidden, false);
+    assert.equal(modal.querySelectorAll('.craft-simulation-next-stage').length, 0,
+      'next-stage form must be removed from simulation modal');
+    const simSkip = modal.querySelector('#craft-sim-skip');
+    assert.ok(simSkip, 'single-roll playback should expose a finish control');
+    await simSkip.trigger('click');
+    const resultCard = modal.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.match(resultCard.textContent, /单次随机结果已生成/);
+    assert.doesNotMatch(resultCard.textContent, /命中期望目标/,
+      'a free random roll must not be presented as a target hit');
+    assert.ok(resultCard.classList.contains('is-verdict-complete'));
+    assert.equal(resultCard.classList.contains('is-verdict-hit'), false);
+    assert.ok(modal.querySelectorAll('.craft-simulation-attempt')[0].classList.contains('is-complete'));
+    assert.ok(modal.querySelector('#craft-sim-reroll-free'), 'free mode must offer roll-again button');
+    assert.ok(modal.querySelectorAll('.craft-sim-attempt-card-preview').length >= 1,
+      'hit attempt must display expanded full equipment card');
+
+    // Confirm and apply into main workbench as Step 1
+    await modal.querySelector('#craft-sim-confirm').trigger('click');
+    await h2.tick();
+    assert.equal(modal.hidden, true);
+    assert.match(h2.pageEl.querySelector('#craft-step-badge').textContent, /第 1 步/);
+    assert.match(h2.pageEl.querySelector('#craft-materials-bar').textContent, /崇高石 ×1/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a pending simulation can configure a different next stage', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-pending-ui-'));
+test('active random simulation resumes after planner reload when its source plan snapshot is current', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-resume-ui-'));
   try {
-    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
-    const workspace = createCraftWorkspace({ storageDir: dir });
-    const plan = workspace('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 64 } }, ctx);
-    const started = workspace('simulate-start', { planId: plan.planId, snapshotId: plan.snapshotId,
-      generation: plan.generation, revision: plan.revision, actionId: 'Gnawed_Collarbone', seed: 4,
-      target: { affixCount: 0 } }, ctx);
-    const pending = workspace('simulate-run', { simulationId: started.simulationId, limit: 5 }, ctx);
-    assert.equal(pending.status, 'pending');
+    const ctx = { rootDir: process.cwd(), baseRoot: process.cwd(), dataDir: process.cwd() };
+    const producer = createCraftWorkspace({ storageDir: dir });
+    const plan = producer('start', {
+      item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
+    }, ctx);
+    const started = producer('simulate-start', {
+      planId: plan.planId,
+      snapshotId: plan.snapshotId,
+      generation: plan.generation,
+      revision: plan.revision,
+      actionId: 'Exalted_Orb',
+      target: { anyOutcome: true },
+      resetOnMiss: false,
+      seed: 19,
+    }, ctx);
+    const completed = producer('simulate-run', { simulationId: started.simulationId, limit: 1 }, ctx);
+    assert.equal(completed.status, 'complete');
 
     const h = createRealHarness(dir);
     h.storage.set('poe2_craft_active_plan_v1', plan.planId);
     h.storage.set('poe2.crafting.activeSimulation', started.simulationId);
     await h.controller.setVisible(true);
-    assert.ok(h.pageEl.querySelectorAll('.craft-simulation-next-stage').length,
-      'terminal pending states should offer a way to select a supported next action');
+    await h.tick();
+
+    assert.ok(h.apiCalls.some(call => call.path === '/api/crafting/simulate-resume'
+      && call.body.simulationId === started.simulationId), 'the saved simulation must be resumed on startup');
+    const modal = h.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(modal.hidden, false, 'the resumed simulation modal must be restored');
+    assert.match(modal.textContent, /随机单抽|隨機單抽|Random roll/);
+    assert.match(modal.textContent, /崇高石/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a pending simulation stays safely inside the modal without modifying the plan', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-pending-ui-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 64 } }, ctx);
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    // Verify modal starts closed and does NOT auto-open on load
+    assert.equal(h.pageEl.querySelector('#craft-simulation-modal').hidden, true);
+    assert.equal(h.pageEl.querySelectorAll('.craft-simulation-next-stage').length, 0);
+    // Desecrate is excluded from free random simulation button
+    await h.pageEl.querySelectorAll('.craft-more-methods')[0].trigger('click');
+    await h.tick();
+    const bone = h.pageEl.querySelectorAll('.craft-action-card').find(b => b.dataset.action === 'Gnawed_Collarbone');
+    if (bone) {
+      await bone.trigger('click');
+      await h.tick();
+      assert.equal(h.pageEl.querySelectorAll('.craft-simulation-start-btn')[0].disabled, true);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2097,4 +2154,262 @@ test('Ruby Ring starter implicit, item card implicit, slug badge and Divine rero
   await hp.trigger('toggle');
   await h.tick();
   assert.match(rows('craft-mini-card').find(c => c.classList.contains('is-after')).textContent, /火焰抗性 \+28%/);
+});
+
+test('template options pagination keeps existing DOM and start button steady while loading', async () => {
+  const ctx = { rootDir: process.cwd(), baseRoot: process.cwd(), dataDir: process.cwd() };
+  const workspace = createCraftWorkspace();
+  const pageEl = createElement('section');
+  pageEl.id = 'crafting-page';
+  let holdTemplate = false;
+  let releaseTemplate = null;
+
+  const controller = setupCraftPlannerUI({
+    $: id => (id === 'crafting-page' ? pageEl : null),
+    api: async (path, init) => {
+      const body = init?.body ? JSON.parse(init.body) : null;
+      if (path === '/api/trade/meta') return getTradeMeta(ctx);
+      if (path === '/api/trade/bases') return queryTradeBases(ctx, {});
+      if (path.startsWith('/api/crafting/')) {
+        const op = path.slice('/api/crafting/'.length);
+        const result = workspace(op, body, ctx);
+        if (op === 'template' && holdTemplate) {
+          await new Promise(resolve => { releaseTemplate = resolve; });
+        }
+        return result;
+      }
+      throw new Error('Unexpected API path: ' + path);
+    },
+    make: (tag, cls, text) => {
+      const el = createElement(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = text;
+      return el;
+    },
+    getLang: () => 'cn',
+    getBuild: () => null,
+    getReference: () => null,
+  });
+
+  const el = id => pageEl.querySelector('#craft-' + id);
+  const rows = cls => pageEl.querySelectorAll('.craft-' + cls);
+  const tick = () => new Promise(resolve => setTimeout(resolve, 15));
+
+  await controller.setVisible(true);
+  await el('template-toggle').trigger('click');
+  await tick();
+
+  el('base-cat').value = 'weapon.staff';
+  await el('base-cat').trigger('change');
+  await tick();
+  await rows('template-base').find(b => b.dataset.name === 'Paralysing Staff').trigger('click');
+  await tick();
+
+  const initialOptionCount = rows('template-option').length;
+  assert.ok(initialOptionCount > 0, 'initial template options should be loaded');
+  assert.equal(el('template-start').disabled, false, 'start button should be ready before paging');
+
+  const optionsZone = el('template-options');
+  const nextBtn = optionsZone.querySelectorAll('.craft-template-next')[0];
+  assert.ok(nextBtn && !nextBtn.disabled, 'next page button should be enabled');
+
+  // Hold the /template API call so we can inspect the synchronous in-flight state
+  holdTemplate = true;
+  const pendingClick = nextBtn.trigger('click');
+
+  assert.equal(optionsZone.querySelectorAll('.craft-template-option').length, initialOptionCount,
+    'existing option rows must stay mounted while paginating');
+  assert.equal(optionsZone.getAttribute('aria-busy'), 'true');
+  assert.equal(optionsZone.classList.contains('is-loading'), true);
+  assert.equal(el('template-start').disabled, false,
+    'start button must not flicker disabled during pagination');
+
+  // Release API response and verify page updates and busy state clears
+  holdTemplate = false;
+  releaseTemplate();
+  await pendingClick;
+  await tick();
+
+  assert.equal(optionsZone.getAttribute('aria-busy'), null);
+  assert.equal(optionsZone.classList.contains('is-loading'), false);
+  assert.match(optionsZone.textContent, /25–48/);
+  assert.equal(el('template-start').disabled, false);
+});
+
+test('template and target search keep lists visible during debounce and IME composition', async () => {
+  const h = createRealHarness();
+  const el = id => h.pageEl.querySelector('#craft-' + id);
+  const rows = cls => h.pageEl.querySelectorAll('.craft-' + cls);
+  const tick = () => new Promise(resolve => setTimeout(resolve, 15));
+
+  await h.controller.setVisible(true);
+  await el('template-toggle').trigger('click');
+  await tick();
+  el('base-cat').value = 'weapon.staff';
+  await el('base-cat').trigger('change');
+  await tick();
+  await rows('template-base').find(b => b.dataset.name === 'Paralysing Staff').trigger('click');
+  await tick();
+
+  const tplZone = el('template-options');
+  const tplSearch = el('template-search');
+  const tplCountBefore = tplZone.querySelectorAll('.craft-template-option').length;
+  assert.ok(tplCountBefore > 0);
+
+  // 1. IME composition must keep existing options & not query raw pinyin
+  const tplCallsBeforeIme = h.apiCalls.filter(c => c.path.endsWith('/template')).length;
+  tplSearch.value = 'moli';
+  await tplSearch.trigger('compositionstart');
+  await tplSearch.trigger('input', { isComposing: true });
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(tplZone.querySelectorAll('.craft-template-option').length, tplCountBefore,
+    'template options must remain visible during IME composition');
+  assert.equal(h.apiCalls.filter(c => c.path.endsWith('/template')).length, tplCallsBeforeIme,
+    'IME composition must not trigger premature template API search');
+
+  // 2. After compositionend, existing options stay mounted while debouncing/loading, then update
+  tplSearch.value = '魔力';
+  await tplSearch.trigger('compositionend');
+  assert.equal(tplZone.querySelectorAll('.craft-template-option').length, tplCountBefore,
+    'template options must remain visible immediately after compositionend');
+  assert.equal(tplZone.getAttribute('aria-busy'), 'true');
+  assert.equal(tplZone.classList.contains('is-loading'), true);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(tplZone.getAttribute('aria-busy'), null);
+  assert.equal(tplZone.classList.contains('is-loading'), false);
+  assert.ok(tplZone.querySelectorAll('.craft-template-option').length > 0);
+  assert.match(tplZone.textContent, /魔力/);
+
+  // 3. Lower workbench #craft-target-search must keep existing rows visible while debouncing
+  await el('template-start').trigger('click');
+  await tick();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const targetZone = el('target-list');
+  const targetSearch = el('target-search');
+  const targetCountBefore = targetZone.querySelectorAll('.craft-target-row').length;
+  assert.ok(targetCountBefore > 0, 'target list should have initial rows');
+
+  targetSearch.value = '火焰';
+  await targetSearch.trigger('input');
+  assert.equal(targetZone.querySelectorAll('.craft-target-row').length, targetCountBefore,
+    'target rows must remain visible during input debounce');
+  assert.equal(targetZone.getAttribute('aria-busy'), 'true');
+  assert.equal(targetZone.classList.contains('is-loading'), true);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(targetZone.getAttribute('aria-busy'), null);
+  assert.equal(targetZone.classList.contains('is-loading'), false);
+  assert.ok(targetZone.querySelectorAll('.craft-target-row').length > 0);
+  assert.match(targetZone.textContent, /火/);
+});
+
+test('simulation playback renders PoE2 result card, fracture diff, candidate highlights, skip and click replay', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-playback-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Paralysing Staff' });
+    const choose = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text)
+      && row.affixType === side)[nth];
+    const templateRows = [
+      choose('Level of all Spell Skills', 'prefix'),
+      choose('maximum Mana', 'prefix'),
+      choose('to Intelligence', 'suffix'),
+      choose('Attribute Requirements', 'suffix'),
+    ];
+    assert.ok(templateRows.every(Boolean));
+
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', {
+      item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
+      template: templateRows.map(row => ({ id: row.id, values: row.ranges.map(([min]) => min) })),
+    }, ctx);
+    const spellMod = plan.item.affixes.find(mod => mod.modId === templateRows[0].pobModId);
+    assert.ok(spellMod);
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    // Open Fracturing Orb and target Spell Skills mod
+    await h.pageEl.querySelectorAll('.craft-more-methods')[0].trigger('click');
+    await h.tick();
+    assert.equal(h.pageEl.querySelector('#craft-item-card').querySelectorAll('.craft-affix-meta').length, 0,
+      'item card must not leak raw English internal mod/family IDs');
+    assert.doesNotMatch(h.pageEl.querySelector('#craft-item-card').textContent,
+      /GlobalSpellGemsLevelTwoHandWeaponPrefix|IncreasedManaTwoHandWeapon/);
+    await h.pageEl.querySelectorAll('.craft-action-card').find(b => b.dataset.action === 'Fracturing_Orb').trigger('click');
+    await h.tick();
+    const specBtns = h.pageEl.querySelectorAll('.craft-special-editor')[0].children;
+    const targetBtn = specBtns.find(b => /法术技能|Spell/.test(b.textContent));
+    assert.ok(targetBtn, 'target fracturing button should exist');
+    await targetBtn.trigger('click');
+    await h.tick();
+
+    // Start random simulation
+    const simStartBtn = h.pageEl.querySelectorAll('.craft-simulation-start-btn')[0];
+    assert.ok(simStartBtn && !simStartBtn.disabled);
+    await simStartBtn.trigger('click');
+    await h.tick();
+
+    const simPanel = h.pageEl.querySelector('#craft-simulation-panel');
+    assert.equal(simPanel.hidden, false);
+
+    // Attempt log must list fractured affix text (never bare '—')
+    const attemptCards = simPanel.querySelectorAll('.craft-simulation-attempt');
+    assert.ok(attemptCards.length >= 1, 'at least one attempt should be logged');
+    for (const card of attemptCards) {
+      assert.match(card.textContent, /破裂锁定/, 'each fracturing attempt must display fractured modifier detail');
+      assert.doesNotMatch(card.querySelectorAll('.craft-simulation-attempt-diff')[0].textContent.trim(), /^—$/);
+    }
+
+    // Left equipment card must start in 'before' phase with candidate highlights and playback skip button
+    const equipCardBefore = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.ok(equipCardBefore, 'PoE2 simulation equip card must render');
+    assert.doesNotMatch(equipCardBefore.textContent, /\bundefined\b/, 'equip card headings must not render undefined');
+    assert.match(equipCardBefore.textContent, /前缀 \(2\)/);
+    assert.match(equipCardBefore.textContent, /后缀 \(2\)/);
+    assert.equal(equipCardBefore.dataset.phase, 'before');
+    assert.ok(equipCardBefore.querySelectorAll('.is-sim-candidate').length >= 1,
+      'before phase must highlight fracturing candidates');
+    const skipBtn = simPanel.querySelector('#craft-sim-skip');
+    assert.ok(skipBtn, 'skip button must be visible beneath card during playback');
+
+    // Click skip: if multi-attempt, jumps to final attempt (before); click skip again if still active to finish
+    await skipBtn.trigger('click');
+    const skipBtn2 = simPanel.querySelector('#craft-sim-skip');
+    if (skipBtn2) await skipBtn2.trigger('click');
+
+    const equipCardFinal = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(equipCardFinal.dataset.phase, 'idle');
+    assert.ok(equipCardFinal.classList.contains('is-verdict-hit'), 'final completed card should show hit state');
+    assert.ok(simPanel.querySelector('#craft-sim-replay-final'), 'replay final button should appear after finish');
+
+    // Clicking first attempt log card triggers single-attempt replay on left card
+    await attemptCards[0].trigger('click');
+    assert.equal(simPanel.querySelectorAll('.craft-sim-equip-card')[0].dataset.phase, 'before');
+    assert.match(simPanel.querySelectorAll('.craft-sim-attempt-badge')[0].textContent, /^#1$/);
+
+    // Confirm and apply hit simulation result as ONE single step in the plan & timeline
+    const modal = h.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(modal.hidden, false);
+    assert.equal(modal.querySelectorAll('.craft-simulation-next-stage').length, 0);
+    await simPanel.querySelector('#craft-sim-confirm').trigger('click');
+    await h.tick();
+    assert.equal(modal.hidden, true);
+    assert.match(h.pageEl.querySelector('#craft-step-badge').textContent, /第 1 步/);
+    assert.match(h.pageEl.querySelector('#craft-item-card').textContent, /含破裂词/);
+
+    // Expand history timeline and confirm only ONE step exists with attempt count & total currency
+    const hp = h.pageEl.querySelector('#craft-history-panel');
+    hp.open = true;
+    await hp.trigger('toggle');
+    await h.tick();
+    assert.equal(hp.querySelectorAll('.is-step-card').length, 1, 'history timeline must show exactly one step for the committed simulation');
+    assert.match(hp.textContent, /随机模拟 · 执行 \d+ 次/);
+
+    // Hiding page cleans up playback cleanly (no errors or dangling timers)
+    await h.controller.setVisible(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
