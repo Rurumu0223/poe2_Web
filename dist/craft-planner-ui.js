@@ -339,7 +339,10 @@ const I18N = {
     simPlayProgress: (i, total, attemptIdx) => `播放 ${i}/${total} · 第 ${attemptIdx} 次`,
     simCompressedHint: (shown, total) => `已節選 ${shown}/${total} 次（含起始與最終結果）`,
     simAttemptsHeading: '嘗試過程記錄',
-    simAttemptsHint: '點擊任意記錄可在左側裝備卡片重播',
+    simAttemptsHint: '點擊任意記錄展開該次裝備卡並連動左側檢視屬性',
+    simReplayRowBtn: '重播',
+    simReplayCurrent: n => `重播 #${n} 動畫`,
+    simJumpLatest: n => `返回最終結果 (#${n})`,
     simCandidateBadge: '候選範圍',
     simAddedSlotHint: side => (side === 'prefix' ? '前綴即將隨機新增…' : '後綴即將隨機新增…'),
     simStateChanged: (k, v) => `${k} → ${v}`,
@@ -840,7 +843,10 @@ const I18N = {
     simPlayProgress: (i, total, attemptIdx) => `播放 ${i}/${total} · 第 ${attemptIdx} 次`,
     simCompressedHint: (shown, total) => `已节选 ${shown}/${total} 次（含起始与最终结果）`,
     simAttemptsHeading: '尝试过程记录',
-    simAttemptsHint: '点击任意记录可在左侧装备卡片重播',
+    simAttemptsHint: '点击任意记录展开该次装备卡并联动左侧查看属性',
+    simReplayRowBtn: '重播',
+    simReplayCurrent: n => `重播 #${n} 动画`,
+    simJumpLatest: n => `返回最终结果 (#${n})`,
     simCandidateBadge: '候选范围',
     simAddedSlotHint: side => (side === 'prefix' ? '前缀即将随机新增…' : '后缀即将随机新增…'),
     simStateChanged: (k, v) => `${k} → ${v}`,
@@ -1334,7 +1340,10 @@ const I18N = {
     simPlayProgress: (i, total, attemptIdx) => `Playing ${i}/${total} · Try #${attemptIdx}`,
     simCompressedHint: (shown, total) => `Showing ${shown}/${total} key attempts (start & final)`,
     simAttemptsHeading: 'Attempt Log',
-    simAttemptsHint: 'Click any attempt to replay on the item card',
+    simAttemptsHint: 'Click any attempt to expand its item card and inspect it on the left',
+    simReplayRowBtn: 'Replay',
+    simReplayCurrent: n => `Replay #${n}`,
+    simJumpLatest: n => `Back to latest (#${n})`,
     simCandidateBadge: 'Candidate',
     simAddedSlotHint: side => (side === 'prefix' ? 'Rolling new prefix…' : 'Rolling new suffix…'),
     simStateChanged: (k, v) => `${k} → ${v}`,
@@ -1763,7 +1772,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let simulationCommitting = false;
   let simulationStartError = '';
   let simulationSeq = 0;
-  let simExpandedAttempts = new Set();
+  let simExpandedAttemptIndex = null;
+  let simCollapseTimers = new Map();
   const SIM_PHASE_MS = { before: 420, reveal: 680, verdict: 520 };
   const simPlayback = {
     active: false,
@@ -1771,7 +1781,11 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     totalInBatch: 0,
     queueIndex: 0,
     phase: 'idle',
+    stages: [],
+    stageIndex: 0,
     timer: null,
+    hopTimer: null,
+    activeHopId: null,
     selectedAttemptIndex: null,
   };
   let simulationActionId = '';
@@ -2186,7 +2200,125 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       clearTimeout(simPlayback.timer);
       simPlayback.timer = null;
     }
+    if (simPlayback.hopTimer != null) {
+      clearTimeout(simPlayback.hopTimer);
+      simPlayback.hopTimer = null;
+    }
+    simPlayback.activeHopId = null;
     simPlayback.active = false;
+  }
+
+  function themeForAddedMods(mods) {
+    if (mods.some(m => m.desecrated || m.unrevealed)) return 'desecrate';
+    if (mods.some(m => m.fractured)) return 'fracture';
+    return 'plain';
+  }
+
+  function buildCardMotionPlan(attempt, diff) {
+    const stages = [];
+    if (diff.removed.length > 0) {
+      if (diff.candidateIds.size > 1) {
+        stages.push({ kind: 'roulette', phase: 'before', theme: 'burn',
+          candidateIds: [...diff.candidateIds], hitIds: [...diff.removedIds], durationMs: 560 });
+      }
+      stages.push({ kind: 'burn', phase: 'reveal', theme: 'burn',
+        hitIds: [...diff.removedIds], durationMs: 540 });
+    }
+    if (diff.fractured.length > 0 || diff.rerolled.length > 0 || diff.transformed.length > 0) {
+      const impactTheme = diff.fractured.length
+        ? 'fracture'
+        : diff.transformed.some(x => x.after?.desecrated) ? 'desecrate' : 'reroll';
+      const impactHits = [...diff.fracturedIds, ...diff.rerolledIds, ...diff.transformedIds];
+      if (diff.fractured.length > 0 && diff.candidateIds.size > 1) {
+        stages.push({ kind: 'roulette', phase: 'before', theme: 'fracture',
+          candidateIds: [...diff.candidateIds], hitIds: impactHits, durationMs: 600 });
+      }
+      stages.push({ kind: 'impact', phase: 'reveal', theme: impactTheme,
+        hitIds: impactHits, durationMs: 680 });
+    }
+    if (diff.added.length > 0) {
+      stages.push({ kind: 'insert', phase: 'reveal', theme: themeForAddedMods(diff.added),
+        addedIds: [...diff.addedIds], durationMs: 640 });
+    }
+    if (!stages.length) {
+      stages.push({ kind: 'impact', phase: 'reveal', theme: 'plain', hitIds: [], durationMs: 420 });
+    }
+    if (stages[0].kind === 'insert') {
+      stages.unshift({ kind: 'prepare_insert', phase: 'before', theme: stages[0].theme,
+        addedSides: [...diff.addedSides], durationMs: 240 });
+    }
+    stages.push({ kind: 'verdict', phase: 'verdict', theme: 'plain', durationMs: 520 });
+    return stages;
+  }
+
+  function buildRouletteSequence(candidateIds, hitIds, seedNum = 1) {
+    const pool = [...new Set(candidateIds || [])];
+    if (!pool.length) return [];
+    const target = hitIds?.find(id => pool.includes(id)) ?? pool.at(-1);
+    if (pool.length === 1) return [target];
+    const hops = Math.min(7, Math.max(5, pool.length + 2));
+    const seq = [];
+    let state = (Number(seedNum) || 1) * 2654435761 >>> 0;
+    const nextIdx = len => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state % len;
+    };
+    let prev = '';
+    for (let i = 0; i < hops - 1; i++) {
+      let pickId = pool[nextIdx(pool.length)];
+      if (pickId === prev && pool.length > 1) {
+        pickId = pool[(pool.indexOf(pickId) + 1) % pool.length];
+      }
+      seq.push(pickId);
+      prev = pickId;
+    }
+    seq.push(target);
+    return seq;
+  }
+
+  function startRouletteHopping(card, stage, attempt) {
+    if (simPlayback.hopTimer != null) {
+      clearTimeout(simPlayback.hopTimer);
+      simPlayback.hopTimer = null;
+    }
+    if (!canAnimateDom() || !card || stage?.kind !== 'roulette') return;
+    const seq = buildRouletteSequence(stage.candidateIds, stage.hitIds, attempt?.index ?? 1);
+    if (!seq.length) return;
+    const mods = [...(card.querySelectorAll?.('.craft-sim-mod') || [])];
+    if (!mods.length) return;
+    const stepMs = Math.max(68, Math.floor((stage.durationMs - 80) / seq.length));
+    let idx = 0;
+    const tickHop = () => {
+      if (!simPlayback.active || simPlayback.stages[simPlayback.stageIndex] !== stage) return;
+      const hopId = seq[idx];
+      simPlayback.activeHopId = hopId;
+      for (const el of mods) {
+        el.classList.toggle('is-fx-roulette-hop', el.dataset?.instanceId === hopId);
+      }
+      idx += 1;
+      if (idx < seq.length) {
+        simPlayback.hopTimer = setTimeout(tickHop, stepMs);
+      } else {
+        simPlayback.hopTimer = null;
+      }
+    };
+    tickHop();
+  }
+
+  function currentSimStage() {
+    if (!simPlayback.active || !simPlayback.stages?.length) return null;
+    return simPlayback.stages[simPlayback.stageIndex] ?? null;
+  }
+
+  function loadSimAttempt(index) {
+    const attempt = simPlayback.queue[index];
+    if (!attempt) return;
+    simPlayback.queueIndex = index;
+    simPlayback.selectedAttemptIndex = attempt.index;
+    const diff = computeSimulationAttemptDiff(attempt);
+    simPlayback.stages = buildCardMotionPlan(attempt, diff);
+    simPlayback.stageIndex = 0;
+    simPlayback.phase = simPlayback.stages[0]?.phase ?? 'before';
   }
 
   function buildPlaybackQueue(attempts) {
@@ -2204,31 +2336,35 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       simPlayback.timer = null;
     }
     if (!simPlayback.active) return;
-    const ms = SIM_PHASE_MS[simPlayback.phase] ?? 480;
+    const stage = currentSimStage();
+    const isFinalAttempt = simPlayback.queueIndex >= simPlayback.queue.length - 1;
+    const pace = isFinalAttempt ? 1 : 0.65;
+    const baseMs = stage?.durationMs ?? SIM_PHASE_MS[simPlayback.phase] ?? 480;
+    const ms = Math.max(120, Math.round(baseMs * pace));
     simPlayback.timer = setTimeout(() => {
       simPlayback.timer = null;
       if (!simPlayback.active || !simulationData) return;
-      if (simPlayback.phase === 'before') {
-        simPlayback.phase = 'reveal';
+      if (simPlayback.hopTimer != null) {
+        clearTimeout(simPlayback.hopTimer);
+        simPlayback.hopTimer = null;
+      }
+      if (simPlayback.stageIndex + 1 < simPlayback.stages.length) {
+        simPlayback.stageIndex += 1;
+        simPlayback.phase = simPlayback.stages[simPlayback.stageIndex].phase;
         refreshSimulationStage();
         scheduleSimPhase();
-      } else if (simPlayback.phase === 'reveal') {
-        simPlayback.phase = 'verdict';
+      } else if (simPlayback.queueIndex + 1 < simPlayback.queue.length) {
+        loadSimAttempt(simPlayback.queueIndex + 1);
         refreshSimulationStage();
         scheduleSimPhase();
-      } else if (simPlayback.phase === 'verdict') {
-        if (simPlayback.queueIndex + 1 < simPlayback.queue.length) {
-          simPlayback.queueIndex += 1;
-          simPlayback.phase = 'before';
-          simPlayback.selectedAttemptIndex = simPlayback.queue[simPlayback.queueIndex].index;
-          refreshSimulationStage();
-          scheduleSimPhase();
-        } else {
-          simPlayback.active = false;
-          simPlayback.phase = 'idle';
-          simPlayback.selectedAttemptIndex = simPlayback.queue.at(-1)?.index ?? simPlayback.selectedAttemptIndex;
-          refreshSimulationStage();
-        }
+      } else {
+        simPlayback.active = false;
+        simPlayback.stages = [];
+        simPlayback.stageIndex = 0;
+        simPlayback.phase = 'idle';
+        simPlayback.activeHopId = null;
+        simPlayback.selectedAttemptIndex = simPlayback.queue.at(-1)?.index ?? simPlayback.selectedAttemptIndex;
+        refreshSimulationStage();
       }
     }, ms);
   }
@@ -2240,6 +2376,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       simPlayback.queue = [];
       simPlayback.totalInBatch = 0;
       simPlayback.queueIndex = 0;
+      simPlayback.stages = [];
+      simPlayback.stageIndex = 0;
       simPlayback.phase = 'idle';
       simPlayback.selectedAttemptIndex = null;
       refreshSimulationStage();
@@ -2247,10 +2385,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     }
     simPlayback.queue = queue;
     simPlayback.totalInBatch = totalInBatch ?? batchAttempts.length;
-    simPlayback.queueIndex = 0;
-    simPlayback.phase = 'before';
     simPlayback.active = true;
-    simPlayback.selectedAttemptIndex = queue[0].index;
+    loadSimAttempt(0);
     refreshSimulationStage();
     scheduleSimPhase();
   }
@@ -2259,15 +2395,15 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!simPlayback.active || !simPlayback.queue.length) return;
     const lastIdx = simPlayback.queue.length - 1;
     if (simPlayback.queueIndex < lastIdx) {
-      simPlayback.queueIndex = lastIdx;
-      simPlayback.selectedAttemptIndex = simPlayback.queue[lastIdx].index;
-      simPlayback.phase = 'before';
+      loadSimAttempt(lastIdx);
       simPlayback.active = true;
       refreshSimulationStage();
       scheduleSimPhase();
       return;
     }
     stopSimPlayback();
+    simPlayback.stages = [];
+    simPlayback.stageIndex = 0;
     simPlayback.phase = 'idle';
     simPlayback.selectedAttemptIndex = simPlayback.queue[lastIdx].index;
     refreshSimulationStage();
@@ -2276,6 +2412,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   async function runSimulationBatch(limit) {
     if (!simulationData || simulationBusy) return;
     stopSimPlayback();
+    simExpandedAttemptIndex = null;
     simulationBusy = true;
     const prevAttemptCount = simulationData.attemptCount || 0;
     const seq = ++simulationSeq;
@@ -2312,7 +2449,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     simulationBusy = false;
     simulationCommitting = false;
     simulationData = null;
-    simExpandedAttempts = new Set();
+    simExpandedAttemptIndex = null;
+    for (const timer of simCollapseTimers.values()) clearTimeout(timer);
+    simCollapseTimers.clear();
     try { localStorage.removeItem('poe2.crafting.activeSimulation'); } catch { /* optional */ }
     renderSimulationPanel();
   }
@@ -2333,7 +2472,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (seq !== simulationSeq) return;
       simulationCommitting = false;
       simulationData = null;
-      simExpandedAttempts = new Set();
+      simExpandedAttemptIndex = null;
+      for (const timer of simCollapseTimers.values()) clearTimeout(timer);
+      simCollapseTimers.clear();
       try { localStorage.removeItem('poe2.crafting.activeSimulation'); } catch { /* optional */ }
       await snapshotChanged(committed, false);
     } catch (error) {
@@ -2357,7 +2498,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const resetOnMiss = isFree ? false : selectedActionMeta?.kind === 'fracture';
     const rollLimit = isFree ? 1 : (Number(root.querySelector('#craft-sim-limit')?.value) || 100);
     stopSimPlayback();
-    simExpandedAttempts = new Set();
+    simExpandedAttemptIndex = null;
     simulationStartError = '';
     simulationBusy = true;
     const seq = ++simulationSeq;
@@ -2372,12 +2513,6 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       const result = await craftCall('simulate-run', { simulationId: started.simulationId, limit: rollLimit });
       if (seq !== simulationSeq) return;
       simulationData = result;
-      for (const a of (result.attempts || [])) {
-        if (a.targetHit) simExpandedAttempts.add(a.index);
-      }
-      if (!simExpandedAttempts.size && result.attempts?.length) {
-        simExpandedAttempts.add(result.attempts.at(-1).index);
-      }
       const newAttempts = result.attempts || [];
       simulationBusy = false;
       renderSimulationPanel();
@@ -7358,24 +7493,30 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     return models.join(' · ');
   }
 
-  function renderSimulationEquipCard(item, attempt, diff, phase, t) {
+  function renderSimulationEquipCard(item, attempt, diff, phase, t, stage = null) {
     const card = make('div', 'craft-sim-equip-card craft-simulation-result-card');
     const freeOutcome = Boolean(simulationData?.target?.anyOutcome);
     const targetHit = Boolean(attempt?.targetHit && !freeOutcome);
     const freeRollComplete = Boolean(attempt?.targetHit && freeOutcome);
+    const fxStage = stage?.kind || '';
+    const fxTheme = stage?.theme || '';
     card.dataset.rarity = item?.rarity || 'normal';
     card.dataset.phase = phase;
+    if (fxStage) card.dataset.fxStage = fxStage;
+    if (fxTheme) card.dataset.fxTheme = fxTheme;
     if (phase === 'before') card.classList.add('is-phase-before');
-    else if (phase === 'reveal') card.classList.add('is-phase-reveal', 'is-sim-sheen');
+    else if (phase === 'reveal') card.classList.add('is-phase-reveal');
     else if (phase === 'verdict') {
       card.classList.add('is-phase-verdict');
       if (targetHit) card.classList.add('is-verdict-hit', 'is-sim-sheen');
-      else if (freeRollComplete) card.classList.add('is-verdict-complete');
+      else if (freeRollComplete) card.classList.add('is-verdict-complete', 'is-sim-sheen');
       else card.classList.add('is-verdict-miss');
     } else if (targetHit) {
-      card.classList.add('is-verdict-hit');
+      card.classList.add('is-verdict-hit', 'is-static');
     } else if (freeRollComplete) {
-      card.classList.add('is-verdict-complete');
+      card.classList.add('is-verdict-complete', 'is-static');
+    } else if (attempt && !attempt.targetHit) {
+      card.classList.add('is-verdict-miss', 'is-static');
     } else if (simulationData && ['blocked', 'pending', 'stopped'].includes(simulationData.status)) {
       card.classList.add('is-verdict-stopped');
     }
@@ -7470,24 +7611,59 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
     // Mod sections
     const modsWrap = make('div', 'craft-sim-mods');
+    const isRouletteStage = fxStage === 'roulette';
+    const isBurnStage = fxStage === 'burn';
+    const isImpactStage = fxStage === 'impact';
+    const isInsertStage = fxStage === 'insert';
+    const rouletteSet = isRouletteStage ? new Set(stage.candidateIds || []) : null;
+    const burnSet = isBurnStage ? new Set(stage.hitIds || []) : null;
+    const impactSet = isImpactStage ? new Set(stage.hitIds || []) : null;
+    const insertSet = isInsertStage ? new Set(stage.addedIds || []) : null;
+
     const renderModRow = (mod, isImplicit = false) => {
       const id = mod.instanceId;
-      const isCandidate = phase === 'before' && Boolean(diff?.candidateIds.has(id));
-      const isRevealedHit = phase !== 'before' && Boolean(diff?.affectedAfterIds.has(id));
+      const isCandidate = isRouletteStage
+        ? Boolean(rouletteSet?.has(id))
+        : (phase === 'before' && Boolean(diff?.candidateIds.has(id)));
+      const isBurning = Boolean(burnSet?.has(id));
+      const isInserting = Boolean(insertSet?.has(id));
+      const isImpactHit = Boolean(impactSet?.has(id));
+      const isRevealedHit = phase !== 'before' && !isBurnStage && Boolean(diff?.affectedAfterIds.has(id));
       const isFractureReveal = isRevealedHit && Boolean(diff?.fracturedIds.has(id));
-      const isAddedReveal = isRevealedHit && Boolean(diff?.addedIds.has(id));
+      const isAddedReveal = (isRevealedHit && Boolean(diff?.addedIds.has(id))) || isInserting;
       const isRerollReveal = isRevealedHit && Boolean(diff?.rerolledIds.has(id));
       const isTransformReveal = isRevealedHit && Boolean(diff?.transformedIds.has(id));
 
       const row = make('div', 'craft-sim-mod');
+      row.dataset.instanceId = id;
       if (mod.affixType) row.dataset.side = mod.affixType;
       if (mod.fractured) row.classList.add('is-fractured');
+      if (mod.desecrated && !mod.unrevealed) row.classList.add('is-desecrated');
+      if (mod.unrevealed) row.classList.add('is-unrevealed');
       if (isCandidate) row.classList.add('is-sim-candidate');
+      if (isRouletteStage && isCandidate) {
+        row.classList.add('is-fx-pool-dim');
+        row.dataset.fxTheme = fxTheme;
+      }
+      if (isBurning) {
+        row.classList.add('is-fx-burning');
+        row.dataset.fxTheme = 'burn';
+      }
+      if (isImpactHit) {
+        row.classList.add('is-fx-hit-impact');
+        row.dataset.fxTheme = fxTheme;
+      }
+      if (isInserting) {
+        row.classList.add('is-fx-grow-ltr');
+        row.dataset.fxTheme = fxTheme;
+      }
       if (isRevealedHit) row.classList.add('is-sim-hit-mod');
       if (isFractureReveal) row.classList.add('is-sim-fracture-reveal');
       if (isAddedReveal) row.classList.add('is-sim-added-reveal');
       if (isRerollReveal || isTransformReveal) row.classList.add('is-sim-reroll-reveal');
-      if ((phase === 'reveal' || phase === 'verdict') && isRevealedHit) row.classList.add('is-sim-sheen');
+      if ((phase === 'reveal' || phase === 'verdict') && isRevealedHit && !isImpactHit && !isInserting) {
+        row.classList.add('is-sim-sheen');
+      }
 
       const top = make('div', 'craft-sim-mod-top');
       const badges = make('div', 'craft-affix-badges');
@@ -7508,7 +7684,11 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         badges.append(make('span', `affix-tag is-pool-${mod.pool}`, t.poolLabels?.[mod.pool] || mod.pool));
       }
       if (mod.fractured) {
-        badges.append(make('span', 'affix-tag is-fractured' + (isFractureReveal ? ' is-sim-badge-pop' : ''), t.itemFlags.fractured));
+        badges.append(make(
+          'span',
+          'affix-tag is-fractured' + (isFractureReveal ? (isImpactHit ? ' is-sim-badge-pop is-fx-lock-stamp' : ' is-sim-badge-pop') : ''),
+          t.itemFlags.fractured
+        ));
       }
       if (mod.desecrated && !mod.unrevealed) badges.append(make('span', 'affix-tag is-desecrated', t.itemFlags.desecrated));
       if (mod.unrevealed) badges.append(make('span', 'affix-tag is-unrevealed', t.itemFlags.unrevealed));
@@ -7542,11 +7722,27 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         rollWrap.append(track, make('span', 'craft-roll-pct', `${pct}%`));
         row.append(rollWrap);
       }
+
+      if (isBurning) {
+        const slot = make('div', 'craft-fx-burn-slot');
+        const inner = make('div', 'craft-fx-burn-slot-inner');
+        inner.append(row);
+        slot.append(inner);
+        return slot;
+      }
+      if (isInserting) {
+        const slot = make('div', 'craft-fx-insert-slot');
+        slot.dataset.open = canAnimateDom() ? 'false' : 'true';
+        const inner = make('div', 'craft-fx-insert-slot-inner');
+        inner.append(row);
+        slot.append(inner);
+        return slot;
+      }
       return row;
     };
 
     const appendSection = (heading, mods, side, isImplicit = false) => {
-      const showGhost = !isImplicit && phase === 'before' && diff?.addedSides.has(side);
+      const showGhost = !isImplicit && phase === 'before' && !isRouletteStage && diff?.addedSides.has(side);
       if (!mods.length && !showGhost) return;
       const sec = make('div', 'craft-sim-mod-section');
       sec.append(make('div', 'craft-sim-sec-head', heading));
@@ -7559,7 +7755,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     appendSection(`${t.prefixHeading} (${prefixes.length})`, prefixes, 'prefix');
     appendSection(`${t.suffixHeading} (${suffixes.length})`, suffixes, 'suffix');
 
-    if (phase !== 'before' && diff?.removed?.length) {
+    if (phase !== 'before' && !isBurnStage && !isInsertStage && diff?.removed?.length) {
       const remSec = make('div', 'craft-sim-removed-strip');
       for (const m of diff.removed) {
         remSec.append(make('span', 'craft-diff-line is-removed', `− ${t.simDiffRemoved}：${m.tier ? `T${m.tier} ` : ''}${modLineText(m)}`));
@@ -7661,14 +7857,18 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!leftHost || !summaryHost) return;
     const t = ui();
     const attempt = getActiveSimulationAttempt();
+    const stage = currentSimStage();
     const phase = attempt ? simPlayback.phase : 'idle';
     const diff = attempt ? computeSimulationAttemptDiff(attempt) : null;
+    const showBeforeItem = Boolean(
+      attempt && (phase === 'before' || stage?.kind === 'roulette' || stage?.kind === 'burn' || stage?.kind === 'prepare_insert')
+    );
     const shownItem = attempt
-      ? (phase === 'before' ? attempt.before : attempt.after)
+      ? (showBeforeItem ? attempt.before : attempt.after)
       : simulationData.item;
 
     // 1. Left column: Equipment Card + Reveal 3-choice tray (when applicable) + Playback controls
-    const card = renderSimulationEquipCard(shownItem, attempt, diff, phase, t);
+    const card = renderSimulationEquipCard(shownItem, attempt, diff, phase, t, stage);
     const leftChildren = [card];
     const revealModels = (attempt?.models || []).filter(m => m.type === 'reveal_three_choice' && Array.isArray(m.options));
     const recoveryModels = (attempt?.models || []).filter(m => m.type === 'reveal_recovery');
@@ -7692,6 +7892,30 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       controls.append(skipBtn);
     } else if (simulationData.attempts?.length) {
       const finalAttempt = simulationData.attempts.at(-1);
+      if (attempt && attempt.index !== finalAttempt.index) {
+        const replayCur = make('button', 'button craft-mini-btn', t.simReplayCurrent(attempt.index));
+        replayCur.type = 'button';
+        replayCur.id = 'craft-sim-replay-current';
+        replayCur.addEventListener('click', () => {
+          simExpandedAttemptIndex = attempt.index;
+          syncSimulationAttemptAccordion(panel);
+          startSimPlayback([attempt], { totalInBatch: 1 });
+        });
+        const jumpLatest = make('button', 'button craft-mini-btn', t.simJumpLatest(finalAttempt.index));
+        jumpLatest.type = 'button';
+        jumpLatest.id = 'craft-sim-jump-latest';
+        jumpLatest.addEventListener('click', () => {
+          stopSimPlayback();
+          simExpandedAttemptIndex = null;
+          simPlayback.selectedAttemptIndex = finalAttempt.index;
+          simPlayback.phase = 'idle';
+          simPlayback.stages = [];
+          simPlayback.stageIndex = 0;
+          syncSimulationAttemptAccordion(panel);
+          refreshSimulationStage();
+        });
+        controls.append(replayCur, jumpLatest);
+      }
       const replayFinal = make('button', 'button craft-mini-btn', t.simReplayFinal);
       replayFinal.type = 'button';
       replayFinal.id = 'craft-sim-replay-final';
@@ -7711,6 +7935,24 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (controls.childNodes.length) leftChildren.push(controls);
     leftHost.replaceChildren(...leftChildren);
 
+    if (canAnimateDom() && stage) {
+      if (stage.kind === 'roulette') {
+        startRouletteHopping(card, stage, attempt);
+      } else if (stage.kind === 'burn') {
+        globalThis.requestAnimationFrame(() => {
+          for (const slot of (card.querySelectorAll?.('.craft-fx-burn-slot') || [])) {
+            slot.classList.add('is-burning');
+          }
+        });
+      } else if (stage.kind === 'insert') {
+        globalThis.requestAnimationFrame(() => {
+          for (const slot of (card.querySelectorAll?.('.craft-fx-insert-slot') || [])) {
+            slot.dataset.open = 'true';
+          }
+        });
+      }
+    }
+
     // 2. Right column summary & progressive material totals
     const matState = computeMaterialsUpTo(simulationData, attempt);
     const summaryLine = make('p', 'craft-counts-line craft-sim-summary-line', t.simRunSummary(matState.count, matState.bases));
@@ -7728,6 +7970,66 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     for (const el of panel.querySelectorAll('.craft-simulation-attempt')) {
       el.classList.toggle('is-active', Boolean(attempt && Number(el.dataset.attemptIndex) === attempt.index));
     }
+  }
+
+  function syncSimulationAttemptAccordion(panel) {
+    if (!panel) return;
+    const rows = panel.querySelectorAll('.craft-simulation-attempt');
+    for (const row of rows) {
+      const idx = Number(row.dataset.attemptIndex);
+      const shouldOpen = simExpandedAttemptIndex === idx;
+      row.classList.toggle('is-expanded', shouldOpen);
+      const slot = row._collapseSlot;
+      const host = row._previewHost;
+      if (!slot || !host) continue;
+      const prevTimer = simCollapseTimers.get(idx);
+      if (shouldOpen) {
+        if (prevTimer) { clearTimeout(prevTimer); simCollapseTimers.delete(idx); }
+        const attempt = row._attempt;
+        const diff = row._diff;
+        if (!host.childElementCount && attempt?.after) {
+          const cardPreview = make('div', 'craft-sim-attempt-card-preview');
+          cardPreview.append(renderSnapshotMiniCard(attempt.after, {
+            role: 'after',
+            cornerLabel: `#${attempt.index}`,
+            addedIds: diff.addedIds,
+            changedAfterIds: new Set([...diff.fracturedIds, ...diff.rerolledIds, ...diff.transformedIds]),
+          }));
+          host.replaceChildren(cardPreview);
+        } else if (host.firstChild?.classList && !host.firstChild.classList.contains('craft-sim-attempt-card-preview')) {
+          host.firstChild.classList.add('craft-sim-attempt-card-preview');
+        }
+        slot.dataset.open = 'true';
+      } else {
+        slot.dataset.open = 'false';
+        if (host.firstChild?.classList) {
+          host.firstChild.classList.remove('craft-sim-attempt-card-preview');
+        }
+        if (prevTimer) clearTimeout(prevTimer);
+        if (canAnimateDom()) {
+          const timer = setTimeout(() => {
+            simCollapseTimers.delete(idx);
+            if (slot.dataset.open === 'false') host.replaceChildren();
+          }, 320);
+          simCollapseTimers.set(idx, timer);
+        } else {
+          host.replaceChildren();
+        }
+      }
+    }
+  }
+
+  function selectSimulationAttempt(attempt) {
+    if (!attempt) return;
+    stopSimPlayback();
+    simExpandedAttemptIndex = simExpandedAttemptIndex === attempt.index ? null : attempt.index;
+    simPlayback.selectedAttemptIndex = attempt.index;
+    simPlayback.phase = 'idle';
+    simPlayback.stages = [];
+    simPlayback.stageIndex = 0;
+    const panel = root.querySelector('#craft-simulation-panel');
+    syncSimulationAttemptAccordion(panel);
+    refreshSimulationStage();
   }
 
   function renderSimulationPanel() {
@@ -7773,18 +8075,28 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const log = make('div', 'craft-simulation-attempts');
     for (const attempt of (simulationData.attempts || []).slice(-20)) {
       const diff = computeSimulationAttemptDiff(attempt);
-      const isExpanded = simExpandedAttempts.has(attempt.index);
       const completedClass = attempt.targetHit
         ? (simulationData.target?.anyOutcome ? ' is-complete' : ' is-hit')
         : '';
       const row = make('article', 'craft-simulation-attempt' + completedClass);
       row.dataset.attemptIndex = String(attempt.index);
+      row._attempt = attempt;
+      row._diff = diff;
       const topRow = make('div', 'craft-sim-attempt-top');
       topRow.append(make('strong', '', `#${attempt.index} · ${attempt.targetHit
         ? (simulationData.target?.anyOutcome ? t.simStepBadge(1, 'single_roll') : t.simHit)
         : t.simMiss}`));
       const probTxt = formatAttemptProbText(attempt, t);
       if (probTxt) topRow.append(make('small', 'craft-simulation-models', probTxt));
+      const replayRowBtn = make('button', 'button craft-mini-btn craft-sim-row-replay', `▶ ${t.simReplayRowBtn}`);
+      replayRowBtn.type = 'button';
+      replayRowBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        simExpandedAttemptIndex = attempt.index;
+        syncSimulationAttemptAccordion(panel);
+        startSimPlayback([attempt], { totalInBatch: 1 });
+      });
+      topRow.append(replayRowBtn);
       row.append(topRow);
 
       const changes = make('div', 'craft-simulation-attempt-diff');
@@ -7818,30 +8130,17 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         }
       }
 
-      const rowActions = make('div', 'craft-sim-attempt-actions');
-      const toggleCardBtn = make('button', 'button craft-mini-btn craft-sim-toggle-card', isExpanded ? t.simHideFullCard : t.simToggleFullCard);
-      toggleCardBtn.type = 'button';
-      toggleCardBtn.addEventListener('click', event => {
-        event.stopPropagation();
-        if (simExpandedAttempts.has(attempt.index)) simExpandedAttempts.delete(attempt.index);
-        else simExpandedAttempts.add(attempt.index);
-        renderSimulationPanel();
-      });
-      rowActions.append(toggleCardBtn);
-      row.append(rowActions);
+      const collapseSlot = make('div', 'craft-motion-collapse craft-sim-attempt-collapse');
+      collapseSlot.dataset.open = 'false';
+      const collapseInner = make('div', 'craft-motion-collapse-inner');
+      const previewHost = make('div', 'craft-sim-attempt-preview-host');
+      collapseInner.append(previewHost);
+      collapseSlot.append(collapseInner);
+      row._collapseSlot = collapseSlot;
+      row._previewHost = previewHost;
+      row.append(collapseSlot);
 
-      if (isExpanded && attempt.after) {
-        const cardPreview = make('div', 'craft-sim-attempt-card-preview');
-        cardPreview.append(renderSnapshotMiniCard(attempt.after, {
-          role: 'after',
-          cornerLabel: `#${attempt.index}`,
-          addedIds: diff.addedIds,
-          changedAfterIds: new Set([...diff.fracturedIds, ...diff.rerolledIds, ...diff.transformedIds]),
-        }));
-        row.append(cardPreview);
-      }
-
-      row.addEventListener('click', () => startSimPlayback([attempt], { totalInBatch: 1 }));
+      row.addEventListener('click', () => selectSimulationAttempt(attempt));
       log.append(row);
     }
     logWrap.append(logHead, log);
@@ -7892,6 +8191,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
     panel.replaceChildren(heading, stageGrid,
       simulationData.reason ? make('p', 'craft-preview-reason is-' + simulationData.status, simulationData.reason) : '', footer);
+    syncSimulationAttemptAccordion(panel);
     refreshSimulationStage();
   }
 
@@ -8092,7 +8392,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         : isAdded ? ' is-diff-added'
           : (isChangedBefore || isChangedAfter) ? ' is-diff-changed'
             : ' is-unchanged';
-      const row = make('div', 'craft-mini-mod' + diffCls);
+      const stateCls = (mod.fractured ? ' is-fractured' : '')
+        + (mod.desecrated && !mod.unrevealed ? ' is-desecrated' : '')
+        + (mod.unrevealed ? ' is-unrevealed' : '');
+      const row = make('div', 'craft-mini-mod' + diffCls + stateCls);
       const badges = make('div', 'craft-mini-mod-top');
       const leftBadges = make('div', 'craft-affix-badges');
       if (isRemoved) leftBadges.append(make('span', 'craft-mini-diff-tag is-removed', `− ${t.timeline.diffRemovedTag}`));

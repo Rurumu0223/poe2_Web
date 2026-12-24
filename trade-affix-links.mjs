@@ -445,6 +445,23 @@ export function decodeReviewedMappings(bytes) {
         || [...entry.imp, ...entry.exp].some(mod => !mod.en || (mod.statId != null && typeof mod.statId !== 'string')))) throw new Error(`暗金身份 ${id} 无效。`);
     }
   }
+  if (data.templateTranslations != null) {
+    if (typeof data.templateTranslations !== 'object' || Array.isArray(data.templateTranslations)) throw new Error('已复核词条模板译文格式无效。');
+    for (const [source, entry] of Object.entries(data.templateTranslations)) {
+      const sourceRolls = tradeRolls(tradeSkeleton(source), source);
+      if (!source.trim() || !entry?.reason?.trim() || !Array.isArray(entry.evidence) || !entry.evidence.length
+        || !sourceRolls || !Object.keys(entry.translations ?? {}).length
+        || entry.evidence.some(value => typeof value !== 'string' || !value.trim())
+        || Object.entries(entry.translations ?? {}).some(([lang, value]) => !['cn', 'tw'].includes(lang)
+          || typeof value !== 'string' || !value.trim())) {
+        throw new Error(`已复核词条模板译文 ${source} 格式或证据无效。`);
+      }
+      for (const lang of ['cn', 'tw']) if (entry.translations?.[lang]
+        && JSON.stringify(sourceRolls) !== JSON.stringify(tradeRolls(tradeSkeleton(source), entry.translations[lang]))) {
+        throw new Error(`已复核词条模板译文 ${source} 的数值不匹配。`);
+      }
+    }
+  }
   const catalog = data.itemCatalog;
   if (catalog != null) {
     const valid = text => typeof text === 'string' && text.trim().length > 0;
@@ -480,14 +497,30 @@ export function applyReviewedTranslations(mods, reviewed) {
   if (!reviewed) return mods;
   const catalog = reviewedItemCatalog(mods, reviewed);
   const items = { ...mods.items };
+  const gems = { ...mods.gems };
+  const templateTranslations = reviewed.templateTranslations ?? {};
+  for (const [key, entry] of Object.entries(reviewed.gems ?? {})) {
+    const sourceName = entry?.sourceName;
+    const source = gems[sourceName];
+    if (key.startsWith('Metadata/Items/Gems/') && source && source.s === entry.sourceSlug
+        && entry?.translations && typeof entry.translations === 'object') {
+      gems[sourceName] = { ...source };
+      for (const lang of ['cn', 'tw']) {
+        if (!source[lang] && entry.translations[lang]) gems[sourceName][lang] = entry.translations[lang];
+      }
+    }
+  }
   for (const [slug, { tw, cn }] of Object.entries(catalog?.uniques ?? {})) {
     items[slug] = { ...items[slug], tw, cn };
   }
-  return { ...mods, ...(catalog ? { items, reviewedBaseNames: { patch: mods.patch, names: catalog.baseNames } } : {}),
+  return { ...mods, gems, ...(catalog ? { items, reviewedBaseNames: { patch: mods.patch, names: catalog.baseNames } } : {}),
     classes: Object.fromEntries(Object.entries(mods.classes).map(([slug, pools]) => [slug,
     Object.fromEntries(Object.entries(pools).map(([pool, records]) => [pool, records.map(record => {
       const translations = reviewed.affixes[affixLinkKey(pool, record)]?.translations;
-      return translations ? { ...record, ...translations } : record;
+      const template = templateTranslations[record.en]?.translations;
+      const fallback = template ? Object.fromEntries(['cn', 'tw'].filter(lang => !record[lang] && template[lang])
+        .map(lang => [lang, template[lang]])) : null;
+      return fallback || translations ? { ...record, ...fallback, ...translations } : record;
     })])),
   ])) };
 }

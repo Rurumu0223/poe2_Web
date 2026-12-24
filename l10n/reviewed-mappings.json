@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 7,
-  "reviewedAt": "2026-12-21T15:57:49.286Z",
+  "revision": 14,
+  "reviewedAt": "2026-12-24T16:58:46.839Z",
   "affixes": {
     "3aa4d60d739e9690441cf71de6994dc8": {
       "pool": "normal",
@@ -70895,7 +70895,7 @@
         "f": [
           "TrapAdditionalCooldown"
         ],
-        "en": "Skills which Throw Traps have +1 Cooldown Uses",
+        "en": "Skills which Throw Traps have +1 Cooldown uses",
         "h": "?s=LZ4ujEwczH6dppHQ4XppPSSoiqwsvClGNsNBJ8UN5eaCZqVo7%2BTte26Kr8dSorcAilFPQCsY6N1qpc%3D"
       },
       "link": {
@@ -70914,12 +70914,12 @@
                 1
               ]
             ],
-            "officialText": "Skills which Throw Traps have +# Cooldown Use",
+            "officialText": "Skills which Throw Traps have +# Cooldown use",
             "sourceText": "Skills which Throw Traps have +# Cooldown Uses"
           }
         ]
       },
-      "reason": "冷却使用次数。一个次数使用单数，编年史表格统一用复数，按对应 PoB2 词池区分亵渎与显性。",
+      "reason": "PoE2DB 1.0.1 和官方 Trade2 均将此词条调整为小写 use。保持现有冷却使用次数映射，并同步当前源文本与官方域定义。",
       "evidence": [
         "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ4XppPSSoiqwsvClGNsNBJ8UN5eaCZqVo7%2BTte26Kr8dSorcAilFPQCsY6N1qpc%3D",
         "PoB2/PoE2/Data/ModVeiled.lua#AbyssModTrapKurgalPrefixAdditionalTrapCooldown",
@@ -70928,6 +70928,18 @@
     }
   },
   "gems": {
+    "Metadata/Items/Gems/SkillGemCloakOfDarkness": {
+      "sourceName": "Cloak of Darkness",
+      "name": "Cloak of Darkness",
+      "sourceSlug": "Cloak_of_Darkness",
+      "translations": {
+        "tw": "黑暗斗篷"
+      },
+      "reason": "PoE2DB 提供简体名称但未回传繁体字段；该名称在两种汉字规范中的写法相同。",
+      "evidence": [
+        "https://poe2db.tw/us/Cloak_of_Darkness"
+      ]
+    },
     "Metadata/Items/Gems/SkillGemGalvanicShards": {
       "sourceName": "Galvanic Shards",
       "name": "Shockburst Shards",
@@ -70953,6 +70965,653 @@
       "evidence": [
         "https://poe2db.tw/us/Projected_Mirage",
         "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_448592698"
+      ]
+    }
+  },
+  "templateTranslations": {
+    "(27-42)% increased Armour, Evasion and Energy Shield": {
+      "translations": {
+        "cn": "护甲、闪避值和能量护盾提高 (27-42)%",
+        "tw": "護甲、閃避值和能量護盾提高 (27-42)%"
+      },
+      "reason": "编年史同一英文模板未提供简繁译文，按防御属性标准名称补全。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词条定义，简繁译文为人工对照补充"
+      ]
+    },
+    "(56-67)% increased Armour, Evasion and Energy Shield": {
+      "translations": {
+        "cn": "护甲、闪避值和能量护盾提高 (56-67)%",
+        "tw": "護甲、閃避值和能量護盾提高 (56-67)%"
+      },
+      "reason": "编年史同一英文模板未提供简繁译文，按防御属性标准名称补全。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词条定义，简繁译文为人工对照补充"
+      ]
+    },
+    "(68-79)% increased Armour, Evasion and Energy Shield": {
+      "translations": {
+        "cn": "护甲、闪避值和能量护盾提高 (68-79)%",
+        "tw": "護甲、閃避值和能量護盾提高 (68-79)%"
+      },
+      "reason": "编年史同一英文模板未提供简繁译文，按防御属性标准名称补全。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词条定义，简繁译文为人工对照补充"
+      ]
+    },
+    "+(237-346) to Accuracy Rating": {
+      "translations": {
+        "cn": "命中值 +(237-346)",
+        "tw": "命中值 +(237-346)"
+      },
+      "reason": "编年史同一英文模板未提供简繁译文，按命中值标准名称补全。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词条定义，简繁译文为人工对照补充"
+      ]
+    },
+    "Gain (15-20)% of Damage as Extra Physical Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (15-20)% 的额外物理伤害",
+        "tw": "獲得等同於傷害 (15-20)% 的額外物理傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (25-33)% of Damage as Extra Physical Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (25-33)% 的额外物理伤害",
+        "tw": "獲得等同於傷害 (25-33)% 的額外物理傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (15-20)% of Damage as Extra Fire Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (15-20)% 的额外火焰伤害",
+        "tw": "獲得等同於傷害 (15-20)% 的額外火焰傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (25-33)% of Damage as Extra Fire Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (25-33)% 的额外火焰伤害",
+        "tw": "獲得等同於傷害 (25-33)% 的額外火焰傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (15-20)% of Damage as Extra Cold Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (15-20)% 的额外冰冷伤害",
+        "tw": "獲得等同於傷害 (15-20)% 的額外冰冷傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (25-33)% of Damage as Extra Cold Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (25-33)% 的额外冰冷伤害",
+        "tw": "獲得等同於傷害 (25-33)% 的額外冰冷傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (15-20)% of Damage as Extra Lightning Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (15-20)% 的额外闪电伤害",
+        "tw": "獲得等同於傷害 (15-20)% 的額外閃電傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain (25-33)% of Damage as Extra Lightning Damage": {
+      "translations": {
+        "cn": "获得等同于伤害 (25-33)% 的额外闪电伤害",
+        "tw": "獲得等同於傷害 (25-33)% 的額外閃電傷害"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(15-20)% increased Explicit Fire Modifier magnitudes": {
+      "translations": {
+        "cn": "显性火焰词缀效果提高 (15-20)%",
+        "tw": "顯性火焰詞綴效果增加 (15-20)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(15-20)% increased Explicit Lightning Modifier magnitudes": {
+      "translations": {
+        "cn": "显性闪电词缀效果提高 (15-20)%",
+        "tw": "顯性閃電詞綴效果增加 (15-20)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(15-20)% increased Explicit Cold Modifier magnitudes": {
+      "translations": {
+        "cn": "显性冰冷词缀效果提高 (15-20)%",
+        "tw": "顯性冰冷詞綴效果增加 (15-20)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(15-20)% increased Explicit Elemental Damage Modifier magnitudes": {
+      "translations": {
+        "cn": "显性元素伤害词缀效果提高 (15-20)%",
+        "tw": "顯性元素傷害詞綴效果增加 (15-20)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+2 to Armour per 1 Spirit": {
+      "translations": {
+        "cn": "护甲 +2，每 1 点精魂",
+        "tw": "護甲 +2，每 1 點精魂"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+3 to Deflection Rating per 10 maximum Runic Ward": {
+      "translations": {
+        "cn": "偏转值 +3，每 10 点符文结界上限",
+        "tw": "偏斜值 +3，每 10 點符文保護上限"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+50 to Spirit\n-1 to Spirit per 2 Levels": {
+      "translations": {
+        "cn": "精魂 +50\n精魂 -1（每 2 级）",
+        "tw": "精魂 +50\n精魂 -1（每 2 級）"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "1% increased Movement Speed per 15 Spirit, up to a maximum of 40%\nOther Modifiers to Movement Speed except for Sprinting do not apply": {
+      "translations": {
+        "cn": "移动速度提高 1%（每 15 点精魂，最高 40%）\n冲刺以外的其他移动速度词缀不生效",
+        "tw": "移動速度增加 1%（每 15 點精魂，最高 40%）\n衝刺以外的其他移動速度詞綴不生效"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Deal 10% of Overkill damage to enemies within 2 metres of the enemy killed": {
+      "translations": {
+        "cn": "造成 10% 溢出伤害，影响被击杀敌人 2 米内的敌人",
+        "tw": "造成 10% 溢出傷害，影響被擊殺敵人 2 公尺內的敵人"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain Armour equal to 35% of Life Lost from Hits in the past 8 seconds": {
+      "translations": {
+        "cn": "获得 35% 护甲（过去 8 秒内因击中损失的生命）",
+        "tw": "獲得 35% 護甲（過去 8 秒內因擊中損失的生命）"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+1 to maximum Mana per 3 Item Armour on Equipped Helmet": {
+      "translations": {
+        "cn": "魔力上限 +1（已装备头盔每有 3 点物品护甲）",
+        "tw": "魔力上限 +1（已裝備頭盔每有 3 點物品護甲）"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+1 to maximum Life per 8 Armour on Equipped Helmet": {
+      "translations": {
+        "cn": "生命上限 +1（已装备头盔每有 8 点护甲）",
+        "tw": "生命上限 +1（已裝備頭盔每有 8 點護甲）"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain 1 Druidic Prowess for every 20 total Rage spent": {
+      "translations": {
+        "cn": "获得 1 点德鲁伊之赋（每消耗 20 点盛怒）",
+        "tw": "獲得 1 點德魯伊之賦（每消耗 20 點盛怒）"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Armour and Evasion\n+(1-24) to Spirit": {
+      "translations": {
+        "cn": "护甲和闪避值提高 (6-52)%\n精魂 +(1-24)",
+        "tw": "護甲和閃避值增加 (6-52)%\n精魂 +(1-24)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Armour and Evasion\n+(7-57) to maximum Mana": {
+      "translations": {
+        "cn": "护甲和闪避值提高 (6-52)%\n魔力上限 +(7-57)",
+        "tw": "護甲和閃避值增加 (6-52)%\n魔力上限 +(7-57)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Armour and Energy Shield\n+(1-24) to Spirit": {
+      "translations": {
+        "cn": "护甲和能量护盾提高 (6-52)%\n精魂 +(1-24)",
+        "tw": "護甲和能量護盾增加 (6-52)%\n精魂 +(1-24)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Armour and Energy Shield\n+(7-57) to maximum Mana": {
+      "translations": {
+        "cn": "护甲和能量护盾提高 (6-52)%\n魔力上限 +(7-57)",
+        "tw": "護甲和能量護盾增加 (6-52)%\n魔力上限 +(7-57)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Evasion and Energy Shield\n+(1-24) to Spirit": {
+      "translations": {
+        "cn": "闪避值和能量护盾提高 (6-52)%\n精魂 +(1-24)",
+        "tw": "閃避值和能量護盾增加 (6-52)%\n精魂 +(1-24)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Evasion and Energy Shield\n+(7-57) to maximum Mana": {
+      "translations": {
+        "cn": "闪避值和能量护盾提高 (6-52)%\n魔力上限 +(7-57)",
+        "tw": "閃避值和能量護盾增加 (6-52)%\n魔力上限 +(7-57)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Armour\n+(1-24) to Spirit": {
+      "translations": {
+        "cn": "护甲提高 (6-52)%\n精魂 +(1-24)",
+        "tw": "護甲增加 (6-52)%\n精魂 +(1-24)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Armour\n+(7-57) to maximum Mana": {
+      "translations": {
+        "cn": "护甲提高 (6-52)%\n魔力上限 +(7-57)",
+        "tw": "護甲增加 (6-52)%\n魔力上限 +(7-57)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Evasion Rating\n+(1-24) to Spirit": {
+      "translations": {
+        "cn": "闪避值提高 (6-52)%\n精魂 +(1-24)",
+        "tw": "閃避值增加 (6-52)%\n精魂 +(1-24)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Evasion Rating\n+(7-57) to maximum Mana": {
+      "translations": {
+        "cn": "闪避值提高 (6-52)%\n魔力上限 +(7-57)",
+        "tw": "閃避值增加 (6-52)%\n魔力上限 +(7-57)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Energy Shield\n+(1-24) to Spirit": {
+      "translations": {
+        "cn": "能量护盾提高 (6-52)%\n精魂 +(1-24)",
+        "tw": "能量護盾增加 (6-52)%\n精魂 +(1-24)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "(6-52)% increased Energy Shield\n+(7-57) to maximum Mana": {
+      "translations": {
+        "cn": "能量护盾提高 (6-52)%\n魔力上限 +(7-57)",
+        "tw": "能量護盾增加 (6-52)%\n魔力上限 +(7-57)"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "1% more Runic Ward Regeneration rate per 2% of maximum Runic Ward lost from Hits Recently, up to 100% more": {
+      "translations": {
+        "cn": "符文结界回复速度额外提高 1%，近期每因击中损失符文结界上限的 2%，最高 100%",
+        "tw": "符文保護回復速度更多 1%，近期每因擊中損失符文保護上限的 2%，最高 100%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Regenerate 2% of maximum Life per second while Sprinting": {
+      "translations": {
+        "cn": "冲刺时每秒回复 2% 生命上限",
+        "tw": "衝刺時每秒回復 2% 生命上限"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "1% increased Energy Shield Recharge Rate per 30 maximum Runic Ward": {
+      "translations": {
+        "cn": "能量护盾充能率提高 1%，每 30 点符文结界上限",
+        "tw": "能量護盾充能率增加 1%，每 30 點符文保護上限"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "3% increased Block chance per 100 total Item Armour on Equipped Armour Items": {
+      "translations": {
+        "cn": "格挡率提高 3%，装备的护甲物品每有 100 点物品护甲",
+        "tw": "格擋率增加 3%，裝備的護甲物品每有 100 點物品護甲"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Hits with this weapon have 1 to 3 Added Physical Damage per 1% Block Chance": {
+      "translations": {
+        "cn": "使用此武器击中时附加 1 至 3 点物理伤害，每有 1% 格挡率",
+        "tw": "使用此武器擊中時附加 1 至 3 點物理傷害，每有 1% 格擋率"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+4 to Stun Threshold per 10 maximum Runic Ward": {
+      "translations": {
+        "cn": "晕眩门槛 +4，每 10 点符文结界上限",
+        "tw": "暈眩門檻 +4，每 10 點符文保護上限"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain 1% of damage as Fire damage per 2% Chance to Block": {
+      "translations": {
+        "cn": "获得 1% 伤害的额外火焰伤害，每有 2% 格挡率",
+        "tw": "獲得 1% 傷害的額外火焰傷害，每有 2% 格擋率"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Loads an additional bolt": {
+      "translations": {
+        "cn": "额外装填一支弩箭",
+        "tw": "額外裝填一支弩箭"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Projectiles have (25-50)% chance for an additional Projectile when Forking": {
+      "translations": {
+        "cn": "投射物分叉时，有 (25-50)% 的几率发射额外投射物",
+        "tw": "投射物分叉時，有 (25-50)% 的機率發射額外投射物"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Projectiles have (51-100)% chance for an additional Projectile when Forking": {
+      "translations": {
+        "cn": "投射物分叉时，有 (51-100)% 的几率发射额外投射物",
+        "tw": "投射物分叉時，有 (51-100)% 的機率發射額外投射物"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Leech (8-12)% of Physical Attack Damage as Life\nLeech Life (15-25)% faster": {
+      "translations": {
+        "cn": "偷取物理攻击伤害的 (8-12)% 作为生命\n生命偷取速度提高 (15-25)%",
+        "tw": "偷取物理攻擊傷害的 (8-12)% 作為生命\n生命偷取速度增加 (15-25)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Leech (8-12)% of Physical Attack Damage as Life\nLeech Life (15-25)% slower": {
+      "translations": {
+        "cn": "偷取物理攻击伤害的 (8-12)% 作为生命\n生命偷取速度降低 (15-25)%",
+        "tw": "偷取物理攻擊傷害的 (8-12)% 作為生命\n生命偷取速度降低 (15-25)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "1% increased Damage per 15 Strength": {
+      "translations": {
+        "cn": "伤害提高 1%，每 15 点力量",
+        "tw": "傷害增加 1%，每 15 點力量"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "+1 to Armour per Strength": {
+      "translations": {
+        "cn": "护甲 +1，每点力量",
+        "tw": "護甲 +1，每點力量"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Projectiles have 25% chance for an additional Projectile when Forking": {
+      "translations": {
+        "cn": "投射物分叉时，有 25% 的几率发射额外投射物",
+        "tw": "投射物分叉時，有 25% 的機率發射額外投射物"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Every five Rage also grants you 1% increased Movement Speed": {
+      "translations": {
+        "cn": "每五点怒火也会使移动速度提高 1%",
+        "tw": "每五點盛怒也會使移動速度增加 1%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain Guard equal to 10% of maximum Life for 4 seconds on taking Savage Hit": {
+      "translations": {
+        "cn": "受到凶蛮击中时获得等同于生命上限 10% 的守护，持续 4 秒",
+        "tw": "受到兇蠻擊中時獲得等同於生命上限 10% 的守護，持續 4 秒"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "On Hitting an enemy, gains maximum added Lightning damage equal to\nthe enemy's Power for 20 seconds, up to a total of 120": {
+      "translations": {
+        "cn": "击中敌人时获得等同于敌人强度的最大附加闪电伤害，持续 20 秒，最高总计 120",
+        "tw": "擊中敵人時獲得等同於敵人強度的最大附加閃電傷害，持續 20 秒，最高總計 120"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Minions Leeching Life from their Hits also causes\nyou to Leech 25% of that much Life": {
+      "translations": {
+        "cn": "召唤物击中偷取生命时，你也会偷取等同于该生命量 25% 的生命",
+        "tw": "召喚物擊中偷取生命時，你也會偷取等同於該生命量 25% 的生命"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Empowered Spells inflict Corrupted Blood on\nHit equal to (20-30)% of Damage Dealt": {
+      "translations": {
+        "cn": "强化法术击中时施加腐化之血，数值等同于造成伤害的 (20-30)%",
+        "tw": "強化法術擊中時施加腐化之血，數值等同於造成傷害的 (20-30)%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Every Rage also grants 1% increased Spell Damage": {
+      "translations": {
+        "cn": "每点怒火也会使法术伤害提高 1%",
+        "tw": "每點盛怒也會使法術傷害增加 1%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
+      ]
+    },
+    "Gain 20% of Damage as Extra Damage of a random Element\n-20% to all Elemental Resistances": {
+      "translations": {
+        "cn": "获得等同于伤害 20% 的随机元素额外伤害\n所有元素抗性 -20%",
+        "tw": "獲得等同於傷害 20% 的隨機元素額外傷害\n所有元素抗性 -20%"
+      },
+      "reason": "PoE2DB 1.0.1 与 PoB2 0.28.0 特殊物品池效果，按完整效果和数值顺序逐条人工对照。",
+      "evidence": [
+        "PoE2DB 1.0.1 英文词池及 PoB2 0.28.0 数据定义",
+        "项目既有简繁术语与 Trade2 数值格式人工复核"
       ]
     }
   },
@@ -71044,10 +71703,12 @@
       ]
     },
     "Death's Harp": {
-      "sourceHash": "5cdbb54795253615c1b750084dc0d8c3821828cc54a7aca58d41a3f8fbc26075",
+      "sourceHash": "2753e7af777b92cc62c7d1322098d8f2e002cc5431d5a7e169ba12921a366e6b",
       "imp": [
         {
           "en": "Bow Attacks have +50% Surpassing chance to fire an additional Projectile",
+          "tw": "弓攻擊擁有#%滿溢機率發射一個額外投射物",
+          "cn": "弓攻击拥有#%满溢机率发射一个额外投射物",
           "statId": "implicit.stat_2463230181",
           "officialText": "Bow Attacks have #% Surpassing chance to fire an additional Projectile"
         }
@@ -71055,65 +71716,100 @@
       "exp": [
         {
           "en": "+(20-25)% to Critical Damage Bonus",
+          "tw": "#%的暴擊傷害加成",
+          "cn": "#% 暴击伤害加成",
           "statId": "explicit.stat_2694482655",
           "officialText": "#% to Critical Damage Bonus"
         },
         {
           "en": "Gain (20-30) Life per enemy killed",
+          "tw": "每個被擊殺的敵人，獲得#生命",
+          "cn": "每个被击杀的敌人，获得#生命",
           "statId": "explicit.stat_3695891184",
           "officialText": "Gain # Life per enemy killed"
         },
         {
           "en": "Gain (12-18) Mana per enemy killed",
+          "tw": "每個被擊殺的敵人，獲得#魔力",
+          "cn": "每个被击杀的敌人，获得#魔力",
           "statId": "explicit.stat_1368271171",
           "officialText": "Gain # Mana per enemy killed"
         },
         {
           "en": "Bow Attacks have +(250-330)% Surpassing chance to fire an additional Projectile",
+          "tw": "弓攻擊擁有#%滿溢機率發射一個額外投射物",
+          "cn": "弓攻击拥有#%满溢机率发射一个额外投射物",
           "statId": "explicit.stat_2463230181",
           "officialText": "Bow Attacks have #% Surpassing chance to fire an additional Projectile"
+        },
+        {
+          "en": "Projectile Attacks with this weapon advance Death's Chords",
+          "tw": "以此武器造成的投射物攻擊會推進冥使和弦",
+          "cn": "以此武器造成的投射物攻击会推进冥使和弦",
+          "statId": "explicit.stat_1885303552",
+          "officialText": "Projectile Attacks with this weapon advance Death's Chords"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Death's_Harp",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Deaths_Harp",
+        "https://poe2db.tw/tw/Deaths_Harp",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Dionadair": {
-      "sourceHash": "89e5a5c1c9ca86cca1054cbd1d879e9531a78e76257d5bc326fc7a55699f8601",
-      "imp": [],
+      "sourceHash": "c5ad53942a9c33aaf8b839cda5d36a82e35e82324f0c0710db5b069c64f118d1",
+      "imp": [
+        {
+          "en": "Grants Skill: Raise Shield",
+          "tw": "賦予技能: 舉盾",
+          "cn": "获得技能: 架盾"
+        }
+      ],
       "exp": [
         {
           "en": "(60-80)% increased Armour",
+          "tw": "增加#%護甲值 (部分)",
+          "cn": "护甲提高 #% (区域)",
           "statId": "explicit.stat_1062208444",
           "officialText": "#% increased Armour (Local)"
         },
         {
           "en": "+(10-15) to Strength",
+          "tw": "#點力量",
+          "cn": "#点力量",
           "statId": "explicit.stat_4080418644",
           "officialText": "# to Strength"
         },
         {
           "en": "(3-5) Life Regeneration per second",
+          "tw": "#每秒生命回復",
+          "cn": "生命每秒再生 #",
           "statId": "explicit.stat_3325883026",
           "officialText": "# Life Regeneration per second"
         },
         {
           "en": "20% reduced Stun Threshold",
+          "tw": "增加#%暈眩門檻",
+          "cn": "增加#%晕眩门槛",
           "statId": "explicit.stat_680068163",
           "officialText": "#% increased Stun Threshold"
         },
         {
           "en": "Stun Threshold is Doubled while Blocking",
+          "tw": "格擋時擁有兩倍的暈眩門檻",
+          "cn": "格挡时拥有两倍的晕眩门槛",
           "statId": "explicit.stat_3686997387",
           "officialText": "Stun Threshold is Doubled while Blocking"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Dionadair",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Dionadair",
+        "https://poe2db.tw/tw/Dionadair",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Dreadfist": {
@@ -71197,186 +71893,271 @@
       ]
     },
     "Dustbloom": {
-      "sourceHash": "215be8c34e0ba37cb7813b7fbf7c73ef4891d691f4716157fd5b81d95109d26e",
+      "sourceHash": "a57baf8be0ed2c7206480d8ecf67670de39ee6c695f2260da6d558852c85ece0",
       "imp": [],
       "exp": [
         {
           "en": "(100-150)% increased Evasion Rating",
+          "tw": "增加#%閃避值 (部分)",
+          "cn": "闪避值提高 #% (区域)",
           "statId": "explicit.stat_124859000",
           "officialText": "#% increased Evasion Rating (Local)"
         },
         {
           "en": "+(20-30)% to Cold Resistance",
+          "tw": "#%冰冷抗性",
+          "cn": "冰霜抗性 #%",
           "statId": "explicit.stat_4220027924",
           "officialText": "#% to Cold Resistance"
         },
         {
-          "en": "Maximum 10 Fragile Regrowth",
-          "statId": "explicit.stat_1173537953",
-          "officialText": "Maximum # Fragile Regrowth"
+          "en": "(10-50)% increased Energy Shield Recharge Rate",
+          "tw": "增加#%能量護盾充能率",
+          "cn": "增加#%能量护盾充能率",
+          "statId": "explicit.stat_2339757871",
+          "officialText": "#% increased Energy Shield Recharge Rate"
+        },
+        {
+          "en": "(10-50)% increased Life and Mana Recovery from Flasks",
+          "tw": "增加#%藥劑的生命和魔力恢復",
+          "cn": "药剂的生命和魔力回复提高 #%",
+          "statId": "explicit.stat_2310741722",
+          "officialText": "#% increased Life and Mana Recovery from Flasks"
         },
         {
           "en": "Gain 1 Fragile Regrowth each second",
+          "tw": "每秒獲得#脆弱再生",
+          "cn": "每秒获得#脆弱再生",
           "statId": "explicit.stat_3841984913",
           "officialText": "Gain # Fragile Regrowth each second"
         },
         {
           "en": "(10-50)% increased Life and Mana Regeneration Rate",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "tw": "增加#%生命和魔力回復率",
+          "cn": "生命和魔力再生速度提高 #%",
+          "statId": "explicit.stat_2736592050",
+          "officialText": "#% increased Life and Mana Regeneration Rate"
         },
         {
           "en": "(10-50)% increased speed of Recoup Effects",
+          "tw": "增加#%補償效果速度",
+          "cn": "增加#%补偿效果速度",
           "statId": "explicit.stat_2363593824",
           "officialText": "#% increased speed of Recoup Effects"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Dustbloom",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Dustbloom",
+        "https://poe2db.tw/tw/Dustbloom",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Edyrn's Tusks": {
-      "sourceHash": "e918ae2fd1b20651d10e39235fff2ce3c06665a8c3b4621ead51bee8a529e2ab",
+      "sourceHash": "70a826ff9de63fee8e4b425fb468973ead557ab8df7a724801ad91d84d2ce6d5",
       "imp": [],
       "exp": [
         {
           "en": "(120-160)% increased Armour",
+          "tw": "增加#%護甲值 (部分)",
+          "cn": "护甲提高 #% (区域)",
           "statId": "explicit.stat_1062208444",
           "officialText": "#% increased Armour (Local)"
         },
         {
-          "en": "50% chance to inflict Bleeding",
-          "statId": "explicit.stat_2174054121",
-          "officialText": "#% chance to inflict Bleeding"
+          "en": "Cannot be Heavy Stunned while Sprinting",
+          "tw": "衝刺時無法被沉重暈眩",
+          "cn": "冲刺时无法被沉重晕眩",
+          "statId": "explicit.stat_300027826",
+          "officialText": "Cannot be Heavy Stunned while Sprinting"
         },
         {
-          "en": "50% reduced Slowing Potency of Debuffs on You",
-          "statId": "explicit.stat_924253255",
-          "officialText": "#% increased Slowing Potency of Debuffs on You"
+          "en": "Possessed by Spirit Of The Boar",
+          "tw": "受到野豬之魂附身",
+          "cn": "受到野猪之魂附身",
+          "statId": "explicit.stat_3712175671",
+          "officialText": "Possessed by Spirit Of The Boar"
         },
         {
           "en": "(15-20) to (25-30) Physical Thorns damage",
+          "tw": "#至#點物理荊棘傷害",
+          "cn": "#至#点物理荆棘伤害",
           "statId": "explicit.stat_2881298780",
           "officialText": "# to # Physical Thorns damage"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Edyrn's_Tusks",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Edyrns_Tusks",
+        "https://poe2db.tw/tw/Edyrns_Tusks",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Elevore": {
-      "sourceHash": "a5e5764680edcc580e1fe36bad1cc012aa90d8aa90b9fbf686bce3df388be611",
+      "sourceHash": "5ff7bd565118f76225cff79e5f5c5b2cfc2ed61784ada368a16926ceb8378863",
       "imp": [],
       "exp": [
         {
           "en": "(50-80)% increased Evasion Rating",
+          "tw": "增加#%閃避值 (部分)",
+          "cn": "闪避值提高 #% (区域)",
           "statId": "explicit.stat_124859000",
           "officialText": "#% increased Evasion Rating (Local)"
         },
         {
+          "en": "+(30-50) to maximum Life per Charm",
+          "tw": "每一護符#最大生命",
+          "cn": "每一护符#最大生命",
+          "statId": "explicit.stat_1188823771",
+          "officialText": "# to maximum Life per Charm"
+        },
+        {
           "en": "+(20-30) to Dexterity",
+          "tw": "#點敏捷",
+          "cn": "#点敏捷",
           "statId": "explicit.stat_3261801346",
           "officialText": "# to Dexterity"
         },
         {
-          "en": "+(1-2) Charm Slots",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Use a Random Charm when you Deflect a Hit",
+          "tw": "當你偏斜一次擊中使用一個隨機護符",
+          "cn": "当你偏斜一次击中使用一个随机护符",
+          "statId": "explicit.stat_1207517985",
+          "officialText": "Use a Random Charm when you Deflect a Hit"
         },
         {
-          "en": "Charms gain 1 charge per Second",
-          "statId": "explicit.stat_185580205",
-          "officialText": "Charms gain # charge per Second"
+          "en": "Charms use no Charges",
+          "tw": "護符不使用充能",
+          "cn": "护符不使用充能",
+          "statId": "explicit.stat_2620375641",
+          "officialText": "Charms use no Charges"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Elevore",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Elevore",
+        "https://poe2db.tw/tw/Elevore",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Enezun's Charge": {
-      "sourceHash": "e4980cf7c1fb1c696f9942368dc352e2c3914f0c260787d5ed200704abb8eb27",
+      "sourceHash": "67f1934432cbbdf1888bbf615533b3116c5441b4e245aaa1c9d0cd5074f300f7",
       "imp": [
         {
-          "en": "Grants Skill: Volatile Dead",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Grants Skill: Level (1-20) Volatile Dead",
+          "tw": "賦予技能: 等級 # 致命之息",
+          "cn": "赋予技能: 等级 # 致命之息",
+          "statId": "skill.volatile_dead",
+          "officialText": "Grants Skill: Level # Volatile Dead"
         }
       ],
       "exp": [
         {
-          "en": "(80-100)% increased Spell Damage",
-          "statId": "explicit.stat_2974417149",
-          "officialText": "#% increased Spell Damage"
+          "en": "(36-45)% more Spell Damage",
+          "tw": "(36 — 45) %更多 法術 傷害",
+          "cn": "法术伤害总增 (36 — 45) %"
         },
         {
           "en": "(30-50)% increased Critical Hit Chance for Spells",
+          "tw": "增加#%法術暴擊率",
+          "cn": "法术暴击率提高 #%",
           "statId": "explicit.stat_737908626",
           "officialText": "#% increased Critical Hit Chance for Spells"
         },
         {
           "en": "Gain (10-15) Mana per enemy killed",
+          "tw": "每個被擊殺的敵人，獲得#魔力",
+          "cn": "每个被击杀的敌人，获得#魔力",
           "statId": "explicit.stat_1368271171",
           "officialText": "Gain # Mana per enemy killed"
         },
         {
           "en": "25% chance to not destroy Corpses when Consuming them",
+          "tw": "消耗屍體時有#%機率不摧毀該屍體",
+          "cn": "消耗尸体时有#%机率不摧毁该尸体",
           "statId": "explicit.stat_965913123",
           "officialText": "#% chance to not destroy Corpses when Consuming them"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Enezun's_Charge",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Enezuns_Charge",
+        "https://poe2db.tw/tw/Enezuns_Charge",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Feathered Fortress": {
-      "sourceHash": "6c0dc573205646d2d2963761d2dd7adc060e2240d829d63cd22a2516f0c3e020",
-      "imp": [],
+      "sourceHash": "94eb2bf0e4ffbcbafb90b7c5c2f5334919e4d74f32af48a6687d165228e6fa9a",
+      "imp": [
+        {
+          "en": "Grants Skill: Parry",
+          "tw": "賦予技能: 招架",
+          "cn": "获得技能: 招架"
+        }
+      ],
       "exp": [
         {
-          "en": "+100 to Strength",
+          "en": "+(20-30) to Strength",
+          "tw": "#點力量",
+          "cn": "#点力量",
           "statId": "explicit.stat_4080418644",
           "officialText": "# to Strength"
         },
         {
           "en": "+(20-30) to Dexterity",
+          "tw": "#點敏捷",
+          "cn": "#点敏捷",
           "statId": "explicit.stat_3261801346",
           "officialText": "# to Dexterity"
         },
         {
           "en": "+(20-30)% to Fire Resistance",
+          "tw": "#%火焰抗性",
+          "cn": "火焰抗性 #%",
           "statId": "explicit.stat_3372524247",
           "officialText": "#% to Fire Resistance"
         },
         {
           "en": "+(20-30)% to Cold Resistance",
+          "tw": "#%冰冷抗性",
+          "cn": "冰霜抗性 #%",
           "statId": "explicit.stat_4220027924",
           "officialText": "#% to Cold Resistance"
         },
         {
           "en": "No Movement Speed Penalty from Blocking Skills",
+          "tw": "格擋技能沒有移動速度懲罰",
+          "cn": "使用格挡技能时不会受到移动速度惩罚",
           "statId": "explicit.stat_585231074",
           "officialText": "No Movement Speed Penalty from Blocking Skills"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Feathered_Fortress",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Feathered_Fortress",
+        "https://poe2db.tw/tw/Feathered_Fortress",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Igniferis": {
-      "sourceHash": "ec16d72a2770d658a231294e4d99edfcbf266015dd3154e8111236a97570b1c5",
+      "sourceHash": "4b5130c135d0f3c9bef109a75346830a3fa86801353b182bb606c88405008bb0",
       "imp": [
         {
+          "en": "Grants Skill: Level (1-20) Warmth",
+          "tw": "賦予技能: 等級 # 溫暖",
+          "cn": "赋予技能: 等级 # 温暖",
+          "statId": "skill.warmth",
+          "officialText": "Grants Skill: Level # Warmth"
+        },
+        {
           "en": "(2-4) Life Regeneration per second",
+          "tw": "#每秒生命回復",
+          "cn": "#每秒生命回复",
           "statId": "implicit.stat_3325883026",
           "officialText": "# Life Regeneration per second"
         }
@@ -71384,37 +72165,46 @@
       "exp": [
         {
           "en": "+(10-20)% to Fire Resistance",
+          "tw": "#%火焰抗性",
+          "cn": "火焰抗性 #%",
           "statId": "explicit.stat_3372524247",
           "officialText": "#% to Fire Resistance"
         },
         {
           "en": "(20-30)% increased Mana Regeneration Rate",
+          "tw": "增加#%魔力回復率",
+          "cn": "魔力再生率提高 #%",
           "statId": "explicit.stat_789117908",
           "officialText": "#% increased Mana Regeneration Rate"
         },
         {
           "en": "25% increased Light Radius",
+          "tw": "增加#%照亮範圍",
+          "cn": "增加#%照亮范围",
           "statId": "explicit.stat_1263695895",
           "officialText": "#% increased Light Radius"
         },
         {
           "en": "Life Recovery from Regeneration is not applied",
+          "tw": "不會套用至來自回復的生命恢復",
+          "cn": "生命回复无效",
           "statId": "explicit.stat_3947672598",
           "officialText": "Life Recovery from Regeneration is not applied"
         },
         {
           "en": "Every 4 seconds, Recover 4 Life for every 0.5 Life Recovery per second from Regeneration",
-          "statId": "explicit.stat_2262081212",
-          "officialText": "Every 4 seconds, Recover 4 Life for every 0.5 Life Recovery per second from Regeneration",
+          "tw": "每4秒，每秒每從生命回復恢復0.5生命，即恢復4生命",
           "cn": "每隔 4 秒，生命再生每提供 0.5 点每秒生命回复，就回复 4 点生命",
-          "tw": "每 4 秒，每有 0.5 點每秒生命再生，恢復 4 點生命"
+          "statId": "explicit.stat_2262081212",
+          "officialText": "Every 4 seconds, Recover 4 Life for every 0.5 Life Recovery per second from Regeneration"
         }
       ],
-      "reason": "1.0.0C 物品页及官方固定条件一致，替换过期引擎词条。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Igniferis",
-        "https://poe2db.tw/us/Version_1.0.0C",
-        "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_2262081212"
+        "https://poe2db.tw/cn/Igniferis",
+        "https://poe2db.tw/tw/Igniferis",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Ironbound": {
@@ -71466,34 +72256,44 @@
       ]
     },
     "Myris Uxor": {
-      "sourceHash": "738efdeee30c13d7aadc11290d725b57e4c0e9f53d8d32f17c225c18987836f3",
+      "sourceHash": "4a7855852856ed43004df176ea5e3e98f9ba3ffc62120d5469d1940ae594ea42",
       "imp": [],
       "exp": [
         {
           "en": "(40-60)% increased Evasion Rating",
+          "tw": "增加#%閃避值 (部分)",
+          "cn": "闪避值提高 #% (区域)",
           "statId": "explicit.stat_124859000",
           "officialText": "#% increased Evasion Rating (Local)"
         },
         {
           "en": "+(100-150) to Accuracy Rating",
-          "statId": null,
-          "reason": "官方存在多个同文筛选，需要复核局部/全局作用域"
+          "tw": "#命中值",
+          "cn": "#命中值",
+          "statId": "explicit.stat_803737631",
+          "officialText": "# to Accuracy Rating"
         },
         {
           "en": "+(40-60) to maximum Mana",
+          "tw": "#最大魔力",
+          "cn": "# 魔力上限",
           "statId": "explicit.stat_1050105434",
           "officialText": "# to maximum Mana"
         },
         {
-          "en": "100% increased Culling Strike Threshold",
-          "statId": "explicit.stat_2830644599",
-          "officialText": "#% increased Culling Strike Threshold"
+          "en": "You have Executioner",
+          "tw": "你擁有處刑者",
+          "cn": "你拥有处刑者",
+          "statId": "explicit.stat_2166516938",
+          "officialText": "You have Executioner"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Myris_Uxor",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Myris_Uxor",
+        "https://poe2db.tw/tw/Myris_Uxor",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Nebuloch": {
@@ -71573,80 +72373,110 @@
       ]
     },
     "Rathpith Globe": {
-      "sourceHash": "642f63710a1444ab19a0d701e7e405f3dccb8b53830e552127769453eaf7e03e",
+      "sourceHash": "59b08912c54041535e3fe13feb9f32c04db93f2a1db13063dcca03d57e5e85a5",
       "imp": [],
       "exp": [
         {
           "en": "(60-100)% increased Energy Shield",
+          "tw": "增加#%能量護盾",
+          "cn": "增加#%能量护盾",
           "statId": "explicit.stat_4015621042",
           "officialText": "#% increased Energy Shield"
         },
         {
           "en": "+(60-100) to maximum Life",
+          "tw": "#最大生命",
+          "cn": "#最大生命",
           "statId": "explicit.stat_3299347043",
           "officialText": "# to maximum Life"
         },
         {
           "en": "Non-Channelling Spells cost an additional 6% of your maximum Life",
+          "tw": "非引導法術額外消耗你的#%最大生命",
+          "cn": "非引导法术额外消耗你的#%最大生命",
           "statId": "explicit.stat_1920747151",
           "officialText": "Non-Channelling Spells cost an additional #% of your maximum Life"
         },
         {
-          "en": "Non-Channelling Skills have 3% increased Spell Critical Hit Chance per 100 maximum Life",
+          "en": "Non-Channelling Skills have 1% increased Spell Critical Hit Chance per 100 maximum Life",
+          "tw": "每100最大生命會使非引導技能增加#%法術暴擊率",
+          "cn": "每 100 点生命上限使非吟唱技能的法术暴击率提高 #%",
           "statId": "explicit.stat_170426423",
           "officialText": "Non-Channelling Skills have #% increased Spell Critical Hit Chance per 100 maximum Life"
         },
         {
-          "en": "Non-Channelling Skills deal 6% increased Spell Damage per 100 maximum Life",
+          "en": "Non-Channelling Skills deal 7% increased Spell Damage per 100 maximum Life",
+          "tw": "每100最大生命會使非引導技能增加#%造成的法術傷害",
+          "cn": "每100最大生命会使非引导技能增加#%造成的法术伤害",
           "statId": "explicit.stat_1027889455",
           "officialText": "Non-Channelling Skills deal #% increased Spell Damage per 100 maximum Life"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Rathpith_Globe",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Rathpith_Globe",
+        "https://poe2db.tw/tw/Rathpith_Globe",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Redblade Banner": {
-      "sourceHash": "9f6a048d8c7d58fd0a1bfe0503d9ac9910877c6725be064039abbc5cf5bc8e5b",
-      "imp": [],
+      "sourceHash": "00304e6dd02cee40ec5886974564f8a33281d81b43b87d0c1911bbacef808fbf",
+      "imp": [
+        {
+          "en": "Grants Skill: Raise Shield",
+          "tw": "賦予技能: 舉盾",
+          "cn": "获得技能: 架盾"
+        }
+      ],
       "exp": [
         {
           "en": "(20-30)% increased Block chance",
+          "tw": "增加#%格擋率 (部分)",
+          "cn": "增加#%格挡率 (部分)",
           "statId": "explicit.stat_2481353198",
           "officialText": "#% increased Block chance (Local)"
         },
         {
-          "en": "(60-80)% increased Armour",
+          "en": "(80-120)% increased Armour",
+          "tw": "增加#%護甲值 (部分)",
+          "cn": "护甲提高 #% (区域)",
           "statId": "explicit.stat_1062208444",
           "officialText": "#% increased Armour (Local)"
         },
         {
           "en": "+(20-30) to Strength",
+          "tw": "#點力量",
+          "cn": "#点力量",
           "statId": "explicit.stat_4080418644",
           "officialText": "# to Strength"
         },
         {
           "en": "+(100-150) to Stun Threshold",
+          "tw": "暈眩門檻#",
+          "cn": "晕眩门槛#",
           "statId": "explicit.stat_915769802",
           "officialText": "# to Stun Threshold"
         },
         {
-          "en": "Enemies in your Presence count as having double Power",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Enemies in your Presence have double Power",
+          "tw": "處於你存在範圍中的敵人視為擁有兩倍強度",
+          "cn": "在场敌人的威力值翻倍",
+          "statId": "explicit.stat_265561984",
+          "officialText": "Enemies in your Presence have double Power"
         },
         {
           "en": "Gain Redblade Ferocity for 8 seconds when your Warcry counts at least 20 Power",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "tw": "當你的戰吼視為擁有至少 20 強度時，獲得紅刃殘惡，持續 8 秒",
+          "cn": "当你的战吼计入至少 20 点威力值时，获得红刃狂暴，持续 8 秒"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Redblade_Banner",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Redblade_Banner",
+        "https://poe2db.tw/tw/Redblade_Banner",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Saitha's Spear": {
@@ -71698,47 +72528,59 @@
       ]
     },
     "Sanguine Diviner": {
-      "sourceHash": "8fd9fbc36a9cb4a015746234e33cd32de6d48707c4e571aec9e0263b41a103b9",
+      "sourceHash": "48de8efef5ede0c4aa92d54676d06c5915f0212c67fc76e366c634a498ed864c",
       "imp": [
         {
-          "en": "Grants Skill: Bone Blast",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Grants Skill: Level (1-20) Bone Blast",
+          "tw": "賦予技能: 等級 # 骨之爆破",
+          "cn": "赋予技能: 等级 # 骨之爆破",
+          "statId": "skill.bone_blast",
+          "officialText": "Grants Skill: Level # Bone Blast"
         }
       ],
       "exp": [
         {
-          "en": "(80-100)% increased Spell Damage",
-          "statId": "explicit.stat_2974417149",
-          "officialText": "#% increased Spell Damage"
+          "en": "(35-45)% more Spell Damage",
+          "tw": "(35 — 45) %更多 法術 傷害",
+          "cn": "法术伤害总增 (35 — 45) %"
         },
         {
           "en": "Gain (10-15) Life per enemy killed",
+          "tw": "每個被擊殺的敵人，獲得#生命",
+          "cn": "每个被击杀的敌人，获得#生命",
           "statId": "explicit.stat_3695891184",
           "officialText": "Gain # Life per enemy killed"
         },
         {
           "en": "25% chance to inflict Bleeding",
+          "tw": "擊中時有#%機率造成流血",
+          "cn": "击中时有#%机率造成流血",
           "statId": "explicit.stat_2174054121",
           "officialText": "#% chance to inflict Bleeding"
         },
         {
           "en": "25% of Spell Mana Cost Converted to Life Cost",
+          "tw": "#%法術魔力消耗轉換為生命消耗",
+          "cn": "#%法术魔力消耗转换为生命消耗",
           "statId": "explicit.stat_3544050945",
           "officialText": "#% of Spell Mana Cost Converted to Life Cost"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Sanguine_Diviner",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Sanguine_Diviner",
+        "https://poe2db.tw/tw/Sanguine_Diviner",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Spiteful Floret": {
-      "sourceHash": "b3d366aff946ae13135867fedc7382f7c668a04d83fe81766b7deae0dbbc790f",
+      "sourceHash": "85891c763b2f93603d93bdf5cc176dc1c82c8435749dd8d96210c89cee77e97c",
       "imp": [
         {
-          "en": "Grants Skill: Level 2 Sanguine Revelry",
+          "en": "Grants Skill: Level (1-20) Sanguine Revelry",
+          "tw": "賦予技能: 等級 # 腥紅狂歡",
+          "cn": "赋予技能: 等级 # 腥红狂欢",
           "statId": "skill.sanguine_revelry",
           "officialText": "Grants Skill: Level # Sanguine Revelry"
         }
@@ -71746,34 +72588,46 @@
       "exp": [
         {
           "en": "(60-90)% increased Physical Damage",
+          "tw": "增加#%物理傷害",
+          "cn": "增加#%物理伤害",
           "statId": "explicit.stat_1509134228",
           "officialText": "#% increased Physical Damage"
         },
         {
           "en": "(6-10)% increased Attack Speed",
+          "tw": "增加#%攻擊速度 (部分)",
+          "cn": "增加#%攻击速度 (部分)",
           "statId": "explicit.stat_210067635",
           "officialText": "#% increased Attack Speed (Local)"
         },
         {
           "en": "+(7-14) to Strength",
+          "tw": "#點力量",
+          "cn": "#点力量",
           "statId": "explicit.stat_4080418644",
           "officialText": "# to Strength"
         },
         {
           "en": "50% chance to inflict Bleeding on Hit",
+          "tw": "擊中時有#%機率造成流血",
+          "cn": "击中时有#%机率造成流血",
           "statId": "explicit.stat_1519615863",
           "officialText": "#% chance to inflict Bleeding on Hit"
         },
         {
           "en": "Every 5 Rage also grants 5% of Damage taken Recouped as Life",
+          "tw": "每5盛怒同時賦予承受傷害#%的生命補償",
+          "cn": "每5盛怒同时赋予承受伤害#%的生命补偿",
           "statId": "explicit.stat_1895552497",
           "officialText": "Every 5 Rage also grants #% of Damage taken Recouped as Life"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Spiteful_Floret",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Spiteful_Floret",
+        "https://poe2db.tw/tw/Spiteful_Floret",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Splinter of Lorrata": {
@@ -71895,55 +72749,67 @@
       ]
     },
     "The Fallen Formation": {
-      "sourceHash": "00452734449469a94b3fc6c804bf0b1110313df90ceea05f39399bfc2f95fe3f",
+      "sourceHash": "36880eab11a5ca52ac858defbe864ac45e5dece1ae410a1229bb09040324c650",
       "imp": [
         {
-          "en": "Grants Skill: Level 13 Enduring Legacy",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Grants Skill: Level (1-20) Enduring Legacy",
+          "tw": "賦予技能: 等級 # 傳承堅決",
+          "cn": "赋予技能: 等级 # 传承坚决",
+          "statId": "skill.enduring_legacy_reservation",
+          "officialText": "Grants Skill: Level # Enduring Legacy"
         },
         {
           "en": "(15-20)% increased Cooldown Recovery Rate",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "tw": "增加#%冷卻時間恢復率",
+          "cn": "增加#%冷却时间恢复率",
+          "statId": "implicit.stat_1004011302",
+          "officialText": "#% increased Cooldown Recovery Rate"
         }
       ],
       "exp": [
         {
           "en": "(90-125)% increased Armour and Evasion",
+          "tw": "增加#%護甲值和閃避",
+          "cn": "护甲与闪避提高 #%",
           "statId": "explicit.stat_2451402625",
           "officialText": "#% increased Armour and Evasion"
         },
         {
           "en": "+60 to Spirit",
-          "statId": null,
-          "reason": "官方存在多个同文筛选，需要复核局部/全局作用域"
+          "tw": "+60 精魂",
+          "cn": "+60 精魂"
         },
         {
-          "en": "+(20-30) to Strength",
-          "statId": "explicit.stat_4080418644",
-          "officialText": "# to Strength"
-        },
-        {
-          "en": "+(20-30) to Dexterity",
-          "statId": "explicit.stat_3261801346",
-          "officialText": "# to Dexterity"
+          "en": "+(10-20) to Strength and Dexterity",
+          "tw": "#點力量與敏捷",
+          "cn": "#点力量与敏捷",
+          "statId": "explicit.stat_538848803",
+          "officialText": "# to Strength and Dexterity"
         },
         {
           "en": "(8-12) Life Regeneration per second",
+          "tw": "#每秒生命回復",
+          "cn": "生命每秒再生 #",
           "statId": "explicit.stat_3325883026",
           "officialText": "# Life Regeneration per second"
         },
         {
-          "en": "Allies in your Presence gain (15-25)% of the total Armour on your equipped Armour Items Allies in your Presence gain (15-25)% of the total Evasion on your equipped Armour Items",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Allies in your Presence gain (15-25)% of the total Armour on your equipped Armour Items",
+          "tw": "你存在範圍內的友方獲得等同於 (15 — 25) %總裝備護甲物品的護甲",
+          "cn": "在场的友军获得你已装备护甲物品总护甲值的 (15 — 25) %"
+        },
+        {
+          "en": "Allies in your Presence gain (15-25)% of the total Evasion on your equipped Armour Items",
+          "tw": "你存在範圍內的友方獲得等同於 (15 — 25) %總裝備護甲物品的閃避",
+          "cn": "在场的友军获得你已装备护甲物品总闪避值的 (15 — 25) %"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/The_Fallen_Formation",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/The_Fallen_Formation",
+        "https://poe2db.tw/tw/The_Fallen_Formation",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "The Lethal Draw": {
@@ -71985,87 +72851,109 @@
       ]
     },
     "The Raven's Flock": {
-      "sourceHash": "e65edfa650af679945d3287b4f42c179aa4b31c8f4fa59143e4657ab8400a8f4",
+      "sourceHash": "da86e3c83a2209fb263a128921f062da9da26a796621f9307a61a56d8dfae213",
       "imp": [
         {
-          "en": "Grants Skill: Spiralling Conspiracy",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Grants Skill: Level (1-20) Spiralling Conspiracy",
+          "tw": "賦予技能: 等級 # 邪鴉旋纏",
+          "cn": "赋予技能: 等级 # 邪鸦旋缠",
+          "statId": "skill.summon_spiraling_conspiracy",
+          "officialText": "Grants Skill: Level # Spiralling Conspiracy"
         }
       ],
       "exp": [
         {
           "en": "(8-16)% increased Cast Speed",
+          "tw": "增加#%施法速度",
+          "cn": "增加#%施法速度",
           "statId": "explicit.stat_2891184298",
           "officialText": "#% increased Cast Speed"
         },
         {
           "en": "+(20-30) to Intelligence",
+          "tw": "#點智慧",
+          "cn": "#点智慧",
           "statId": "explicit.stat_328541901",
           "officialText": "# to Intelligence"
         },
         {
           "en": "Minions deal (80-120)% increased Damage",
+          "tw": "增加#%召喚物造成的傷害",
+          "cn": "增加#%召唤物造成的伤害",
           "statId": "explicit.stat_1589917703",
           "officialText": "Minions deal #% increased Damage"
         },
         {
           "en": "Minions have (10-20)% chance to inflict Gruelling Madness on Hit",
+          "tw": "召喚物擊中時有#%機率造成殘忍瘋狂",
+          "cn": "召唤物击中时有#%机率造成残忍疯狂",
           "statId": "explicit.stat_1486714289",
           "officialText": "Minions have #% chance to inflict Gruelling Madness on Hit"
         },
         {
-          "en": "(30-50)% increased Spirit Reservation Efficiency of Skills",
-          "statId": "explicit.stat_53386210",
-          "officialText": "#% increased Spirit Reservation Efficiency of Skills"
+          "en": "(30-50)% increased Spirit Reservation Efficiency",
+          "tw": "技能增加 (30 — 50) % 精魂保留效用",
+          "cn": "技能的精魂保留效能提高 (30 — 50) %"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/The_Raven's_Flock",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/The_Ravens_Flock",
+        "https://poe2db.tw/tw/The_Ravens_Flock",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "The Searing Touch": {
-      "sourceHash": "419e9d977ebf8d2bed98ed58dfaff5caf01c60f0b71dbc690b947eebcb412da8",
+      "sourceHash": "21f4c5f6ca826ebe178cf5e4e5674d676b9650639a15787a50f9966cfa653f4a",
       "imp": [
         {
-          "en": "Grants Skill: Solar Orb",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
+          "en": "Grants Skill: Level (1-20) Solar Orb",
+          "tw": "賦予技能: 等級 # 日耀球",
+          "cn": "赋予技能: 等级 # 日耀球",
+          "statId": "skill.solar_orb",
+          "officialText": "Grants Skill: Level # Solar Orb"
         }
       ],
       "exp": [
         {
-          "en": "(80-120)% increased Fire Damage",
-          "statId": "explicit.stat_3962278098",
-          "officialText": "#% increased Fire Damage"
-        },
-        {
-          "en": "100% increased Flammability Magnitude",
-          "statId": "explicit.stat_2968503605",
-          "officialText": "#% increased Flammability Magnitude"
+          "en": "(51-62)% more Spell Fire Damage",
+          "tw": "(51 — 62) %更多 法術 火焰 傷害",
+          "cn": "法术火焰伤害总增 (51 — 62) %"
         },
         {
           "en": "(10-20)% increased Cast Speed",
+          "tw": "增加#%施法速度",
+          "cn": "增加#%施法速度",
           "statId": "explicit.stat_2891184298",
           "officialText": "#% increased Cast Speed"
         },
         {
+          "en": "100% increased Flammability Magnitude",
+          "tw": "增加#%易燃幅度",
+          "cn": "易燃强度提高 #%",
+          "statId": "explicit.stat_2968503605",
+          "officialText": "#% increased Flammability Magnitude"
+        },
+        {
           "en": "100% increased Ignite Magnitude",
+          "tw": "增加#%點燃幅度",
+          "cn": "增加#%点燃幅度",
           "statId": "explicit.stat_3791899485",
           "officialText": "#% increased Ignite Magnitude"
         },
         {
           "en": "Ignites you inflict spread to other Enemies that stay within 1.5 metres for 0.5 seconds",
-          "statId": "explicit.stat_3314057862",
-          "officialText": "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds"
+          "cn": "你施加的点燃会扩散至在 1.5 米范围内停留 0.5 秒的其他敌人身上",
+          "tw": "你施加的點燃會擴散至在 1.5 公尺內停留 0.5 秒的其他敵人身上"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/The_Searing_Touch",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/The_Searing_Touch",
+        "https://poe2db.tw/tw/The_Searing_Touch",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "The Taming": {
@@ -72181,10 +73069,12 @@
       ]
     },
     "Venopuncture": {
-      "sourceHash": "cb5bdd1b4efd5eb70cfd20497150c9b1dffe7bcf4aeca4317b110fb4cf101108",
+      "sourceHash": "395b596c9ee2b66d10b8f9353ee5db192cd1045fb706646805d0fdb321f4ed8e",
       "imp": [
         {
           "en": "Adds 1 to 4 Physical Damage to Attacks",
+          "tw": "攻擊附加#至#物理傷害",
+          "cn": "攻击附加#至#物理伤害",
           "statId": "implicit.stat_3032590688",
           "officialText": "Adds # to # Physical Damage to Attacks"
         }
@@ -72192,86 +73082,106 @@
       "exp": [
         {
           "en": "Adds (5-7) to (9-13) Physical Damage to Attacks",
+          "tw": "攻擊附加#至#物理傷害",
+          "cn": "攻击附加#至#物理伤害",
           "statId": "explicit.stat_3032590688",
           "officialText": "Adds # to # Physical Damage to Attacks"
         },
         {
           "en": "+(20-30) to Strength",
+          "tw": "#點力量",
+          "cn": "#点力量",
           "statId": "explicit.stat_4080418644",
           "officialText": "# to Strength"
         },
         {
-          "en": "(10-20)% chance to inflict Bleeding",
-          "statId": "explicit.stat_2174054121",
-          "officialText": "#% chance to inflict Bleeding"
-        },
-        {
           "en": "(15-25)% increased Magnitude of Bleeding you inflict",
+          "tw": "增加#%你所施加之流血的幅度",
+          "cn": "增加#%你所施加之流血的幅度",
           "statId": "explicit.stat_3166958180",
           "officialText": "#% increased Magnitude of Bleeding you inflict"
         },
         {
           "en": "All Damage taken from Hits while Bleeding Contributes to Magnitude of Chill on you",
+          "tw": "流血時，承受來自擊中的所有傷害貢獻至對你造成的冰緩幅度",
+          "cn": "流血时受到的所有击中伤害作用于你受到的冰缓强度",
           "statId": "explicit.stat_2420248029",
           "officialText": "All Damage taken from Hits while Bleeding Contributes to Magnitude of Chill on you"
         },
         {
           "en": "All Damage from Hits against Bleeding targets Contributes to Chill Magnitude",
+          "tw": "擊中流血目標的所有傷害貢獻至冰緩幅度",
+          "cn": "对流血的目标造成的所有击中伤害作用于冰缓强度",
           "statId": "explicit.stat_1717295693",
           "officialText": "All Damage from Hits against Bleeding targets Contributes to Chill Magnitude"
+        },
+        {
+          "en": "Bleeding Enemies you Kill with Hits Shatter",
+          "tw": "你擊中擊殺流血的敵人會粉碎",
+          "cn": "你击中击杀流血的敌人会粉碎",
+          "statId": "explicit.stat_881917501",
+          "officialText": "Bleeding Enemies you Kill with Hits Shatter"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Venopuncture",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://poe2db.tw/cn/Venopuncture",
+        "https://poe2db.tw/tw/Venopuncture",
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Wylund's Stake": {
-      "sourceHash": "070b7e053332fa39374296f68b24c24c5d6f5d221fc0f3ce873e165f8f4731c6",
-      "imp": [
-        {
-          "en": "local weapon implicit hidden % base damage is fire [50]",
-          "statId": null,
-          "reason": "官方当前目录没有同定义筛选，保留词条并等待复核"
-        }
-      ],
+      "sourceHash": "44f08af46beab65148e7d75f1363fa8b8ac728ff0145a38cd9670d31e5353155",
+      "imp": [],
       "exp": [
         {
           "en": "Adds (4-6) to (8-10) Physical Damage",
+          "tw": "附加#至#物理傷害",
+          "cn": "附加#至#物理伤害",
           "statId": "explicit.stat_1940865751",
           "officialText": "Adds # to # Physical Damage"
         },
         {
           "en": "Adds (4-6) to (8-10) Fire Damage",
+          "tw": "附加#至#火焰傷害",
+          "cn": "附加#至#火焰伤害",
           "statId": "explicit.stat_709508406",
           "officialText": "Adds # to # Fire Damage"
         },
         {
           "en": "+(10-20) to Strength",
+          "tw": "#點力量",
+          "cn": "#点力量",
           "statId": "explicit.stat_4080418644",
           "officialText": "# to Strength"
         },
         {
           "en": "+(20-30)% to Fire Resistance",
+          "tw": "#%火焰抗性",
+          "cn": "火焰抗性 #%",
           "statId": "explicit.stat_3372524247",
           "officialText": "#% to Fire Resistance"
         },
         {
-          "en": "Inflicts Elemental Exposure when this Weapon Fully Breaks Armour",
-          "statId": "explicit.stat_359380213",
-          "officialText": "Inflicts Elemental Exposure when this Weapon Fully Breaks Armour"
-        },
-        {
           "en": "Breaks (30-50) Armour on Hit",
+          "tw": "擊中時破壞#護甲",
+          "cn": "击中时粉碎敌人 # 点护甲",
           "statId": "explicit.stat_289086688",
           "officialText": "Breaks # Armour on Hit"
+        },
+        {
+          "en": "Inflicts Elemental Exposure when this Weapon Fully Breaks Armour",
+          "tw": "此武器完全破壞護甲時，施加元素曝曬",
+          "cn": "此武器完全破坏护甲时，施加元素曝晒",
+          "statId": "explicit.stat_359380213",
+          "officialText": "Inflicts Elemental Exposure when this Weapon Fully Breaks Armour"
         }
       ],
-      "reason": "逐项读取编年史当前暗金物品本体，核对官方当前定义、固定条件及变量范围。覆盖过期 PoB2 暗金模板，仅匹配官方仍提供的筛选。",
+      "reason": "按当前 PoB2 暗金定义逐项复核，并对照 PoE2DB 简体/繁体物品页与 Trade2 官方词条文本。",
       "evidence": [
-        "https://poe2db.tw/us/Wylund's_Stake",
-        "https://www.pathofexile.com/api/trade2/data/stats"
+        "https://www.pathofexile.com/api/trade2/data/stats",
+        "PoB2 0.27.0+dev PoE2/Data/Uniques"
       ]
     },
     "Atsak's Sight": {
@@ -72335,7 +73245,7 @@
     }
   },
   "itemCatalog": {
-    "patch": "1.0.0C",
+    "patch": "1.0.1",
     "source": "https://www.pathofexile.com/api/trade2/data/items",
     "baseNames": {
       "Greatbow": {
@@ -72345,6 +73255,30 @@
       "Double Limb Bow": {
         "tw": "巨弓",
         "cn": "双臂弓"
+      },
+      "Enriched Bloodstone Amulet": {
+        "cn": "浓郁血岩项链",
+        "tw": "濃郁血石護身符"
+      },
+      "Enriched Crimson Amulet": {
+        "cn": "浓郁赤红项链",
+        "tw": "濃郁赤紅護身符"
+      },
+      "Painted Buckler": {
+        "cn": "彩绘轻盾",
+        "tw": "彩繪輕盾"
+      },
+      "Oak Buckler": {
+        "cn": "橡木轻盾",
+        "tw": "橡木輕盾"
+      },
+      "Painted Tower Shield": {
+        "cn": "彩绘塔盾",
+        "tw": "彩繪塔盾"
+      },
+      "Splintered Tower Shield": {
+        "cn": "朽木塔盾",
+        "tw": "碎裂塔盾"
       }
     },
     "uniques": {
@@ -73587,6 +74521,48 @@
           "name": "妄想症",
           "base": "宝钻"
         }
+      },
+      "Gatecrasher": {
+        "name": "Gatecrasher",
+        "base": "Sturdy Crossbow",
+        "cat": "weapon.crossbow",
+        "tw": {
+          "name": "破門者",
+          "base": "堅固十字弓"
+        },
+        "cn": {
+          "name": "破门者",
+          "base": "坚固战弩"
+        },
+        "sourceHash": "68cb1679fe9ecf43a4bdc2b29332652b7b5559e0f510bf0ed6ad793afe9cb1a0"
+      },
+      "Goldshaper": {
+        "name": "Goldshaper",
+        "base": "Construct Hammer",
+        "cat": "weapon.onemace",
+        "tw": {
+          "name": "塑金者",
+          "base": "建造錘"
+        },
+        "cn": {
+          "name": "塑金者",
+          "base": "施工锤"
+        },
+        "sourceHash": "53be3ba6f3f451919608fe9af68bd7252cd85b93721790a6165cce18f69aa65f"
+      },
+      "Zalatls_Ire": {
+        "name": "Zalatl's Ire",
+        "base": "Condemned Talisman",
+        "cat": "weapon.talisman",
+        "tw": {
+          "name": "札爾特之怒",
+          "base": "譴責魔符"
+        },
+        "cn": {
+          "name": "扎拉迪之怒",
+          "base": "罪孽魔符"
+        },
+        "sourceHash": "a332d711a3019ca47db2ae8a31c37f177761d7d7de32a9b2ca753cd0372f639a"
       }
     }
   }

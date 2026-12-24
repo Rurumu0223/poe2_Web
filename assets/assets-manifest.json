@@ -1,18 +1,18 @@
 {
   "schema": 1,
   "kind": "assets",
-  "patch": "1.0.0C",
+  "patch": "1.0.1",
   "treeVersion": "1_0",
   "treeVersions": [
     "0_5",
     "1_0"
   ],
-  "updatedAt": "2026-12-18T03:50:47.661Z",
-  "artCount": 4796,
+  "updatedAt": "2026-12-24T08:14:59.865Z",
+  "artCount": 4977,
   "artIndex": {
     "file": "art-index.json.gz",
-    "size": 58335,
-    "sha256": "887fa766b28bdca1ac642a7a30c17395de9b417c826ac77f0696975130f86c8e"
+    "size": 60285,
+    "sha256": "7ecb86ec18d7937958c5828ffcc1ca8b3cb34135a3787a8ba6ce33fe94a03a9f"
   },
   "tree": [
     {
@@ -37,13 +37,13 @@
     },
     {
       "file": "tree/1_0/data.json.gz",
-      "size": 584727,
-      "sha256": "85422ec76f5a8c4d53ef36998c214c47d5eb5b054676f26364489bba68d70ee3"
+      "size": 589496,
+      "sha256": "e7dbb78c5ef1d9dd067b8f3eabf41da38d983858cad38b7c41f860157a5d42c2"
     },
     {
       "file": "tree/1_0/frame.webp",
-      "size": 92112,
-      "sha256": "30cd2b70f2e98a72169a4621e2faf9794bc0d6bed2d36bddb64ed5fc749d3332"
+      "size": 76508,
+      "sha256": "b63a9da4e6b627c17f6c18079e102449e835131233af2beb42f1839689aee80a"
     },
     {
       "file": "tree/1_0/mastery-effect-active.webp",
@@ -52,14 +52,14 @@
     },
     {
       "file": "tree/1_0/skills.webp",
-      "size": 531698,
-      "sha256": "776d36e936e8b4fc2583b6a35376d24aeed3abc2dcc8b2c0dd7321b1d00d0e06"
+      "size": 540162,
+      "sha256": "cc97371e9a6f3897dd6f4a8d150b825932f07f7db71960a640144b00cfd68015"
     }
   ],
   "treeExport": {
     "repository": "grindinggear/poe2-skilltree-export",
-    "version": "1.0.0 preview",
-    "commit": "73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18",
-    "commitUrl": "https://github.com/grindinggear/poe2-skilltree-export/commit/73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18"
+    "version": "1.0.1",
+    "commit": "1a72b08b75823aae3110523a81f164a99511e7e7",
+    "commitUrl": "https://github.com/grindinggear/poe2-skilltree-export/commit/1a72b08b75823aae3110523a81f164a99511e7e7"
   }
 }

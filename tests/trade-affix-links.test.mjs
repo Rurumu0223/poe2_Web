@@ -77,7 +77,13 @@ test('PoE2DB shield pages retain trusted identities and match locale-specific ca
   mergePreviousSlugRecords(pools, previous);
   assert.equal(pools.normal[0].h, '?s=stable');
   assert.equal(pools.normal[0].w, 1);
-  assert.equal(poe2dbAffixPage('Shields_str_int'), 'Tower_Shields_str_int');
+  assert.equal(poe2dbAffixPage('Shields_str'), 'Tower_Shields');
+  assert.equal(poe2dbAffixPage('Shields_str_dex'), 'Targes');
+  assert.equal(poe2dbAffixPage('Shields_str_int'), 'Crest_Shields');
+
+  const disappearedPool = { normal: [...english] };
+  mergePreviousSlugRecords(disappearedPool, { normal: [...english], socketable: [{ en: 'Socketable', g: 1, l: 1, f: [], n: 'Socketable', h: '?s=socketable' }] });
+  assert.equal(disappearedPool.socketable[0].en, 'Socketable');
 
   const ambiguous = mergeSlugLanguages({ normal: [...english, row('Other', '+(10-19) to Energy', 'https://cdn.poe2db.tw/cache2/us/mod/c')] }, {}, { normal: chinese });
   assert.equal(ambiguous.normal[0].cn, undefined);

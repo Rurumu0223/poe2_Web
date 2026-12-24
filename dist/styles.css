@@ -1865,13 +1865,30 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-affix-section { display: grid; gap: 6px; }
 .craft-affix-section h4 { margin: 4px 0 0; font-size: .78rem; color: #9ecfc0; border-top: 1px solid #253035; padding-top: 8px; }
 .craft-affix-item { padding: 9px 10px; border: 1px solid #2b383e; border-radius: 7px; background: #121a1e; display: grid; gap: 5px; }
-.craft-affix-item.is-fractured { border-color: #8f7742; background: #1c1911; }
-.craft-affix-item.is-desecrated { border-color: #486e56; background: #121e17; }
-.craft-affix-item.is-mark, .craft-affix-item.is-unrevealed { border-style: dashed; border-color: #4f7b65; }
+.craft-affix-item.is-fractured {
+  border-color: #d4a648;
+  background:
+    repeating-linear-gradient(125deg, transparent 0 14px, rgba(249, 214, 120, .065) 14px 15px),
+    linear-gradient(135deg, rgba(124, 90, 26, .48) 0%, rgba(46, 35, 14, .88) 52%, rgba(26, 20, 11, .96) 100%);
+  box-shadow: inset 3.5px 0 0 #ffd978, inset 0 0 16px rgba(246, 204, 96, .14);
+}
+.craft-affix-item.is-fractured .craft-affix-line { color: #ffe8a6; }
+.craft-affix-item.is-desecrated {
+  border-color: #2f9960;
+  background: linear-gradient(135deg, rgba(16, 68, 42, .52), rgba(11, 24, 18, .94));
+  box-shadow: inset 3px 0 0 #34e68b;
+}
+.craft-affix-item.is-mark, .craft-affix-item.is-unrevealed {
+  border-style: dashed;
+  border-color: #34c77b;
+  background: linear-gradient(135deg, rgba(16, 62, 38, .42), rgba(11, 22, 17, .92));
+  box-shadow: inset 3px 0 0 #34e68b;
+}
 .craft-affix-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .craft-affix-badges { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.affix-tag.is-fractured { color: #f3d285; border-color: #7c6632; }
-.affix-tag.is-desecrated, .affix-tag.is-unrevealed, .affix-tag.is-mark { color: #8fe3b2; border-color: #3b6b51; }
+.affix-tag.is-fractured { background: #3b2c10; border-color: #dfae4b; color: #ffe599; font-weight: 700; }
+.affix-tag.is-fractured::before { content: '◆ '; font-size: .85em; color: #ffd978; }
+.affix-tag.is-desecrated, .affix-tag.is-unrevealed, .affix-tag.is-mark { color: #7ff5b7; border-color: #2ea869; background: #102a1d; }
 .affix-tag.is-warn { color: #f6c090; border-color: #7a5233; }
 .affix-tag.is-muted { color: var(--muted); }
 .craft-affix-range-hint { font-size: .7rem; color: var(--muted); }
@@ -2150,8 +2167,10 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-sim-equip-card[data-rarity="magic"] { border-color: #4b73b5; background: radial-gradient(circle at 18% 0%, rgba(92, 146, 232, .16), transparent 46%), linear-gradient(180deg, #121a26 0%, #0d131a 100%); }
 .craft-sim-equip-card[data-rarity="rare"] { border-color: #a68443; background: radial-gradient(circle at 18% 0%, rgba(232, 195, 110, .14), transparent 46%), linear-gradient(180deg, #1f1b13 0%, #101416 100%); }
 .craft-sim-equip-card.is-verdict-hit { border-color: #7ee3b8; box-shadow: 0 0 0 1px rgba(126, 227, 184, .45), 0 0 26px rgba(98, 214, 164, .34), 0 12px 30px rgba(0, 0, 0, .5); animation: sim-hit-glow 900ms ease-out; }
+.craft-sim-equip-card.is-verdict-hit.is-static { animation: none; }
 .craft-sim-equip-card.is-verdict-complete { border-color: #6f9aaa; box-shadow: 0 0 0 1px rgba(111, 154, 170, .28), 0 10px 24px rgba(0, 0, 0, .45); }
 .craft-sim-equip-card.is-verdict-miss { border-color: #b46a5a; box-shadow: 0 0 0 1px rgba(210, 120, 98, .28), 0 10px 24px rgba(0, 0, 0, .45); animation: sim-miss-shake 340ms ease-out; }
+.craft-sim-equip-card.is-verdict-miss.is-static { animation: none; }
 .craft-sim-equip-card.is-verdict-stopped { border-color: #9e8152; }
 
 /* Metallic wipe / reflection sheen */
@@ -2190,14 +2209,31 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
   border-radius: 7px; border: 1px solid #2b383d; border-left: 3px solid var(--side-edge, #4f6467);
   background: #131b1f; transition: background 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
 }
-.craft-sim-mod.is-fractured { border-color: #7d6733; border-left-color: #e8c36e; background: linear-gradient(135deg, rgba(46, 39, 20, .82), #151713); }
+.craft-sim-mod.is-fractured {
+  border-color: #d4a648;
+  background:
+    repeating-linear-gradient(125deg, transparent 0 14px, rgba(249, 214, 120, .065) 14px 15px),
+    linear-gradient(135deg, rgba(124, 90, 26, .48) 0%, rgba(46, 35, 14, .88) 52%, rgba(26, 20, 11, .96) 100%);
+  box-shadow: inset 3.5px 0 0 #ffd978, inset 0 0 14px rgba(246, 204, 96, .14);
+}
+.craft-sim-mod.is-desecrated {
+  border-color: #2f9960;
+  background: linear-gradient(135deg, rgba(16, 68, 42, .52), rgba(11, 24, 18, .94));
+  box-shadow: inset 3px 0 0 #34e68b;
+}
+.craft-sim-mod.is-unrevealed {
+  border-style: dashed;
+  border-color: #34c77b;
+  background: linear-gradient(135deg, rgba(16, 62, 38, .42), rgba(11, 22, 17, .92));
+  box-shadow: inset 3px 0 0 #34e68b;
+}
 .craft-sim-mod.is-sim-candidate { border-color: #d4b05c; box-shadow: 0 0 0 1px rgba(232, 195, 110, .38), 0 0 12px rgba(232, 195, 110, .2); animation: sim-candidate-pulse 480ms ease-in-out infinite alternate; }
-.craft-sim-mod.is-sim-fracture-reveal { border-color: #f3d279; background: linear-gradient(135deg, rgba(92, 72, 26, .88), rgba(28, 25, 17, .96)); box-shadow: 0 0 16px rgba(243, 210, 121, .35); }
+.craft-sim-mod.is-sim-fracture-reveal { border-color: #f3d279; background: linear-gradient(135deg, rgba(124, 90, 26, .68), rgba(34, 27, 14, .96)); box-shadow: inset 3.5px 0 0 #ffd978, 0 0 18px rgba(243, 210, 121, .38); }
 .craft-sim-mod.is-sim-added-reveal { border-color: #72dca9; background: linear-gradient(135deg, rgba(22, 68, 52, .88), #121f1b); box-shadow: 0 0 14px rgba(114, 220, 169, .3); }
 .craft-sim-mod.is-sim-reroll-reveal { border-color: #7eb8f2; background: linear-gradient(135deg, rgba(25, 52, 86, .85), #131c26); }
 .craft-sim-mod-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .craft-sim-mod-text { font-size: .82rem; line-height: 1.38; color: #e8f1ef; overflow-wrap: anywhere; }
-.craft-sim-mod.is-fractured .craft-sim-mod-text { color: #f6e1a7; }
+.craft-sim-mod.is-fractured .craft-sim-mod-text { color: #ffe8a6; font-weight: 600; }
 .affix-tag.is-sim-cand-tag { color: #f7de9c; border-color: #a98639; background: #2d2512; }
 .affix-tag.is-sim-new-tag { color: #b7ffdf; border-color: #4aa880; background: #143628; }
 .affix-tag.is-sim-reroll-tag { color: #c7e2ff; border-color: #4f86c6; background: #162940; }
@@ -2228,7 +2264,7 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-sim-log-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .craft-sim-log-head strong { font-size: .82rem; color: #c7dfd5; }
 .craft-muted-note { font-size: .72rem; color: var(--muted); }
-.craft-simulation-attempts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; max-height: 410px; overflow-y: auto; padding-right: 3px; scrollbar-width: thin; }
+.craft-simulation-attempts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; align-items: start; align-content: start; max-height: 410px; overflow-y: auto; padding-right: 3px; scrollbar-width: thin; }
 .craft-simulation-attempt { display: grid; gap: 6px; min-width: 0; padding: 9px 10px; border: 1px solid #35403f; border-radius: 8px; background: #12191c; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
 .craft-simulation-attempt:hover { border-color: #6ea795; background: #162224; }
 .craft-simulation-attempt.is-active { border-color: #e8c36e; box-shadow: inset 0 0 0 1px rgba(232, 195, 110, .42); background: #1c1d16; }
@@ -2299,6 +2335,9 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-sim-toggle-card { font-size: .72rem !important; min-height: 24px !important; height: 24px !important; padding: 0 8px !important; }
 .craft-sim-attempt-card-preview { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #344441; }
 .craft-sim-attempt-card-preview .craft-mini-card { max-width: 336px; }
+.craft-sim-attempt-collapse.craft-motion-collapse { margin-top: 0; }
+.craft-sim-row-replay { margin-left: auto; font-size: .68rem !important; min-height: 22px !important; height: 22px !important; padding: 0 7px !important; }
+.craft-simulation-attempt.is-expanded { grid-column: 1 / -1; border-color: #75b89e; background: #152124; }
 
 /* Single-step simulation summary inside history timeline hub */
 .craft-step-hub-sim-badge {
@@ -2648,7 +2687,31 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-mini-mod.is-unchanged { opacity: .88; }
 .craft-mini-mod.is-diff-removed { border-color: #7c3b40; background: #261417; color: #f6b5b0; }
 .craft-mini-mod.is-diff-added { border-color: #35755d; background: #122820; color: #b7f5d9; }
-.craft-mini-mod.is-diff-changed { border-color: #846a34; background: #251e10; color: #f7db98; }
+.craft-mini-mod.is-diff-changed { border-color: #6b5d40; background: #1f1c16; color: #e8d5a8; }
+.craft-mini-mod.is-fractured,
+.craft-mini-mod.is-diff-changed.is-fractured {
+  border-color: #d4a648;
+  background:
+    repeating-linear-gradient(125deg, transparent 0 14px, rgba(249, 214, 120, .065) 14px 15px),
+    linear-gradient(135deg, rgba(124, 90, 26, .48) 0%, rgba(46, 35, 14, .88) 52%, rgba(26, 20, 11, .96) 100%);
+  box-shadow: inset 3.5px 0 0 #ffd978, inset 0 0 16px rgba(246, 204, 96, .14);
+  color: #ffe8a6;
+}
+.craft-mini-mod.is-fractured .craft-mini-mod-text { color: #ffe8a6; font-weight: 600; }
+.craft-mini-mod.is-desecrated,
+.craft-mini-mod.is-diff-added.is-desecrated,
+.craft-mini-mod.is-diff-changed.is-desecrated {
+  border-color: #2f9960;
+  background: linear-gradient(135deg, rgba(16, 68, 42, .52), rgba(11, 24, 18, .94));
+  box-shadow: inset 3px 0 0 #34e68b;
+  color: #a9f9cc;
+}
+.craft-mini-mod.is-unrevealed {
+  border-style: dashed;
+  border-color: #34c77b;
+  background: linear-gradient(135deg, rgba(16, 62, 38, .42), rgba(11, 22, 17, .92));
+  box-shadow: inset 3px 0 0 #34e68b;
+}
 .craft-mini-mod-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .craft-mini-diff-tag { padding: 0 5px; border-radius: 4px; font-size: .65rem; font-weight: 700; white-space: nowrap; }
 .craft-mini-diff-tag.is-removed { background: #4a1e23; color: #ffcac5; border: 1px solid #8f474d; }
@@ -2681,11 +2744,15 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 }
 @media (max-width: 860px) {
   .craft-step-compare-stage { grid-template-columns: minmax(0, 1fr); }
-  .craft-step-hub-arrow { transform: rotate(90deg); height: 22px; }
+  .craft-step-hub-arrow { height: 26px; padding-block: 2px; }
+  .craft-step-hub-arrow span { width: 2px; height: 100%; }
+  .craft-step-hub-arrow span::after { top: auto; bottom: -1px; right: 50%; transform: translateX(50%) rotate(135deg); }
 }
 @media (max-width: 960px) {
   body.nav-expanded .craft-step-compare-stage { grid-template-columns: minmax(0, 1fr); }
-  body.nav-expanded .craft-step-hub-arrow { transform: rotate(90deg); height: 22px; }
+  body.nav-expanded .craft-step-hub-arrow { height: 26px; padding-block: 2px; }
+  body.nav-expanded .craft-step-hub-arrow span { width: 2px; height: 100%; }
+  body.nav-expanded .craft-step-hub-arrow span::after { top: auto; bottom: -1px; right: 50%; transform: translateX(50%) rotate(135deg); }
 }
 
 /* Interactive Material Icons & Equipment-Detail-Style Popover */

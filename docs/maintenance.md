@@ -2,6 +2,19 @@
 
 [开发首页](README.md) · [架构](architecture.md) · [产品约定](product-decisions.md)
 
+## 1.0.1 / PoB2 0.28.0 版本复核
+
+[PoE2 官方公告](https://pathofexile2.com/community/post/24252)确认新增 Enriched Crimson Amulet、Enriched Bloodstone Amulet、Essence of the Sanguar、Bloodbound Essence、Goldshaper、Gatecrasher 与 Zalatl's Ire，并包含 Crossbow 技能、Multitrap、Fire Trap、Shadow Extraction、天赋及机制调整。[官方 1.0.1 热修](https://pathofexile2.com/community/patch-notes)中，Hotfix 1 修正苍白君主词条在双武器组未生效，Hotfix 3 修正苍白君主的号令没有统计武器词条亲和。当前数据复核基于 GGG 天赋树与 PoB2 0.28.0，不从只返回网页框架的官方简中入口推断译名。
+
+- 词库与基础索引更新到 1.0.1。重新检查 PoB2 普通词组、Shield/Buckler 底材、暗金模板、支持宝石、亲和奖励卡、天赋树图集和 19 个剧情永久奖励节点。剧情树回归实测 19 个节点及 15 个选择分支。
+- 补回 68 个盾牌底材，包含 PoB 新增 `Crest Shield`、`Tower Shield`、`Targe` 类；四类盾牌、旧名与既有底材索引一并验证。新项链与四个盾牌底材增加简繁名映射。
+- 让已开放掉落的 Gatecrasher、Goldshaper、Zalatl's Ire 以核准的简繁名称和底材进入市集名称检索。PoB2 尚无这三件暗金的可核验词缀定义，因此不给它们添加推断的词条筛选。
+- 亲和页面简繁译文从各自语言的 97 个卡片读取，使用英文卡片顺序与数量校验关联。Trade2 的 97 组亲和条件使用对应简繁名称，英文定义与稳定官方 ID 绑定。英文“近期每次使用攻击”的 1.0.1 措辞更新后，简繁卡片同步核对。
+- 复用本地已有 PoB2 安装中 `Data/poe2/zh-rCN/items.json`、`zh-rTW/items.json` 的实际内容；新增 `Enriched Bloodstone Amulet`、`Enriched Crimson Amulet` 的中文显示名参考其底材组件名称，英文暂未提供相应中文物品译名。
+- 旧已译装备词缀、宝石、天赋和物品名的汉字丢失会被跨版数据审计阻断。装备、精髓、毁灭、绑定、灵魂、插槽及神射手特殊词池使用共享译文模板并校验每个数值的顺序。仅保留两条地图内部字段和一条 PoE2DB 的不透明 `[1]` 词条标记待核，不将它们伪装成已确认译文。
+
+验收前运行 `node scripts/audit-data.mjs --prepare` 与 `node scripts/revalidate-craft-evidence.mjs 1.0.1 0.28.0`。制作证据以词池、PoB 词缀身份和文件哈希复核，重复运行保持 revision 不变。
+
 ## 重跑一次本地验证
 
 在仓库根使用 PowerShell 和 Node 24。可分段运行。下面的命令不发布、不执行 `--prepare`，也不读取个人配装。

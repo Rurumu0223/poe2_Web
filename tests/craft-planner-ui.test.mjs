@@ -419,8 +419,11 @@ test('free single-roll simulation runs without target selection and commits as o
     assert.equal(resultCard.classList.contains('is-verdict-hit'), false);
     assert.ok(modal.querySelectorAll('.craft-simulation-attempt')[0].classList.contains('is-complete'));
     assert.ok(modal.querySelector('#craft-sim-reroll-free'), 'free mode must offer roll-again button');
-    assert.ok(modal.querySelectorAll('.craft-sim-attempt-card-preview').length >= 1,
-      'hit attempt must display expanded full equipment card');
+    assert.equal(modal.querySelectorAll('.craft-sim-attempt-card-preview').length, 0,
+      'attempts must stay collapsed by default until clicked');
+    await modal.querySelectorAll('.craft-simulation-attempt')[0].trigger('click');
+    assert.equal(modal.querySelectorAll('.craft-sim-attempt-card-preview').length, 1,
+      'clicking attempt row must expand its item card and link left view');
 
     // Confirm and apply into main workbench as Step 1
     await modal.querySelector('#craft-sim-confirm').trigger('click');
@@ -935,7 +938,7 @@ test('Rule v4: directed vs weight_share probability modes and Divine + Blessed i
   assert.equal(rows('is-known').filter(el => el.classList.contains('craft-prob-row')).length, 1);
   assert.match(h.pageEl.querySelector('#craft-preview-box').textContent, /定向必中.*100%/);
 
-  // 2. Rare ring -> Exalted Orb weight_share breakdown + non-certified caveat
+  // 2. The PoB 0.28 ring pool now maps the 1.0.1 rows, so show a weight share while keeping the exact hit chance pending.
   await h.controller.openForItem({ ...routeItem, rarity: 'rare', affixes: [routeItem.affixes[0]] });
   await rows('craft-add-affix')[0].trigger('click');
   const input2 = h.pageEl.querySelector('#craft-target-search');
@@ -946,8 +949,9 @@ test('Rule v4: directed vs weight_share probability modes and Divine + Blessed i
   await target2.trigger('click');
   await route('Exalted_Orb').trigger('click');
   await h.tick();
-  assert.equal(rows('craft-prob-row').filter(el => el.classList.contains('is-weight')).length, 1);
-  assert.match(h.pageEl.querySelector('#craft-preview-box').textContent, /权重占比.*%/);
+  assert.ok(rows('craft-prob-row').some(el => el.classList.contains('is-weight')));
+  assert.ok(rows('craft-prob-row').some(el => el.classList.contains('is-pending')),
+    'the weighted share must not be presented as an exact in-game probability');
 
   // 3. Ruby Ring with Blessed Omen + Divine Orb highlights implicit as target & excludes explicit affix
   await h.pageEl.querySelector('#craft-base-select').trigger('change');
@@ -2407,8 +2411,14 @@ test('simulation playback renders PoE2 result card, fracture diff, candidate hig
     assert.ok(equipCardFinal.classList.contains('is-verdict-hit'), 'final completed card should show hit state');
     assert.ok(simPanel.querySelector('#craft-sim-replay-final'), 'replay final button should appear after finish');
 
-    // Clicking first attempt log card triggers single-attempt replay on left card
+    // Clicking first attempt log card inspects #1 on the left card and expands only #1's card
     await attemptCards[0].trigger('click');
+    assert.equal(simPanel.querySelectorAll('.craft-sim-equip-card')[0].dataset.phase, 'idle');
+    assert.match(simPanel.querySelectorAll('.craft-sim-attempt-badge')[0].textContent, /^#1$/);
+    assert.equal(simPanel.querySelectorAll('.craft-sim-attempt-card-preview').length, 1);
+
+    // Clicking the compact replay button on attempt #1 triggers single-attempt replay on left card
+    await attemptCards[0].querySelectorAll('.craft-sim-row-replay')[0].trigger('click');
     assert.equal(simPanel.querySelectorAll('.craft-sim-equip-card')[0].dataset.phase, 'before');
     assert.match(simPanel.querySelectorAll('.craft-sim-attempt-badge')[0].textContent, /^#1$/);
 
@@ -2437,12 +2447,12 @@ test('simulation playback renders PoE2 result card, fracture diff, candidate hig
   }
 });
 
-test('directed desecration auto-selects sole placeholder and reveal priorities become a three-choice simulation target', async () => {
+test('directed desecration auto-selects a placeholder and blocks reveal simulation without exclusive pool evidence', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-desecrate-auto-'));
   try {
     const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
     const workspace = createCraftWorkspace({ storageDir: dir });
-    const plan = workspace('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 82 } }, ctx);
+    const plan = workspace('start', { item: { baseName: 'Runic Fork', slug: 'Wands', rarity: 'rare', itemLevel: 82 } }, ctx);
 
     const h = createRealHarness(dir);
     h.storage.set('poe2_craft_active_plan_v1', plan.planId);
@@ -2452,7 +2462,7 @@ test('directed desecration auto-selects sole placeholder and reveal priorities b
     const rows = cls => h.pageEl.querySelectorAll('.' + cls);
     await rows('craft-more-methods')[0].trigger('click');
     await h.tick();
-    await rows('craft-action-card').find(b => b.dataset.action === 'Preserved_Collarbone').trigger('click');
+    await rows('craft-action-card').find(b => b.dataset.action === 'Preserved_Jawbone').trigger('click');
     await h.tick();
 
     // Activate Sinistral Necromancy -> sole unrevealed prefix placeholder must auto-select without manual row click
@@ -2500,13 +2510,16 @@ test('directed desecration auto-selects sole placeholder and reveal priorities b
 
     const modal = h.pageEl.querySelector('#craft-simulation-modal');
     assert.equal(modal.hidden, false);
-    assert.equal(modal.querySelector('#craft-sim-confirm').disabled, false);
-    assert.ok(modal.querySelectorAll('.craft-sim-reveal-option').length >= 3, 'three offered options should render in the attempt log');
-    await modal.querySelector('#craft-sim-confirm').trigger('click');
+    assert.equal(modal.querySelector('#craft-sim-confirm').disabled, true);
+    assert.match(modal.textContent, /普通或专属亵渎词池覆盖未完整核实/);
+    assert.equal(modal.querySelectorAll('.craft-sim-reveal-option').length, 0,
+      'unreviewed candidates must not be presented as a complete reveal draw');
+    await modal.querySelector('#craft-sim-close').trigger('click');
     await h.tick();
     assert.equal(modal.hidden, true);
-    assert.match(h.pageEl.querySelector('#craft-step-badge').textContent, /第 2 步/);
-    assert.equal(rows('craft-reveal-affix').length, 0, 'revealed affix should no longer show reveal button');
+    assert.match(h.pageEl.querySelector('#craft-step-badge').textContent, /第 1 步/);
+    assert.match(h.pageEl.querySelector('#craft-item-card').textContent, /未揭示/,
+      'blocked reveal must preserve the unrevealed placeholder in the snapshot');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2719,7 +2732,7 @@ test('craft-motion.css wiring, in-place item card transitions, collapsible impac
   }
 });
 
-test('Iron Ring reveal UI: boss omen pool tags, priority summary board, manual 3-choice + echo reroll, inline errors & simulation tray', async () => {
+test('Iron Ring reveal UI: boss omen tags, priority board, incomplete-pool block and inline errors', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'craft-reveal-ui-full-'));
   try {
     const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
@@ -2770,13 +2783,15 @@ test('Iron Ring reveal UI: boss omen pool tags, priority summary board, manual 3
     assert.equal(rows('craft-outcome-row').filter(r => r.classList.contains('is-priority-1')).length, 1);
     assert.equal(rows('craft-outcome-row').filter(r => r.classList.contains('is-priority-2')).length, 1);
 
-    // Simulation modal displays reveal tray in left playback stage
+    // Iron Ring reveal works with its fully reviewed normal and exclusive pools.
     await rows('craft-simulation-start-btn')[0].trigger('click');
     await h.tick();
     const simModal = h.pageEl.querySelector('#craft-simulation-modal');
     assert.equal(simModal.hidden, false);
+    assert.equal(simModal.querySelector('#craft-sim-confirm').disabled, false,
+      'the simulator may draw from the fully reviewed Iron Ring pool');
     assert.ok(simModal.querySelector('#craft-sim-stage-left').querySelectorAll('.craft-sim-stage-reveal-tray').length === 1,
-      'simulation modal left stage must display 3-choice reveal tray');
+      'simulation modal left stage must display the 3-choice reveal tray');
     assert.ok(simModal.querySelectorAll('.craft-sim-reveal-option').length >= 3);
     await simModal.querySelector('#craft-sim-close').trigger('click');
     await h.tick();
@@ -2795,8 +2810,8 @@ test('Iron Ring reveal UI: boss omen pool tags, priority summary board, manual 3
     await h.tick();
     await rows('craft-manual-reveal-draw')[0].trigger('click');
     await h.tick();
-    assert.equal(rows('craft-manual-reveal-option').length, 3, 'draw must render 3 manual reveal cards');
-    assert.ok(rows('craft-manual-reveal-reroll').length === 1, 'Abyssal Echoes must expose reroll button');
+    assert.equal(rows('craft-manual-reveal-option').length, 3, 'draw must render three distinct reviewed options');
+    assert.ok(rows('craft-manual-reveal-reroll').length === 1, 'Abyssal Echoes must expose one reroll');
 
     await rows('craft-manual-reveal-reroll')[0].trigger('click');
     await h.tick();
@@ -2804,12 +2819,12 @@ test('Iron Ring reveal UI: boss omen pool tags, priority summary board, manual 3
     assert.equal(rows('craft-manual-reveal-reroll').length, 0, 'reroll must be consumed after one use');
     assert.equal(rows('craft-manual-reveal-prev').length, 1, 'discarded first draw must stay inspectable');
 
-    // Toggling omen invalidates stale manual offer
+    // Toggling the omen invalidates the manual offer.
     await echoChip.trigger('click');
     await h.tick();
     assert.equal(rows('craft-manual-reveal-option').length, 0, 'changing omen must clear stale manual offer');
 
-    // Draw again and commit one offered option
+    // Draw again and commit one offered option.
     await rows('craft-manual-reveal-draw')[0].trigger('click');
     await h.tick();
     await rows('craft-manual-reveal-option')[0].trigger('click');
@@ -2839,6 +2854,145 @@ test('Iron Ring reveal UI: boss omen pool tags, priority summary board, manual 3
     await r2('craft-manual-reveal-draw')[0].trigger('click');
     await h2.tick();
     assert.equal(r2('craft-manual-reveal-error').length, 1, 'unmapped base must display inline manual reveal error');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generic card affix FX engine: fractured mini-card distinction, roulette dim, burn collapse, plain & desecrate grow-ltr insert', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'craft-fx-engine-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Paralysing Staff' });
+    const choose = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text)
+      && row.affixType === side)[nth];
+    const templateRows = [
+      choose('Level of all Spell Skills', 'prefix'),
+      choose('maximum Mana', 'prefix'),
+      choose('to Intelligence', 'suffix'),
+      choose('Attribute Requirements', 'suffix'),
+    ];
+    assert.ok(templateRows.every(Boolean));
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', {
+      item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
+      template: templateRows.map(row => ({ id: row.id, values: row.ranges.map(([min]) => min) })),
+    }, ctx);
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    const rows = cls => h.pageEl.querySelectorAll('.' + cls);
+    const waitMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    // 1. Fracturing Orb: starts in roulette dim with theme='fracture', commits with distinct is-fractured mini card on after side only
+    await rows('craft-more-methods')[0].trigger('click');
+    await h.tick();
+    await rows('craft-action-card').find(b => b.dataset.action === 'Fracturing_Orb').trigger('click');
+    await h.tick();
+    const fracBtn = rows('craft-special-editor')[0].children.find(b => /法术技能|Spell/.test(b.textContent));
+    await fracBtn.trigger('click');
+    await h.tick();
+    await rows('craft-simulation-start-btn')[0].trigger('click');
+    await h.tick();
+
+    const simPanel = h.pageEl.querySelector('#craft-simulation-panel');
+    const fracCard = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(fracCard.dataset.phase, 'before');
+    assert.equal(fracCard.dataset.fxStage, 'roulette');
+    assert.equal(fracCard.dataset.fxTheme, 'fracture');
+    assert.ok(fracCard.querySelectorAll('.is-fx-pool-dim').length >= 2, 'roulette stage must dim candidates');
+
+    // Replay final attempt via explicit replay button and confirm reveal stage does NOT put sheen on outer card
+    const attempts = simPanel.querySelectorAll('.craft-simulation-attempt');
+    assert.equal(simPanel.querySelectorAll('.craft-sim-attempt-card-preview').length, 0,
+      'attempts must start collapsed with no auto-expanded right card');
+    await attempts.at(-1).querySelectorAll('.craft-sim-row-replay')[0].trigger('click');
+    await waitMs(700);
+    const impactCard = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(impactCard.dataset.fxStage, 'impact');
+    assert.equal(impactCard.dataset.fxTheme, 'fracture');
+    assert.equal(impactCard.classList.contains('is-sim-sheen'), false, 'outer card sheen belongs to verdict phase, not affix reveal phase');
+    assert.equal(impactCard.querySelectorAll('.is-fx-hit-impact').length, 1);
+    assert.equal(impactCard.querySelectorAll('.is-fx-lock-stamp').length, 1);
+    await waitMs(740);
+    const verdictCard = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(verdictCard.dataset.phase, 'verdict');
+    assert.equal(verdictCard.classList.contains('is-verdict-hit'), true);
+    assert.equal(verdictCard.classList.contains('is-sim-sheen'), true);
+
+    // Single-open accordion & left-card linkage when clicking attempt rows
+    if (attempts.length >= 2) {
+      await attempts[0].trigger('click');
+      assert.equal(simPanel.querySelectorAll('.craft-sim-attempt-card-preview').length, 1);
+      assert.equal(attempts[0].querySelectorAll('.craft-sim-attempt-card-preview').length, 1);
+      assert.match(simPanel.querySelectorAll('.craft-sim-attempt-badge')[0].textContent, new RegExp(`^#${attempts[0].dataset.attemptIndex}$`));
+      await attempts[1].trigger('click');
+      assert.equal(simPanel.querySelectorAll('.craft-sim-attempt-card-preview').length, 1, 'previous attempt card must auto-hide');
+      assert.equal(attempts[0].querySelectorAll('.craft-sim-attempt-card-preview').length, 0);
+      assert.equal(attempts[1].querySelectorAll('.craft-sim-attempt-card-preview').length, 1);
+      assert.match(simPanel.querySelectorAll('.craft-sim-attempt-badge')[0].textContent, new RegExp(`^#${attempts[1].dataset.attemptIndex}$`));
+      await attempts[1].trigger('click');
+      assert.equal(simPanel.querySelectorAll('.craft-sim-attempt-card-preview').length, 0, 'clicking expanded row again collapses it');
+    }
+
+    await simPanel.querySelector('#craft-sim-confirm').trigger('click');
+    await h.tick();
+    const hp = h.pageEl.querySelector('#craft-history-panel');
+    hp.open = true;
+    await hp.trigger('toggle');
+    await h.tick();
+    const beforeCard = hp.querySelectorAll('.craft-mini-card').find(c => c.classList.contains('is-before'));
+    const afterCard = hp.querySelectorAll('.craft-mini-card').find(c => c.classList.contains('is-after'));
+    assert.equal(beforeCard.querySelectorAll('.craft-mini-mod').filter(m => m.classList.contains('is-fractured')).length, 0,
+      'before mini card must not carry is-fractured');
+    assert.equal(afterCard.querySelectorAll('.craft-mini-mod').filter(m => m.classList.contains('is-fractured')).length, 1,
+      'after mini card must carry distinct is-fractured class');
+
+    // 2. Chaos Orb (remove + add): roulette(burn) -> burn slot -> insert(plain) grow-ltr
+    await rows('craft-action-card').find(b => b.dataset.action === 'Chaos_Orb').trigger('click');
+    await h.tick();
+    await h.tick();
+    await rows('craft-simulation-start-btn')[0].trigger('click');
+    await h.tick();
+
+    const chaosRoulette = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(chaosRoulette.dataset.fxStage, 'roulette');
+    assert.equal(chaosRoulette.dataset.fxTheme, 'burn');
+    await waitMs(660);
+    const chaosBurn = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(chaosBurn.dataset.fxStage, 'burn');
+    assert.equal(chaosBurn.dataset.fxTheme, 'burn');
+    assert.equal(chaosBurn.querySelectorAll('.craft-fx-burn-slot').length, 1);
+    assert.equal(chaosBurn.querySelectorAll('.is-fx-burning').length, 1);
+    await waitMs(640);
+    const chaosInsert = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(chaosInsert.dataset.fxStage, 'insert');
+    assert.equal(chaosInsert.dataset.fxTheme, 'plain');
+    assert.equal(chaosInsert.querySelectorAll('.craft-fx-insert-slot').length, 1);
+    assert.equal(chaosInsert.querySelectorAll('.is-fx-grow-ltr').length, 1);
+    await simPanel.querySelector('#craft-sim-close').trigger('click');
+    await h.tick();
+
+    // 3. Desecration: insert stage uses polluted green theme='desecrate'
+    await rows('craft-action-card').find(b => b.dataset.action === 'Preserved_Jawbone').trigger('click');
+    await h.tick();
+    await rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Sinistral_Necromancy').trigger('click');
+    await h.tick();
+    await h.tick();
+    await rows('craft-simulation-start-btn')[0].trigger('click');
+    await h.tick();
+    const desPrep = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(desPrep.dataset.phase, 'before');
+    assert.equal(desPrep.dataset.fxTheme, 'desecrate');
+    await waitMs(360);
+    const desInsert = simPanel.querySelectorAll('.craft-sim-equip-card')[0];
+    assert.equal(desInsert.dataset.fxStage, 'insert');
+    assert.equal(desInsert.dataset.fxTheme, 'desecrate');
+    assert.equal(desInsert.querySelectorAll('.is-fx-grow-ltr').length, 1);
+    await h.controller.setVisible(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

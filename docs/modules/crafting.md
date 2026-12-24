@@ -166,13 +166,13 @@ state = call('redo', ref(state));
 
 ## 证据与回归
 
-[内置证据](../../scripts/craft-evidence.json)来自 1.0.0C 修订 5、PoB2 0.26.0 的离线比对。保留输入指纹、95 种材料身份、51 类中的 1,660 组关系和锻铁戒指专属候选。运行时只读取仓库内文件。复核新数据后，可将包含 `materials, relations, ironRingDesecratedExclusive` 的候选导出交给 [编译脚本](../../scripts/compile-craft-evidence.mjs)，运行 `node scripts/compile-craft-evidence.mjs <候选文件>` 更新证据。脚本会检查源指纹、部位、词族、位置、等级和英文定义。证据随本体分发。
+[内置证据](../../scripts/craft-evidence.json)已复核到 PoE2 1.0.1 和 PoB2 `0.27.0+dev.fe64d19f4060`，修订 6。保留输入指纹、95 种材料身份、51 类中的 1,660 组关系和锻铁戒指专属候选。运行时只读取仓库内文件。可用[证据复核脚本](../../scripts/revalidate-craft-evidence.mjs)核对现有制作证据是否仍匹配当前编年史与 PoB2 的来源身份，再用[编译脚本](../../scripts/compile-craft-evidence.mjs)更新经过人工审查的候选。证据随本体分发。
 
 强化精华的 90 组防御模板已按底材解析实际生效的分量，要求分类、词族、位置、等级与区间对应到唯一的普通词及其 PoB 记录。力量鞋显示护甲，敏智鞋显示闪避和能量护盾。永恒精华的 151 组材料与底材关系按力、敏、智展开为 453 个分支，按位置、等级、互斥组及实际英文定义核对 PoB。定向属性可跨越普通权重限制。缺简繁译文时回退英文。
 
 本次 1,660 组材料与底材关系展开为 2,012 个结果分支，含深渊印记的两种位置。1,992 个有对应的 PoB 词缀与互斥组，其余 20 个待核，包括 7 组胸甲谵妄精华的随机核心天赋、1 组权杖适性合金和 12 组新增的陷阱材料。陷阱目前无可核对的具体底材，32 种材料均不开放执行。该统计只衡量结果身份。实际可用性还要检查底材、稀有度、槽位、已有词和物品状态。
 
-运行 `node scripts/compile-craft-groups.mjs` 可重建[内置普通词组](../../scripts/craft-normal-groups.json.gz)，可在命令末尾给出包含 `PoE2/Data` 的引擎目录或设置 `POB2_ENGINE_DIR`。[普通词缀组编译器](../../scripts/compile-craft-groups.mjs)读取 `ModItem.lua`、`ModJewel.lua` 和 `Bases/*.lua`，按位置、词缀名、英文定义、等级及底材标签首个匹配权重筛选唯一记录。本版 8,006 条正权重记录中 7,857 条已关联，余下 149 条属于缺少具体底材的 `Traps`。普通池没有模拟所有特殊标签和局部权重倍率。
+运行 `node scripts/compile-craft-groups.mjs` 可重建[内置普通词组](../../scripts/craft-normal-groups.json.gz)，可在命令末尾给出包含 `PoE2/Data` 的引擎目录或设置 `POB2_ENGINE_DIR`。[普通词缀组编译器](../../scripts/compile-craft-groups.mjs)读取 `ModItem.lua`、`ModJewel.lua` 和 `Bases/*.lua`，按位置、词缀名、英文定义、等级及底材标签首个匹配权重筛选唯一记录。1.0.1 数据共 8,008 条正权重记录，7,857 条已关联，151 条待核，分布在权杖 2 条和陷阱 149 条。PoB2 0.28.0 新增的 22 个互斥组记录补齐了项链 6 条和戒指 16 条，戒指亵渎揭示现可用完整的普通与专属候选池进行三选一模拟。权杖待核两条与陷阱缺少具体底材的 149 条仍不允许生成概率模拟。普通池没有模拟所有特殊标签和局部权重倍率。
 
 PoB 互斥组和编年史词族分别保存。同族或同一已知 PoB 组都拦截。只有跨来源键名重合时保留待核。立项时的离线比对及未建模机制详见[制作设计](../crafting-currency-design.md)。
 

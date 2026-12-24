@@ -266,6 +266,50 @@ export function auditL10nFiles(files, { treeBytes, treeBytesByVersion, previousF
       changed: [...newKeys].filter(key => oldKeys.has(key) && JSON.stringify(previous.links[key]) !== JSON.stringify(links.links[key])) };
     if (report.changes.removed.length) warning('coverage-loss', TRADE_LINKS_FILE, `${report.changes.removed.length} 个旧关联已失效并退出匹配`);
   }
+  if (previousFiles?.has(MODS_FILE)) {
+    const previousMods = decodeDataFile(MODS_FILE, previousFiles.get(MODS_FILE));
+    const cleanName = value => String(value ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    const affixIdentity = (slug, pool, row) => JSON.stringify([slug, pool, row.g ?? null, row.l ?? null,
+      row.f ?? [], cleanName(row.n) || row.h || '']);
+    const currentAffixes = new Map();
+    for (const [slug, pools] of Object.entries(mods.classes ?? {})) for (const [pool, rows] of Object.entries(pools ?? {})) {
+      for (const row of rows ?? []) {
+        const key = affixIdentity(slug, pool, row);
+        if (!currentAffixes.has(key)) currentAffixes.set(key, []);
+        currentAffixes.get(key).push(row);
+      }
+    }
+    const hasHan = value => /\p{Script=Han}/u.test(cleanName(value));
+    const lost = (before, after) => Boolean(before && (!cleanName(after) || (hasHan(before) && !hasHan(after))));
+    const checkLocale = (before, after, location, fields) => {
+      if (!after) return;
+      for (const field of fields) if (lost(before[field], after[field])) {
+        error('locale-regression', location, `更新后丢失已有${field.startsWith('tw') ? '繁体' : '简体'}译文`);
+      }
+    };
+    for (const [slug, pools] of Object.entries(previousMods.classes ?? {})) for (const [pool, rows] of Object.entries(pools ?? {})) {
+      for (const row of rows ?? []) {
+        const matches = currentAffixes.get(affixIdentity(slug, pool, row));
+        if (!matches?.length) continue;
+        const i = matches.findIndex(r => r.en === row.en);
+        const [next] = matches.splice(i === -1 ? 0 : i, 1);
+        checkLocale(row, next, `${slug}/${pool}/${cleanName(row.n) || row.en}`, ['cn', 'tw', 'cnName', 'twName']);
+      }
+    }
+    const currentByKind = Object.fromEntries(['gems', 'passives'].map(kind => [kind,
+      new Map(Object.entries(mods[kind] ?? {}).map(([name, row]) => [row.s || name, row]))]));
+    for (const kind of ['gems', 'passives']) for (const [name, row] of Object.entries(previousMods[kind] ?? {})) {
+      checkLocale(row, currentByKind[kind].get(row.s || name), `${kind}/${name}`, ['cn', 'tw']);
+    }
+    for (const [slug, row] of Object.entries(previousMods.items ?? {})) {
+      const next = mods.items?.[slug];
+      for (const lang of ['cn', 'tw']) for (const field of ['name', 'base']) {
+        if (lost(row?.[lang]?.[field], next?.[lang]?.[field])) {
+          error('locale-regression', `items/${slug}`, `更新后丢失已有${lang === 'tw' ? '繁体' : '简体'}物品${field === 'name' ? '名称' : '底材'}译文`);
+        }
+      }
+    }
+  }
   for (const [slug, failure] of Object.entries(mods.syncStatus?.retained ?? {})) warning('retained-source', slug, `沿用旧词池 ${failure.message}`);
   report.ok = report.errors.length === 0;
   return report;

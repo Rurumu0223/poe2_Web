@@ -2,13 +2,20 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { encyclopediaEntry, searchEncyclopedia } from '../encyclopedia.mjs';
-import { gemEffects, parseGemCard } from '../encyclopedia-effects.mjs';
+import { gemEffects, parseAffinityCards, parseGemCard } from '../encyclopedia-effects.mjs';
 import { craftCatalog } from '../craft-catalog.mjs';
 import { craftPoolSource } from '../mod-affixes.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
 const search = (type, query = '', offset = 0) => searchEncyclopedia(ctx, { type, query, offset, limit: 100 });
 const detail = (id, opts) => encyclopediaEntry(ctx, id, opts);
+
+test('affinity pages parse Simplified and Traditional branch labels directly', () => {
+  const page = '<div class="flex-grow-1 ms-2">低階熔火親和<div><span class="text-secondary">Tag:</span> 火焰</div>'
+    + '<div><span class="text-secondary">1:</span> 火焰傷害增加 10%</div></div></div></div>';
+  const rows = parseAffinityCards(page, 'tw');
+  assert.deepEqual(rows['低階熔火親和'], { tag: '火焰', rewards: ['火焰傷害增加 10%'] });
+});
 
 test('skill effects preserve subskills, quality and separate raw PoB properties even without the engine', async () => {
   const { items: [fireball] } = await search('skill', '火球 Fireball');
@@ -114,7 +121,7 @@ test('affinities retain every independent option and exact reward thresholds in 
 test('weight lookup indexes all sources and keeps missing and marker-only weights out of probabilities', async () => {
   const all = await search('weights');
   assert.equal(all.count, 81);
-  assert.equal(all.items.reduce((sum, row) => sum + row.count, 0), 24282);
+  assert.equal(all.items.reduce((sum, row) => sum + row.count, 0), 24457);
   assert.ok(all.items.every(item => !item.pools && !item.poolIndex));
   const query = await search('weights', '戒指 火焰抗性');
   assert.equal(query.items[0].id, 'weights:Rings');

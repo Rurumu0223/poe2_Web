@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { auditL10nFiles, auditOfficialTradeStats, decodeDataFile } from '../data-audit.mjs';
 import { affixLinkKey, applyReviewedTranslations, buildTradeAffixLinks, decodeReviewedMappings, hashData } from '../trade-affix-links.mjs';
 import { activeL10nDir, activateL10nFiles, L10N_FILES, MODS_FILE, REVIEWED_MAPPINGS_FILE, TRADE_LINKS_FILE, TRADE_MAPPING_FILE } from '../l10n-store.mjs';
 import { auditTradeRoundTrips, readAuditFiles } from '../scripts/audit-data.mjs';
-import { mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.mjs';
+import { applyReviewedUniqueDisplayNames, mergeTriLingualPassives, syncL10nToDir } from '../scripts/sync-poe2db.mjs';
 import { getLocalPackageVersions, startUpdateJob } from '../updater.mjs';
 import { buildBasesIndex } from '../scripts/build-bases-index.mjs';
 import { buildUniquesIndex } from '../scripts/build-uniques-index.mjs';
@@ -20,6 +20,7 @@ import { enrichItemAffixes, enumerateClassAffixes } from '../mod-affixes.mjs';
 import { buildTradeDraftFromGem, buildTradeDraftFromItem, compileTradeLink, getSnapshotHydrationContext, getTradeUniqueTemplate, queryTradeBases, searchTradeUniques } from '../trade-search.mjs';
 import { parseModifierLine } from '../modifier-ledger.mjs';
 import { signTestRelease, testReleasePublicKey } from './fixtures/release-signing.mjs';
+import { sourceNames, sourceSlug } from '../item-effects.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const files = await readAuditFiles(join(root, 'l10n'));
@@ -53,6 +54,23 @@ test('overlapping passive catalogs keep the most specific kind regardless of fet
   assert.deepEqual(mergeTriLingualPassives([ascendancy, notable]), {
     'Shared Node': { s: 'Shared_Node', k: 'ascendancy', cn: '共享节点' },
   });
+  const currentNotables = mergeTriLingualPassives([{
+    kind: 'notable',
+    us: new Map([
+      ['Explosives_Expert', 'Explosives Expert'],
+      ['Infinite_Incantation', 'Infinite Incantation'],
+      ['Harmony_of_Elements', 'Harmony of Elements'],
+    ]),
+    tw: new Map(),
+    cn: new Map([
+      ['Explosives_Expert', '普洛斯彼罗契约'],
+      ['Infinite_Incantation', '施法速度核心'],
+      ['Harmony_of_Elements', '元素核心'],
+    ]),
+  }]);
+  assert.deepEqual(currentNotables['Explosives Expert'], { s: 'Explosives_Expert', k: 'notable', tw: '爆破專家', cn: '爆破专家' });
+  assert.deepEqual(currentNotables['Infinite Incantation'], { s: 'Infinite_Incantation', k: 'notable', tw: '無盡咒語', cn: '无尽咒语' });
+  assert.deepEqual(currentNotables['Harmony of Elements'], { s: 'Harmony_of_Elements', k: 'notable', tw: '元素和諧', cn: '元素和谐' });
 });
 
 test('reviewed current IDs preserve historical PoB2 wording and use the latest jewel bounds', () => {
@@ -113,6 +131,33 @@ test('stable gem identities follow renamed official options and reused passive I
   assert.equal(links.passives['44765'].name, 'Distracting Presence');
   assert.equal(links.passives['44765'].tradeOptionIds, undefined);
   assert.ok(links.passives['63579'].tradeOptionIds.includes('enchant.stat_2954116742|44765'));
+});
+
+test('1.0.1 essence names keep simplified and traditional Chinese distinct when PoE2DB omits CN names', () => {
+  const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  for (const [classSlug, materialSlug, expected] of [
+    ['Traps', 'Bloodbound_Essence', { en: 'Bloodbound Essence', cn: '血缚精髓', tw: '血縛精髓' }],
+    ['Wands', 'Essence_of_the_Sanguar', { en: 'Essence of the Sanguar', cn: '桑古尔精髓', tw: '桑古爾精髓' }],
+  ]) {
+    const row = mods.classes[classSlug].perfect_essence.find(entry => sourceSlug(entry) === materialSlug);
+    assert.ok(row, classSlug + '/' + materialSlug);
+    assert.deepEqual(sourceNames(row), expected);
+  }
+});
+
+test('1.0.1 encyclopedia cards use PoB2 0.28 and retain complete localized offline gem effects', () => {
+  const snapshot = JSON.parse(gunzipSync(readFileSync(join(root, 'scripts', 'encyclopedia-effects.json.gz'))));
+  assert.equal(snapshot.patch, '1.0.1');
+  assert.equal(snapshot.engineVersion, '0.28.0');
+  assert.equal(Object.keys(snapshot.engineCards).length, 1244);
+  for (const slug of ['Fireball', 'Abiding_Hex']) {
+    const card = snapshot.gems[slug];
+    assert.ok(card?.cards?.cn?.sections?.length && card.cards.tw.sections.length && card.cards.en.sections.length, slug);
+    assert.equal(card.cards.cn.sections.length, card.cards.en.sections.length);
+    assert.equal(card.cards.tw.sections.length, card.cards.en.sections.length);
+  }
+  assert.match(snapshot.affinities['Grants Greater Assault Affinity'].cn.rewards[4], /攻击速度/);
+  assert.match(snapshot.affinities['Grants Greater Assault Affinity'].tw.rewards[4], /攻擊速度/);
 });
 
 test('PoB2 0.27 unique versions can coexist with selectable variants and legacy base tags', async t => {
@@ -238,6 +283,117 @@ test('catalog overrides require patch, slug and English identity and fail audit 
   idx.uniques.find(item => item.n === 'Windripper').b = 'Double Limb Bow';
   bad.set('uniques-index.json.gz', gzipSync(JSON.stringify(idx)));
   assert.ok(audit(bad).errors.some(error => error.code === 'item-catalog-unique'));
+});
+
+test('reviewed gem translations fill missing locales only for the exact gem identity', () => {
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  assert.equal(mods.gems['Cloak of Darkness'].cn, '黑暗斗篷');
+  const missingLocaleMods = {
+    ...mods,
+    gems: { ...mods.gems, 'Cloak of Darkness': { ...mods.gems['Cloak of Darkness'], tw: undefined } },
+  };
+  const translated = applyReviewedTranslations(missingLocaleMods, reviewed);
+  assert.equal(translated.gems['Cloak of Darkness'].tw, '黑暗斗篷');
+  assert.equal(missingLocaleMods.gems['Cloak of Darkness'].tw, undefined, 'applying a reviewed locale must not mutate the source snapshot');
+  missingLocaleMods.gems['Cloak of Darkness'].tw = '原始譯文';
+  assert.equal(applyReviewedTranslations(missingLocaleMods, reviewed).gems['Cloak of Darkness'].tw, '原始譯文');
+  delete missingLocaleMods.gems['Cloak of Darkness'].tw;
+  const changed = {
+    ...missingLocaleMods,
+    gems: { ...missingLocaleMods.gems, 'Cloak of Darkness': { ...missingLocaleMods.gems['Cloak of Darkness'], s: 'Changed_Internal_Name' } },
+  };
+  assert.equal(applyReviewedTranslations(changed, reviewed).gems['Cloak of Darkness'].tw, undefined,
+    'a stale translation must not apply when the source identity changes');
+});
+
+test('reviewed shared templates fill repeated missing essence translations without changing numeric ranges', () => {
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  const translated = applyReviewedTranslations(mods, reviewed);
+  const source = '(27-42)% increased Armour, Evasion and Energy Shield';
+  const missingMods = structuredClone(mods);
+  const missing = Object.values(missingMods.classes).flatMap(pools => pools.essence ?? [])
+    .filter(row => row.en === source);
+  for (const row of missing) {
+    delete row.cn;
+    delete row.tw;
+  }
+  const completed = Object.values(applyReviewedTranslations(missingMods, reviewed).classes)
+    .flatMap(pools => pools.essence ?? []).filter(row => row.en === source);
+  assert.equal(missing.length, 180);
+  assert.equal(completed.length, 180);
+  assert.ok(completed.every(row => row.cn === '护甲、闪避值和能量护盾提高 (27-42)%'
+    && row.tw === '護甲、閃避值和能量護盾提高 (27-42)%'));
+  const currentTranslations = Object.values(translated.classes).flatMap(pools => pools.essence ?? [])
+    .filter(row => row.en === source);
+  assert.ok(currentTranslations.every(row => row.cn && row.tw), 'current Chinese locales must remain available');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(completed[0].cn.match(/\(\d+-\d+\)/)?.[0])),
+    '(27-42)',
+    'the translation must preserve the exact source roll range',
+  );
+});
+
+test('1.0.1 special modifier pools retain reviewed locales and only expose two documented unresolved labels', () => {
+  const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
+  const mods = applyReviewedTranslations(decodeDataFile(MODS_FILE, files.get(MODS_FILE)), reviewed);
+  const missing = new Map();
+  for (const pools of Object.values(mods.classes)) for (const [pool, records] of Object.entries(pools)) {
+    for (const row of records) if (!row.cn || !row.tw) missing.set(JSON.stringify([pool, row.en]), [pool, row.en]);
+  }
+  assert.deepEqual([...missing.values()].sort(([a], [b]) => a.localeCompare(b)), [
+    ['desecrated', 'map map item drop chance +% final from map [20]\nmap pack size +% final from map [22]'],
+    ['desecrated', 'map map item drop chance +% final from map [25]\nmap number of rare packs +% [50]'],
+    ['socketable', 'companions gain onslaught when you parry [1]'],
+  ].sort(([a], [b]) => a.localeCompare(b)));
+  const soul = Object.values(mods.classes).flatMap(pools => pools.soul ?? []);
+  assert.ok(soul.every(row => row.cn && row.tw), 'all 84 soul-pool rows use verified templates');
+  const bases = decodeDataFile('bases-index.json.gz', files.get('bases-index.json.gz'));
+  assert.equal(bases.bases.find(row => row.n === 'Enriched Bloodstone Amulet')?.cn, '浓郁血岩项链');
+  assert.equal(bases.bases.find(row => row.n === 'Enriched Bloodstone Amulet')?.tw, '濃郁血石護身符');
+});
+
+test('1.0.1 drop-enabled uniques have translated name and base searches without fabricated modifiers', () => {
+  const index = decodeDataFile('uniques-index.json.gz', files.get('uniques-index.json.gz'));
+  for (const [name, cn, tw] of [
+    ['Gatecrasher', '破门者', '破門者'],
+    ['Goldshaper', '塑金者', '塑金者'],
+    ["Zalatl's Ire", '扎拉迪之怒', '札爾特之怒'],
+  ]) {
+    const row = index.uniques.find(item => item.n === name);
+    assert.ok(row, name);
+    assert.equal(row.cn, cn);
+    assert.equal(row.tw, tw);
+    assert.ok(row.bcn && row.btw);
+    assert.deepEqual(row.exp, [], 'PoB2 has no verified explicit-mod definitions for this new unique');
+  }
+});
+
+test('1.0.1 Anoint in Blood keeps its reviewed bilingual unique name after item sync', () => {
+  const current = decodeDataFile(MODS_FILE, files.get(MODS_FILE)).items.Anoint_in_Blood;
+  assert.equal(current.cn.name, '鲜血祝圣');
+  assert.equal(current.tw.name, '鮮血祝聖');
+  const synced = applyReviewedUniqueDisplayNames({
+    Anoint_in_Blood: { en: { name: 'Anoint in Blood', base: 'Irradiated Tablet' },
+      tw: { name: '鮮血祝聖', base: '輻照碑牌' }, cn: { name: 'Anoint in Blood', base: '能量辐照石板' } },
+  });
+  assert.equal(synced.Anoint_in_Blood.tw.name, '鮮血祝聖');
+  assert.equal(synced.Anoint_in_Blood.cn.name, '鲜血祝圣');
+  assert.equal(synced.Anoint_in_Blood.cn.base, '能量辐照石板');
+});
+
+test('l10n update audit rejects loss of existing affix and gem translations', () => {
+  const candidate = new Map(files);
+  const mods = decodeDataFile(MODS_FILE, files.get(MODS_FILE));
+  const normal = mods.classes.Rings.normal.find(row => row.cn && row.tw);
+  assert.ok(normal);
+  normal.tw = normal.en;
+  delete mods.gems['Cloak of Darkness'].cn;
+  candidate.set(MODS_FILE, gzipSync(JSON.stringify(mods)));
+  const report = auditL10nFiles(candidate, { treeBytes, previousFiles: files });
+  assert.ok(report.errors.filter(row => row.code === 'locale-regression').length >= 2,
+    'both removed locales must be reported as update-blocking regressions');
 });
 
 test('reduced Readied penalty on desecrated swords stays out of positive Trade2 searches', () => {

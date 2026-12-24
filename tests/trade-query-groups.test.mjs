@@ -23,6 +23,12 @@ const fire = stat('fire resistance', '#% to Fire Resistance');
 const cold = stat('cold resistance', '#% to Cold Resistance');
 const speed = stat('movement speed', '#% increased Movement Speed');
 
+test("all PoE2DB affinity Trade2 rows have localized names", () => {
+  const { items } = searchTradeStats(ctx, { query: '熔火亲和' });
+  assert.equal(items.filter(row => ['Grants Lesser Molten Affinity', 'Grants Moderate Molten Affinity', 'Grants Greater Molten Affinity'].includes(row.texts.en)).length, 3);
+  assert.ok(items.some(row => row.texts.cn === '赋予高阶熔火亲和词缀' && row.texts.tw === '賦予高階熔火親和詞綴'));
+});
+
 test('weighted previews, raw query and URL share precise mixed groups', () => {
   for (const type of ['weight', 'weight2']) {
     const input = { ...spec, statGroupType: type, weightMin: 0, weightMax: 90.125,
@@ -232,8 +238,10 @@ test('official 1_0 tree uses the matching sprite atlases and connection-based ed
   ]);
   assert.ok(tree.nodes.length > 4500);
   assert.ok(tree.edges.length > 5500);
-  assert.ok(tree.nodes.every(node => Array.isArray(node.icon) && node.icon.length === 5));
-  assert.ok(tree.nodes.some(node => node.id === 4 && node.icon[1] === 884 && node.icon[2] === 68));
+  assert.ok(tree.nodes.every(node => node.isQuestReward || (Array.isArray(node.icon) && node.icon.length === 5)));
+  assert.ok(tree.nodes.filter(node => node.isQuestReward).every(node => node.icon === undefined),
+    'quest rewards use their dedicated fallback badge when the atlas has no passive sprite');
+  assert.ok(tree.nodes.some(node => node.id === 4 && node.icon[1] === 952 && node.icon[2] === 68));
   for (const id of [44765, 56265]) {
     const node = nodeDetails(tree, tree.nodes.find(n => n.id === id), id, 'en');
     assert.equal(node.treeVersion, '1_0');

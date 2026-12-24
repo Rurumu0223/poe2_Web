@@ -70,4 +70,4 @@ SmartScreen 还会评估下载信誉，安全软件也有独立的检测规则�
 
 当前和参照配装槽保存在本机 PoB2 运行目录。仓库包含网页代码和天赋静态资源，装备与技能图标缓存在本机的 `.art-cache/`。
 
-天赋坐标和图标按 PoB2 天赋树版本配对，资源包保留 `0_5` 旧版并新增 `1_0`。`1_0` 使用 GGG 2026-12-11 导出提交 `73854d1`，装备与技能图标索引来自 PoE2DB。[GGG 1.0.0 preview 天赋树导出](https://github.com/grindinggear/poe2-skilltree-export/commit/73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18) [PoE2DB](https://poe2db.tw/)
+天赋坐标和图标按 PoB2 天赋树版本配对，资源包保留 `0_5` 旧版并新增 `1_0`。`1_0` 使用 GGG 2026-12-23 导出提交 `1a72b08`，装备与技能图标索引来自 PoE2DB。[GGG 1.0.1 天赋树导出](https://github.com/grindinggear/poe2-skilltree-export/commit/1a72b08b75823aae3110523a81f164a99511e7e7) [PoE2DB](https://poe2db.tw/)

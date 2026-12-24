@@ -22,7 +22,12 @@ export function sourceNames(row) {
     .replace(/&amp;/g, '&').trim();
   const en = clean(row.n ?? row.name);
   const tw = clean(row.twName);
-  return { en, tw: tw || en, cn: clean(row.cnName) || tw || en };
+  const cn = clean(row.cnName) || tw || en;
+  const reviewed = {
+    Bloodbound_Essence: { cn: '血缚精髓', tw: '血縛精髓' },
+    Essence_of_the_Sanguar: { cn: '桑古尔精髓', tw: '桑古爾精髓' },
+  }[sourceSlug(row)];
+  return { en, tw: reviewed?.tw || tw || en, cn: reviewed?.cn || cn };
 }
 
 export function sourceSlug(row) {

@@ -6,11 +6,13 @@ import { translatePassiveNode } from './l10n.mjs';
 import { getVerifiedFourDomainLinks, PASSIVE_TREE_VERSIONS as treeAssetVersions } from './trade-affix-links.mjs';
 import { activeAssetsDir } from './assets-store.mjs';
 import { allocatedPassiveIds } from './dist/passive-data.js';
+import { campaignRewardNodeIds } from './dist/campaign-rewards.js';
 
 const cache = new Map();
 const translatedNodeCache = new Map();
 const officialExportCache = new Map();
 const treeAtlasFiles = ['skills.webp', 'mastery-effect-active.webp', 'frame.webp'];
+const campaignRewardNodeIdSet = new Set(campaignRewardNodeIds);
 export const treeAtlases = treeAssetVersions.flatMap(version =>
   treeAtlasFiles.map(file => `/tree/${version}/${file}`));
 
@@ -177,6 +179,8 @@ function buildOfficialTree(source, tree, version, { includeLocked = false, quest
         ...(effectiveNode.isKeystone ? { isKeystone: true } : {}),
         ...(effectiveNode.isNotable ? { isNotable: true } : {}),
         ...(effectiveNode.isJewelSocket ? { isJewelSocket: true } : {}),
+        ...(effectiveNode.isQuestReward || (version === '1_0' && effectiveNode.isFree
+          && effectiveNode.id?.startsWith?.('QuestFlagRewardPassive') && campaignRewardNodeIdSet.has(node.skill)) ? { isQuestReward: true } : {}),
         ...(Array.isArray(effectiveNode.recipe) && effectiveNode.recipe.length ? { recipe: effectiveNode.recipe } : {}),
         ...(effectiveNode.unlockConstraint ? { unlockConstraint: effectiveNode.unlockConstraint } : {}),
       };

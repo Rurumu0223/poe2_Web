@@ -52,8 +52,13 @@ test('catalog round trips all directed class/material branches, including duplic
   let rows = 0, pairs = 0;
   for (const slug of classes) {
     const catalog = craftCatalog(ctx, { slug });
-    pairs += catalog.directed.size;
     for (const { id, results, metadata } of catalog.directed.values()) {
+      if (!materials[id]) {
+        assert.equal(metadata, null);
+        assert.ok(results.every(row => row.pending), id + ' must remain unavailable until its PoB source is reviewed');
+        continue;
+      }
+      pairs++;
       unique.add(id);
       assert.equal(metadata, materials[id].metadata);
       for (const row of results) {
@@ -72,16 +77,20 @@ test('catalog round trips all directed class/material branches, including duplic
       }
     }
   }
+  assert.deepEqual([...new Set([...classes].flatMap(slug => [...craftCatalog(ctx, { slug }).directed.keys()]
+    .filter(id => !materials[id])))].sort(), ['Bloodbound_Essence', 'Essence_of_the_Sanguar']);
   assert.deepEqual([classes.size, unique.size, pairs, rows], [51, 95, 1660, 2483]);
   assert.deepEqual([defences, attributes], [90, 453]);
   assert.deepEqual(unresolved, { Essence_of_Delirium: 7, Adaptive_Alloy: 1, traps: 12 });
   let mapped = 0, missing = 0;
+  const pendingByClass = {};
   for (const slug of [...classes, 'Ruby', 'Sapphire', 'Emerald', 'Diamond']) {
     const catalog = craftCatalog(ctx, { slug });
     for (const row of catalog.normal) {
       if (row.pending) {
-        assert.equal(slug, 'Traps');
-        assert.equal(catalog.bases.length, 0);
+        pendingByClass[slug] = (pendingByClass[slug] ?? 0) + 1;
+        if (slug === 'Traps') assert.equal(catalog.bases.length, 0);
+        else assert.ok(catalog.bases.length > 0);
         missing++;
       } else {
         assert.ok(row.pobGroup && row.pobModId, slug + ' ' + row.id);
@@ -89,11 +98,12 @@ test('catalog round trips all directed class/material branches, including duplic
       }
     }
   }
-  assert.deepEqual([mapped, missing], [7857, 149]);
+  assert.deepEqual([mapped, missing], [7857, 151]);
+  assert.deepEqual(pendingByClass, { Sceptres: 2, Traps: 149 });
   assert.equal(summary.sourceRows, rows);
   const sceptre = craftCatalog(ctx, { slug: 'Sceptres' });
   assert.match(sceptre.directed.get('Adaptive_Alloy').results[0].pending, /权杖/);
-  assert.equal(start({ slug: 'Traps' }).call('actions').directed.pending, 32);
+  assert.equal(start({ slug: 'Traps' }).call('actions').directed.pending, 33);
   assert.throws(() => start({ ...ring, slug: shoes.slug }), expectStatus(400));
 });
 
@@ -334,16 +344,18 @@ test('ring weights match the reviewed base pool and tiered currency uses its min
   const p = start({ ...rare, affixes: [] });
   const query = { family: 'IncreasedLife', availableOnly: true };
   const bundles = [
-    [{}, 203, 156605],
-    [{ omen: 'Omen_of_Sinistral_Exaltation' }, 100, 69500],
+    [{}, 203, 0, 156605],
+    [{ omen: 'Omen_of_Sinistral_Exaltation' }, 100, 0, 69500],
   ];
-  for (const [selection, count, weight] of bundles) {
+  for (const [selection, count, pendingCount, totalWeight] of bundles) {
     const outcome = p.outcomes('Exalted_Orb', selection, query).options.find(row => row.ranges[0][0] === 80);
     const [branch] = outcome.chance.branches;
     assert.equal(branch.candidateCount, count);
-    assert.equal(branch.totalWeight, weight);
+    assert.equal(branch.pendingCount, pendingCount);
+    assert.equal(branch.totalWeight, totalWeight);
     assert.equal(branch.hitWeight, 1000);
-    assert.equal(outcome.chance.weightShare, 1000 / weight);
+    assert.equal(outcome.chance.status, 'pending');
+    assert.ok(outcome.chance.weightShare > 0);
     assert.equal(outcome.chance.probability, null);
   }
   const double = 'Omen_of_Greater_Exaltation';
@@ -835,7 +847,7 @@ test('four existing mods cost zero, fracture and chaos store conditional path od
 });
 
 test('drop weight shares survive UI filtering, multi-add checks conflicts, and goal constraints are validated on submit', () => {
-  const p = start({ ...rare, affixes: [] });
+  const p = start({ ...rare, baseName: 'Runic Fork', slug: 'Wands', affixes: [] });
   const id = 'Exalted_Orb';
   const raw = p.outcomes(id, {}, { limit: 1 }).options[0];
   const filtered = p.outcomes(id, {}, { family: raw.families[0], affixType: raw.affixType }).options.find(r => r.id === raw.id);

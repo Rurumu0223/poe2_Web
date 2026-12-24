@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
+import { assessCampaignRewards, campaignRewardNodeIds } from '../dist/campaign-rewards.js';
 import { getTree } from '../tree.mjs';
 import { collectTreeNodes, nodeDetails, passivePointCounts } from '../dist/passive-data.js';
 import { encyclopediaEntry, searchEncyclopedia } from '../encyclopedia.mjs';
@@ -69,6 +70,27 @@ test('engine compatibility trees reposition remote ascendancies and retain legac
   assert.equal(legacy.classStart, 1);
 });
 
+test('official 1.0.1 campaign stats and all 15 variant effects retain their quest identities', async () => {
+  const { data } = JSON.parse(gunzipSync(await readFile(join(baseRoot, 'assets/tree/1_0/data.json.gz'))));
+  const input = { allocatedNodes: campaignRewardNodeIds, className: 'Sorceress' };
+  const graph = await getTree('', '1_0', input);
+  assert.equal(graph.nodes.filter(n => n.isQuestReward).length, 19);
+  let variants = 0;
+  for (const id of campaignRewardNodeIds) {
+    const node = data.nodes[id];
+    for (const option of node.variantEffects ?? [{}]) {
+      const result = assessCampaignRewards('1_0', {}, { ...input, ...graph,
+        overrides: { [id]: { stats: option.stats } }, variantOverrides: { [id]: option.effect } });
+      const reward = Object.keys(result.evidence).find(k => result.evidence[k].nodeId === id);
+      assert.ok(result.checks[reward], node.name);
+      assert.equal(result.evidence[reward].variantId, option.effect);
+      if (option.effect) variants++;
+      else assert.equal(result.checks[reward], 'claimed');
+    }
+  }
+  assert.equal(variants, 15);
+});
+
 test('PoB quest rewards keep the official layout, pictures and stats for both weapon sets', async t => {
   const engineDir = await mkdtemp(join(tmpdir(), 'poe2-reward-layout-'));
   t.after(() => rm(engineDir, { recursive: true, force: true }));
@@ -100,8 +122,10 @@ test('PoB quest rewards keep the official layout, pictures and stats for both we
   assert.deepEqual(graph.atlases, original.atlases);
   assert.deepEqual(graph.edges, original.edges);
   assert.equal(graph.ascendancyStart, original.ascendancyStart);
-  assert.deepEqual(graph.nodes.filter(n => !n.isQuestReward).map(n => n.icon), original.nodes.map(n => n.icon));
-  assert.deepEqual(graph.nodes.filter(n => n.isQuestReward).map(n => n.id).sort((a, b) => a - b), [7855, 34570]);
+  assert.deepEqual(graph.nodes.filter(n => !n.isQuestReward).map(n => n.icon), original.nodes.filter(n => !n.isQuestReward).map(n => n.icon));
+  assert.ok(graph.nodes.filter(n => n.isQuestReward).map(n => n.id).includes(7855));
+  assert.ok(graph.nodes.filter(n => n.isQuestReward).map(n => n.id).includes(34570));
+  assert.equal(graph.nodes.filter(n => n.isQuestReward).length, 19);
   const tree = { ...input, ...graph };
   const selected = collectTreeNodes(tree, 'en');
   assert.deepEqual(selected.get(34570).stats, ['+10% to Cold Resistance']);

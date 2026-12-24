@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { translateAffinityLine } from '../unique-l10n.mjs';
 import { smartFetch } from '../net-fetch.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -161,10 +162,12 @@ export async function buildTrade2Mapping({ outDir = l10nDir, log = true, install
     const previousRecord = previousStats.get(id);
     const previousText = previousRecord?.en === entry.text && previousRecord.d === entry.domain ? previousRecord : null;
     const remoteTw = twMap.get(id)?.text;
-    const twText = remoteTw && remoteTw !== entry.text ? remoteTw : previousText?.tw ?? null;
+    const affinityTw = translateAffinityLine(entry.text, 'tw');
+    const affinityCn = translateAffinityLine(entry.text, 'cn');
+    const twText = remoteTw && remoteTw !== entry.text ? remoteTw : previousText?.tw ?? affinityTw ?? null;
     const offlineMatches = normalizeDefinition(offlineEnglish.get(id)?.text) === normalizeDefinition(entry.text);
     const cnDirect = (offlineMatches ? cnMap.get(id)?.text : null) ?? previousText?.cn ?? null;
-    const cnText = cnDirect || (twText ? foldTwToCn(twText, t2s) : null);
+    const cnText = cnDirect || affinityCn || (twText ? foldTwToCn(twText, t2s) : null);
     const record = {
       id,
       d: entry.domain,

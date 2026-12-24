@@ -152,16 +152,18 @@ export async function gemEffects(ctx, entry, patch) {
   return task;
 }
 
-export function parseAffinityCards(html) {
+export function parseAffinityCards(html, lang = 'en') {
   const cards = {};
-  const rows = /<div class="flex-grow-1 ms-2">([^<]* Affinity)<div><span class="text-secondary">[^<]*<\/span> ([^<]+)<\/div>([\s\S]*?)<\/div><\/div><\/div>/g;
+  const rows = /<div class="flex-grow-1 ms-2">([^<]+)<div><span class="text-secondary">[^<]*<\/span> ([^<]+)<\/div>([\s\S]*?)<\/div><\/div><\/div>/g;
   for (const [, name, tag, body] of html.matchAll(rows)) {
+    if (lang === 'en' && !/ Affinity$/.test(name)) continue;
+    if (lang !== 'en' && !/(?:親和|亲和)$/.test(name)) continue;
     const rewards = [];
     for (const [, no, text] of body.matchAll(/<div><span class="text-secondary">(\d+):<\/span> (.+?)(?:<\/div>|$)/gs)) {
       if (Number(no) !== rewards.length + 1) throw new Error('亲和奖励件数不连续 ' + name);
       rewards.push(plain(text));
     }
-    cards['Grants ' + name] = { tag: plain(tag), rewards };
+    cards[lang === 'en' ? 'Grants ' + name : plain(name)] = { tag: plain(tag), rewards };
   }
   return cards;
 }

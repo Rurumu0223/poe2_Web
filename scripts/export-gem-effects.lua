@@ -13,6 +13,10 @@ end
 function ConPrintf(fmt, ...) error(string.format(fmt, ...)) end
 LoadModule("Data/Global")
 data = LoadModule("Data/Misc")
+-- PoB2 0.28 no longer initializes statLookups from Data/Misc. The application
+-- loads it later through Modules/Data, so the standalone exporter must do so
+-- before StatDescriber reads the global data table.
+data.statLookups = LoadModule("Data/StatLookups")
 LoadModule("Modules/CalcTools")
 local describe = LoadModule("Modules/StatDescriber")
 local skills = {}

@@ -1,3 +1,5 @@
+import { passiveText } from './passive-data.js';
+
 export const CAMPAIGN_VERSION = '1.0';
 
 // Six-act totals exclude Expedition and the optional resistance tattoos.
@@ -96,6 +98,7 @@ const rewardNodes = {
   uhtred: [7753, "Uhtred's Boon", '+10 to Spirit'],
   medved: [57906, "Medved's Boon", '5% increased maximum Life', '5% increased maximum Mana'],
 };
+export const campaignRewardNodeIds = Object.freeze(Object.values(rewardNodes).map(([nodeId]) => nodeId));
 const rewards = new Map(campaignChapters.flatMap(chapter => chapter.rewards.map(reward => [reward.id, reward])));
 const emptyTotals = () => ({ points: 0, spirit: 0, fire: 0, cold: 0, lightning: 0 });
 
@@ -193,7 +196,7 @@ function readRewardNode(reward, snapshot, version) {
   const override = tree.overrides?.[nodeId];
   if (override?.treeVersion && override.treeVersion !== version) return unresolved('changed-node');
   const effects = override?.stats?.length ? override.stats : node.stats;
-  const text = Array.isArray(effects) ? normalizeConfigChoice(effects.join('\n')) : '';
+  const text = Array.isArray(effects) ? normalizeConfigChoice(effects.map(passiveText).join('\n')) : '';
   if (!reward.choices) {
     if (text !== normalizeConfigChoice(stats.join('\n'))) return unresolved('changed-node');
     return { evidence, state: 'claimed' };

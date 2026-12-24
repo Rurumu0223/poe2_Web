@@ -11,11 +11,11 @@ const l10nDir = join(root, 'l10n');
 const assetsDir = join(root, 'assets');
 const fallbackWeightsPath = join(root, '..', 'pob4agents2', 'bin', 'assets', 'ssot', 'data', 'modsview_weights.json.gz');
 
-// PoE2DB moved the attribute-specific shield pools under Tower Shields.
+// PoE2DB renamed the attribute-specific shield pages in its current catalog.
 const shieldAffixPages = new Map([
-  ['Shields_str', 'Tower_Shields_str'],
-  ['Shields_str_dex', 'Tower_Shields_str_dex'],
-  ['Shields_str_int', 'Tower_Shields_str_int'],
+  ['Shields_str', 'Tower_Shields'],
+  ['Shields_str_dex', 'Targes'],
+  ['Shields_str_int', 'Crest_Shields'],
 ]);
 
 export function poe2dbAffixPage(slug) {
@@ -94,6 +94,15 @@ export async function fetchTriLingualGems(log = false) {
       if (log) console.error(`  gem list failed ${page}: ${error.message}`);
     }
   });
+  // The 1.0.1 catalog has stable slugs but its simplified-Chinese gem list
+  // currently omits these two translated labels. Use the names on the 1.0.1 notes.
+  const reviewedNames = {
+    'Toxic Residue': { tw: '毒性殘留', cn: '毒性残留' },
+    'Scattered Fragments': { tw: '零星碎片', cn: '零星碎片' },
+  };
+  for (const [name, labels] of Object.entries(reviewedNames)) {
+    if (gems[name]) Object.assign(gems[name], labels);
+  }
   return gems;
 }
 
@@ -136,7 +145,30 @@ export function mergeTriLingualPassives(catalogs) {
       if (!previous.cn && cn.get(slug) && cn.get(slug) !== en) previous.cn = cn.get(slug);
     }
   }
+  // 1.0.1's list pages currently assign stale CN labels to these new notable
+  // slugs. The localized 1.0.1 patch notes provide the verified names.
+  const reviewedNames = {
+    'Explosives Expert': { tw: '爆破專家', cn: '爆破专家' },
+    'Infinite Incantation': { tw: '無盡咒語', cn: '无尽咒语' },
+    'Harmony of Elements': { tw: '元素和諧', cn: '元素和谐' },
+  };
+  for (const [name, labels] of Object.entries(reviewedNames)) {
+    if (passives[name]) Object.assign(passives[name], labels);
+  }
   return passives;
+}
+
+export function applyReviewedUniqueDisplayNames(items) {
+  const next = { ...items };
+  const reviewed = {
+    Anoint_in_Blood: { en: 'Anoint in Blood', cn: '鲜血祝圣', tw: '鮮血祝聖' },
+  };
+  for (const [slug, labels] of Object.entries(reviewed)) {
+    const source = next[slug];
+    if (source?.en?.name !== labels.en) continue;
+    next[slug] = { ...source, cn: { ...source.cn, name: labels.cn }, tw: { ...source.tw, name: labels.tw } };
+  }
+  return next;
 }
 
 const htmlEntities = {
@@ -308,6 +340,12 @@ export function mergeSlugLanguages(usData, twData, cnData) {
 }
 
 export function mergePreviousSlugRecords(pools, previousPools = {}) {
+  // Keep a previously published pool when a source page stops exposing that
+  // pool. PoE2DB currently omits socketable rows for several item pages, and
+  // treating an absent payload as a real deletion would drop valid local data.
+  for (const [pool, rows] of Object.entries(previousPools)) {
+    if (!Array.isArray(pools[pool]) && Array.isArray(rows)) pools[pool] = rows;
+  }
   const sourceKey = row => JSON.stringify([row.g, row.l, row.f, row.en, row.n]);
   for (const [pool, rows] of Object.entries(pools)) {
     const previousRows = previousPools[pool] ?? [];
@@ -455,6 +493,7 @@ export async function syncL10nToDir(outDir, { slugs, log = false, onProgress, re
   for (const [id, record] of Object.entries(uniqueNames)) {
     items[id] = { ...items[id], ...Object.fromEntries(Object.entries(record).filter(([, value]) => value)) };
   }
+  Object.assign(items, applyReviewedUniqueDisplayNames(items));
   onProgress?.({ phase: 'write', completed: slugs.length + 1, total: slugs.length + 2, percent: 96, message: '正在压缩并写入本地词库缓存…' });
   const updatedAt = new Date().toISOString();
   const modsPayload = {
@@ -536,7 +575,7 @@ export async function refreshCatalogOnlyToDir(outDir, { log = true } = {}) {
   return { manifest, updatedAt };
 }
 
-export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch = '1.0.0', log = false } = {}) {
+export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch = '1.0.0', treeExport = null, log = false } = {}) {
   const artMap = new Map(seedArtMap ?? []);
   if (!seedArtMap && slugs?.length) {
     if (log) console.log(`Collecting base art from ${slugs.length} slug pages...`);
@@ -618,7 +657,7 @@ export async function syncAssetsToDir(outDir, { slugs, seedArtMap = null, patch 
       sha256: createHash('sha256').update(artGz).digest('hex'),
     },
     tree: treeFiles,
-    ...(previousManifest.treeExport ? { treeExport: previousManifest.treeExport } : {}),
+    ...(treeExport || previousManifest.treeExport ? { treeExport: treeExport || previousManifest.treeExport } : {}),
   };
   await writeFile(join(outDir, 'assets-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   if (log) console.log(`Assets done! art=${(artGz.length / 1024).toFixed(1)}KB (${artPayload.count} entries)`);

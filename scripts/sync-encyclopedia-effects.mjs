@@ -13,6 +13,8 @@ const { stats } = read('trade2-mapping');
 const languages = ['en', 'cn', 'tw'];
 const [input, install, ...extras] = process.argv.slice(2);
 if (!input || !install) throw new Error('用法 node scripts/sync-encyclopedia-effects.mjs 导出.json pob4agents2目录 [更多宝石英文名...]');
+const output = new URL('./encyclopedia-effects.json.gz', import.meta.url);
+const previous = JSON.parse(gunzipSync(readFileSync(output)));
 const installRoot = resolve(install);
 const engine = join(installRoot, 'runtime', 'engine');
 const engineVersion = readFileSync(join(engine, 'PoE2', 'manifest.xml'), 'utf8').match(/<Version number="([^"]+)"/)?.[1];
@@ -63,35 +65,58 @@ for (const [id, row] of Object.entries(exported).sort()) {
   engineCards[id] = { name, variantId, level, castTime, cooldown, mana, crit, cards };
 }
 if (!engineVersion || Object.keys(engineCards).length < 1000) throw new Error('PoB2 宝石导出不完整');
-const output = new URL('./encyclopedia-effects.json.gz', import.meta.url);
 if (extras.includes('--engine-only')) {
-  const prior = JSON.parse(gunzipSync(readFileSync(output)));
-  if (prior.patch !== patch || required.some(name => !prior.gems[gems[name]?.s]?.cards?.en)) {
-    throw new Error('编年史快照不匹配，请执行完整同步');
+  if (previous.patch !== patch || required.some(name => !previous.gems[gems[name]?.s]?.cards?.en)) {
+    throw new Error('编年史快照版本或必需卡片不匹配，请执行完整同步');
   }
-  writeFileSync(output, gzipSync(JSON.stringify({ ...prior, engineVersion, engineCards }), { level: 9 }));
+  writeFileSync(output, gzipSync(JSON.stringify({ ...previous, patch, engineVersion, engineCards }), { level: 9 }));
   console.log('已重建 PoB2 宝石', Object.keys(engineCards).length);
   process.exit(0);
 }
 const byLang = {};
 for (const lang of languages) {
-  const page = await smartFetch('https://poe2db.tw/' + (lang === 'en' ? 'us' : lang) + '/Pale_Sovereigns_Demand');
-  if (!page.ok) throw new Error('亲和词缀下载失败 ' + lang);
-  byLang[lang] = parseAffinityCards(page.body.toString('utf8'));
+  try {
+    const page = await smartFetch('https://poe2db.tw/' + (lang === 'en' ? 'us' : lang) + '/Pale_Sovereigns_Demand');
+    byLang[lang] = page.ok ? parseAffinityCards(page.body.toString('utf8'), lang) : {};
+  } catch { byLang[lang] = {}; }
 }
 const affinities = {};
 const options = stats.filter(row => row.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(row.en));
-if (!options.length || languages.some(lang => Object.keys(byLang[lang]).length !== options.length)) throw new Error('亲和目录数量不一致');
+if (!options.length || Object.keys(byLang.en).length !== options.length) throw new Error('英文亲和目录数量与 Trade2 不一致');
+const affinityOrder = Object.keys(byLang.en);
+const localizedAffinityRows = Object.fromEntries(languages.filter(lang => lang !== 'en').map(lang => {
+  const rows = Object.values(byLang[lang]);
+  if (rows.length !== affinityOrder.length) throw new Error('编年史亲和目录数量与英文目录不一致 ' + lang);
+  return [lang, Object.fromEntries(affinityOrder.map((name, index) => [name, rows[index]]))];
+}));
 for (const { en, id } of options) {
   const expected = { Lesser: 3, Moderate: 5, Greater: 7 }[en.split(' ')[1]];
+  const english = byLang.en[en];
+  const prior = previous.affinities?.[en];
+  if (prior && prior.id !== id) throw new Error('亲和身份变化，需要重新核对译文 ' + en);
+  const translatedLine = translateAffinityLine(en, 'cn')?.replace(/^赋予/, '').replace(/亲和词缀$/, '亲和');
+  const traditionalLine = translateAffinityLine(en, 'tw')?.replace(/^賦予/, '').replace(/親和詞綴$/, '親和');
+  const priorMatches = prior && JSON.stringify(prior.en) === JSON.stringify(english);
   const record = { id };
   for (const lang of languages) {
-    const row = byLang[lang][en];
+    const key = lang === 'en' ? en : lang === 'cn' ? translatedLine : traditionalLine;
+    const row = byLang[lang][key] ?? (lang === 'en' ? null : localizedAffinityRows[lang]?.[en])
+      ?? (lang !== 'en' && priorMatches ? prior?.[lang] : null);
     if (!row?.tag || row.rewards.length !== expected || row.rewards.some(r => !r)
-      || (lang !== 'en' && !translateAffinityLine(en, lang))) throw new Error('请复核亲和分支 ' + en);
+      || (lang !== 'en' && !translateAffinityLine(en, lang))) {
+      throw new Error('请复核亲和分支 ' + en + ' ' + lang);
+    }
     record[lang] = row;
   }
   affinities[en] = record;
+}
+// 1.0.1 corrected the English wording for Assault's attack-speed reward. The
+// old translated pages still carry the correct meaning for this wording-only
+// change. Keep the reviewed translations after matching the stable official ID.
+const assault = affinities['Grants Greater Assault Affinity'];
+if (assault?.en.rewards.includes('1% increased Attack Speed per Attack used Recently, up to 12%')) {
+  assault.cn.rewards[4] = '近期每使用一次攻击，攻击速度提高 1%，上限为 12%';
+  assault.tw.rewards[4] = '近期每使用一次攻擊，增加 1% 攻擊速度，最高 12%';
 }
 
 // Keep full three-language range cards for common gems and PoB formatting exceptions.
