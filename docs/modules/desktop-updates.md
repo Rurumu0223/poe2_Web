@@ -50,8 +50,8 @@ PoB2 0.27.0 的部分暗金同时包含历史版本 `Version` 和可选变体 `V
 | 入口 | 产物与副作用 |
 | --- | --- |
 | [desktop/build.ps1](../../desktop/build.ps1) | `Prepare / Dev / Build`，准备 Node 和网页负载，构建 Windows 安装包及便携包。`-OfflinePobDirectory` 用于包含已初始化工具与引擎的全量安装包 |
-| [build-releases.mjs](../../scripts/build-releases.mjs) | 选中词库时重建派生数据，其他构建使用 `--verify-engine` 核验现有词库和引擎映射。运行测试、构建所选本体、词库、资源并签名，生成到仓库相邻的 `releases/`。网页 full ZIP 加入内置资源与词库，桌面离线安装包另行构建 |
-| [publish-releases.mjs](../../scripts/publish-releases.mjs) | 对实际待上传词库执行数据验收、实时官方 ID 检查和测试，再上传所选 Release。即使指定 `--only` 也应核对待发布目录中的词库 |
+| [build-releases.mjs](../../scripts/build-releases.mjs) | 选中词库时重建派生数据，其他构建使用 `--verify-engine` 核验现有词库和引擎映射。运行测试、构建所选本体、词库、资源并签名，生成到仓库相邻的 `releases/`。只有同时选择本体、词库和资源时才生成包含内置数据的网页 full ZIP，单独应用更新仅发布程序包。桌面离线安装包另行构建 |
+| [publish-releases.mjs](../../scripts/publish-releases.mjs) | 所选发布包含词库时，对实际待上传词库执行数据验收与实时官方 ID 检查。所有发布均运行全量测试，再上传所选 Release |
 | [签名生成](../../scripts/release-signing.mjs) 与 [客户端验证](../../release-signatures.mjs) | Ed25519 证明更新清单来源，文件摘要验证实际内容。Windows 发布者身份另用 Authenticode，签名不能保证所有安全产品都无提示 |
 
 Git 提交、本地包、已签名分包、公开 Release、客户端实际安装成功是独立状态。发布私钥留在仓库外。完成公开发布的证据应包括远端清单、文件及客户端版本检测结果。

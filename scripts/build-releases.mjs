@@ -85,13 +85,16 @@ function buildApp() {
   writeJson(join(staged, 'app-manifest.json'), installedManifest);
   const file = 'poe2_Web-app-' + version + '.zip';
   zipDirectory(staged, join(output, file));
-  const full = join(stageBase, 'full-pkg', 'poe2_Web');
-  cpSync(staged, full, { recursive: true });
-  cpSync(join(root, 'assets'), join(full, 'assets'), { recursive: true });
-  cpSync(join(root, 'l10n'), join(full, 'l10n'), { recursive: true });
+  const downloads = { [file]: fileMetadata(join(output, file)) };
   const fullFile = 'poe2_Web-full-' + version + '.zip';
-  zipDirectory(full, join(output, fullFile));
-  const downloads = { [file]: fileMetadata(join(output, file)), [fullFile]: fileMetadata(join(output, fullFile)) };
+  if (selected.includes('l10n') && selected.includes('assets')) {
+    const full = join(stageBase, 'full-pkg', 'poe2_Web');
+    cpSync(staged, full, { recursive: true });
+    cpSync(join(root, 'assets'), join(full, 'assets'), { recursive: true });
+    cpSync(join(root, 'l10n'), join(full, 'l10n'), { recursive: true });
+    zipDirectory(full, join(output, fullFile));
+    downloads[fullFile] = fileMetadata(join(output, fullFile));
+  } else rmSync(join(output, fullFile), { force: true });
   const desktopOut = join(root, 'desktop', 'out');
   const builds = existsSync(desktopOut) ? readdirSync(desktopOut).filter(name => name.startsWith('build-')).sort().reverse() : [];
   const desktop = builds.map(name => join(desktopOut, name)).find(path => existsSync(join(path, 'poe2-web-desktop-' + version + '-x64-portable.zip')));
