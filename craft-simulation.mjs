@@ -1,5 +1,6 @@
 import { evaluateCraft } from './craft-rules.mjs';
 import { checkValues } from './craft-item.mjs';
+import { chooseRevealOption, drawRevealOptions, revealCriterionMatches, sampleRevealValues } from './craft-reveal.mjs';
 
 export const CRAFT_SIMULATION_VERSION = 1;
 
@@ -71,10 +72,14 @@ function availableOptions(evaluation) {
 }
 
 function drawAddition(rows, action, catalog, random) {
-  if (action.kind === 'desecrate' || action.kind === 'reveal') {
-    return { error: pending(action.kind === 'reveal'
-      ? '揭示选项、重掷和升阶分布尚未复核'
-      : '亵渎前后缀占位的抽取分布尚未复核') };
+  if (action.kind === 'desecrate') {
+    if (rows.length === 1) return { row: rows[0], model: { type: 'directed', status: 'known', probability: 1 } };
+    const row = choose(rows, random);
+    if (!row) return { error: pending('亵渎前后缀占位候选无效') };
+    return { row, model: { type: 'uniform_choice', status: 'estimated', event: '随机选择亵渎占位位置',
+      candidateIds: rows.map(candidate => candidate.id), outcomeId: row.id,
+      denominator: rows.length, probability: 1 / rows.length,
+      evidence: '无方向辅助时按当前合法前后缀占位等机会抽样，精确游戏权重待核' } };
   }
   if (action.results) {
     if (rows.length !== 1) return { error: pending('该定向材料有多个结果分支，实际分支概率尚未复核') };
@@ -94,10 +99,164 @@ function drawAddition(rows, action, catalog, random) {
     evidence: '本地普通词池相对权重。游戏内抽取倍率尚未由独立证据确认' } };
 }
 
-function randomSelection(item, catalog, action, selection, random, parent) {
+function omenRow(id, catalog) {
+  const row = catalog.registry.auxiliaries[id];
+  return row ? { id: row.id, names: { cn: row.cn, ...(row.tw ? { tw: row.tw } : {}),
+    en: row.en ?? row.id.replaceAll('_', ' ') }, quantity: 1 } : null;
+}
+
+function actionMaterial(action) {
+  return action ? { id: action.id, names: action.names, quantity: 1 } : null;
+}
+
+function rollRevealGroup(rows, random, guaranteedPool = null) {
+  const drawn = drawRevealOptions(rows, random, { guaranteedPool });
+  if (!drawn) return null;
+  const candidates = [];
+  for (const entry of drawn) {
+    const values = sampleRevealValues(entry.row, random);
+    if (!values) return null;
+    candidates.push({ ...entry, id: entry.row.id, affixType: entry.row.affixType,
+      tier: entry.row.tier ?? null, values, ranges: entry.row.ranges,
+      guaranteedPool: entry.guaranteedPool ?? null, isGuaranteedPool: Boolean(entry.isGuaranteedPool) });
+  }
+  return candidates;
+}
+
+function summarizeRevealOptions(options, target, selectedId, rank) {
+  return options.map(option => ({ id: option.row.id, affixType: option.row.affixType,
+    tier: option.row.tier ?? null, values: option.values, templates: option.row.templates,
+    weight: option.row.weight, drawIndex: option.drawIndex,
+    guaranteedPool: option.guaranteedPool ?? null, isGuaranteedPool: Boolean(option.isGuaranteedPool),
+    priorityRank: target?.revealPriorities?.find(group => group.criteria.some(criterion => revealCriterionMatches(option, criterion)))?.rank
+      ?? (target?.requiredAffixes?.some(criterion => revealCriterionMatches(option, criterion)) ? 1 : null),
+    selected: option.row.id === selectedId,
+    selectedPriorityRank: option.row.id === selectedId ? rank : null }));
+}
+
+function matchingDesecrateAction(actions, item, placeholder) {
+  const preferred = placeholder?.origin?.actionId;
+  const byId = actions.find(row => row.id === preferred && row.kind === 'desecrate');
+  if (byId) return byId;
+  const slug = item.slug ?? '';
+  const category = /^(Rings|Amulets|Belts|Talismans)$/.test(slug) ? 'accessory'
+    : slug === 'Quivers' ? 'armour.quiver'
+      : /^(Bows|Crossbows|Daggers|Flails|One_Hand_|Quarterstaves|Sceptres|Spears|Staves|Two_Hand_|Wands)/.test(slug) ? 'weapon'
+        : slug.startsWith('Body_Armours') ? 'armour.chest'
+          : slug.startsWith('Boots_') ? 'armour.boots'
+            : slug.startsWith('Gloves_') ? 'armour.gloves'
+              : slug.startsWith('Helmets_') ? 'armour.helmet'
+                : slug.startsWith('Shields_') ? 'armour.shield'
+                  : slug === 'Bucklers' ? 'armour.buckler' : null;
+  return actions.filter(row => row.kind === 'desecrate'
+    && (!row.categories?.length || row.categories.some(value => value === category
+      || value === slug || slug.startsWith(value + '.')))
+    && (!row.minLevel || (placeholder.minLevel ?? 1) >= row.minLevel)
+    && (!row.maxLevel || item.itemLevel <= row.maxLevel))
+    .sort((a, b) => (b.minLevel ?? 1) - (a.minLevel ?? 1))[0] ?? null;
+}
+
+function reapplyDesecration(item, sourceItem, catalog, actions, random, parent) {
+  const removed = item.affixes.find(mod => mod.desecrated && !mod.unrevealed);
+  if (!removed) return { error: pending('揭示失败后的亵渎词回退对象无法确认') };
+  const annulment = actions.find(row => row.id === 'Orb_of_Annulment');
+  const light = 'Omen_of_Light';
+  if (!annulment || !catalog.registry.auxiliaries[light]) return { error: pending('光明预兆与剥离石回退关系未注册') };
+  const remove = evaluateCraft(item, catalog, annulment, { omen: light, removeId: removed.instanceId }, parent + ':remove-reveal');
+  if (remove.status !== 'available' || !remove.after) {
+    return { error: { status: remove.status, reason: remove.reason ?? '无法通过光明预兆精准移除亵渎词缀' } };
+  }
+  const placeholder = sourceItem.affixes.find(mod => mod.unrevealed);
+  const bone = matchingDesecrateAction(actions, item, placeholder);
+  if (!bone) return { error: pending('原亵渎材料或其等级限制无法从装备快照恢复') };
+  const directionOmen = placeholder?.desecrateOmen ?? null;
+  const desecrateSelection = directionOmen ? { omen: directionOmen } : {};
+  const ready = evaluateCraft(remove.after, catalog, bone, desecrateSelection, parent + ':reapply-reveal', false);
+  if (ready.status !== 'available') return { error: { status: ready.status,
+    reason: ready.reason ?? '清除亵渎词后无法重新添加未揭示占位' } };
+  const placeholderRows = (ready.options ?? []).filter(row => row.status === 'available' && row.id.startsWith('unrevealed-'));
+  const placeholderRow = choose(placeholderRows, random);
+  if (!placeholderRow) return { error: pending('重新添加亵渎占位的方向结果无法复验') };
+  const reapplied = evaluateCraft(remove.after, catalog, bone,
+    { ...desecrateSelection, adds: [{ id: placeholderRow.id }] }, parent + ':reapply-reveal');
+  if (reapplied.status !== 'available' || !reapplied.after) {
+    return { error: { status: reapplied.status, reason: reapplied.reason ?? '重新添加亵渎占位失败' } };
+  }
+  return { after: reapplied.after, materials: [actionMaterial(annulment), omenRow(light, catalog),
+    actionMaterial(bone), directionOmen ? omenRow(directionOmen, catalog) : null].filter(Boolean),
+    recovery: { removedInstanceId: removed.instanceId, boneId: bone.id,
+      removedSide: removed.affixType, side: placeholderRow.affixType, omenId: directionOmen,
+      candidateIds: placeholderRows.map(row => row.id),
+      after: reapplied.after } };
+}
+
+function randomRevealSelection(item, catalog, action, selection, target, random, parent, actions) {
+  const auxiliaries = selectedAuxiliaries(selection);
+  const baseSelection = auxiliaries.length > 1 ? { omens: auxiliaries } : auxiliaries.length ? { omen: auxiliaries[0] } : {};
+  const evaluation = evaluateCraft(item, catalog, action, baseSelection, parent);
+  if (evaluation.status !== 'available') return evaluation;
+  const coverage = catalog.normalCoverage;
+  if (!coverage || coverage.mapped !== coverage.total || coverage.total <= 0 || !catalog.exclusive?.length) {
+    return pending('普通或专属亵渎词池覆盖未完整核实，不能模拟三选一');
+  }
+  const listed = availableOptions(evaluation);
+  if (listed.error) return listed.error;
+  if (listed.rows.length < 3) return pending('当前装备状态下不足 3 条合法揭示结果，无法模拟三选一');
+  if (listed.rows.some(row => row.pool !== 'normal' && row.pool !== 'desecrated')) {
+    return pending('揭示候选包含未支持的来源类型');
+  }
+  const guaranteedPool = auxiliaries.map(id => catalog.registry.auxiliaries[id]?.effect?.revealGuaranteedPool).find(Boolean) ?? null;
+  const first = rollRevealGroup(listed.rows, random, guaranteedPool);
+  if (!first) return pending('揭示词池权重或词缀数值范围不完整');
+  const priorities = Boolean(target?.revealPriorities?.length || target?.requiredAffixes?.length === 1);
+  let selected = chooseRevealOption(first, target, random);
+  let offers = [{ index: 1, options: first, selectedId: selected.option.row.id,
+    priorityRank: selected.rank }];
+  let rerollUsed = false;
+  if (!selected.targetHit && priorities && (evaluation.revealRerolls ?? 0) > 0) {
+    const second = rollRevealGroup(listed.rows, random, guaranteedPool);
+    if (!second) return pending('深渊回响重抽的词缀范围不完整');
+    rerollUsed = true;
+    selected = chooseRevealOption(second, target, random);
+    offers.push({ index: 2, options: second, selectedId: selected.option.row.id,
+      priorityRank: selected.rank });
+  }
+  const applied = evaluateCraft(item, catalog, action,
+    { ...baseSelection, adds: [{ id: selected.option.row.id, values: selected.option.values }] }, parent + ':chosen-reveal');
+  if (applied.status !== 'available' || !applied.after) {
+    return { status: applied.status, reason: applied.reason ?? '揭示选项未通过装备规则复验' };
+  }
+  const hit = simulationTargetMatches(applied.after, target);
+  const usedMaterials = rerollUsed ? [omenRow('Omen_of_Abyssal_Echoes', catalog)].filter(Boolean) : [];
+  const appliedSelection = { ...baseSelection, adds: [{ id: selected.option.row.id, values: selected.option.values }] };
+  const models = offers.map(offer => ({ type: 'reveal_three_choice', status: 'estimated',
+    event: offer.index === 1 ? '亵渎揭示三选一' : '深渊回响重抽整组三选一',
+    offerIndex: offer.index, optionCount: offer.options.length, selectedId: offer.selectedId,
+    priorityRank: offer.priorityRank,
+    options: summarizeRevealOptions(offer.options, target, offer.selectedId, offer.priorityRank),
+    evidence: 'PoB2 亵渎揭示三选一机制；候选权重、升阶与数值分布按本地词池估算' }));
+  if (hit) return { status: 'available', after: applied.after, selection: appliedSelection,
+    models, materials: usedMaterials, targetHit: true };
+
+  const recovery = reapplyDesecration(applied.after, item, catalog, actions, random, parent);
+  if (recovery.error) return recovery.error;
+  models.push({ type: 'reveal_recovery', status: recovery.recovery.candidateIds.length > 1 ? 'estimated' : 'known',
+    event: '光明预兆移除并重新施加亵渎',
+    removedId: recovery.recovery.removedInstanceId, boneId: recovery.recovery.boneId,
+    removedSide: recovery.recovery.removedSide, side: recovery.recovery.side, omenId: recovery.recovery.omenId,
+    candidateIds: recovery.recovery.candidateIds,
+    sideProbability: 1 / recovery.recovery.candidateIds.length,
+    sideModel: recovery.recovery.candidateIds.length > 1 ? 'estimated_equal_choice' : 'directed',
+    evidence: recovery.recovery.omenId
+      ? '光明预兆与剥离石精准移除亵渎词，再用原方向辅助预兆重新施加'
+      : '光明预兆与剥离石精准移除亵渎词，再按重新施加时的合法占位候选抽取位置' });
+  return { status: 'available', after: recovery.after, selection: appliedSelection, models,
+    materials: [...usedMaterials, ...recovery.materials], targetHit: false };
+}
+
+function randomSelection(item, catalog, action, selection, random, parent, target, actions) {
   if (['corrupt', 'double'].includes(action.kind)) return pending('腐化或摧毁分支概率尚未复核');
-  if (action.kind === 'desecrate' || action.kind === 'reveal') return pending(action.kind === 'reveal'
-    ? '揭示选项、重掷和升阶分布尚未复核' : '亵渎前后缀占位的抽取分布尚未复核');
+  if (action.kind === 'reveal') return randomRevealSelection(item, catalog, action, selection, target, random, parent, actions);
 
   const auxiliaries = selectedAuxiliaries(selection);
   const baseSelection = auxiliaries.length > 1 ? { omens: auxiliaries } : auxiliaries.length ? { omen: auxiliaries[0] } : {};
@@ -181,7 +340,7 @@ function rowId(mod) { return mod.origin?.outcomeId ?? null; }
 
 export function validateSimulationTarget(target, catalog) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) return { status: 'blocked', reason: '请指定模拟期望节点' };
-  const allowed = ['requiredAffixes', 'absentInstanceIds', 'affixCount', 'affixCounts', 'corrupted', 'rarity', 'anyOutcome'];
+  const allowed = ['requiredAffixes', 'revealPriorities', 'absentInstanceIds', 'affixCount', 'affixCounts', 'corrupted', 'rarity', 'anyOutcome'];
   if (Object.keys(target).some(key => !allowed.includes(key))) return { status: 'blocked', reason: '期望节点包含不支持的条件' };
   if (target.anyOutcome != null && typeof target.anyOutcome !== 'boolean') return { status: 'blocked', reason: '随机抽取模式参数无效' };
   const criteria = target.requiredAffixes ?? [];
@@ -191,8 +350,9 @@ export function validateSimulationTarget(target, catalog) {
       || Object.keys(criterion).some(key => !['outcomeIds', 'instanceIds', 'affixType', 'maxTier', 'fractured', 'valueRanges'].includes(key))) {
       return { status: 'blocked', reason: '期望词缀条件无效' };
     }
+    const isKnownOutcomeId = id => catalog.byId.has(id) || id === 'unrevealed-prefix' || id === 'unrevealed-suffix';
     if (criterion.outcomeIds != null && (!Array.isArray(criterion.outcomeIds) || !criterion.outcomeIds.length
-      || criterion.outcomeIds.some(id => !catalog.byId.has(id)))) return { status: 'blocked', reason: '期望词缀编号不属于当前底材词池' };
+      || criterion.outcomeIds.some(id => !isKnownOutcomeId(id)))) return { status: 'blocked', reason: '期望词缀编号不属于当前底材词池' };
     if (criterion.instanceIds != null && (!Array.isArray(criterion.instanceIds) || !criterion.instanceIds.length
       || criterion.instanceIds.some(id => typeof id !== 'string' || !id))) return { status: 'blocked', reason: '期望实例编号无效' };
     if (criterion.affixType != null && !['prefix', 'suffix'].includes(criterion.affixType)) return { status: 'blocked', reason: '期望前后缀位置无效' };
@@ -204,6 +364,21 @@ export function validateSimulationTarget(target, catalog) {
       || criterion.valueRanges.some(range => !Array.isArray(range) || range.length !== 2
         || !range.every(Number.isFinite) || range[0] > range[1]))) return { status: 'blocked', reason: '数值目标区间无效' };
     if (!criterion.outcomeIds?.length && !criterion.instanceIds?.length && !criterion.affixType) return { status: 'blocked', reason: '期望词缀需要指定词条或前后缀位置' };
+  }
+  if (target.revealPriorities != null) {
+    if (!Array.isArray(target.revealPriorities) || target.revealPriorities.length > 3
+      || target.revealPriorities.some((group, index) => !group || typeof group !== 'object' || Array.isArray(group)
+        || Object.keys(group).some(key => !['rank', 'criteria'].includes(key))
+        || !Number.isInteger(group.rank) || group.rank < 1 || group.rank > 3
+        || !Array.isArray(group.criteria) || !group.criteria.length || group.criteria.length > 40)
+      || new Set(target.revealPriorities.map(group => group.rank)).size !== target.revealPriorities.length
+      || target.revealPriorities.some((group, index, groups) => index > 0 && group.rank <= groups[index - 1].rank)) {
+      return { status: 'blocked', reason: '亵渎揭示优先级须按 Top 1、Top 2、Top 3 排列，每组至少选择一条词缀' };
+    }
+    for (const group of target.revealPriorities) for (const criterion of group.criteria) {
+      const checked = validateSimulationTarget({ requiredAffixes: [criterion] }, catalog);
+      if (checked.status !== 'available') return checked;
+    }
   }
   if (target.affixCounts != null && (!target.affixCounts || typeof target.affixCounts !== 'object'
     || Array.isArray(target.affixCounts) || Object.keys(target.affixCounts).some(k => !['prefix', 'suffix'].includes(k))
@@ -217,7 +392,7 @@ export function validateSimulationTarget(target, catalog) {
   if (target.absentInstanceIds != null && (!Array.isArray(target.absentInstanceIds)
     || target.absentInstanceIds.some(id => typeof id !== 'string' || !id))) return { status: 'blocked', reason: '期望移除实例条件无效' };
   if (target.rarity != null && !['normal', 'magic', 'rare'].includes(target.rarity)) return { status: 'blocked', reason: '期望稀有度无效' };
-  if (!target.anyOutcome && !criteria.length && !target.absentInstanceIds?.length && target.affixCount == null && !target.affixCounts
+  if (!target.anyOutcome && !criteria.length && !target.revealPriorities?.length && !target.absentInstanceIds?.length && target.affixCount == null && !target.affixCounts
       && target.corrupted == null && target.rarity == null) {
     return { status: 'blocked', reason: '期望节点至少需要一项状态或词缀条件' };
   }
@@ -249,6 +424,11 @@ export function simulationTargetMatches(item, target) {
     if (!match) return false;
     used.add(match.instanceId);
   }
+  if (target.revealPriorities?.length) {
+    const hasPriorityMatch = target.revealPriorities.some(group => group.criteria.some(criterion =>
+      item.affixes.some(mod => revealCriterionMatches({ ...mod, id: rowId(mod) }, criterion))));
+    if (!hasPriorityMatch) return false;
+  }
   return true;
 }
 
@@ -263,6 +443,6 @@ export function validateSimulationTargetForItem(target, item) {
   return { status: 'available' };
 }
 
-export function simulateCraftTrial(item, catalog, action, selection, random, parent = 'simulation') {
-  return randomSelection(item, catalog, action, selection, random, parent);
+export function simulateCraftTrial(item, catalog, action, selection, random, parent = 'simulation', target = {}, actions = []) {
+  return randomSelection(item, catalog, action, selection, random, parent, target, actions);
 }

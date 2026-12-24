@@ -150,7 +150,7 @@ test('encyclopedia resolves mixed-script names, gem categories, class overrides 
 test('encyclopedia indexes crafting currencies, omens, essences and per-slot modifier weights offline', async () => {
   const ctx = { baseRoot };
   const allCur = await searchEncyclopedia(ctx, { type: 'currency', limit: 100 });
-  assert.equal(allCur.count, 142);
+  assert.equal(allCur.count, 145);
   assert.equal(allCur.gearSlugs.length, 60);
   assert.deepEqual(allCur.subKinds.map(s => [s.id, s.count]), [
     ['currency', 21],
@@ -158,7 +158,7 @@ test('encyclopedia indexes crafting currencies, omens, essences and per-slot mod
     ['reveal', 1],
     ['essence', 82],
     ['alloy', 13],
-    ['omen', 16],
+    ['omen', 19],
   ]);
 
   const omensOnly = await searchEncyclopedia(ctx, { type: 'currency', subKind: 'omen', query: '右旋提升' });
@@ -255,7 +255,7 @@ test('an application overlay indexes crafting materials even when the installed 
   }
   const ctx = { baseRoot: installedBase, dataDir: join(installedBase, 'profile') };
   const currency = await searchEncyclopedia(ctx, { type: 'currency' });
-  assert.equal(currency.count, 142);
+  assert.equal(currency.count, 145);
   assert.equal(currency.subKinds.find(row => row.id === 'essence')?.count, 82);
   assert.equal(currency.subKinds.find(row => row.id === 'alloy')?.count, 13);
   const essence = await encyclopediaEntry(ctx, 'currency:Essence_of_Flames', { slug: 'Bows' });

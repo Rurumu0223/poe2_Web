@@ -7,10 +7,30 @@
     "https://www.craftofexile.com/?game=poe2"
   ],
   "crossCheckedBindings": [
-    {"trigger":"exalt","actions":["Exalted_Orb","Greater_Exalted_Orb","Perfect_Exalted_Orb"],"sources":["https://poe2db.tw/us/Omen_of_Greater_Exaltation","https://www.craftofexile.com/?game=poe2"],"gameConfirmed":false}
+    {
+      "trigger": "exalt",
+      "actions": [
+        "Exalted_Orb",
+        "Greater_Exalted_Orb",
+        "Perfect_Exalted_Orb"
+      ],
+      "sources": [
+        "https://poe2db.tw/us/Omen_of_Greater_Exaltation",
+        "https://www.craftofexile.com/?game=poe2"
+      ],
+      "gameConfirmed": false
+    }
   ],
   "unverifiedTierBindings": [
-    {"trigger":"regal","knownAction":"Regal_Orb","candidateActions":["Greater_Regal_Orb","Perfect_Regal_Orb"],"source":"https://poe2db.tw/us/Regal_Orb"}
+    {
+      "trigger": "regal",
+      "knownAction": "Regal_Orb",
+      "candidateActions": [
+        "Greater_Regal_Orb",
+        "Perfect_Regal_Orb"
+      ],
+      "source": "https://poe2db.tw/us/Regal_Orb"
+    }
   ],
   "operationBindings": {
     "add": "从普通词池新增，按稀有度及最低词缀等级筛选",
@@ -31,167 +51,886 @@
     "waystone_chaos": "混沌石重做引路石"
   },
   "unmodeledEquipment": [
-    {"group":"bloodmarks","source":"https://poe2db.tw/us/Bloodmarks","operation":"指定已有后缀替换为鲜血印记，再到重铸台重铸专属池","materials":["Bloodvial_of_Komaki","Bloodvial_of_Eldra","Bloodvial_of_Rithva","Bloodvial_of_Sevira"],"scopes":["weapon","armour","amulet_or_ring","amulet_or_belt"]},
-    {"group":"forgemarks","source":"https://poe2db.tw/us/Forgemarks","operation":"指定现有词加印或替换，重铸台按普通、升阶、鲜血分别处理","materials":["Raw_Bloodstone"]},
-    {"group":"essence_tools","source":"https://poe2db.tw/us/Essence","operation":"精髓转移和探测单独核对，不继承结晶预兆","materials":["Essence_Transference","Essence_Dowsing"]},
-    {"group":"equipment_quality","source":"https://poe2db.tw/us/Quality","operation":"按装备类别提升品质，首饰催化品质与催化崇高有联动","materials":["Armourers_Scrap","Blacksmiths_Whetstone","Arcanists_Etcher","Glassblowers_Bauble"]},
-    {"group":"equipment_status","source":"https://poe2db.tw/us/Currency","operation":"机会石升级或摧毁，知识卷轴鉴定，镜子复制可镜像物品","materials":["Orb_of_Chance","Scroll_of_Wisdom","Mirror_of_Kalandra"]},
-    {"group":"socket_and_insert","source":"https://poe2db.tw/us/Rune","operation":"开孔、镶嵌符文与灵魂核心，按部位判断生效词","materials":["Artificers_Orb"]},
-    {"group":"corruption_branches","source":"https://poe2db.tw/us/Corruption","operation":"按底材和材料区分腐化分支、孔位、词池及后续状态"},
-    {"group":"recombination","source":"https://poe2db.tw/us/Recombinator","operation":"多件装备和所选词缀的重组"},
-    {"group":"foresee","source":"https://poe2db.tw/us/Hinekoras_Lock","operation":"预见下一次通货结果，改变物品会清掉预见状态","materials":["Hinekoras_Lock"]},
-    {"group":"special_desecration","source":"https://poe2db.tw/us/Unstable_Desecration","operation":"特殊亵渎的部位、复用和摧毁规则单独建模"}
+    {
+      "group": "bloodmarks",
+      "source": "https://poe2db.tw/us/Bloodmarks",
+      "operation": "指定已有后缀替换为鲜血印记，再到重铸台重铸专属池",
+      "materials": [
+        "Bloodvial_of_Komaki",
+        "Bloodvial_of_Eldra",
+        "Bloodvial_of_Rithva",
+        "Bloodvial_of_Sevira"
+      ],
+      "scopes": [
+        "weapon",
+        "armour",
+        "amulet_or_ring",
+        "amulet_or_belt"
+      ]
+    },
+    {
+      "group": "forgemarks",
+      "source": "https://poe2db.tw/us/Forgemarks",
+      "operation": "指定现有词加印或替换，重铸台按普通、升阶、鲜血分别处理",
+      "materials": [
+        "Raw_Bloodstone"
+      ]
+    },
+    {
+      "group": "essence_tools",
+      "source": "https://poe2db.tw/us/Essence",
+      "operation": "精髓转移和探测单独核对，不继承结晶预兆",
+      "materials": [
+        "Essence_Transference",
+        "Essence_Dowsing"
+      ]
+    },
+    {
+      "group": "equipment_quality",
+      "source": "https://poe2db.tw/us/Quality",
+      "operation": "按装备类别提升品质，首饰催化品质与催化崇高有联动",
+      "materials": [
+        "Armourers_Scrap",
+        "Blacksmiths_Whetstone",
+        "Arcanists_Etcher",
+        "Glassblowers_Bauble"
+      ]
+    },
+    {
+      "group": "equipment_status",
+      "source": "https://poe2db.tw/us/Currency",
+      "operation": "机会石升级或摧毁，知识卷轴鉴定，镜子复制可镜像物品",
+      "materials": [
+        "Orb_of_Chance",
+        "Scroll_of_Wisdom",
+        "Mirror_of_Kalandra"
+      ]
+    },
+    {
+      "group": "socket_and_insert",
+      "source": "https://poe2db.tw/us/Rune",
+      "operation": "开孔、镶嵌符文与灵魂核心，按部位判断生效词",
+      "materials": [
+        "Artificers_Orb"
+      ]
+    },
+    {
+      "group": "corruption_branches",
+      "source": "https://poe2db.tw/us/Corruption",
+      "operation": "按底材和材料区分腐化分支、孔位、词池及后续状态"
+    },
+    {
+      "group": "recombination",
+      "source": "https://poe2db.tw/us/Recombinator",
+      "operation": "多件装备和所选词缀的重组"
+    },
+    {
+      "group": "foresee",
+      "source": "https://poe2db.tw/us/Hinekoras_Lock",
+      "operation": "预见下一次通货结果，改变物品会清掉预见状态",
+      "materials": [
+        "Hinekoras_Lock"
+      ]
+    },
+    {
+      "group": "special_desecration",
+      "source": "https://poe2db.tw/us/Unstable_Desecration",
+      "operation": "特殊亵渎的部位、复用和摧毁规则单独建模"
+    }
   ],
   "otherCurrency": [
-    {"source":"https://poe2db.tw/us/Currency","operation":"技能和辅助宝石的孔位或品质","materials":["Lesser_Jewellers_Orb","Greater_Jewellers_Orb","Perfect_Jewellers_Orb","Gemcutters_Prism"]},
-    {"source":"https://poe2db.tw/us/Currency","operation":"碎片合成整件通货，碎片本身没有单件制作动作","materials":["Artificers_Shard","Transmutation_Shard","Regal_Shard","Chance_Shard"]}
+    {
+      "source": "https://poe2db.tw/us/Currency",
+      "operation": "技能和辅助宝石的孔位或品质",
+      "materials": [
+        "Lesser_Jewellers_Orb",
+        "Greater_Jewellers_Orb",
+        "Perfect_Jewellers_Orb",
+        "Gemcutters_Prism"
+      ]
+    },
+    {
+      "source": "https://poe2db.tw/us/Currency",
+      "operation": "碎片合成整件通货，碎片本身没有单件制作动作",
+      "materials": [
+        "Artificers_Shard",
+        "Transmutation_Shard",
+        "Regal_Shard",
+        "Chance_Shard"
+      ]
+    }
   ],
   "auxiliaries": [
-    {"id":"Aldurs_Saga","trigger":"expedition_logbook","status":"other_system","description":"While this item is active in your inventory your next Logbook adds special modifiers to revealed Grand Expedition areas"},
-    {"id":"Medveds_Saga","trigger":"expedition_logbook","status":"other_system","description":"While this item is active in your inventory your next Logbook guarantees a Medved encounter in the revealed Biome"},
-    {"id":"Voranas_Saga","trigger":"expedition_logbook","status":"other_system","description":"While this item is active in your inventory your next Logbook guarantees a Vorana encounter in the revealed Biome"},
-    {"id":"Uhtreds_Saga","trigger":"expedition_logbook","status":"other_system","description":"While this item is active in your inventory your next Logbook guarantees an Uhtred encounter in the revealed Biome"},
-    {"id":"Olroths_Saga","trigger":"expedition_logbook","status":"other_system","description":"While this item is active in your inventory your next Logbook guarantees an Olroth encounter in the revealed Biome"},
-    {"id":"Omen_of_Refreshment","trigger":"player_low_life","status":"other_system","description":"While this item is active in your inventory fully recover your flask and charm charges when you reach Low Life"},
-    {"id":"Omen_of_Resurgence","trigger":"player_low_life","status":"other_system","description":"While this item is active in your inventory fully recover your Life, Mana and Energy Shield when you reach Low Life"},
-    {"id":"Omen_of_Amelioration","trigger":"player_death","status":"other_system","description":"While this item is active in your inventory prevent 75% of Experience loss when you die"},
-    {"id":"Omen_of_Whittling","trigger":"chaos","status":"simulated","description":"While this item is active in your inventory your next Chaos Orb will remove the lowest level modifier"},
-    {"id":"Omen_of_Sinistral_Erasure","trigger":"chaos","status":"simulated","description":"While this item is active in your inventory your next Chaos Orb will remove only prefix modifiers"},
-    {"id":"Omen_of_Dextral_Erasure","trigger":"chaos","status":"simulated","description":"While this item is active in your inventory your next Chaos Orb will remove only suffix modifiers"},
-    {"id":"Omen_of_Sinistral_Alchemy","trigger":"alchemy","status":"mapped","description":"While this item is active in your inventory your next Orb of Alchemy will result in the maximum number of prefix modifiers"},
-    {"id":"Omen_of_Dextral_Alchemy","trigger":"alchemy","status":"mapped","description":"While this item is active in your inventory your next Orb of Alchemy will result in the maximum number of suffix modifiers"},
-    {"id":"Omen_of_Sinistral_Coronation","trigger":"regal","status":"mapped","description":"While this item is active in your inventory your next Regal Orb will add only prefix modifiers"},
-    {"id":"Omen_of_Dextral_Coronation","trigger":"regal","status":"mapped","description":"While this item is active in your inventory your next Regal Orb will add only suffix modifiers"},
-    {"id":"Omen_of_Corruption","trigger":"vaal","status":"mapped","description":"While this item is active in your inventory your next Vaal Orb will always result in change"},
-    {"id":"Omen_of_Greater_Exaltation","trigger":"exalt","status":"simulated","description":"While this item is active in your inventory your next Exalted Orb will add two random modifiers"},
-    {"id":"Omen_of_Sinistral_Exaltation","trigger":"exalt","status":"simulated","description":"While this item is active in your inventory your next Exalted Orb will add only prefix modifiers"},
-    {"id":"Omen_of_Dextral_Exaltation","trigger":"exalt","status":"simulated","description":"While this item is active in your inventory your next Exalted Orb will add only suffix modifiers"},
-    {"id":"Omen_of_Greater_Annulment","trigger":"annul","status":"simulated","description":"While this item is active in your inventory your next Orb of Annulment will remove two modifiers"},
-    {"id":"Omen_of_Sinistral_Annulment","trigger":"annul","status":"simulated","description":"While this item is active in your inventory your next Orb of Annulment will remove only prefix modifiers"},
-    {"id":"Omen_of_Dextral_Annulment","trigger":"annul","status":"simulated","description":"While this item is active in your inventory your next Orb of Annulment will remove only suffix modifiers"},
-    {"id":"Omen_of_Answered_Prayers","trigger":"shrine_click","status":"other_system","description":"While this item is active in your inventory the next Shrine you click on will grant an additional Effect"},
-    {"id":"Omen_of_Secret_Compartments","trigger":"strongbox_click","status":"other_system","description":"While this item is active in your inventory the next Strongbox you click on will be reopenable"},
-    {"id":"Omen_of_the_Hunt","trigger":"possessed_kill","status":"other_system","description":"While this item is active in your inventory the next Possessed monster you kill will Release and manifest all Azmeri Spirits"},
-    {"id":"Omen_of_Reinforcements","trigger":"rogue_exile_encounter","status":"other_system","description":"While this item is active in your inventory the next Rogue Exile you encounter will summon an ally"},
-    {"id":"Omen_of_Homogenising_Exaltation","trigger":"exalt","status":"mapped","description":"While this item is active in your inventory your next Exalted Orb will add a Modifier of the same type as an existing Modifier on the Item"},
-    {"id":"Omen_of_Homogenising_Coronation","trigger":"regal","status":"mapped","description":"While this item is active in your inventory your next Regal Orb will add a Modifier of the same type as an existing Modifier on the Item"},
-    {"id":"Omen_of_Gambling","trigger":"vendor_gamble","status":"other_system","description":"While this item is active in your inventory your next Gamble purchase will have a 50% chance of costing no Gold and not consuming this Omen"},
-    {"id":"Omen_of_Bartering","trigger":"vendor_sell","status":"other_system","description":"While this item is active in your inventory your next sold item's Gold value will be incorrectly assessed by the Vendor"},
-    {"id":"Omen_of_the_Blessed","trigger":"divine","status":"simulated","description":"While this item is active in your inventory your next Divine Orb will only reroll Implicit Modifiers"},
-    {"id":"Omen_of_Chaotic_Rarity","trigger":"waystone_chaos","status":"other_system","description":"While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Item Rarity"},
-    {"id":"Omen_of_Chaotic_Quantity","trigger":"waystone_chaos","status":"other_system","description":"While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Pack Size"},
-    {"id":"Omen_of_Chaotic_Monsters","trigger":"waystone_chaos","status":"other_system","description":"While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Monster Rarity"},
-    {"id":"Omen_of_Chaotic_Effectiveness","trigger":"waystone_chaos","status":"other_system","description":"While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Monster Effectiveness"},
-    {"id":"Omen_of_Chance","trigger":"chance","status":"mapped","description":"While this item is active in your inventory your next Orb of Chance will not destroy the Item"},
-    {"id":"Omen_of_the_Ancients","trigger":"chance","status":"mapped","description":"While this item is active in your inventory your next Orb of Chance will upgrade the Item to a random Unique of the same Item Class"},
-    {"id":"Omen_of_Sanctification","trigger":"divine","status":"mapped","description":"While this item is active in your inventory your next Divine Orb used on a Rare item will Sanctify it"},
-    {"id":"Omen_of_Dextral_Crystallisation","trigger":"directed_replace","status":"simulated","description":"While this item is active in your inventory your next Alloy, Perfect or Corrupted Essence will remove only Suffix modifiers"},
-    {"id":"Omen_of_Sinistral_Crystallisation","trigger":"directed_replace","status":"simulated","description":"While this item is active in your inventory your next Alloy, Perfect or Corrupted Essence will remove only Prefix modifiers"},
-    {"id":"Omen_of_Catalysing_Exaltation","trigger":"exalt","status":"mapped","description":"While this item is active in your inventory your next Exalted Orb will consume all Catalyst Quality to increase the chance of the corresponding type of Modifier"},
-    {"id":"Omen_of_Abyssal_Echoes","trigger":"reveal","status":"simulated","description":"While this item is active in your inventory the next time you reveal Desecrated modifiers you can reroll the options once"},
-    {"id":"Omen_of_the_Sovereign","trigger":"desecrate_weapon_jewellery","status":"mapped","description":"While this item is active in your inventory your next Weapon or Jewellery Desecration attempt will guarantee a random Ulaman modifier"},
-    {"id":"Omen_of_the_Liege","trigger":"desecrate_weapon_jewellery","status":"mapped","description":"While this item is active in your inventory your next Weapon or Jewellery Desecration attempt will guarantee a random Amanamu modifier"},
-    {"id":"Omen_of_the_Blackblooded","trigger":"desecrate_weapon_jewellery","status":"mapped","description":"While this item is active in your inventory your next Weapon or Jewellery Desecration attempt will guarantee a random Kurgal modifier"},
-    {"id":"Omen_of_Putrefaction","trigger":"desecrate","status":"mapped","description":"While this item is active in your inventory your next Desecration attempt will replace all modifiers on the item creating an item with up to 6 Unrevealed modifiers and Corrupting the item"},
-    {"id":"Omen_of_Light","trigger":"annul","status":"simulated","description":"While this item is active in your inventory your next Orb of Annulment will remove only Desecrated modifiers"},
-    {"id":"Omen_of_Sinistral_Necromancy","trigger":"desecrate","status":"simulated","description":"While this item is active in your inventory your next Desecration attempt will add only prefix modifiers"},
-    {"id":"Omen_of_Dextral_Necromancy","trigger":"desecrate","status":"simulated","description":"While this item is active in your inventory your next Desecration attempt will add only suffix modifiers"}
+    {
+      "id": "Aldurs_Saga",
+      "trigger": "expedition_logbook",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Logbook adds special modifiers to revealed Grand Expedition areas"
+    },
+    {
+      "id": "Medveds_Saga",
+      "trigger": "expedition_logbook",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Logbook guarantees a Medved encounter in the revealed Biome"
+    },
+    {
+      "id": "Olroths_Saga",
+      "trigger": "expedition_logbook",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Logbook guarantees an Olroth encounter in the revealed Biome"
+    },
+    {
+      "id": "Omen_of_Abyssal_Echoes",
+      "trigger": "reveal",
+      "status": "simulated",
+      "description": "While this item is active in your inventory the next time you reveal Desecrated modifiers you can reroll the options once"
+    },
+    {
+      "id": "Omen_of_Amelioration",
+      "trigger": "player_death",
+      "status": "other_system",
+      "description": "While this item is active in your inventory prevent 75% of Experience loss when you die"
+    },
+    {
+      "id": "Omen_of_Answered_Prayers",
+      "trigger": "shrine_click",
+      "status": "other_system",
+      "description": "While this item is active in your inventory the next Shrine you click on will grant an additional Effect"
+    },
+    {
+      "id": "Omen_of_Bartering",
+      "trigger": "vendor_sell",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next sold item's Gold value will be incorrectly assessed by the Vendor"
+    },
+    {
+      "id": "Omen_of_Catalysing_Exaltation",
+      "trigger": "exalt",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Exalted Orb will consume all Catalyst Quality to increase the chance of the corresponding type of Modifier"
+    },
+    {
+      "id": "Omen_of_Chance",
+      "trigger": "chance",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Orb of Chance will not destroy the Item"
+    },
+    {
+      "id": "Omen_of_Chaotic_Effectiveness",
+      "trigger": "waystone_chaos",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Monster Effectiveness"
+    },
+    {
+      "id": "Omen_of_Chaotic_Monsters",
+      "trigger": "waystone_chaos",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Monster Rarity"
+    },
+    {
+      "id": "Omen_of_Chaotic_Quantity",
+      "trigger": "waystone_chaos",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Pack Size"
+    },
+    {
+      "id": "Omen_of_Chaotic_Rarity",
+      "trigger": "waystone_chaos",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Chaos Orb will replace all Modifiers on a Waystone with Modifiers that do not grant Item Rarity"
+    },
+    {
+      "id": "Omen_of_Corruption",
+      "trigger": "vaal",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Vaal Orb will always result in change"
+    },
+    {
+      "id": "Omen_of_Dextral_Alchemy",
+      "trigger": "alchemy",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Orb of Alchemy will result in the maximum number of suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Dextral_Annulment",
+      "trigger": "annul",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Orb of Annulment will remove only suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Dextral_Coronation",
+      "trigger": "regal",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Regal Orb will add only suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Dextral_Crystallisation",
+      "trigger": "directed_replace",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Alloy, Perfect or Corrupted Essence will remove only Suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Dextral_Erasure",
+      "trigger": "chaos",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Chaos Orb will remove only suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Dextral_Exaltation",
+      "trigger": "exalt",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Exalted Orb will add only suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Dextral_Necromancy",
+      "trigger": "desecrate",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Desecration attempt will add only suffix modifiers"
+    },
+    {
+      "id": "Omen_of_Gambling",
+      "trigger": "vendor_gamble",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Gamble purchase will have a 50% chance of costing no Gold and not consuming this Omen"
+    },
+    {
+      "id": "Omen_of_Greater_Annulment",
+      "trigger": "annul",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Orb of Annulment will remove two modifiers"
+    },
+    {
+      "id": "Omen_of_Greater_Exaltation",
+      "trigger": "exalt",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Exalted Orb will add two random modifiers"
+    },
+    {
+      "id": "Omen_of_Homogenising_Coronation",
+      "trigger": "regal",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Regal Orb will add a Modifier of the same type as an existing Modifier on the Item"
+    },
+    {
+      "id": "Omen_of_Homogenising_Exaltation",
+      "trigger": "exalt",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Exalted Orb will add a Modifier of the same type as an existing Modifier on the Item"
+    },
+    {
+      "id": "Omen_of_Light",
+      "trigger": "annul",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Orb of Annulment will remove only Desecrated modifiers"
+    },
+    {
+      "id": "Omen_of_Putrefaction",
+      "trigger": "desecrate",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Desecration attempt will replace all modifiers on the item creating an item with up to 6 Unrevealed modifiers and Corrupting the item"
+    },
+    {
+      "id": "Omen_of_Refreshment",
+      "trigger": "player_low_life",
+      "status": "other_system",
+      "description": "While this item is active in your inventory fully recover your flask and charm charges when you reach Low Life"
+    },
+    {
+      "id": "Omen_of_Reinforcements",
+      "trigger": "rogue_exile_encounter",
+      "status": "other_system",
+      "description": "While this item is active in your inventory the next Rogue Exile you encounter will summon an ally"
+    },
+    {
+      "id": "Omen_of_Resurgence",
+      "trigger": "player_low_life",
+      "status": "other_system",
+      "description": "While this item is active in your inventory fully recover your Life, Mana and Energy Shield when you reach Low Life"
+    },
+    {
+      "id": "Omen_of_Sanctification",
+      "trigger": "divine",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Divine Orb used on a Rare item will Sanctify it"
+    },
+    {
+      "id": "Omen_of_Secret_Compartments",
+      "trigger": "strongbox_click",
+      "status": "other_system",
+      "description": "While this item is active in your inventory the next Strongbox you click on will be reopenable"
+    },
+    {
+      "id": "Omen_of_Sinistral_Alchemy",
+      "trigger": "alchemy",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Orb of Alchemy will result in the maximum number of prefix modifiers"
+    },
+    {
+      "id": "Omen_of_Sinistral_Annulment",
+      "trigger": "annul",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Orb of Annulment will remove only prefix modifiers"
+    },
+    {
+      "id": "Omen_of_Sinistral_Coronation",
+      "trigger": "regal",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Regal Orb will add only prefix modifiers"
+    },
+    {
+      "id": "Omen_of_Sinistral_Crystallisation",
+      "trigger": "directed_replace",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Alloy, Perfect or Corrupted Essence will remove only Prefix modifiers"
+    },
+    {
+      "id": "Omen_of_Sinistral_Erasure",
+      "trigger": "chaos",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Chaos Orb will remove only prefix modifiers"
+    },
+    {
+      "id": "Omen_of_Sinistral_Exaltation",
+      "trigger": "exalt",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Exalted Orb will add only prefix modifiers"
+    },
+    {
+      "id": "Omen_of_Sinistral_Necromancy",
+      "trigger": "desecrate",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Desecration attempt will add only prefix modifiers"
+    },
+    {
+      "id": "Omen_of_the_Ancients",
+      "trigger": "chance",
+      "status": "mapped",
+      "description": "While this item is active in your inventory your next Orb of Chance will upgrade the Item to a random Unique of the same Item Class"
+    },
+    {
+      "id": "Omen_of_the_Blackblooded",
+      "trigger": "reveal",
+      "status": "simulated",
+      "description": "Guarantees one of three Desecrated reveal options from the Kurgal pool on weapons and jewellery"
+    },
+    {
+      "id": "Omen_of_the_Blessed",
+      "trigger": "divine",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Divine Orb will only reroll Implicit Modifiers"
+    },
+    {
+      "id": "Omen_of_the_Hunt",
+      "trigger": "possessed_kill",
+      "status": "other_system",
+      "description": "While this item is active in your inventory the next Possessed monster you kill will Release and manifest all Azmeri Spirits"
+    },
+    {
+      "id": "Omen_of_the_Liege",
+      "trigger": "reveal",
+      "status": "simulated",
+      "description": "Guarantees one of three Desecrated reveal options from the Amanamu pool on weapons and jewellery"
+    },
+    {
+      "id": "Omen_of_the_Sovereign",
+      "trigger": "reveal",
+      "status": "simulated",
+      "description": "Guarantees one of three Desecrated reveal options from the Ulaman pool on weapons and jewellery"
+    },
+    {
+      "id": "Omen_of_Whittling",
+      "trigger": "chaos",
+      "status": "simulated",
+      "description": "While this item is active in your inventory your next Chaos Orb will remove the lowest level modifier"
+    },
+    {
+      "id": "Uhtreds_Saga",
+      "trigger": "expedition_logbook",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Logbook guarantees an Uhtred encounter in the revealed Biome"
+    },
+    {
+      "id": "Voranas_Saga",
+      "trigger": "expedition_logbook",
+      "status": "other_system",
+      "description": "While this item is active in your inventory your next Logbook guarantees a Vorana encounter in the revealed Biome"
+    }
   ],
   "essenceAndAlloy": [
-    {"id":"Essence_of_Abrasion","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Alacrity","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Battle","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Command","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Delirium","trigger":"directed_replace","kind":"corrupted_essence"},
-    {"id":"Essence_of_Electricity","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Enhancement","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Flames","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Grounding","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Haste","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Horror","trigger":"directed_replace","kind":"corrupted_essence"},
-    {"id":"Essence_of_Hysteria","trigger":"directed_replace","kind":"corrupted_essence"},
-    {"id":"Essence_of_Ice","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Insanity","trigger":"directed_replace","kind":"corrupted_essence"},
-    {"id":"Essence_of_Insulation","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Opulence","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Ruin","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Seeking","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Sorcery","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_Thawing","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_the_Abyss","trigger":"directed_replace","kind":"corrupted_essence"},
-    {"id":"Essence_of_the_Body","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_the_Breach","trigger":"directed_replace","kind":"corrupted_essence"},
-    {"id":"Essence_of_the_Infinite","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Essence_of_the_Mind","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Abrasion","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Alacrity","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Battle","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Command","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Electricity","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Enhancement","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Flames","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Grounding","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Haste","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Ice","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Insulation","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Opulence","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Ruin","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Seeking","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Sorcery","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_Thawing","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_the_Body","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_the_Infinite","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Greater_Essence_of_the_Mind","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Abrasion","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Alacrity","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Battle","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Command","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Electricity","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Enhancement","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Flames","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Grounding","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Haste","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Ice","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Insulation","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Opulence","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Ruin","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Seeking","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Sorcery","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_Thawing","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_the_Body","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_the_Infinite","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Lesser_Essence_of_the_Mind","trigger":"directed_upgrade","kind":"essence"},
-    {"id":"Perfect_Essence_of_Abrasion","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Alacrity","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Battle","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Command","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Electricity","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Enhancement","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Flames","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Grounding","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Haste","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Ice","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Insulation","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Opulence","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Ruin","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Seeking","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Sorcery","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_Thawing","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_the_Body","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_the_Infinite","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Perfect_Essence_of_the_Mind","trigger":"directed_replace","kind":"perfect_essence"},
-    {"id":"Adaptive_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Celestial_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Cyclonic_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Expansive_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Mystic_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Prismatic_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Protective_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Runic_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Sovereign_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Swift_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"The_Runebinders_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"The_Runefathers_Alloy","trigger":"directed_replace","kind":"alloy"},
-    {"id":"Transcendent_Alloy","trigger":"directed_replace","kind":"alloy"}
+    {
+      "id": "Essence_of_Abrasion",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Alacrity",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Battle",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Command",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Delirium",
+      "trigger": "directed_replace",
+      "kind": "corrupted_essence"
+    },
+    {
+      "id": "Essence_of_Electricity",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Enhancement",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Flames",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Grounding",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Haste",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Horror",
+      "trigger": "directed_replace",
+      "kind": "corrupted_essence"
+    },
+    {
+      "id": "Essence_of_Hysteria",
+      "trigger": "directed_replace",
+      "kind": "corrupted_essence"
+    },
+    {
+      "id": "Essence_of_Ice",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Insanity",
+      "trigger": "directed_replace",
+      "kind": "corrupted_essence"
+    },
+    {
+      "id": "Essence_of_Insulation",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Opulence",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Ruin",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Seeking",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Sorcery",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_Thawing",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_the_Abyss",
+      "trigger": "directed_replace",
+      "kind": "corrupted_essence"
+    },
+    {
+      "id": "Essence_of_the_Body",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_the_Breach",
+      "trigger": "directed_replace",
+      "kind": "corrupted_essence"
+    },
+    {
+      "id": "Essence_of_the_Infinite",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Essence_of_the_Mind",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Abrasion",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Alacrity",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Battle",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Command",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Electricity",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Enhancement",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Flames",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Grounding",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Haste",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Ice",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Insulation",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Opulence",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Ruin",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Seeking",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Sorcery",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_Thawing",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_the_Body",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_the_Infinite",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Greater_Essence_of_the_Mind",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Abrasion",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Alacrity",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Battle",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Command",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Electricity",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Enhancement",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Flames",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Grounding",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Haste",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Ice",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Insulation",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Opulence",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Ruin",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Seeking",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Sorcery",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_Thawing",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_the_Body",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_the_Infinite",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Lesser_Essence_of_the_Mind",
+      "trigger": "directed_upgrade",
+      "kind": "essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Abrasion",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Alacrity",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Battle",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Command",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Electricity",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Enhancement",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Flames",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Grounding",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Haste",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Ice",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Insulation",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Opulence",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Ruin",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Seeking",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Sorcery",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_Thawing",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_the_Body",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_the_Infinite",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Perfect_Essence_of_the_Mind",
+      "trigger": "directed_replace",
+      "kind": "perfect_essence"
+    },
+    {
+      "id": "Adaptive_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Celestial_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Cyclonic_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Expansive_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Mystic_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Prismatic_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Protective_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Runic_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Sovereign_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Swift_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "The_Runebinders_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "The_Runefathers_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    },
+    {
+      "id": "Transcendent_Alloy",
+      "trigger": "directed_replace",
+      "kind": "alloy"
+    }
   ]
 }

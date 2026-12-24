@@ -11,6 +11,7 @@ import { intentScope, listTargets, matchesTarget, resolveIntent, supportsIntent 
 import { statCategoryFacets } from './trade-search.mjs';
 import { foldSearchText } from './search-fold.mjs';
 import { createRandom, simulateCraftTrial, simulationTargetMatches, validateSimulationTarget, validateSimulationTargetForItem, CRAFT_SIMULATION_VERSION } from './craft-simulation.mjs';
+import { drawRevealOptions, sampleRevealValues } from './craft-reveal.mjs';
 
 const isPlainObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
@@ -498,6 +499,7 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
   const registry = relationData === undefined ? relations : compileRelations(relationData);
   const plans = new Map();
   const simulations = new Map();
+  const revealOffers = new Map();
   const sessionId = randomUUID();
   function cache(plan) {
     plans.delete(plan.planId);
@@ -517,6 +519,99 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
       baseUnitsUsed: simulation.baseUnitsUsed, materialTotals: [...simulation.materials.values()],
       attempts: simulation.attempts,
     });
+  }
+  function revealOptionsView(rows, rng, guaranteedPool = null) {
+    const drawn = drawRevealOptions(rows, rng, { guaranteedPool });
+    if (!drawn) return null;
+    const options = [];
+    for (const entry of drawn) {
+      const values = sampleRevealValues(entry.row, rng);
+      if (!values) return null;
+      options.push({ id: entry.row.id, affixType: entry.row.affixType,
+        tier: entry.row.tier ?? null, level: entry.row.level ?? null,
+        values, ranges: entry.row.ranges, templates: entry.row.templates,
+        weight: entry.row.weight, drawIndex: entry.drawIndex,
+        guaranteedPool: entry.guaranteedPool ?? null, isGuaranteedPool: Boolean(entry.isGuaranteedPool) });
+    }
+    return options;
+  }
+  function validateRevealContext(plan, offer) {
+    requireInput(offer && offer.planId === plan.planId, '揭示候选不存在或已失效', 404);
+    requireInput(offer.snapshotId === current(plan).snapshotId && offer.generation === plan.generation
+      && offer.revision === plan.revision, '装备快照或词库已变化，请重新生成揭示候选', 409);
+  }
+  function startRevealOffer(plan, request) {
+    requireInput(Object.keys(request).every(key => ['planId', 'snapshotId', 'generation', 'revision', 'actionId', 'selection', 'seed'].includes(key)),
+      '揭示候选请求包含未知字段');
+    const action = plan.actions.find(row => row.id === request.actionId && row.kind === 'reveal');
+    requireInput(action, '当前装备没有可用的亵渎揭示步骤', 422);
+    const selection = request.selection ?? {};
+    requireInput(selection && typeof selection === 'object' && !Array.isArray(selection)
+      && Object.keys(selection).every(key => ['omen', 'omens'].includes(key)), '揭示候选只接受辅助预兆');
+    const evaluation = evaluateCraft(current(plan).item, plan.catalog, action, selection,
+      plan.planId + ':manual-reveal:' + plan.generation, false);
+    requireInput(evaluation.status === 'available', evaluation.reason ?? '当前装备不能揭示', 422);
+    const coverage = plan.catalog.normalCoverage;
+    requireInput(coverage && coverage.mapped === coverage.total && coverage.total > 0 && plan.catalog.exclusive?.length,
+      '普通或专属亵渎词池覆盖未完整核实，不能生成三选一', 422);
+    const pendingCount = (evaluation.options ?? []).filter(row => row.status === 'pending').length;
+    requireInput(!pendingCount, '揭示候选中包含待核词缀，不能生成完整三选一', 422);
+    const rows = (evaluation.options ?? []).filter(row => row.status === 'available');
+    requireInput(rows.length >= 3, '当前装备状态下不足 3 条合法揭示结果', 422);
+    const seed = request.seed == null ? Number.parseInt(randomUUID().replaceAll('-', '').slice(0, 8), 16) >>> 0 : request.seed;
+    requireInput(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, '随机种子须为 32 位非负整数');
+    const rng = createRandom(seed);
+    const guaranteedPool = selectedOmens(selection).map(id => plan.catalog.registry.auxiliaries[id]?.effect?.revealGuaranteedPool).find(Boolean) ?? null;
+    const options = revealOptionsView(rows, rng, guaranteedPool);
+    requireInput(options?.length === 3, '揭示词池的权重或数值范围不完整', 422);
+    const offerId = 'craftreveal-' + randomUUID();
+    const offer = { offerId, planId: plan.planId, snapshotId: current(plan).snapshotId,
+      generation: plan.generation, revision: plan.revision, actionId: action.id,
+      selection: structuredClone(selection), rows, rng, options, previousOptions: [],
+      echoAvailable: selectedOmens(selection).includes('Omen_of_Abyssal_Echoes') && evaluation.revealRerolls > 0,
+      echoUsed: false, rerolled: false };
+    revealOffers.set(offerId, offer);
+    return structuredClone({ offerId, snapshotId: offer.snapshotId, actionId: action.id,
+      options, echoAvailable: offer.echoAvailable, echoUsed: false, rerolled: false });
+  }
+  function rerollRevealOffer(plan, request) {
+    requireInput(Object.keys(request).every(key => ['planId', 'snapshotId', 'generation', 'revision', 'offerId'].includes(key)),
+      '揭示重抽请求包含未知字段');
+    const offer = revealOffers.get(request.offerId);
+    validateRevealContext(plan, offer);
+    requireInput(offer.echoAvailable && !offer.rerolled, '深渊回响只能重抽整组三条一次', 422);
+    const guaranteedPool = selectedOmens(offer.selection).map(id => plan.catalog.registry.auxiliaries[id]?.effect?.revealGuaranteedPool).find(Boolean) ?? null;
+    const options = revealOptionsView(offer.rows, offer.rng, guaranteedPool);
+    requireInput(options?.length === 3, '深渊回响重抽结果不完整', 422);
+    offer.previousOptions = offer.options;
+    offer.options = options;
+    offer.rerolled = true;
+    offer.echoUsed = true;
+    return structuredClone({ offerId: offer.offerId, snapshotId: offer.snapshotId,
+      actionId: offer.actionId, options, previousOptions: offer.previousOptions,
+      echoAvailable: false, echoUsed: true, rerolled: true });
+  }
+  function selectRevealOffer(plan, request) {
+    requireInput(Object.keys(request).every(key => ['planId', 'snapshotId', 'generation', 'revision', 'offerId', 'outcomeId'].includes(key)),
+      '揭示选项请求包含未知字段');
+    const offer = revealOffers.get(request.offerId);
+    validateRevealContext(plan, offer);
+    const option = offer.options.find(row => row.id === request.outcomeId);
+    requireInput(option, '所选词缀不属于当前揭示候选', 422);
+    let omenIds = selectedOmens(offer.selection);
+    if (!offer.echoUsed) omenIds = omenIds.filter(id => id !== 'Omen_of_Abyssal_Echoes');
+    const selection = { ...(omenIds.length > 1 ? { omens: omenIds } : omenIds.length ? { omen: omenIds[0] } : {}),
+      adds: [{ id: option.id, values: option.values }] };
+    const actionRequest = { planId: plan.planId, snapshotId: offer.snapshotId, generation: offer.generation,
+      revision: offer.revision, actionId: offer.actionId, selection };
+    const preview = previewCraftStep(plan, actionRequest);
+    requireInput(preview.complete && preview.previewId, preview.reason ?? '揭示结果没有通过规则复验', 422);
+    const updated = { ...plan, frames: plan.frames.slice() };
+    const result = applyCraftStep(updated, { ...actionRequest, previewId: preview.previewId });
+    revealOffers.delete(offer.offerId);
+    persistPlan(storageDir, updated);
+    cache(updated);
+    return result;
   }
   function saveSimulation(simulation) {
     if (!storageDir) return;
@@ -652,7 +747,8 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
     const before = structuredClone(simulation.item);
     const randomState = simulation.rng.state;
     const result = simulateCraftTrial(before, simulation.catalog, action, stage.selection, simulation.rng,
-      simulation.simulationId + ':' + simulation.stageIndex + ':' + (simulation.attemptCount + 1));
+      simulation.simulationId + ':' + simulation.stageIndex + ':' + (simulation.attemptCount + 1),
+      stage.target, simulation.actions);
     if (result.status !== 'available' || !result.after) {
       simulation.rng.state = randomState;
       simulation.status = result.status;
@@ -661,7 +757,7 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
     }
     const auxiliaries = selectedOmens(result.selection ?? stage.selection)
       .map(id => simulation.catalog.registry.auxiliaries[id]).filter(Boolean);
-    const materials = [
+    const materials = result.materials ?? [
       ...(action.role === 'step' ? [] : [{ id: action.id, names: action.names, quantity: 1 }]),
       ...auxiliaries.map(row => ({ id: row.id,
         names: { cn: row.cn, ...(row.tw ? { tw: row.tw } : {}), en: row.en ?? row.id.replaceAll('_', ' ') }, quantity: 1 })),
@@ -840,6 +936,9 @@ export function createCraftWorkspace({ maxPlans = 32, storageDir, relationData }
       case 'outcomes': return structuredClone(listCraftOutcomes(plan, request));
       case 'goal': return structuredClone(findCraftActionsForGoal(plan, request));
       case 'preview': return structuredClone(previewCraftStep(plan, request));
+      case 'reveal-offer': return startRevealOffer(plan, request);
+      case 'reveal-reroll': return rerollRevealOffer(plan, request);
+      case 'reveal-select': return selectRevealOffer(plan, request);
       case 'apply': {
         const updated = { ...plan, frames: plan.frames.slice() };
         const output = applyCraftStep(updated, structuredClone(request));

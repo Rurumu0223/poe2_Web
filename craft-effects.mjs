@@ -48,10 +48,11 @@ const adjust = {
   removeCount: ['remove', 'count'], lowest: ['remove', 'lowest_level'],
   desecrated: ['remove', 'desecrated_only'], implicitOnly: ['reroll', 'implicit_only'],
   revealRerolls: ['reveal', 'reroll_options'],
+  revealGuaranteedPool: ['reveal', 'guaranteed_pool'],
 };
 function validateAuxiliary(row, definitions) {
   const id = row?.id;
-  keys(row, ['id', 'cn', 'tw', 'en', 'requires', 'effect', 'stackWith'], id);
+  keys(row, ['id', 'cn', 'tw', 'en', 'requires', 'effect', 'stackWith', 'categories'], id);
   expect(label(id) && label(row.cn) && label(row.requires), id);
   keys(row.effect, Object.keys(adjust), id);
   expect(Object.keys(row.effect).length, id);
@@ -60,10 +61,11 @@ function validateAuxiliary(row, definitions) {
   for (const [k, v] of Object.entries(row.effect)) {
     const [op, mode] = adjust[k];
     expect(mode === 'side' ? sides.includes(v) : mode === 'count' ? v === 2
-      : mode === 'reroll_options' ? v === 1 : v === true, id);
+      : mode === 'reroll_options' ? v === 1 : mode === 'guaranteed_pool'
+        ? ['amanamu', 'kurgal', 'ulaman'].includes(v) : v === true, id);
     for (const action of actions) {
       if (op === 'reveal') {
-        expect(action.kind === 'reveal', id);
+        expect(action.kind === 'reveal' && (!row.categories || row.categories.some(category => action.categories?.includes(category))), id);
         continue;
       }
       expect(triggers[action.kind].includes(op), id);
@@ -75,6 +77,8 @@ function validateAuxiliary(row, definitions) {
       if (action[op] && mode === 'side') expect(action[op] === v, id);
     }
   }
+  if ('categories' in row) expect(validList(row.categories, label)
+    && row.categories.every(category => actions.some(action => action.categories?.includes(category))), id);
   for (const key of ['en', 'tw']) if (key in row) expect(label(row[key]), id);
   if ('stackWith' in row) expect(validList(row.stackWith, label), id);
 }
@@ -107,7 +111,7 @@ export function compileRelations(input) {
   const auxiliaries = Object.fromEntries(config.auxiliary.map(row => [row.id, row]));
   for (const row of config.auxiliary) for (const id of row.stackWith ?? []) {
     const other = auxiliaries[id];
-    expect(id !== row.id && other?.requires === row.requires && other.stackWith?.includes(row.id)
+    expect(id !== row.id && other && other.stackWith?.includes(row.id)
       && Object.keys(row.effect).every(k => !Object.hasOwn(other.effect, k)), row.id + ' 组合');
   }
   const revision = createHash('sha256').update(JSON.stringify(config)).digest('hex');
@@ -115,7 +119,8 @@ export function compileRelations(input) {
 }
 export const relations = compileRelations(JSON.parse(readFileSync(new URL('./scripts/craft-relations.json', import.meta.url))));
 export const selectedOmens = sel => sel.omens ?? (sel.omen == null ? [] : [sel.omen]);
-export const compatible = (aux, act) => act.tags.includes(aux.requires);
+export const compatible = (aux, act) => act.tags.includes(aux.requires)
+  && (!aux.categories?.length || aux.categories.some(category => act.categories?.includes(category)));
 export const stackable = (a, b) => Boolean(a?.stackWith?.includes(b?.id));
 const names = row => ({ cn: row.cn, ...(row.tw ? { tw: row.tw } : {}), en: row.en ?? row.id.replaceAll('_', ' ') });
 
@@ -158,7 +163,7 @@ export function craftActions(catalog, registry = catalog.registry ?? relations) 
   for (const row of registry.primary) {
     if (row.categories && !row.categories.some(c => cat === c || cat.startsWith(c + '.'))) continue;
     const { cn, tw, en, categories, ...spec } = row;
-    actions.push({ group: 'currency', ...spec, names: names(row) });
+    actions.push({ group: 'currency', ...spec, categories: row.categories, names: names(row) });
   }
   expect(new Set(actions.map(a => a.id)).size === actions.length, '来源与主通货重名');
   return actions.map(act => {

@@ -7,9 +7,10 @@ const ids = rows => rows.map(m => m.instanceId);
 const without = (record, keys) => Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
 const renderedFields = ['values', 'lines', 'linesByLang', 'text', 'rollPct'];
 
-function creationFlags(act, item) {
+function creationFlags(act, item, effect = {}) {
   if (act.kind === 'desecrate') return { desecrated: true, unrevealed: true, contributes: false,
-    minLevel: act.minLevel ?? 1, elevated: item.affixes.some(m => m.mark) };
+    minLevel: act.minLevel ?? 1, elevated: item.affixes.some(m => m.mark),
+    desecrateOmen: effect.desecrateOmen ?? null };
   return act.kind === 'reveal' ? { desecrated: true } : {};
 }
 
@@ -53,7 +54,7 @@ function verifyAffixChanges(item, after, catalog, act, parent, effect) {
     const metadata = { pool: row.pool, affixType: row.affixType, families: row.families, ranges: row.ranges,
       tier: row.tier, level: row.level ?? null, affixLinkKey: row.affixLinkKey, modId: row.pobModId, pobGroup: row.pobGroup,
       templates: row.templates, mark: row.mark, crafted: row.crafted, fractured: row.fractured, desecrated: false,
-      unrevealed: false, contributes: !row.mark, ...creationFlags(act, item) };
+      unrevealed: false, contributes: !row.mark, ...creationFlags(act, item, effect) };
     if (Object.entries(metadata).some(([key, value]) => !same(mod[key], value))) return failed('词缀来源、品阶或状态不符');
     history.push(mod);
   }
@@ -125,7 +126,7 @@ export function executeCraft(item, catalog, act, parent, effect) {
     case 'affixes': {
       after = withoutIds({ ...item, ...act.stateChanges }, effect.removeIds);
       const pool = effect.additions.length ? additionPool(act, catalog) : [];
-      const extra = creationFlags(act, item);
+      const extra = creationFlags(act, item, effect);
       for (const [index, { id, values }] of effect.additions.entries()) {
         const row = pool.find(r => r.id === id);
         if (!row || checkValues(row, values)) return { failure: failed('词缀或数值无法生成') };

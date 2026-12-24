@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { createCraftWorkspace } from '../craft-planner.mjs';
 import { craftCatalog } from '../craft-catalog.mjs';
 import { simulationTargetMatches } from '../craft-simulation.mjs';
+import { chooseRevealOption, drawRevealOptions } from '../craft-reveal.mjs';
 
 const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
 const item = { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 82,
@@ -98,16 +99,17 @@ test('multi-outcome target groups mean any option within a group, while groups c
   ] }), false);
 });
 
-test('unsupported desecration sampling stays pending without spending materials or advancing attempts', () => {
+test('undirected bone simulation spends one bone and records the estimated placeholder position', () => {
   const api = createCraftWorkspace();
   const plan = api('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 64 } }, ctx);
   const simulation = api('simulate-start', { ...reference(plan), actionId: 'Gnawed_Collarbone', seed: 4,
     target: { affixCount: 0 } }, ctx);
-  const result = api('simulate-run', { simulationId: simulation.simulationId, limit: 5 }, ctx);
-  assert.equal(result.status, 'pending');
-  assert.equal(result.attemptCount, 0);
+  const result = api('simulate-run', { simulationId: simulation.simulationId, limit: 1 }, ctx);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.attemptCount, 1);
   assert.equal(result.baseUnitsUsed, 1);
-  assert.deepEqual(result.materialTotals, []);
+  assert.equal(result.attempts[0].models[0].status, 'estimated');
+  assert.equal(result.materialTotals.find(row => row.id === 'Gnawed_Collarbone')?.quantity, 1);
 });
 
 test('two-hand staff simulation carries the fractured +4 through annuls and chaos until T2 spell crit', () => {
@@ -226,4 +228,214 @@ test('anyOutcome single roll and simulate-commit record one step with full mater
   } finally {
     rmSync(storageDir, { recursive: true, force: true });
   }
+});
+
+test('directed desecration and three-choice reveal can simulate and commit as single steps', () => {
+  const storageDir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-desecrate-'));
+  try {
+    const api = createCraftWorkspace({ storageDir });
+    const plan = api('start', { item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 } }, ctx);
+
+    // Directed desecration with Sinistral Necromancy leaves exactly 1 legal placeholder
+    const desSim = api('simulate-start', {
+      ...reference(plan),
+      actionId: 'Preserved_Jawbone',
+      selection: { omen: 'Omen_of_Sinistral_Necromancy' },
+      target: { anyOutcome: true },
+      seed: 3,
+      resetOnMiss: false,
+    }, ctx);
+    const desDone = api('simulate-run', { simulationId: desSim.simulationId, limit: 1 }, ctx);
+    assert.equal(desDone.status, 'complete', desDone.reason);
+    assert.equal(desDone.attemptCount, 1);
+    assert.equal(desDone.attempts[0].models[0].type, 'directed');
+    assert.equal(desDone.attempts[0].models[0].probability, 1);
+    assert.equal(desDone.item.affixes.length, 1);
+    assert.equal(desDone.item.affixes[0].unrevealed, true);
+    assert.equal(desDone.item.affixes[0].affixType, 'prefix');
+
+    const afterDes = api('simulate-commit', { ...reference(plan), simulationId: desSim.simulationId }, ctx);
+    assert.equal(afterDes.stepCount, 1);
+    assert.equal(afterDes.item.affixes[0].unrevealed, true);
+
+    // Reveal produces three distinct options from the combined reviewed pool on a reviewed ring base.
+    const ringPlan = api('start', { item }, ctx);
+    const ringSelection = { omen: 'Omen_of_Sinistral_Necromancy', adds: [{ id: 'unrevealed-prefix' }] };
+    const ringPreview = api('preview', { ...reference(ringPlan), actionId: 'Preserved_Collarbone',
+      selection: ringSelection }, ctx);
+    const ringDesecrated = api('apply', { ...reference(ringPlan), actionId: 'Preserved_Collarbone',
+      selection: ringSelection, previewId: ringPreview.previewId }, ctx);
+    const revSim = api('simulate-start', {
+      ...reference(ringDesecrated),
+      actionId: 'Reveal_Desecrated',
+      target: { anyOutcome: true },
+      seed: 9,
+      resetOnMiss: false,
+    }, ctx);
+    const revDone = api('simulate-run', { simulationId: revSim.simulationId, limit: 1 }, ctx);
+    assert.equal(revDone.status, 'complete', revDone.reason);
+    assert.equal(revDone.attemptCount, 1);
+    assert.equal(revDone.attempts[0].models[0].type, 'reveal_three_choice');
+    assert.equal(revDone.attempts[0].models[0].options.length, 3);
+    assert.equal(new Set(revDone.attempts[0].models[0].options.map(row => row.id)).size, 3);
+    assert.equal(revDone.item.affixes.length, item.affixes.length + 1);
+    assert.equal(revDone.item.affixes.at(-1).unrevealed, false);
+
+    const afterRev = api('simulate-commit', { ...reference(ringDesecrated), simulationId: revSim.simulationId }, ctx);
+    assert.equal(afterRev.stepCount, 2);
+    assert.equal(afterRev.item.affixes.at(-1).unrevealed, false);
+    assert.equal(afterRev.item.affixes.at(-1).desecrated, true);
+
+    // Explicit unrevealed-prefix outcomeId target must also pass validation and hit in 1 try
+    const plan2 = api('start', { item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 } }, ctx);
+    const explicitDes = api('simulate-start', {
+      ...reference(plan2),
+      actionId: 'Preserved_Jawbone',
+      selection: { omen: 'Omen_of_Sinistral_Necromancy' },
+      target: { requiredAffixes: [{ outcomeIds: ['unrevealed-prefix'], affixType: 'prefix' }] },
+      seed: 5,
+      resetOnMiss: false,
+    }, ctx);
+    const explicitDone = api('simulate-run', { simulationId: explicitDes.simulationId, limit: 1 }, ctx);
+    assert.equal(explicitDone.status, 'complete', explicitDone.reason);
+    assert.equal(explicitDone.attemptCount, 1);
+    assert.equal(explicitDone.item.affixes[0].affixType, 'prefix');
+    assert.equal(explicitDone.item.affixes[0].unrevealed, true);
+  } finally {
+    rmSync(storageDir, { recursive: true, force: true });
+  }
+});
+
+test('undirected desecration samples a legal prefix or suffix placeholder and records estimated position odds', () => {
+  const api = createCraftWorkspace();
+  const plan = startPlan(api);
+  const started = api('simulate-start', { ...reference(plan), actionId: 'Preserved_Collarbone',
+    target: { anyOutcome: true }, seed: 3, resetOnMiss: false }, ctx);
+  const result = api('simulate-run', { simulationId: started.simulationId, limit: 1 }, ctx);
+  assert.equal(result.status, 'complete', result.reason);
+  const model = result.attempts[0].models[0];
+  assert.equal(model.type, 'uniform_choice');
+  assert.equal(model.status, 'estimated');
+  assert.deepEqual(model.candidateIds, ['unrevealed-prefix', 'unrevealed-suffix']);
+  assert.equal(model.denominator, 2);
+  assert.ok(['prefix', 'suffix'].includes(result.item.affixes.at(-1).affixType));
+  assert.equal(result.item.affixes.at(-1).desecrateOmen, null);
+});
+
+test('reveal priorities prefer the highest tier group and then the best normalized value roll', () => {
+  const options = [
+    { row: { id: 'a', affixType: 'prefix', tier: 1, ranges: [[0, 60]], weight: 10 }, values: [54] },
+    { row: { id: 'b', affixType: 'prefix', tier: 1, ranges: [[0, 60]], weight: 10 }, values: [59] },
+    { row: { id: 'c', affixType: 'suffix', tier: 1, ranges: [[0, 100]], weight: 10 }, values: [100] },
+  ];
+  const target = { revealPriorities: [
+    { rank: 1, criteria: [{ outcomeIds: ['a'], affixType: 'prefix' }, { outcomeIds: ['b'], affixType: 'prefix' }] },
+    { rank: 2, criteria: [{ outcomeIds: ['c'], affixType: 'suffix' }] },
+  ] };
+  const chosen = chooseRevealOption(options, target, { next: () => 0.99 });
+  assert.equal(chosen.option.row.id, 'b');
+  assert.equal(chosen.rank, 1);
+  assert.equal(chosen.targetHit, true);
+});
+
+test('Abyssal Echoes rerolls the full set once, then a miss uses Light + Annulment and reapplies the same-side placeholder', () => {
+  const api = createCraftWorkspace();
+  const plan = startPlan(api);
+  const cat = craftCatalog(ctx, item);
+  const targetRow = [...cat.normal, ...cat.exclusive].find(row => row.weight === 1 && row.affixType === 'suffix');
+  assert.ok(targetRow);
+  const seed = 1;
+  const startedDesecrate = api('preview', { ...reference(plan), actionId: 'Preserved_Collarbone',
+    selection: { omen: 'Omen_of_Sinistral_Necromancy', adds: [{ id: 'unrevealed-prefix' }] } }, ctx);
+  const desSelection = { omen: 'Omen_of_Sinistral_Necromancy', adds: [{ id: 'unrevealed-prefix' }] };
+  const desecrated = api('apply', { ...reference(plan), actionId: 'Preserved_Collarbone',
+    selection: desSelection, previewId: startedDesecrate.previewId }, ctx);
+  const started = api('simulate-start', { ...reference(desecrated), actionId: 'Reveal_Desecrated',
+    selection: { omen: 'Omen_of_Abyssal_Echoes' },
+    target: { revealPriorities: [{ rank: 1, criteria: [{ outcomeIds: [targetRow.id], affixType: targetRow.affixType }] }] }, seed }, ctx);
+  const result = api('simulate-run', { simulationId: started.simulationId, limit: 1 }, ctx);
+  const attempt = result.attempts[0];
+  assert.equal(attempt.targetHit, false);
+  assert.deepEqual(attempt.models.filter(row => row.type === 'reveal_three_choice').map(row => row.offerIndex), [1, 2]);
+  assert.equal(attempt.models.find(row => row.type === 'reveal_recovery').side, 'prefix');
+  assert.equal(result.item.affixes.some(row => row.unrevealed), true);
+  assert.equal(result.baseUnitsUsed, 1);
+  assert.deepEqual(attempt.materials.map(row => row.id).sort(), [
+    'Omen_of_Abyssal_Echoes', 'Omen_of_Light', 'Omen_of_Sinistral_Necromancy',
+    'Orb_of_Annulment', 'Preserved_Collarbone',
+  ].sort());
+});
+
+test('reveal draw samples three unique candidates without target-filtering the draw pool', () => {
+  const rows = Array.from({ length: 5 }, (_, index) => ({ id: String(index), weight: index + 1 }));
+  let state = 0x12345678;
+  const random = { next() { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; return (state >>> 0) / 0x100000000; } };
+  const offers = drawRevealOptions(rows, random);
+  assert.equal(offers.length, 3);
+  assert.equal(new Set(offers.map(row => row.row.id)).size, 3);
+});
+
+test('manual reveal offer is snapshot-bound, echo rerolls once, and only offered options can be committed', () => {
+  const api = createCraftWorkspace();
+  const plan = startPlan(api);
+  const selection = { omen: 'Omen_of_Sinistral_Necromancy', adds: [{ id: 'unrevealed-prefix' }] };
+  const preview = api('preview', { ...reference(plan), actionId: 'Preserved_Collarbone', selection }, ctx);
+  const desecrated = api('apply', { ...reference(plan), actionId: 'Preserved_Collarbone', selection,
+    previewId: preview.previewId }, ctx);
+  const offer = api('reveal-offer', { ...reference(desecrated), actionId: 'Reveal_Desecrated',
+    selection: { omen: 'Omen_of_Abyssal_Echoes' }, seed: 42 }, ctx);
+  assert.equal(offer.options.length, 3);
+  assert.equal(offer.echoAvailable, true);
+  assert.equal(new Set(offer.options.map(row => row.id)).size, 3);
+  const rerolled = api('reveal-reroll', { ...reference(desecrated), offerId: offer.offerId }, ctx);
+  assert.equal(rerolled.rerolled, true);
+  assert.equal(rerolled.echoUsed, true);
+  assert.equal(rerolled.echoAvailable, false);
+  assert.equal(rerolled.options.length, 3);
+  assert.throws(() => api('reveal-reroll', { ...reference(desecrated), offerId: offer.offerId }, ctx),
+    error => error.status === 422);
+  assert.throws(() => api('reveal-select', { ...reference(desecrated), offerId: offer.offerId,
+    outcomeId: 'not-offered' }, ctx), error => error.status === 422);
+  const selected = api('reveal-select', { ...reference(desecrated), offerId: offer.offerId,
+    outcomeId: rerolled.options[0].id }, ctx);
+  assert.equal(selected.stepCount, 2);
+  assert.equal(selected.item.affixes.at(-1).unrevealed, false);
+  const history = api('history', { ...reference(selected), offset: 1, limit: 5 }, ctx);
+  assert.ok(history.materialTotals.some(row => row.id === 'Omen_of_Abyssal_Echoes' && row.quantity === 1));
+});
+
+test('manual reveal options expire when the underlying item snapshot changes', () => {
+  const api = createCraftWorkspace();
+  const plan = startPlan(api);
+  const selection = { omen: 'Omen_of_Sinistral_Necromancy', adds: [{ id: 'unrevealed-prefix' }] };
+  const preview = api('preview', { ...reference(plan), actionId: 'Preserved_Collarbone', selection }, ctx);
+  const desecrated = api('apply', { ...reference(plan), actionId: 'Preserved_Collarbone', selection,
+    previewId: preview.previewId }, ctx);
+  const offer = api('reveal-offer', { ...reference(desecrated), actionId: 'Reveal_Desecrated', seed: 21 }, ctx);
+  const cat = craftCatalog(ctx, item);
+  const addSelection = { adds: [{ id: cat.normal[0].id, values: cat.normal[0].ranges.map(([min]) => min) }] };
+  const changed = { ...reference(desecrated), actionId: 'Exalted_Orb', selection: addSelection };
+  const addPreview = api('preview', changed, ctx);
+  api('apply', { ...changed, previewId: addPreview.previewId }, ctx);
+  assert.throws(() => api('reveal-select', { ...reference(desecrated), offerId: offer.offerId,
+    outcomeId: offer.options[0].id }, ctx), error => error.status === 409);
+});
+
+test('Boss reveal omen reserves exactly one matching desecrated pool option', () => {
+  const api = createCraftWorkspace();
+  const plan = startPlan(api);
+  const selection = { omen: 'Omen_of_Sinistral_Necromancy', adds: [{ id: 'unrevealed-prefix' }] };
+  const preview = api('preview', { ...reference(plan), actionId: 'Preserved_Collarbone', selection }, ctx);
+  const desecrated = api('apply', { ...reference(plan), actionId: 'Preserved_Collarbone', selection,
+    previewId: preview.previewId }, ctx);
+  const started = api('simulate-start', { ...reference(desecrated), actionId: 'Reveal_Desecrated',
+    selection: { omen: 'Omen_of_the_Liege' }, target: { anyOutcome: true }, seed: 77 }, ctx);
+  const result = api('simulate-run', { simulationId: started.simulationId, limit: 1 }, ctx);
+  assert.equal(result.status, 'complete', result.reason);
+  const options = result.attempts[0].models[0].options;
+  assert.equal(options.length, 3);
+  assert.equal(options.filter(row => row.isGuaranteedPool).length, 1);
+  assert.equal(options.find(row => row.isGuaranteedPool).guaranteedPool, 'amanamu');
+  const guaranteedId = options.find(row => row.isGuaranteedPool).id;
+  assert.equal(craftCatalog(ctx, item).exclusive.find(row => row.id === guaranteedId)?.evidence, 'amanamu');
 });

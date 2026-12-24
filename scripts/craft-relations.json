@@ -50,9 +50,12 @@
     {"id":"Omen_of_Sinistral_Annulment","cn":"左旋剥离预兆","tw":"左旋廢止之兆","requires":"annul","effect":{"remove":"prefix"}},
     {"id":"Omen_of_Dextral_Exaltation","cn":"右旋崇高预兆","tw":"右旋提升之兆","requires":"exalt","effect":{"add":"suffix"}},
     {"id":"Omen_of_Sinistral_Exaltation","cn":"左旋崇高预兆","tw":"左旋提升之兆","requires":"exalt","effect":{"add":"prefix"}},
-    {"id":"Omen_of_Sinistral_Necromancy","cn":"左旋死灵预兆","tw":"左旋死靈術之兆","requires":"desecrate","effect":{"add":"prefix"}},
-    {"id":"Omen_of_Dextral_Necromancy","cn":"右旋死灵预兆","tw":"右旋死靈術之兆","requires":"desecrate","effect":{"add":"suffix"}},
-    {"id":"Omen_of_Abyssal_Echoes","cn":"深渊回响预兆","tw":"深淵迴響之兆","requires":"reveal","effect":{"revealRerolls":1}},
+    {"id":"Omen_of_Sinistral_Necromancy","cn":"左旋死灵预兆","tw":"左旋死靈術之兆","requires":"desecrate","effect":{"add":"prefix"},"stackWith":["Omen_of_Abyssal_Echoes"]},
+    {"id":"Omen_of_Dextral_Necromancy","cn":"右旋死灵预兆","tw":"右旋死靈術之兆","requires":"desecrate","effect":{"add":"suffix"},"stackWith":["Omen_of_Abyssal_Echoes"]},
+    {"id":"Omen_of_Abyssal_Echoes","cn":"深渊回响预兆","tw":"深淵迴響之兆","requires":"reveal","effect":{"revealRerolls":1},"stackWith":["Omen_of_Sinistral_Necromancy","Omen_of_Dextral_Necromancy"]},
+    {"id":"Omen_of_the_Liege","cn":"领主预兆","tw":"領主之兆","requires":"reveal","categories":["weapon","accessory"],"effect":{"revealGuaranteedPool":"amanamu"}},
+    {"id":"Omen_of_the_Blackblooded","cn":"黑血预兆","tw":"黑血之兆","requires":"reveal","categories":["weapon","accessory"],"effect":{"revealGuaranteedPool":"kurgal"}},
+    {"id":"Omen_of_the_Sovereign","cn":"至高者预兆","tw":"至高者之兆","requires":"reveal","categories":["weapon","accessory"],"effect":{"revealGuaranteedPool":"ulaman"}},
     {"id":"Omen_of_the_Blessed","cn":"祝福预兆","tw":"祝福之兆","requires":"divine","effect":{"implicitOnly":true}}
   ],
   "flags": {

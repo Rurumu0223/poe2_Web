@@ -265,7 +265,11 @@ export function validateCraft(item, catalog, act, sel, parent, result, events, d
     result.impact.removal.validSets = viableSets;
     if (randomRemoval && !rawRemoveIds.length) return needs(result, removeCount === 1 ? 'removeId' : 'removeIds',
       '请选择 ' + removeCount + ' 条要移除的词缀');
-    result.effect = { kind: 'affixes', removeIds: paths[0].removeIds, additions, addSide: limits.add };
+    const desecrateOmen = kind === 'desecrate'
+      ? omenIds.find(id => ['Omen_of_Sinistral_Necromancy', 'Omen_of_Dextral_Necromancy'].includes(id)) ?? null
+      : null;
+    result.effect = { kind: 'affixes', removeIds: paths[0].removeIds, additions, addSide: limits.add,
+      ...(kind === 'desecrate' ? { desecrateOmen } : {}) };
     if (kind !== 'rebuild') result.impact.removal.selectedIds = result.removeIds;
     return null;
   }

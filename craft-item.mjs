@@ -95,6 +95,7 @@ export function normalizeCraftItem(input, catalog) {
       desecrated: Boolean(m.desecrated || flags.has('desecrated') || placeholder),
       mark, unrevealed: placeholder, contributes: !mark && !placeholder,
       minLevel: m.minLevel ?? 1, elevated: Boolean(m.elevated),
+      desecrateOmen: placeholder ? (m.desecrateOmen ?? null) : null,
     };
   });
   const ids = [...implicits, ...affixes].map(m => m.instanceId);

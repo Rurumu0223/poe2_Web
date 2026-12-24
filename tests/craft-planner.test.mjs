@@ -287,17 +287,20 @@ test('bone thresholds are independent, Iron Ring uses 22 reviewed exclusive mods
 test('Desecration and reveal use different auxiliary triggers, costs, and probability evidence', () => {
   const bone = 'Preserved_Collarbone', reveal = 'Reveal_Desecrated';
   const left = 'Omen_of_Sinistral_Necromancy', right = 'Omen_of_Dextral_Necromancy', echo = 'Omen_of_Abyssal_Echoes';
+  const bossOmens = ['Omen_of_the_Liege', 'Omen_of_the_Blackblooded', 'Omen_of_the_Sovereign'];
   const p = start({ ...rare, affixes: [] });
   const auxiliaries = (actionId, intent) => p.call('auxiliaries', { actionId, intent }).auxiliaries;
   assert.deepEqual(auxiliaries(bone, { operation: 'add', affixType: 'suffix' }).map(row => [row.id, row.status]),
     [[left, 'blocked'], [right, 'available']]);
-  assert.deepEqual(auxiliaries(reveal).map(row => [row.id, row.status]), [[echo, 'blocked']]);
+  assert.deepEqual(auxiliaries(reveal).map(row => [row.id, row.status]),
+    [[echo, 'blocked'], ...bossOmens.map(id => [id, 'blocked'])]);
   assert.equal(p.preview(bone, { omen: echo }).status, 'blocked');
   assert.equal(p.preview(bone, { omens: [left, right] }).status, 'blocked');
   const side = { omen: right, adds: [{ id: 'unrevealed-suffix' }] };
   assert.equal(p.preview(bone, side).probability.probability, 1); // Occupied side only
   assert.equal(p.commit(bone, side).item.affixes[0].contributes, false);
-  assert.deepEqual(auxiliaries(reveal).map(row => [row.id, row.status]), [[echo, 'available']]);
+  assert.deepEqual(auxiliaries(reveal).map(row => [row.id, row.status]),
+    [[echo, 'available'], ...bossOmens.map(id => [id, 'available'])]);
   assert.equal(p.preview(reveal, { omen: right }).status, 'blocked');
   const pickable = p.outcomes(reveal, { omen: echo }, { availableOnly: true });
   assert.equal(pickable.revealRerolls, 1);

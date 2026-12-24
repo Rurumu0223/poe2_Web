@@ -285,6 +285,19 @@ test('craft planner UI mounts, persists planId, handles unique fallback and appl
   const undoBtn = pageEl.querySelector('#craft-undo-btn');
   assert.equal(undoBtn.disabled, false);
 
+  // Workbench toolbar sits directly between stepper and workbench grid
+  const kids = pageEl.children;
+  const stepperIdx = kids.findIndex(el => el.id === 'craft-stepper');
+  const toolbarIdx = kids.findIndex(el => el.id === 'craft-workbench-toolbar');
+  const gridIdx = kids.findIndex(el => el.classList?.contains('craft-workbench'));
+  assert.ok(stepperIdx >= 0 && toolbarIdx > stepperIdx && gridIdx > toolbarIdx,
+    'workbench toolbar with undo/redo must sit between stepper and equipment workbench');
+  const toolbar = kids[toolbarIdx];
+  assert.equal(toolbar.hidden, false);
+  assert.ok(toolbar.querySelector('#craft-undo-btn'));
+  assert.ok(toolbar.querySelector('#craft-redo-btn'));
+  assert.ok(toolbar.querySelector('#craft-step-badge'));
+
   // Also test undo
   await undoBtn.trigger('click');
   await tick();
@@ -458,7 +471,7 @@ test('active random simulation resumes after planner reload when its source plan
   }
 });
 
-test('a pending simulation stays safely inside the modal without modifying the plan', async () => {
+test('a simulation stays safely inside the modal without modifying the plan until confirmed', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-sim-pending-ui-'));
   try {
     const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
@@ -472,15 +485,23 @@ test('a pending simulation stays safely inside the modal without modifying the p
     // Verify modal starts closed and does NOT auto-open on load
     assert.equal(h.pageEl.querySelector('#craft-simulation-modal').hidden, true);
     assert.equal(h.pageEl.querySelectorAll('.craft-simulation-next-stage').length, 0);
-    // Desecrate is excluded from free random simulation button
+    // Desecration now supports a one-roll simulation. The modal must remain a draft
+    // until the user explicitly confirms its result into the plan.
     await h.pageEl.querySelectorAll('.craft-more-methods')[0].trigger('click');
     await h.tick();
     const bone = h.pageEl.querySelectorAll('.craft-action-card').find(b => b.dataset.action === 'Gnawed_Collarbone');
-    if (bone) {
-      await bone.trigger('click');
-      await h.tick();
-      assert.equal(h.pageEl.querySelectorAll('.craft-simulation-start-btn')[0].disabled, true);
-    }
+    assert.ok(bone, 'the current ring should expose a compatible desecration material');
+    await bone.trigger('click');
+    await h.tick();
+    const simulate = h.pageEl.querySelectorAll('.craft-simulation-start-btn')[0];
+    assert.equal(simulate.disabled, false, 'desecration simulation should be available');
+    await simulate.trigger('click');
+    await h.tick();
+    const modal = h.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(modal.hidden, false, 'simulation result should open in the modal');
+    assert.equal(h.apiCalls.some(call => call.path === '/api/crafting/simulate-commit'), false,
+      'opening and running a simulation must not modify the plan');
+    assert.equal(modal.querySelector('#craft-sim-confirm').disabled, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -712,7 +733,9 @@ test('unrevealed affix opens its reveal action and only offers its own auxiliary
   assert.equal(last('auxiliaries').actionId, 'Reveal_Desecrated');
   assert.equal(last('outcomes').actionId, 'Reveal_Desecrated');
   const chips = rows('craft-omen-chip').filter(row => row.dataset.omen);
-  assert.deepEqual(chips.map(row => row.dataset.omen), ['Omen_of_Abyssal_Echoes']);
+  assert.deepEqual(chips.map(row => row.dataset.omen).sort(), [
+    'Omen_of_Abyssal_Echoes', 'Omen_of_the_Liege', 'Omen_of_the_Blackblooded', 'Omen_of_the_Sovereign',
+  ].sort());
   assert.equal(chips[0].disabled, false);
   await chips[0].trigger('click');
   await h.tick();
@@ -2409,6 +2432,413 @@ test('simulation playback renders PoE2 result card, fracture diff, candidate hig
 
     // Hiding page cleans up playback cleanly (no errors or dangling timers)
     await h.controller.setVisible(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('directed desecration auto-selects sole placeholder and reveal priorities become a three-choice simulation target', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poe2-craft-desecrate-auto-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 82 } }, ctx);
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    const rows = cls => h.pageEl.querySelectorAll('.' + cls);
+    await rows('craft-more-methods')[0].trigger('click');
+    await h.tick();
+    await rows('craft-action-card').find(b => b.dataset.action === 'Preserved_Collarbone').trigger('click');
+    await h.tick();
+
+    // Activate Sinistral Necromancy -> sole unrevealed prefix placeholder must auto-select without manual row click
+    const sinistral = rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Sinistral_Necromancy');
+    assert.ok(sinistral && !sinistral.disabled);
+    await sinistral.trigger('click');
+    await h.tick();
+    await h.tick();
+
+    assert.equal(rows('craft-apply-btn')[0].disabled, false, 'apply button should be ready automatically when only one desecration placeholder exists');
+    assert.equal(rows('craft-simulation-start-btn')[0].disabled, false, 'random simulation button should also be ready');
+
+    // Click 启动随机模拟 directly with the auto-selected unrevealed-prefix placeholder
+    await rows('craft-simulation-start-btn')[0].trigger('click');
+    await h.tick();
+    const desModal = h.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(desModal.hidden, false, 'directed desecration simulation modal must open without 422 error');
+    assert.equal(desModal.querySelector('#craft-sim-confirm').disabled, false);
+    await desModal.querySelector('#craft-sim-confirm').trigger('click');
+    await h.tick();
+    assert.equal(desModal.hidden, true);
+    assert.equal(rows('craft-reveal-affix').length, 1);
+
+    // Enter Reveal flow -> free random reveal enabled without manually picking an outcome
+    await rows('craft-reveal-affix')[0].trigger('click');
+    await h.tick();
+    assert.ok(rows('craft-reveal-priority-chip').length > 2, 'available reveal outcomes need priority chips');
+    await rows('craft-reveal-priority-chip')[0].trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-reveal-priority-chip')[0].dataset.priorityRank, '1');
+    await rows('craft-reveal-priority-chip')[1].trigger('click');
+    await h.tick();
+    await rows('craft-reveal-priority-chip')[0].trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-reveal-priority-chip')[0].dataset.priorityRank, '2');
+    const simBtn = rows('craft-simulation-start-btn')[0];
+    assert.ok(simBtn && !simBtn.disabled, 'reveal should allow a priority-targeted simulation');
+    await simBtn.trigger('click');
+    await h.tick();
+
+    const started = h.apiCalls.find(call => call.path === '/api/crafting/simulate-start'
+      && call.body?.actionId === 'Reveal_Desecrated');
+    assert.ok(started?.body?.target?.revealPriorities, 'simulation request should carry reveal priorities');
+    assert.deepEqual(started.body.target.revealPriorities.map(group => group.rank), [1, 2]);
+
+    const modal = h.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(modal.hidden, false);
+    assert.equal(modal.querySelector('#craft-sim-confirm').disabled, false);
+    assert.ok(modal.querySelectorAll('.craft-sim-reveal-option').length >= 3, 'three offered options should render in the attempt log');
+    await modal.querySelector('#craft-sim-confirm').trigger('click');
+    await h.tick();
+    assert.equal(modal.hidden, true);
+    assert.match(h.pageEl.querySelector('#craft-step-badge').textContent, /第 2 步/);
+    assert.equal(rows('craft-reveal-affix').length, 0, 'revealed affix should no longer show reveal button');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('craft UI sliding mode switch preserves DOM node; reveal prioritizes top and locks other currencies until canceled', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'craft-reveal-lock-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const plan = workspace('start', { item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 } }, ctx);
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', plan.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    const rows = cls => h.pageEl.querySelectorAll('.' + cls);
+
+    // 1. Sliding mode switch persists DOM element across mode transitions
+    const switchEl = h.pageEl.querySelector('#craft-mode-switch');
+    assert.ok(switchEl, 'sliding mode switch must render');
+    assert.equal(switchEl.dataset.mode, 'targets');
+    await rows('craft-more-methods')[0].trigger('click');
+    await h.tick();
+    assert.equal(h.pageEl.querySelector('#craft-mode-switch'), switchEl, 'switch DOM node must persist so CSS slider animates');
+    assert.equal(switchEl.dataset.mode, 'actions');
+    await rows('craft-mode-targets-btn')[0].trigger('click');
+    await h.tick();
+    assert.equal(h.pageEl.querySelector('#craft-mode-switch'), switchEl);
+    assert.equal(switchEl.dataset.mode, 'targets');
+
+    // Switch back to actions and apply Preserved Jawbone + Sinistral Necromancy to create an unrevealed prefix
+    await rows('craft-more-methods')[0].trigger('click');
+    await h.tick();
+    await rows('craft-action-card').find(b => b.dataset.action === 'Preserved_Jawbone').trigger('click');
+    await h.tick();
+    await rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Sinistral_Necromancy').trigger('click');
+    await h.tick();
+    await h.tick();
+    await rows('craft-apply-btn')[0].trigger('click');
+    await h.tick();
+
+    // 2. Click Reveal affix -> Reveal_Desecrated moves to the top, other currencies dimmed & locked
+    assert.equal(rows('craft-reveal-affix').length, 1);
+    await rows('craft-reveal-affix')[0].trigger('click');
+    await h.tick();
+
+    const listZone = h.pageEl.querySelector('#craft-actions-list-zone');
+    const groupHeads = listZone.querySelectorAll('.craft-action-group-head');
+    assert.ok(groupHeads[0]?.className.includes('is-reveal'), 'reveal group header must render first at the top');
+    const actionCards = listZone.querySelectorAll('.craft-action-card');
+    assert.equal(actionCards[0]?.dataset.action, 'Reveal_Desecrated', 'Reveal_Desecrated card must be first');
+
+    const groupPills = h.pageEl.querySelector('#craft-group-pills').querySelectorAll('.craft-pill-btn');
+    assert.equal(groupPills[0]?.dataset.groupId, 'all');
+    assert.equal(groupPills[1]?.dataset.groupId, 'reveal', 'reveal pill must follow all pill when unrevealed affix exists');
+
+    const cancelBtn = h.pageEl.querySelector('#craft-cancel-reveal');
+    assert.ok(cancelBtn, 'cancel reveal button must render inside reveal lock bar');
+    assert.equal(rows('craft-reveal-lock-bar').length, 1);
+
+    const targetsModeBtn = h.pageEl.querySelector('#craft-mode-targets-btn');
+    assert.ok(targetsModeBtn?.disabled, 'affix mode must stay locked while revealing');
+    await targetsModeBtn.trigger('click');
+    await h.tick();
+    assert.equal(h.pageEl.querySelector('#craft-mode-switch').dataset.mode, 'actions',
+      'clicking the locked affix mode must not leave the reveal flow');
+
+    const exaltCard = actionCards.find(b => b.dataset.action === 'Exalted_Orb');
+    const chaosCard = actionCards.find(b => b.dataset.action === 'Chaos_Orb');
+    assert.ok(exaltCard?.disabled && exaltCard.classList.contains('is-reveal-locked'), 'Exalted Orb must be disabled and reveal-locked');
+    assert.ok(chaosCard?.disabled && chaosCard.classList.contains('is-reveal-locked'), 'Chaos Orb must be disabled and reveal-locked');
+    assert.equal(actionCards[0].disabled, false, 'Reveal_Desecrated card must remain active');
+
+    const echoChip = rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Abyssal_Echoes');
+    assert.ok(echoChip && !echoChip.disabled, 'compatible reveal omen must stay clickable');
+
+    const goalTabBtn = h.pageEl.querySelector('#craft-mode-tabs-goal');
+    assert.equal(goalTabBtn?.disabled, true, 'goal tab must be disabled while revealing');
+
+    // Attempt clicking locked Exalted Orb -> must keep Reveal_Desecrated active
+    await exaltCard.trigger('click');
+    await h.tick();
+    assert.ok(h.pageEl.querySelector('#craft-cancel-reveal'), 'reveal lock must remain active after clicking locked card');
+
+    // 3. Cancel reveal -> restores all other currencies and removes lock bar
+    await cancelBtn.trigger('click');
+    await h.tick();
+    assert.equal(h.pageEl.querySelector('#craft-cancel-reveal'), null);
+    assert.equal(rows('craft-reveal-lock-bar').length, 0);
+    const unlockedExalt = h.pageEl.querySelector('#craft-actions-list-zone').querySelectorAll('.craft-action-card').find(b => b.dataset.action === 'Exalted_Orb');
+    assert.ok(unlockedExalt && !unlockedExalt.disabled && !unlockedExalt.classList.contains('is-reveal-locked'));
+    assert.equal(h.pageEl.querySelector('#craft-mode-tabs-goal')?.disabled, false);
+
+    // Exalted Orb can now be selected cleanly
+    await unlockedExalt.trigger('click');
+    await h.tick();
+    assert.ok(unlockedExalt.classList.contains('active') || h.pageEl.querySelector('#craft-actions-list-zone').querySelectorAll('.craft-action-card').find(b => b.dataset.action === 'Exalted_Orb').classList.contains('active'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('craft-motion.css wiring, in-place item card transitions, collapsible impact banner, route sheet & stagger hooks', async () => {
+  const html = readFileSync(join(process.cwd(), 'dist/index.html'), 'utf8');
+  const server = readFileSync(join(process.cwd(), 'server.mjs'), 'utf8');
+  assert.match(html, /href="\/craft-motion\.css"/, 'index.html must load /craft-motion.css');
+  assert.match(server, /'\/craft-motion\.css'/, 'server.mjs must serve /craft-motion.css');
+
+  const dir = mkdtempSync(join(tmpdir(), 'craft-motion-ui-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const catalog = craftCatalog(ctx, { slug: 'Staves', baseName: 'Paralysing Staff' });
+    const choose = (text, side, nth = 0) => catalog.normal.filter(row => row.templates.en.includes(text)
+      && row.affixType === side)[nth];
+    const templateRows = [
+      choose('Level of all Spell Skills', 'prefix'),
+      choose('maximum Mana', 'prefix'),
+      choose('to Intelligence', 'suffix'),
+    ];
+    assert.ok(templateRows.every(Boolean));
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const starter = workspace('start', {
+      item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 },
+      template: templateRows.map((row, idx) => ({
+        id: row.id,
+        values: row.ranges.map(([min]) => min),
+        ...(idx === 0 ? { fractured: true } : {}),
+      })),
+    }, ctx);
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', starter.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    const rows = cls => h.pageEl.querySelectorAll('.' + cls);
+
+    // 1. Affix mode route sheet rise & route omen drawer
+    const firstTarget = rows('craft-target-row')[0];
+    assert.ok(firstTarget, 'target row must exist');
+    await firstTarget.trigger('click');
+    await h.tick();
+    const sheet = h.pageEl.querySelector('#craft-route-sheet');
+    assert.ok(sheet && sheet.dataset.sheetState === 'enter', 'route sheet must render in enter state');
+    const routeCards = sheet.querySelectorAll('.craft-route');
+    assert.ok(routeCards.length > 0 && routeCards[0].dataset.stagger === '0', 'route cards must receive stagger index');
+    const exaltRoute = routeCards.find(b => b.dataset.action === 'Exalted_Orb') || routeCards[0];
+    await exaltRoute.trigger('click');
+    await h.tick();
+    const omenDrawer = h.pageEl.querySelectorAll('.craft-route-omen-drawer')[0];
+    if (omenDrawer) {
+      assert.equal(omenDrawer.dataset.open, 'true');
+      const omenBtns = omenDrawer.querySelectorAll('.craft-route-omen');
+      if (omenBtns.length) assert.equal(omenBtns[0].dataset.stagger, '0');
+    }
+    await rows('craft-change-target')[0].trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-browse-pane').length, 1, 'changing target must return to browse pane');
+
+    // 2. Currency mode: Chaos Orb preserves exact affix DOM nodes while toggling impact highlights & banner
+    await rows('craft-more-methods')[0].trigger('click');
+    await h.tick();
+    const itemCard = h.pageEl.querySelector('#craft-item-card');
+    const beforeCards = itemCard.querySelectorAll('.craft-affix-item');
+    assert.equal(beforeCards.length, 3);
+    const chaosCard = rows('craft-action-card').find(b => b.dataset.action === 'Chaos_Orb');
+    assert.ok(chaosCard);
+    await chaosCard.trigger('click');
+    await h.tick();
+    await h.tick();
+
+    const afterChaosCards = itemCard.querySelectorAll('.craft-affix-item');
+    assert.equal(afterChaosCards.length, 3);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(afterChaosCards[i], beforeCards[i], 'affix card DOM node must be preserved for CSS transition');
+    }
+    assert.equal(itemCard.querySelectorAll('.is-at-risk').length, 2, 'two non-fractured affixes should highlight');
+    assert.equal(itemCard.querySelectorAll('.is-impact-excluded').length, 1, 'fractured affix should dim');
+    const impactSlot = h.pageEl.querySelector('#craft-impact-slot');
+    assert.equal(impactSlot.dataset.open, 'true');
+    assert.equal(rows('craft-impact-summary').length, 1);
+
+    // Omen box & outcomes list carry decoupled motion hooks
+    const omenBox = h.pageEl.querySelector('#craft-omen-box');
+    assert.equal(omenBox.dataset.motionRegion, '1');
+    const resZone = h.pageEl.querySelector('#craft-outcomes-results-zone');
+    assert.equal(resZone.dataset.motionRegion, '1');
+    const outcomeRows = resZone.querySelectorAll('.craft-outcome-row');
+    if (outcomeRows.length) assert.equal(outcomeRows[0].dataset.stagger, '0');
+
+    // 3. Switch to Exalted Orb -> preserves nodes, clears highlights & collapses impact banner cleanly
+    const exaltCard = rows('craft-action-card').find(b => b.dataset.action === 'Exalted_Orb');
+    await exaltCard.trigger('click');
+    await h.tick();
+    await h.tick();
+
+    const afterExaltCards = itemCard.querySelectorAll('.craft-affix-item');
+    for (let i = 0; i < 3; i++) {
+      assert.equal(afterExaltCards[i], beforeCards[i], 'affix card DOM node must remain preserved when switching currency');
+    }
+    assert.equal(itemCard.querySelectorAll('.is-at-risk').length, 0);
+    assert.equal(itemCard.querySelectorAll('.is-impact-excluded').length, 0);
+    assert.equal(impactSlot.dataset.open, 'false');
+    assert.equal(rows('craft-impact-summary').length, 0, 'semantic impact summary class clears immediately for tests');
+    assert.ok(h.pageEl.querySelector('#craft-impact-box'), 'impact box element stays mounted for smooth collapse');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Iron Ring reveal UI: boss omen pool tags, priority summary board, manual 3-choice + echo reroll, inline errors & simulation tray', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'craft-reveal-ui-full-'));
+  try {
+    const ctx = { rootDir: process.cwd(), dataDir: join(process.cwd(), 'tests', 'isolated-data') };
+    const workspace = createCraftWorkspace({ storageDir: dir });
+    const ringPlan = workspace('start', { item: { baseName: 'Iron Ring', slug: 'Rings', rarity: 'rare', itemLevel: 82 } }, ctx);
+
+    const h = createRealHarness(dir);
+    h.storage.set('poe2_craft_active_plan_v1', ringPlan.planId);
+    await h.controller.setVisible(true);
+    await h.tick();
+
+    const rows = cls => h.pageEl.querySelectorAll('.' + cls);
+    await rows('craft-more-methods')[0].trigger('click');
+    await h.tick();
+    await rows('craft-action-card').find(b => b.dataset.action === 'Preserved_Collarbone').trigger('click');
+    await h.tick();
+    await rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Sinistral_Necromancy').trigger('click');
+    await h.tick();
+    await h.tick();
+    await rows('craft-apply-btn')[0].trigger('click');
+    await h.tick();
+
+    // Open Reveal flow
+    await rows('craft-reveal-affix')[0].trigger('click');
+    await h.tick();
+
+    // 1. Boss omen carries is-boss-omen and localized pool tag
+    const liegeChip = rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_the_Liege');
+    assert.ok(liegeChip, 'Boss omen Omen_of_the_Liege must appear for Iron Ring reveal');
+    assert.ok(liegeChip.classList.contains('is-boss-omen'), 'Boss omen must carry is-boss-omen class');
+    assert.match(liegeChip.textContent, /阿玛纳姆保底|阿瑪納姆保底|Amanamu pool/);
+
+    // 2. Priority summary board syncs with cycling, removal, and clear button
+    const board = h.pageEl.querySelector('#craft-reveal-priority-board');
+    assert.ok(board && !board.hidden);
+    const clearBtn = h.pageEl.querySelector('#craft-reveal-priority-clear');
+    assert.equal(clearBtn.hidden, true);
+
+    await rows('craft-reveal-priority-chip')[0].trigger('click');
+    await h.tick();
+    await rows('craft-reveal-priority-chip')[1].trigger('click');
+    await h.tick();
+    await rows('craft-reveal-priority-chip')[1].trigger('click');
+    await h.tick();
+
+    assert.equal(h.pageEl.querySelector('#craft-reveal-priority-clear').hidden, false);
+    assert.equal(rows('craft-priority-pinned-chip').length, 2);
+    assert.equal(rows('craft-outcome-row').filter(r => r.classList.contains('is-priority-1')).length, 1);
+    assert.equal(rows('craft-outcome-row').filter(r => r.classList.contains('is-priority-2')).length, 1);
+
+    // Simulation modal displays reveal tray in left playback stage
+    await rows('craft-simulation-start-btn')[0].trigger('click');
+    await h.tick();
+    const simModal = h.pageEl.querySelector('#craft-simulation-modal');
+    assert.equal(simModal.hidden, false);
+    assert.ok(simModal.querySelector('#craft-sim-stage-left').querySelectorAll('.craft-sim-stage-reveal-tray').length === 1,
+      'simulation modal left stage must display 3-choice reveal tray');
+    assert.ok(simModal.querySelectorAll('.craft-sim-reveal-option').length >= 3);
+    await simModal.querySelector('#craft-sim-close').trigger('click');
+    await h.tick();
+
+    // Remove one chip & clear rest
+    await rows('craft-priority-chip-remove')[0].trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-priority-pinned-chip').length, 1);
+    await h.pageEl.querySelector('#craft-reveal-priority-clear').trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-priority-pinned-chip').length, 0);
+
+    // 3. Manual 3-choice reveal + Abyssal Echoes reroll + stale offer invalidation on omen toggle + commit
+    const echoChip = rows('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Abyssal_Echoes');
+    await echoChip.trigger('click');
+    await h.tick();
+    await rows('craft-manual-reveal-draw')[0].trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-manual-reveal-option').length, 3, 'draw must render 3 manual reveal cards');
+    assert.ok(rows('craft-manual-reveal-reroll').length === 1, 'Abyssal Echoes must expose reroll button');
+
+    await rows('craft-manual-reveal-reroll')[0].trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-manual-reveal-option').length, 3);
+    assert.equal(rows('craft-manual-reveal-reroll').length, 0, 'reroll must be consumed after one use');
+    assert.equal(rows('craft-manual-reveal-prev').length, 1, 'discarded first draw must stay inspectable');
+
+    // Toggling omen invalidates stale manual offer
+    await echoChip.trigger('click');
+    await h.tick();
+    assert.equal(rows('craft-manual-reveal-option').length, 0, 'changing omen must clear stale manual offer');
+
+    // Draw again and commit one offered option
+    await rows('craft-manual-reveal-draw')[0].trigger('click');
+    await h.tick();
+    await rows('craft-manual-reveal-option')[0].trigger('click');
+    await h.tick();
+    assert.match(h.pageEl.querySelector('#craft-step-badge').textContent, /第 2 步/);
+    assert.equal(rows('craft-reveal-affix').length, 0);
+
+    // 4. Unmapped base (Staff) shows inline manual reveal error inside .craft-manual-reveal
+    const staffPlan = workspace('start', { item: { baseName: 'Paralysing Staff', slug: 'Staves', rarity: 'rare', itemLevel: 82 } }, ctx);
+    h.storage.set('poe2_craft_active_plan_v1', staffPlan.planId);
+    const h2 = createRealHarness(dir);
+    h2.storage.set('poe2_craft_active_plan_v1', staffPlan.planId);
+    await h2.controller.setVisible(true);
+    await h2.tick();
+    const r2 = cls => h2.pageEl.querySelectorAll('.' + cls);
+    await r2('craft-more-methods')[0].trigger('click');
+    await h2.tick();
+    await r2('craft-action-card').find(b => b.dataset.action === 'Preserved_Jawbone').trigger('click');
+    await h2.tick();
+    await r2('craft-omen-chip').find(b => b.dataset.omen === 'Omen_of_Sinistral_Necromancy').trigger('click');
+    await h2.tick();
+    await h2.tick();
+    await r2('craft-apply-btn')[0].trigger('click');
+    await h2.tick();
+    await r2('craft-reveal-affix')[0].trigger('click');
+    await h2.tick();
+    await r2('craft-manual-reveal-draw')[0].trigger('click');
+    await h2.tick();
+    assert.equal(r2('craft-manual-reveal-error').length, 1, 'unmapped base must display inline manual reveal error');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

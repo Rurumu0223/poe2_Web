@@ -8,6 +8,12 @@ const I18N = {
     deleteAffix: '刪除',
     moreMethods: '更多方式',
     backToAffixes: '返回詞綴',
+    modeSwitchAffix: '詞綴模式',
+    modeSwitchCurrency: '通貨模式',
+    cancelRevealBtn: '取消揭示',
+    revealLockedBanner: '正在揭示褻瀆詞綴 · 其他通貨已鎖定',
+    revealLockedHint: '揭示進行中，點擊「取消揭示」後可改選其他通貨',
+    revealingTag: '揭示中',
     targetSearch: '搜尋想添加的詞綴…',
     materials: '可用通貨',
     changeAffix: '換個詞綴',
@@ -103,6 +109,31 @@ const I18N = {
     omenStackHint: '可與目前預兆疊加',
     revealAffix: '揭示詞綴',
     revealReroll: '重擲整組揭示選項一次',
+    revealPriorityHint: '點擊詞綴旁的標記循環設定金、銀、銅三檔優先級，同一檔可選多條。',
+    revealPrioritySet: '設優先',
+    revealPriorityOff: '不參與',
+    revealPriorityLabels: ['', '金 · Top 1', '銀 · Top 2', '銅 · Top 3'],
+    revealOfferFirst: '第一次揭示',
+    revealOfferEcho: '深淵回響重抽',
+    revealOfferSelected: '自動選中',
+    revealManualDraw: '抽取三條揭示選項',
+    revealManualReroll: '使用深淵迴響重擲整組',
+    revealManualChoose: '選擇這條揭示結果',
+    revealManualHint: '伺服器會生成三條互不重複的候選，選中後才寫入裝備快照。',
+    revealGuaranteed: '保底槽位',
+    revealPools: { amanamu: '阿瑪納姆', kurgal: '庫爾加爾', ulaman: '烏拉曼' },
+    revealPriorityBoardTitle: '揭示優先級目標（模擬自動擇詞）',
+    revealPriorityClear: '清空優先級',
+    revealPriorityEmpty: '尚未設定優先級（將隨機抽選）',
+    revealManualTitle: '手動三選一揭示',
+    revealManualDiscard: '放棄本組',
+    revealManualPrevGroup: '查看首輪已棄用候選（3 條）',
+    revealManualChooseCta: '點擊採用',
+    revealManualEchoUsed: '已使用深淵迴響 · 最後一組',
+    revealManualDrawErr: '生成揭示候選失敗',
+    revealManualRerollErr: '深淵迴響重擲失敗',
+    revealManualSelectErr: '套用揭示結果失敗',
+    revealStageTrayTitle: '本輪三選一揭示候選',
     auxHeader: '輔助預兆 · 約束生效範圍',
     auxEmptyHint: '此通貨暫無適用輔助預兆',
     omenEffect: eff => {
@@ -117,6 +148,10 @@ const I18N = {
       if (eff.desecrated) parts.push('僅移除褻瀆詞');
       if (eff.implicitOnly) parts.push('僅重擲基底固有');
       if (eff.revealRerolls) parts.push('重擲整組揭示選項一次');
+      if (eff.revealGuaranteedPool) {
+        const poolName = I18N.tw.revealPools?.[eff.revealGuaranteedPool] || '';
+        parts.push(`三選一中保證 1 條${poolName}深淵詞`);
+      }
       return parts.join(' · ') || '預兆效果';
     },
     omenScopeTag: eff => {
@@ -127,6 +162,7 @@ const I18N = {
       if (eff.desecrated) return '褻瀆限定';
       if (eff.implicitOnly) return '僅重擲固有';
       if (eff.revealRerolls) return `揭示重擲 ×${eff.revealRerolls}`;
+      if (eff.revealGuaranteedPool) return `${I18N.tw.revealPools?.[eff.revealGuaranteedPool] || '深淵'}保底`;
       return '輔助';
     },
     minLevelTag: lv => `詞綴等級 ≥ ${lv}`,
@@ -473,6 +509,12 @@ const I18N = {
     deleteAffix: '删除',
     moreMethods: '更多方式',
     backToAffixes: '返回词缀',
+    modeSwitchAffix: '词缀模式',
+    modeSwitchCurrency: '通货模式',
+    cancelRevealBtn: '取消揭示',
+    revealLockedBanner: '正在揭示亵渎词缀 · 其他通货已锁定',
+    revealLockedHint: '揭示进行中，点击「取消揭示」后可改选其他通货',
+    revealingTag: '揭示中',
     targetSearch: '搜索想添加的词缀…',
     materials: '可用通货',
     changeAffix: '换个词缀',
@@ -568,6 +610,31 @@ const I18N = {
     omenStackHint: '可与当前预兆叠加',
     revealAffix: '揭示词缀',
     revealReroll: '重掷整组揭示选项一次',
+    revealPriorityHint: '点击词缀旁的标记循环设置金、银、铜三档优先级，同一档可选多条。',
+    revealPrioritySet: '设优先',
+    revealPriorityOff: '不参与',
+    revealPriorityLabels: ['', '金 · Top 1', '银 · Top 2', '铜 · Top 3'],
+    revealOfferFirst: '第一次揭示',
+    revealOfferEcho: '深渊回响重掷',
+    revealOfferSelected: '自动选中',
+    revealManualDraw: '抽取三条揭示选项',
+    revealManualReroll: '使用深渊回响重掷整组',
+    revealManualChoose: '选择这条揭示结果',
+    revealManualHint: '服务端会生成三条互不重复的候选，选中后才写入装备快照。',
+    revealGuaranteed: '保底槽位',
+    revealPools: { amanamu: '阿玛纳姆', kurgal: '库尔加尔', ulaman: '乌拉曼' },
+    revealPriorityBoardTitle: '揭示优先级目标（模拟自动择词）',
+    revealPriorityClear: '清空优先级',
+    revealPriorityEmpty: '尚未设置优先级（将随机抽选）',
+    revealManualTitle: '手动三选一揭示',
+    revealManualDiscard: '放弃本组',
+    revealManualPrevGroup: '查看首轮已弃用候选（3 条）',
+    revealManualChooseCta: '点击采用',
+    revealManualEchoUsed: '已使用深渊回响 · 最后一组',
+    revealManualDrawErr: '生成揭示候选失败',
+    revealManualRerollErr: '深渊回响重掷失败',
+    revealManualSelectErr: '应用揭示结果失败',
+    revealStageTrayTitle: '本轮三选一揭示候选',
     auxHeader: '辅助预兆 · 约束生效范围',
     auxEmptyHint: '此通货暂无适用辅助预兆',
     omenEffect: eff => {
@@ -582,6 +649,10 @@ const I18N = {
       if (eff.desecrated) parts.push('仅移除亵渎词');
       if (eff.implicitOnly) parts.push('仅重掷基底固有');
       if (eff.revealRerolls) parts.push('重掷整组揭示选项一次');
+      if (eff.revealGuaranteedPool) {
+        const poolName = I18N.cn.revealPools?.[eff.revealGuaranteedPool] || '';
+        parts.push(`三选一中保证 1 条${poolName}深渊词`);
+      }
       return parts.join(' · ') || '预兆效果';
     },
     omenScopeTag: eff => {
@@ -592,6 +663,7 @@ const I18N = {
       if (eff.desecrated) return '亵渎限定';
       if (eff.implicitOnly) return '仅重掷固有';
       if (eff.revealRerolls) return `揭示重掷 ×${eff.revealRerolls}`;
+      if (eff.revealGuaranteedPool) return `${I18N.cn.revealPools?.[eff.revealGuaranteedPool] || '深渊'}保底`;
       return '辅助';
     },
     minLevelTag: lv => `词缀等级 ≥ ${lv}`,
@@ -938,6 +1010,12 @@ const I18N = {
     deleteAffix: 'Remove',
     moreMethods: 'More options',
     backToAffixes: 'Back to modifiers',
+    modeSwitchAffix: 'Affix mode',
+    modeSwitchCurrency: 'Currency mode',
+    cancelRevealBtn: 'Cancel reveal',
+    revealLockedBanner: 'Revealing desecrated affix · other currencies locked',
+    revealLockedHint: 'Cancel reveal first to select another currency',
+    revealingTag: 'Revealing',
     targetSearch: 'Search for a modifier…',
     materials: 'Available materials',
     changeAffix: 'Change modifier',
@@ -1035,6 +1113,31 @@ const I18N = {
     omenStackHint: 'Stackable with active omen',
     revealAffix: 'Reveal modifier',
     revealReroll: 'Reroll the full set of reveal options once',
+    revealPriorityHint: 'Click the marker beside an affix to cycle gold, silver, and bronze priority. Multiple affixes can share a rank.',
+    revealPrioritySet: 'Set priority',
+    revealPriorityOff: 'No priority',
+    revealPriorityLabels: ['', 'Gold · Top 1', 'Silver · Top 2', 'Bronze · Top 3'],
+    revealOfferFirst: 'Initial reveal',
+    revealOfferEcho: 'Abyssal Echoes reroll',
+    revealOfferSelected: 'Auto-selected',
+    revealManualDraw: 'Draw three reveal options',
+    revealManualReroll: 'Use Abyssal Echoes to reroll all three',
+    revealManualChoose: 'Choose this reveal result',
+    revealManualHint: 'The server draws three distinct options. The item snapshot changes only after you select one.',
+    revealGuaranteed: 'Guaranteed slot',
+    revealPools: { amanamu: 'Amanamu', kurgal: 'Kurgal', ulaman: 'Ulaman' },
+    revealPriorityBoardTitle: 'Reveal Priority Targets (Auto-Pick)',
+    revealPriorityClear: 'Clear priorities',
+    revealPriorityEmpty: 'No priority set (free draw)',
+    revealManualTitle: 'Manual Three-Choice Reveal',
+    revealManualDiscard: 'Dismiss',
+    revealManualPrevGroup: 'View discarded initial draw (3)',
+    revealManualChooseCta: 'Select',
+    revealManualEchoUsed: 'Echo used · final offer',
+    revealManualDrawErr: 'Failed to draw reveal options',
+    revealManualRerollErr: 'Failed to reroll reveal options',
+    revealManualSelectErr: 'Failed to apply reveal option',
+    revealStageTrayTitle: 'Three-Choice Reveal Offer',
     auxHeader: 'Auxiliary Omens · Scope Constraints',
     auxEmptyHint: 'No auxiliary omens apply to this material',
     omenEffect: eff => {
@@ -1049,6 +1152,10 @@ const I18N = {
       if (eff.desecrated) parts.push('Remove Desecrated Only');
       if (eff.implicitOnly) parts.push('Implicits Only');
       if (eff.revealRerolls) parts.push('Reroll the full set of reveal options once');
+      if (eff.revealGuaranteedPool) {
+        const poolName = I18N.en.revealPools?.[eff.revealGuaranteedPool] || 'Abyssal';
+        parts.push(`Guarantees one ${poolName} modifier among three`);
+      }
       return parts.join(' · ') || 'Omen Effect';
     },
     omenScopeTag: eff => {
@@ -1059,6 +1166,7 @@ const I18N = {
       if (eff.desecrated) return 'Desecrated';
       if (eff.implicitOnly) return 'Implicits Only';
       if (eff.revealRerolls) return `Reroll ×${eff.revealRerolls}`;
+      if (eff.revealGuaranteedPool) return `${I18N.en.revealPools?.[eff.revealGuaranteedPool] || 'Abyssal'} pool`;
       return 'Auxiliary';
     },
     minLevelTag: lv => `Mod Lvl ≥ ${lv}`,
@@ -1613,6 +1721,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   const allActionsById = new Map();
   let selection = {};
   let selectedRowsMeta = new Map(); // id -> outcome row metadata for labels/ranges
+  let revealPriorityRanks = new Map(); // outcome id -> Top 1/2/3 reveal priority
   const expandedGoalActions = new Set();
 
   let outcomeFilter = {
@@ -1652,6 +1761,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let simulationData = null;
   let simulationBusy = false;
   let simulationCommitting = false;
+  let simulationStartError = '';
   let simulationSeq = 0;
   let simExpandedAttempts = new Set();
   const SIM_PHASE_MS = { before: 420, reveal: 680, verdict: 520 };
@@ -1674,10 +1784,45 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let simulationCarryTarget = true;
   let simulationNextResetOnMiss = null;
   let simulationGoalMode = 'specific';
+  let manualRevealOffer = null;
+  let manualRevealBusy = false;
+  let manualRevealError = '';
   let compareFromId = '';
   let compareToId = '';
   let compareData = null;
   let compareSeq = 0;
+  let renderedItemCards = [];
+  let impactClearTimer = null;
+  let lastRouteOmenKey = '';
+  let targetDismissTimer = null;
+
+  const canAnimateDom = () => Boolean(
+    typeof globalThis.window !== 'undefined'
+    && typeof globalThis.requestAnimationFrame === 'function'
+    && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  );
+  const applyListStagger = items => {
+    const arr = Array.from(items || []);
+    for (let i = 0; i < arr.length && i < 12; i++) {
+      if (arr[i]?.dataset) arr[i].dataset.stagger = String(Math.min(i, 10));
+    }
+  };
+  const pulseRefresh = (el, durationMs = 420) => {
+    if (!el?.dataset) return;
+    el.dataset.refreshing = 'true';
+    if (!canAnimateDom()) return;
+    clearTimeout(el._refreshTimer);
+    el._refreshTimer = setTimeout(() => {
+      if (el?.dataset) delete el.dataset.refreshing;
+    }, durationMs);
+  };
+  const makeMotionLoader = (text = ui().loading) => {
+    const box = make('div', 'craft-motion-loader');
+    const spin = make('span', 'craft-motion-spinner');
+    spin.setAttribute('aria-hidden', 'true');
+    box.append(spin, make('span', '', text));
+    return box;
+  };
 
   const lang = () => getLang?.() ?? 'tw';
   const ui = () => I18N[lang()] ?? I18N.tw;
@@ -1888,9 +2033,100 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     });
   }
 
+  async function drawManualRevealOptions() {
+    if (!plan || selectedActionId !== 'Reveal_Desecrated' || manualRevealBusy) return;
+    manualRevealBusy = true;
+    manualRevealError = '';
+    renderPreviewBox();
+    try {
+      manualRevealOffer = await craftCall('reveal-offer', { ...tokenPayload(), actionId: selectedActionId,
+        selection: omenSelectionPayload() });
+    } catch (error) {
+      manualRevealError = error?.message || ui().revealManualDrawErr;
+      setLocalNotice(manualRevealError, 'error');
+    } finally {
+      manualRevealBusy = false;
+      renderPreviewBox();
+    }
+  }
+
+  async function rerollManualRevealOptions() {
+    if (!plan || !manualRevealOffer?.offerId || manualRevealBusy || !manualRevealOffer.echoAvailable) return;
+    manualRevealBusy = true;
+    manualRevealError = '';
+    renderPreviewBox();
+    try {
+      manualRevealOffer = await craftCall('reveal-reroll', { ...tokenPayload(), offerId: manualRevealOffer.offerId });
+    } catch (error) {
+      manualRevealError = error?.message || ui().revealManualRerollErr;
+      setLocalNotice(manualRevealError, 'error');
+    } finally {
+      manualRevealBusy = false;
+      renderPreviewBox();
+    }
+  }
+
+  async function chooseManualRevealOption(option) {
+    if (!plan || !manualRevealOffer?.offerId || !option?.id || manualRevealBusy) return;
+    manualRevealBusy = true;
+    manualRevealError = '';
+    renderPreviewBox();
+    try {
+      const updated = await craftCall('reveal-select', { ...tokenPayload(), offerId: manualRevealOffer.offerId,
+        outcomeId: option.id });
+      manualRevealOffer = null;
+      manualRevealError = '';
+      await snapshotChanged(updated, false);
+    } catch (error) {
+      manualRevealError = error?.message || ui().revealManualSelectErr;
+      setLocalNotice(manualRevealError, 'error');
+    } finally {
+      manualRevealBusy = false;
+      renderPreviewBox();
+    }
+  }
+
+  function dismissManualRevealOffer() {
+    if (manualRevealBusy) return;
+    manualRevealOffer = null;
+    manualRevealError = '';
+    renderPreviewBox();
+  }
+
   function simulationTargetFromCurrent() {
     const target = chosenTarget;
     const selectedAdds = selection.adds || [];
+    if (selectedActionMeta?.kind === 'reveal') {
+      const byRank = new Map();
+      for (const [id, rank] of revealPriorityRanks) {
+        const row = selectedRowsMeta.get(id) || outcomesData?.options?.find(option => option.id === id);
+        if (!row || rank < 1 || rank > 3) continue;
+        const criterion = { outcomeIds: [id], affixType: row.affixType };
+        const selected = selectedAdds.find(add => add.id === id);
+        if (selected?.goal?.targetRange && row.ranges?.length) {
+          const component = selected.goal.component ?? 0;
+          criterion.valueRanges = row.ranges.map((range, index) => index === component
+            ? [...selected.goal.targetRange] : [...range]);
+        }
+        if (!byRank.has(rank)) byRank.set(rank, []);
+        byRank.get(rank).push(criterion);
+      }
+      if (byRank.size) return { revealPriorities: [...byRank.entries()]
+        .sort(([a], [b]) => a - b).map(([rank, criteria]) => ({ rank, criteria })) };
+      if (selectedAdds.length) return { revealPriorities: [{ rank: 1, criteria: selectedAdds.map(selected => ({
+        outcomeIds: [selected.id], affixType: selectedRowsMeta.get(selected.id)?.affixType,
+        ...(selected.goal?.targetRange && selectedRowsMeta.get(selected.id)?.ranges?.length
+          ? { valueRanges: selectedRowsMeta.get(selected.id).ranges.map((range, index) => index === (selected.goal.component ?? 0)
+            ? [...selected.goal.targetRange] : [...range]) } : {}),
+      })) }] };
+      if (target?.operation === 'add') {
+        const availableIds = (outcomesData?.options || []).filter(row => row.status === 'available'
+          && target.row?.variants?.some(variant => variant.id === row.id)).map(row => row.id);
+        if (availableIds.length) return { revealPriorities: [{ rank: 1, criteria: availableIds.map(id => ({
+          outcomeIds: [id], affixType: target.row?.affixType,
+        })) }] };
+      }
+    }
     if (target?.operation === 'add') {
       if (selectedAdds.length) {
         const requiredAffixes = selectedAdds.map(selected => {
@@ -1933,6 +2169,16 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     }
     if (selectedAdds.length) return { requiredAffixes: selectedAdds.map(row => ({ outcomeIds: [row.id] })) };
     return null;
+  }
+
+  function cycleRevealPriority(row) {
+    if (!row?.id || row.status !== 'available') return;
+    selectedRowsMeta.set(row.id, row);
+    const next = ((revealPriorityRanks.get(row.id) || 0) % 3) + 1;
+    if ((revealPriorityRanks.get(row.id) || 0) === 3) revealPriorityRanks.delete(row.id);
+    else revealPriorityRanks.set(row.id, next);
+    renderOutcomesPanel();
+    renderPreviewBox();
   }
 
   function stopSimPlayback() {
@@ -2054,9 +2300,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
   function canRandomSimulateCurrentAction() {
     if (!plan || !selectedActionId || !selectedActionMeta) return false;
-    if (['corrupt', 'double', 'desecrate', 'reveal'].includes(selectedActionMeta.kind)) return false;
-    const row = actionsData?.actions?.find(a => a.id === selectedActionId) || selectedActionMeta;
-    if (row?.status && row.status !== 'available') return false;
+    const act = actionsData?.actions?.find(a => a.id === selectedActionId) || selectedActionMeta;
+    if (['corrupt', 'double'].includes(act.kind)) return false;
+    if (act?.status && act.status !== 'available') return false;
     return true;
   }
 
@@ -2112,6 +2358,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const rollLimit = isFree ? 1 : (Number(root.querySelector('#craft-sim-limit')?.value) || 100);
     stopSimPlayback();
     simExpandedAttempts = new Set();
+    simulationStartError = '';
     simulationBusy = true;
     const seq = ++simulationSeq;
     renderSimulationPanel();
@@ -2136,7 +2383,11 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       renderSimulationPanel();
       if (newAttempts.length) startSimPlayback(newAttempts, { totalInBatch: newAttempts.length });
     } catch (error) {
-      if (seq === simulationSeq) setLocalNotice(error?.message || '無法啟動隨機模擬', 'error');
+      if (seq === simulationSeq) {
+        simulationStartError = error?.message || '無法啟動隨機模擬';
+        setLocalNotice(simulationStartError, 'error');
+        renderPreviewBox();
+      }
     } finally {
       if (simulationBusy) {
         simulationBusy = false;
@@ -2502,6 +2753,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     selection = {};
     if (keptOmens.length) setSelectedOmenIds(keptOmens);
     selectedRowsMeta.clear();
+    revealPriorityRanks.clear();
+    manualRevealOffer = null;
+    manualRevealBusy = false;
+    manualRevealError = '';
     previewData = null;
     outcomesData = null;
     outcomeFilter.offset = 0;
@@ -2531,6 +2786,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   }
 
   function snapshotChanged(state, newPlan = false) {
+    manualRevealOffer = null;
+    manualRevealBusy = false;
+    manualRevealError = '';
+    revealPriorityRanks.clear();
     actionsSeq++;
     actionsData = null;
     allActionsById.clear();
@@ -2565,6 +2824,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
   async function switchMode(mode) {
     if (!plan || applying || mode === centerMode) return;
+    if (isRevealLocked() && mode !== 'actions') return;
     actionsSeq++;
     invalidateGoalResults();
     resetTarget();
@@ -3017,6 +3277,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   }
 
   async function selectAction(actionId, { preserveSelection = false, revalidateAdds = false } = {}) {
+    if (isRevealLocked() && actionId && actionId !== 'Reveal_Desecrated') return;
     selectedActionId = actionId;
     selectedActionMeta = currentActionObj();
     if (!preserveSelection) {
@@ -3024,6 +3285,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (selectedActionMeta) setSelectedOmenIds(getSelectedOmenIds().filter(id => selectedActionMeta.omenIds?.includes(id)));
     } else {
       previewData = null;
+      manualRevealOffer = null;
+      manualRevealError = '';
       const reqRem = requiredRemovalCount();
       if (reqRem <= 1 && selection.removeIds?.length) {
         selection.removeId = selection.removeIds[0];
@@ -3056,6 +3319,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   async function refreshActionAuxiliaries(act) {
     const seq = ++actionAuxSeq;
     if (!act?.omenIds?.length || centerMode !== 'actions') return;
+    const omenBox = root.querySelector('#craft-omen-box');
+    if (omenBox?.dataset) omenBox.dataset.loading = 'true';
     try {
       const ctx = tokenPayload();
       // List alternatives without the current omen so valid replacements stay selectable.
@@ -3065,12 +3330,19 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       renderActionsPanel();
     } catch (error) {
       if (seq === actionAuxSeq) setLocalNotice(error.message, 'error');
+    } finally {
+      if (seq === actionAuxSeq) {
+        const curBox = root.querySelector('#craft-omen-box');
+        if (curBox?.dataset) delete curBox.dataset.loading;
+      }
     }
   }
 
   async function refreshOutcomes() {
     if (!plan || !selectedActionId) return;
     const seq = ++outcomesSeq;
+    const resZone = root.querySelector('#craft-outcomes-results-zone');
+    if (resZone?.dataset) resZone.dataset.loading = 'true';
     const poolSelection = buildCleanSelection();
     // On a replacement, browse alternatives after the selected loss but before
     // the single addition. The preview still validates the full selection.
@@ -3095,15 +3367,40 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         return refreshOutcomes();
       }
       outcomesData = res;
+      const act = currentActionObj();
+      const noFilter = !outcomeFilter.query.trim() && !outcomeFilter.statCategory && !outcomeFilter.affixType;
+      const canAutoPick = noFilter
+        && res.status === 'available'
+        && (res.requiredAdds ?? 1) === 1
+        && !(selection.adds?.length)
+        && (act?.kind === 'desecrate' || act?.effects?.add === 'directed')
+        && res.counts?.available === 1;
+      const onlyAvail = canAutoPick
+        ? (res.options || []).find(opt => opt.status === 'available')
+        : null;
+      if (onlyAvail) {
+        selectedRowsMeta.set(onlyAvail.id, onlyAvail);
+        selection.adds = [{
+          id: onlyAvail.id,
+          values: defaultValuesForRanges(onlyAvail.ranges, onlyAvail.targetRange),
+        }];
+      }
       renderOutcomesPanel();
       renderItemPanel();
+      if (onlyAvail) refreshPreview();
     } catch (error) {
       if (seq !== outcomesSeq) return;
       setLocalNotice(error?.message || '读取词缀结果失败', 'error');
+    } finally {
+      if (seq === outcomesSeq) {
+        const curZone = root.querySelector('#craft-outcomes-results-zone');
+        if (curZone?.dataset) delete curZone.dataset.loading;
+      }
     }
   }
 
   async function refreshPreview({ revalidateAdds = false } = {}) {
+    simulationStartError = '';
     if (!plan || !selectedActionId) {
       previewData = null;
       renderPreviewBox();
@@ -3917,11 +4214,13 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (baseSearchEl.value !== baseQueryFilter) baseSearchEl.value = baseQueryFilter;
     }
 
+    const toolbar = root.querySelector('#craft-workbench-toolbar');
     const undoBtn = root.querySelector('#craft-undo-btn');
     const redoBtn = root.querySelector('#craft-redo-btn');
     const stepBadge = root.querySelector('#craft-step-badge');
     const copyIdBtn = root.querySelector('#craft-copy-plan-id');
     const metaLabel = root.querySelector('#craft-rules-meta');
+    if (toolbar) toolbar.hidden = !plan;
     if (undoBtn) undoBtn.disabled = !plan?.canUndo;
     if (redoBtn) redoBtn.disabled = !plan?.canRedo;
     if (stepBadge) {
@@ -3992,10 +4291,118 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       .join('、');
   }
 
+  function syncAffixCardState(entry, impactState = null) {
+    const t = ui();
+    const { id, affix, isImplicit, card, dynTags, topAction, actionsSlot } = entry;
+    const wantedRemoval = !isImplicit && chosenTarget?.operation === 'remove' && chosenTarget.row.instanceId === id;
+    const pickedRemoval = !isImplicit && (wantedRemoval || selection.removeId === id || Boolean(selection.removeIds?.includes(id)));
+
+    card.classList.remove('is-at-risk', 'is-removing', 'is-impact-excluded', 'is-impact-target', 'is-impact-selected');
+    dynTags.replaceChildren();
+    topAction.replaceChildren();
+    actionsSlot.replaceChildren();
+
+    if (impactState) {
+      const exclReason = impactState.excluded.get(id);
+      const isCand = impactState.candidates.has(id);
+      if (impactState.kind === 'removal' && !isImplicit) {
+        card.classList.toggle('is-at-risk', isCand);
+        card.classList.toggle('is-removing', Boolean(pickedRemoval || (impactState.forced && isCand)));
+        card.classList.toggle('is-impact-excluded', Boolean(exclReason));
+        if (exclReason) {
+          dynTags.append(make('span', 'affix-tag is-excluded-reason', t.impactReasons?.[exclReason] || exclReason));
+        } else if (pickedRemoval || (impactState.forced && isCand)) {
+          dynTags.append(make('span', 'affix-tag is-removing-tag', t.impactTags.selectedRemoval));
+        } else if (isCand) {
+          dynTags.append(make('span', 'affix-tag is-risk-tag', t.impactTags.removableCandidate));
+        }
+      } else if (impactState.kind === 'fracture' && !isImplicit) {
+        const isSel = impactState.selected.has(id);
+        card.classList.toggle('is-impact-target', isCand);
+        card.classList.toggle('is-impact-selected', isSel);
+        card.classList.toggle('is-impact-excluded', Boolean(exclReason));
+        if (exclReason) {
+          dynTags.append(make('span', 'affix-tag is-excluded-reason', t.impactReasons?.[exclReason] || exclReason));
+        } else if (isSel) {
+          dynTags.append(make('span', 'affix-tag is-target-tag', t.impactTags.selectedFracture));
+        } else if (isCand) {
+          dynTags.append(make('span', 'affix-tag is-target-tag', t.impactTags.fractureCandidate));
+        }
+      } else if (impactState.kind === 'divine') {
+        card.classList.toggle('is-impact-target', isCand);
+        card.classList.toggle('is-impact-excluded', Boolean(exclReason));
+        if (exclReason) {
+          dynTags.append(make('span', 'affix-tag is-excluded-reason', t.impactReasons?.[exclReason] || exclReason));
+        } else if (isCand) {
+          dynTags.append(make('span', 'affix-tag is-target-tag', t.impactTags.divineCandidate));
+        }
+      }
+    } else if (!isImplicit && pickedRemoval) {
+      card.classList.add('is-removing');
+    }
+
+    if (!isImplicit && affix.unrevealed && plan?.equipmentScope?.regular?.status === 'available' &&
+        selectedActionId !== 'Reveal_Desecrated') {
+      const btn = smallButton('✦ ' + t.revealAffix, 'craft-reveal-affix primary', async () => {
+        materialQuery = '';
+        activeGroupTab = 'all';
+        if (centerMode !== 'actions') await switchMode('actions');
+        if (!allActionsById.has('Reveal_Desecrated')) await refreshActions();
+        if (allActionsById.has('Reveal_Desecrated')) await selectAction('Reveal_Desecrated');
+      });
+      topAction.append(btn);
+      return;
+    }
+    if (!isImplicit && affix.unrevealed && selectedActionId === 'Reveal_Desecrated') {
+      dynTags.append(make('span', 'affix-tag is-target-tag craft-revealing-badge', t.revealingTag));
+    }
+
+    if (!isImplicit && centerMode === 'targets') {
+      const btn = make('button', 'button craft-mini-btn craft-delete-affix', wantedRemoval ? t.willRemove : t.deleteAffix);
+      btn.type = 'button';
+      btn.disabled = wantedRemoval || !plan.equipmentScope?.[affix.affixType]?.removableIds.includes(id);
+      btn.title = affix.fractured ? t.lockedAffix : plan.equipmentScope?.regular.reason || affixText(affix);
+      btn.dataset.instance = id;
+      btn.addEventListener('click', () => chooseTarget('remove', affix));
+      topAction.append(btn);
+      return;
+    }
+
+    // Explicit targets for the optional material browser.
+    const act = currentActionObj();
+    if (!isImplicit && act) {
+      const ctrlRow = make('div', 'craft-affix-actions');
+      const { candidates: removePool } = availableRemovalMeta();
+
+      if (act.kind === 'fracture' && previewData?.targetIds?.includes(affix.instanceId)) {
+        const isPicked = selection.targetId === affix.instanceId;
+        const btn = make('button', 'button craft-mini-btn' + (isPicked ? ' primary' : ''), isPicked ? t.fractureSelectedBtn : t.fractureTargetBtn);
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+          selection.targetId = isPicked ? undefined : affix.instanceId;
+          if (!selection.targetId) delete selection.targetId;
+          refreshPreview();
+        });
+        ctrlRow.append(btn);
+      }
+
+      if (removePool.includes(affix.instanceId) && ['replace', 'remove', 'desecrate'].includes(act.kind)) {
+        const isRemoved = selection.removeId === affix.instanceId || Boolean(selection.removeIds?.includes(affix.instanceId));
+        const btn = make('button', 'button craft-mini-btn' + (isRemoved ? ' is-danger' : ''), isRemoved ? t.removeSelectedBtn : t.removeTargetBtn);
+        btn.type = 'button';
+        btn.addEventListener('click', () => chooseLoss(affix.instanceId));
+        ctrlRow.append(btn);
+      }
+
+      if (ctrlRow.childNodes.length) actionsSlot.append(ctrlRow);
+    }
+  }
+
   function renderAffixCard(affix, { isImplicit = false, impactState = null } = {}) {
     const t = ui();
     const id = affix.instanceId;
     const card = make('div', 'craft-affix-item');
+    card.dataset.instanceId = id;
     if (affix.fractured) card.classList.add('is-fractured');
     if (affix.desecrated) card.classList.add('is-desecrated');
     if (affix.mark) card.classList.add('is-mark');
@@ -4038,47 +4445,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     pushFlag(affix.unresolvedRoll, t.itemFlags.unresolvedRoll, 'is-warn');
     pushFlag(affix.contributes === false && !affix.unrevealed && !affix.mark, t.itemFlags.contributesFalse, 'is-muted');
 
-    // Apply Rule v4 backend impact highlighting across both targets and actions modes
-    const wantedRemoval = !isImplicit && chosenTarget?.operation === 'remove' && chosenTarget.row.instanceId === id;
-    const pickedRemoval = !isImplicit && (wantedRemoval || selection.removeId === id || Boolean(selection.removeIds?.includes(id)));
-    if (impactState) {
-      const exclReason = impactState.excluded.get(id);
-      const isCand = impactState.candidates.has(id);
-      if (impactState.kind === 'removal' && !isImplicit) {
-        card.classList.toggle('is-at-risk', isCand);
-        card.classList.toggle('is-removing', Boolean(pickedRemoval || (impactState.forced && isCand)));
-        card.classList.toggle('is-impact-excluded', Boolean(exclReason));
-        if (exclReason) {
-          badges.append(make('span', 'affix-tag is-excluded-reason', t.impactReasons?.[exclReason] || exclReason));
-        } else if (pickedRemoval || (impactState.forced && isCand)) {
-          badges.append(make('span', 'affix-tag is-removing-tag', t.impactTags.selectedRemoval));
-        } else if (isCand) {
-          badges.append(make('span', 'affix-tag is-risk-tag', t.impactTags.removableCandidate));
-        }
-      } else if (impactState.kind === 'fracture' && !isImplicit) {
-        const isSel = impactState.selected.has(id);
-        card.classList.toggle('is-impact-target', isCand);
-        card.classList.toggle('is-impact-selected', isSel);
-        card.classList.toggle('is-impact-excluded', Boolean(exclReason));
-        if (exclReason) {
-          badges.append(make('span', 'affix-tag is-excluded-reason', t.impactReasons?.[exclReason] || exclReason));
-        } else if (isSel) {
-          badges.append(make('span', 'affix-tag is-target-tag', t.impactTags.selectedFracture));
-        } else if (isCand) {
-          badges.append(make('span', 'affix-tag is-target-tag', t.impactTags.fractureCandidate));
-        }
-      } else if (impactState.kind === 'divine') {
-        card.classList.toggle('is-impact-target', isCand);
-        card.classList.toggle('is-impact-excluded', Boolean(exclReason));
-        if (exclReason) {
-          badges.append(make('span', 'affix-tag is-excluded-reason', t.impactReasons?.[exclReason] || exclReason));
-        } else if (isCand) {
-          badges.append(make('span', 'affix-tag is-target-tag', t.impactTags.divineCandidate));
-        }
-      }
-    } else if (!isImplicit && pickedRemoval) {
-      card.classList.add('is-removing');
-    }
+    const dynTags = make('span', 'craft-affix-dyn-tags');
+    badges.append(dynTags);
 
     const affixRollPct = resolveAffixRollPct(affix);
     top.append(badges);
@@ -4090,6 +4458,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (affixRollPct != null) rChip.title = t.rollPctTip(affixRollPct);
       top.append(rChip);
     }
+    const topAction = make('span', 'craft-affix-top-action');
+    top.append(topAction);
     card.append(top);
 
     const lines = pickLines(affix.linesByLang, affix.lines, affix.text);
@@ -4120,59 +4490,80 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       card.append(rollWrap);
     }
 
-    if (!isImplicit && affix.unrevealed && plan?.equipmentScope?.regular?.status === 'available' &&
-        selectedActionId !== 'Reveal_Desecrated') {
-      const btn = smallButton('✦ ' + t.revealAffix, 'craft-reveal-affix primary', async () => {
-        materialQuery = '';
-        if (centerMode !== 'actions') await switchMode('actions');
-        if (!allActionsById.has('Reveal_Desecrated')) await refreshActions();
-        if (allActionsById.has('Reveal_Desecrated')) await selectAction('Reveal_Desecrated');
-      });
-      top.append(btn);
-      return card;
-    }
+    const actionsSlot = make('div', 'craft-affix-actions-slot');
+    card.append(actionsSlot);
 
-    if (!isImplicit && centerMode === 'targets') {
-      const btn = make('button', 'button craft-mini-btn craft-delete-affix', wantedRemoval ? t.willRemove : t.deleteAffix);
-      btn.type = 'button';
-      btn.disabled = wantedRemoval || !plan.equipmentScope?.[affix.affixType]?.removableIds.includes(id);
-      btn.title = affix.fractured ? t.lockedAffix : plan.equipmentScope?.regular.reason || affixText(affix);
-      btn.dataset.instance = id;
-      btn.addEventListener('click', () => chooseTarget('remove', affix));
-      top.append(btn);
-      return card;
-    }
-
-    // Explicit targets for the optional material browser.
-    const act = currentActionObj();
-    if (!isImplicit && act) {
-      const ctrlRow = make('div', 'craft-affix-actions');
-      const { candidates: removePool } = availableRemovalMeta();
-
-      if (act.kind === 'fracture' && previewData?.targetIds?.includes(affix.instanceId)) {
-        const isPicked = selection.targetId === affix.instanceId;
-        const btn = make('button', 'button craft-mini-btn' + (isPicked ? ' primary' : ''), isPicked ? t.fractureSelectedBtn : t.fractureTargetBtn);
-        btn.type = 'button';
-        btn.addEventListener('click', () => {
-          selection.targetId = isPicked ? undefined : affix.instanceId;
-          if (!selection.targetId) delete selection.targetId;
-          refreshPreview();
-        });
-        ctrlRow.append(btn);
-      }
-
-      if (removePool.includes(affix.instanceId) && ['replace', 'remove', 'desecrate'].includes(act.kind)) {
-        const isRemoved = selection.removeId === affix.instanceId || Boolean(selection.removeIds?.includes(affix.instanceId));
-        const btn = make('button', 'button craft-mini-btn' + (isRemoved ? ' is-danger' : ''), isRemoved ? t.removeSelectedBtn : t.removeTargetBtn);
-        btn.type = 'button';
-        btn.addEventListener('click', () => chooseLoss(affix.instanceId));
-        ctrlRow.append(btn);
-      }
-
-      if (ctrlRow.childNodes.length) card.append(ctrlRow);
-    }
-
+    const entry = { id, affix, isImplicit, card, dynTags, topAction, actionsSlot };
+    syncAffixCardState(entry, impactState);
+    card._entry = entry;
     return card;
+  }
+
+  function buildCapBarContent(capRow, cap, prefixes, suffixes, t) {
+    const staged = currentActionObj()?.kind === 'add' && previewData?.status === 'available'
+      ? (selection.adds || []).map(a => selectedRowsMeta.get(a.id)?.affixType) : [];
+    const buildCapPill = (side, mods) => {
+      const maxCap = cap[side];
+      const added = staged.filter(s => s === side).length;
+      const used = added ? `${mods.length} → ${mods.length + added}` : mods.length;
+      const labelText = side === 'prefix' ? t.prefixCap(used, maxCap) : t.suffixCap(used, maxCap);
+      const wrap = make('span', 'craft-cap-pill craft-side-label');
+      wrap.dataset.side = side;
+      wrap.append(make('span', '', labelText));
+      if (maxCap > 0) {
+        const pips = make('span', 'craft-slot-pips');
+        for (let i = 0; i < maxCap; i++) {
+          const m = mods[i];
+          const pip = make('i', 'craft-slot-pip' + (m
+            ? (m.fractured ? ' is-fractured' : m.unrevealed ? ' is-unrevealed' : m.desecrated ? ' is-desecrated' : ' is-filled')
+            : i < mods.length + added ? ' is-planned' : ' is-open'));
+          pips.append(pip);
+        }
+        wrap.append(pips);
+      }
+      return wrap;
+    };
+    capRow.replaceChildren(buildCapPill('prefix', prefixes), buildCapPill('suffix', suffixes));
+  }
+
+  function syncImpactBanner(impactSlot, impactBox, impactState, t) {
+    let sumText = '';
+    if (impactState && (impactState.candidates.size > 0 || impactState.excluded.size > 0)) {
+      const exclText = formatExcludedBreakdown(impactState.excluded);
+      if (impactState.kind === 'removal') {
+        sumText = impactState.forced
+          ? t.impactSummary.removalForced(impactState.candidates.size)
+          : t.impactSummary.removal(impactState.candidates.size, exclText);
+      } else if (impactState.kind === 'fracture') {
+        sumText = t.impactSummary.fracture(impactState.candidates.size, exclText);
+      } else if (impactState.kind === 'divine') {
+        sumText = t.impactSummary.divine(impactState.candidates.size, exclText);
+      }
+    }
+    if (sumText) {
+      clearTimeout(impactClearTimer);
+      const changed = impactSlot.dataset.open !== 'true' || impactBox.textContent !== sumText;
+      impactBox.className = 'craft-impact-summary craft-impact-summary-box is-' + impactState.kind;
+      impactBox.textContent = sumText;
+      if (changed) {
+        impactBox.dataset.pulse = '0';
+        if (canAnimateDom()) void impactBox.offsetWidth;
+        impactBox.dataset.pulse = '1';
+      }
+      impactSlot.dataset.open = 'true';
+    } else {
+      impactSlot.dataset.open = 'false';
+      impactBox.classList.remove('craft-impact-summary');
+      delete impactBox.dataset.pulse;
+      clearTimeout(impactClearTimer);
+      if (canAnimateDom()) {
+        impactClearTimer = setTimeout(() => {
+          if (impactSlot.dataset.open === 'false') impactBox.textContent = '';
+        }, 340);
+      } else {
+        impactBox.textContent = '';
+      }
+    }
   }
 
   function renderItemPanel() {
@@ -4180,15 +4571,34 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!host) return;
     const t = ui();
     if (!plan?.item) {
+      host.dataset.itemKey = '';
+      renderedItemCards = [];
       host.replaceChildren(make('p', 'craft-empty-hint', t.needItem));
       return;
     }
     const item = plan.item;
-    const displayMeta = getItemDisplayMeta(item);
     const cap = plan.capacity || { prefix: 0, suffix: 0 };
     const prefixes = item.affixes.filter(m => m.affixType === 'prefix');
     const suffixes = item.affixes.filter(m => m.affixType === 'suffix');
+    const impactState = computeImpactState();
+    const itemKey = `${plan.planId}:${plan.snapshotId}:${lang()}:step${plan.step?.stepId ?? ''}`;
+
+    // Fast in-place reconciliation: keeps DOM nodes alive so CSS transitions play smoothly.
+    if (host.dataset.itemKey === itemKey && host.querySelector('#craft-item-inner') && renderedItemCards.length) {
+      const capRow = host.querySelector('#craft-cap-bar');
+      if (capRow) buildCapBarContent(capRow, cap, prefixes, suffixes, t);
+      const impactSlot = host.querySelector('#craft-impact-slot');
+      const impactBox = host.querySelector('#craft-impact-box');
+      if (impactSlot && impactBox) syncImpactBanner(impactSlot, impactBox, impactState, t);
+      for (const entry of renderedItemCards) syncAffixCardState(entry, impactState);
+      return;
+    }
+
+    host.dataset.itemKey = itemKey;
+    renderedItemCards = [];
+    const displayMeta = getItemDisplayMeta(item);
     const frag = make('div', 'craft-item-inner');
+    frag.id = 'craft-item-inner';
     frag.append(make('div', 'craft-panel-kicker', t.panelMeta.item));
 
     const head = make('div', 'craft-item-header');
@@ -4280,30 +4690,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
     // Capacity meter with visual prefix/suffix slot pips
     const capRow = make('div', 'craft-cap-bar');
-    const staged = currentActionObj()?.kind === 'add' && previewData?.status === 'available'
-      ? (selection.adds || []).map(a => selectedRowsMeta.get(a.id)?.affixType) : [];
-    const buildCapPill = (side, mods) => {
-      const maxCap = cap[side];
-      const added = staged.filter(s => s === side).length;
-      const used = added ? `${mods.length} → ${mods.length + added}` : mods.length;
-      const labelText = side === 'prefix' ? t.prefixCap(used, maxCap) : t.suffixCap(used, maxCap);
-      const wrap = make('span', 'craft-cap-pill craft-side-label');
-      wrap.dataset.side = side;
-      wrap.append(make('span', '', labelText));
-      if (maxCap > 0) {
-        const pips = make('span', 'craft-slot-pips');
-        for (let i = 0; i < maxCap; i++) {
-          const m = mods[i];
-          const pip = make('i', 'craft-slot-pip' + (m
-            ? (m.fractured ? ' is-fractured' : m.unrevealed ? ' is-unrevealed' : m.desecrated ? ' is-desecrated' : ' is-filled')
-            : i < mods.length + added ? ' is-planned' : ' is-open'));
-          pips.append(pip);
-        }
-        wrap.append(pips);
-      }
-      return wrap;
-    };
-    capRow.append(buildCapPill('prefix', prefixes), buildCapPill('suffix', suffixes));
+    capRow.id = 'craft-cap-bar';
+    buildCapBarContent(capRow, cap, prefixes, suffixes, t);
     frag.append(capRow);
     const addBtn = make('button', 'button primary craft-add-affix', '+ ' + t.addAffix);
     addBtn.type = 'button';
@@ -4312,33 +4700,35 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     addBtn.addEventListener('click', () => browseTargets(true));
     frag.append(addBtn);
 
-    const impactState = computeImpactState();
-    if (impactState && (impactState.candidates.size > 0 || impactState.excluded.size > 0)) {
-      const exclText = formatExcludedBreakdown(impactState.excluded);
-      let sumText = '';
-      if (impactState.kind === 'removal') {
-        sumText = impactState.forced
-          ? t.impactSummary.removalForced(impactState.candidates.size)
-          : t.impactSummary.removal(impactState.candidates.size, exclText);
-      } else if (impactState.kind === 'fracture') {
-        sumText = t.impactSummary.fracture(impactState.candidates.size, exclText);
-      } else if (impactState.kind === 'divine') {
-        sumText = t.impactSummary.divine(impactState.candidates.size, exclText);
-      }
-      if (sumText) frag.append(make('div', 'craft-impact-summary is-' + impactState.kind, sumText));
-    }
+    // Collapsible impact summary banner (smooth expand/collapse in place)
+    const impactSlot = make('div', 'craft-motion-collapse');
+    impactSlot.id = 'craft-impact-slot';
+    impactSlot.dataset.open = 'false';
+    const impactInner = make('div', 'craft-motion-collapse-inner');
+    const impactBox = make('div', 'craft-impact-summary-box');
+    impactBox.id = 'craft-impact-box';
+    impactInner.append(impactBox);
+    impactSlot.append(impactInner);
+    syncImpactBanner(impactSlot, impactBox, impactState, t);
+    frag.append(impactSlot);
+
+    const appendCard = (sec, affix, opts = {}) => {
+      const c = renderAffixCard(affix, opts);
+      if (c._entry) renderedItemCards.push(c._entry);
+      sec.append(c);
+    };
 
     if (item.implicits?.length) {
       const sec = make('div', 'craft-affix-section');
       sec.append(make('h4', '', t.implicitHeading));
-      for (const imp of item.implicits) sec.append(renderAffixCard(imp, { isImplicit: true, impactState }));
+      for (const imp of item.implicits) appendCard(sec, imp, { isImplicit: true, impactState });
       frag.append(sec);
     }
 
     const pSec = make('div', 'craft-affix-section');
     pSec.append(sideBadge('prefix', 'h4', `${t.prefixHeading} (${prefixes.length}/${cap.prefix})`));
     if (prefixes.length) {
-      for (const p of prefixes) pSec.append(renderAffixCard(p, { impactState }));
+      for (const p of prefixes) appendCard(pSec, p, { impactState });
     } else {
       pSec.append(make('p', 'craft-empty-slot', '—'));
     }
@@ -4347,7 +4737,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     const sSec = make('div', 'craft-affix-section');
     sSec.append(sideBadge('suffix', 'h4', `${t.suffixHeading} (${suffixes.length}/${cap.suffix})`));
     if (suffixes.length) {
-      for (const s of suffixes) sSec.append(renderAffixCard(s, { impactState }));
+      for (const s of suffixes) appendCard(sSec, s, { impactState });
     } else {
       sSec.append(make('p', 'craft-empty-slot', '—'));
     }
@@ -4356,7 +4746,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (item.supplemental?.length) {
       const oSec = make('div', 'craft-affix-section');
       oSec.append(make('h4', '', t.otherHeading));
-      for (const o of item.supplemental) oSec.append(renderAffixCard(o, { isImplicit: true }));
+      for (const o of item.supplemental) appendCard(oSec, o, { isImplicit: true });
       frag.append(oSec);
     }
 
@@ -4385,6 +4775,33 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   }
 
   const CATEGORY_ORDER = ['currency', 'bone', 'essence', 'alloy', 'reveal'];
+  const isRevealAvailable = () => Boolean(
+    plan?.item?.affixes?.some(a => a.unrevealed)
+    || actionsData?.actions?.some(a => a.id === 'Reveal_Desecrated' && a.status === 'available')
+  );
+  const orderedCategories = () => (
+    isRevealAvailable()
+      ? ['reveal', 'currency', 'bone', 'essence', 'alloy']
+      : CATEGORY_ORDER
+  );
+  const isRevealLocked = () => Boolean(
+    plan && centerMode === 'actions' && selectedActionId === 'Reveal_Desecrated'
+  );
+  function cancelRevealMode() {
+    actionAuxSeq++;
+    outcomesSeq++;
+    previewSeq++;
+    selectedActionId = null;
+    selectedActionMeta = null;
+    actionAuxiliaries = null;
+    outcomesData = null;
+    previewData = null;
+    clearStepSelection({ keepOmen: false });
+    setLocalNotice(null);
+    renderActionsPanel();
+    renderItemPanel();
+    renderOutcomesPanel();
+  }
 
   function renderActionGroupPills(groupRow) {
     if (!groupRow) return;
@@ -4408,15 +4825,21 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (activeGroupTab !== 'all' && !counts[activeGroupTab]) {
       activeGroupTab = 'all';
     }
+    const revealLocked = isRevealLocked();
     const pills = [];
-    for (const [gid, label] of Object.entries(t.groupTabs)) {
+    for (const gid of ['all', ...orderedCategories()]) {
+      const label = t.groupTabs[gid];
+      if (!label) continue;
       if (gid !== 'all' && gid !== 'currency' && totalCounts[gid] === 0 && activeGroupTab !== gid) continue;
       const count = counts[gid] ?? 0;
-      const pill = make('button', 'craft-pill-btn' + (activeGroupTab === gid ? ' active' : ''), `${label} (${count})`);
+      const lockedPill = revealLocked && gid !== 'all' && gid !== 'reveal';
+      const pill = make('button', 'craft-pill-btn' + (activeGroupTab === gid ? ' active' : '') + (lockedPill ? ' is-reveal-locked' : ''), `${label} (${count})`);
       pill.type = 'button';
       pill.dataset.groupId = gid;
-      pill.disabled = gid !== 'all' && count === 0;
+      pill.disabled = lockedPill || (gid !== 'all' && count === 0);
+      if (lockedPill) pill.title = t.revealLockedHint;
       pill.addEventListener('click', () => {
+        if (isRevealLocked() && gid !== 'all' && gid !== 'reveal') return;
         activeGroupTab = gid;
         renderActionsPanel();
       });
@@ -4428,10 +4851,22 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   function buildActionCard(act) {
     const t = ui();
     const cat = materialCategory(act);
-    const row = make('button', 'craft-action-card' + (selectedActionId === act.id ? ' active' : '') + ` is-${act.status}`);
+    const revealLocked = isRevealLocked() && act.id !== 'Reveal_Desecrated';
+    const row = make(
+      'button',
+      'craft-action-card'
+        + (selectedActionId === act.id ? ' active' : '')
+        + ` is-${act.status}`
+        + (revealLocked ? ' is-reveal-locked' : '')
+    );
     row.type = 'button';
     row.dataset.action = act.id;
     row.dataset.category = cat;
+    if (revealLocked) {
+      row.disabled = true;
+      row.setAttribute('aria-disabled', 'true');
+      row.title = t.revealLockedHint;
+    }
     const inner = make('div', 'craft-card-row');
     inner.append(makeMaterialIcon(act, 'md'));
     const body = make('div', 'craft-card-body');
@@ -4455,13 +4890,24 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (subParts.length) body.append(make('div', 'craft-action-sub', subParts.join(' · ')));
     inner.append(body);
     row.append(inner);
-    row.addEventListener('click', () => selectAction(act.id));
+    row.addEventListener('click', () => {
+      if (isRevealLocked() && act.id !== 'Reveal_Desecrated') return;
+      selectAction(act.id);
+    });
     return row;
   }
 
   function renderActionsListZone(listZone) {
     const t = ui();
     const children = [];
+    if (isRevealLocked()) {
+      const lockBar = make('div', 'craft-reveal-lock-bar');
+      lockBar.append(make('span', 'craft-reveal-lock-text', t.revealLockedBanner));
+      const cancelBtn = smallButton(t.cancelRevealBtn, 'craft-cancel-reveal-btn', () => cancelRevealMode());
+      cancelBtn.id = 'craft-cancel-reveal';
+      lockBar.append(cancelBtn);
+      children.push(lockBar);
+    }
     if (actionsData?.counts) {
       children.push(make('div', 'craft-counts-line', t.actionSummary(actionsData.counts)));
     }
@@ -4472,6 +4918,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (onlyAvailActions && a.status !== 'available') return false;
       return true;
     });
+    const cats = orderedCategories();
     // Keep the original category and tier order within each availability band.
     for (const status of ['available', 'pending', 'blocked']) {
       const band = filtered.filter(a => a.status === status);
@@ -4480,7 +4927,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         for (const act of band) list.append(buildActionCard(act));
         continue;
       }
-      for (const cat of CATEGORY_ORDER) {
+      for (const cat of cats) {
         const groupItems = band.filter(a => materialCategory(a) === cat);
         if (!groupItems.length) continue;
         const head = make('div', 'craft-action-group-head is-' + cat);
@@ -4501,6 +4948,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
   function renderOmenBoxContent(omenBox) {
     const t = ui();
+    omenBox.dataset.motionRegion = '1';
     const allOmens = actionsData?.omens || plan?.omens || [];
     const actObj = currentActionObj();
     const omensList = centerMode === 'actions' && actObj
@@ -4509,11 +4957,21 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       : allOmens.filter(omen => !['desecrate', 'reveal'].includes(omen.requires));
     if (!omensList.length) {
       omenBox.hidden = true;
+      omenBox.dataset.omenKey = '';
+      omenBox.dataset.renderSig = '';
       omenBox.replaceChildren();
       return;
     }
     omenBox.hidden = false;
+    const omenKey = `${actObj?.id || 'none'}:${omensList.map(o => o.id).join(',')}`;
     const activeIds = getSelectedOmenIds();
+    const omenRenderSig = `${omenKey}|${lang()}|${activeIds.join(',')}|${omensList.map(o => `${o.status || ''}:${o.reason || ''}`).join(',')}`;
+    if (omenBox.dataset.renderSig === omenRenderSig && omenBox.childElementCount >= 2) {
+      return;
+    }
+    const omenListChanged = omenBox.dataset.omenKey !== omenKey;
+    omenBox.dataset.omenKey = omenKey;
+    omenBox.dataset.renderSig = omenRenderSig;
     const activeOmens = activeIds.map(id => omensList.find(o => o.id === id)).filter(Boolean);
     if (omenDrawerOpen || activeOmens.length || (centerMode === 'actions' && actObj && omensList.length > 0 && omensList.length <= 4)) {
       omenBox.open = true;
@@ -4543,8 +5001,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       const compat = !actObj || omen.actionIds.includes(actObj.id);
       const isActive = activeIds.includes(omen.id);
       const canStackWithCurrent = !isActive && activeIds.length === 1 && !omen.exclusiveWith?.includes(activeIds[0]);
+      const isBossOmen = Boolean(omen.effect?.revealGuaranteedPool);
       const btn = make('button', 'craft-omen-chip'
         + (isActive ? ' active' : '')
+        + (isBossOmen ? ' is-boss-omen' : '')
         + (canStackWithCurrent ? ' is-stackable' : '')
         + (!compat ? ' is-incompat' : ''), '');
       btn.type = 'button';
@@ -4582,6 +5042,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         }
       });
       omenGrid.append(btn);
+    }
+    if (omenListChanged) {
+      applyListStagger(omenGrid.children);
+      pulseRefresh(omenBox, 420);
     }
     omenBox.replaceChildren(sum, omenGrid);
   }
@@ -4691,23 +5155,36 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       act.to && t.upgradeTo + ' ' + t.rarity[act.to]].filter(Boolean).join(' · ');
   }
 
+  function dismissTargetSheet() {
+    clearTimeout(targetDismissTimer);
+    const sheet = root.querySelector('#craft-route-sheet');
+    if (sheet && canAnimateDom() && sheet.dataset.sheetState !== 'exit') {
+      sheet.dataset.sheetState = 'exit';
+      targetDismissTimer = setTimeout(() => {
+        browseTargets(true);
+      }, 190);
+      return;
+    }
+    browseTargets(true);
+  }
+
   function renderAffixFlow(wrap) {
     const t = ui();
     if (!plan) {
       wrap.append(make('p', 'craft-empty-hint', t.needItem));
       return;
     }
-    const wrapHeader = make('div', 'craft-panel-kicker', t.panelMeta.actions);
-    wrap.append(wrapHeader);
     const head = make('div', 'craft-item-title-row');
     head.append(make('h3', 'craft-panel-heading', chosenTarget ? t.materials : t.addAffix));
-    head.append(smallButton(t.moreMethods, 'craft-more-methods', () => switchMode('actions')));
     wrap.append(head);
     if (!chosenTarget) {
+      lastRouteOmenKey = '';
       if (plan.equipmentScope?.regular.status !== 'available' && plan.equipmentScope?.regular.reason) {
         wrap.append(make('p', 'craft-empty-hint', plan.equipmentScope.regular.reason));
         return;
       }
+      const pane = make('div', 'craft-browse-pane');
+      pane.dataset.paneState = 'enter';
       const input = make('input', 'craft-search-input');
       input.type = 'search';
       input.id = 'craft-target-search';
@@ -4740,19 +5217,31 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         scheduleTargetSearch();
       });
       renderTargetList(zone);
-      wrap.append(input, zone);
+      pane.append(input, zone);
+      wrap.append(pane);
       return;
     }
     const { operation, row, reason } = chosenTarget;
+    const sheet = make('div', 'craft-route-sheet');
+    sheet.id = 'craft-route-sheet';
+    sheet.dataset.sheetState = 'enter';
+    sheet.dataset.motionRegion = '1';
+
     const summary = make('div', 'craft-route-target');
     const summaryTitle = make('strong', '', affixText(row));
     attachEnHover(summaryTitle, row.templates?.en || row.lines?.[0], summaryTitle.textContent);
     const summaryHead = make('div', 'craft-affix-badges');
     summaryHead.append(sideBadge(row.affixType), make('small', 'craft-action-sub', operation === 'add' ? t.addAffix : t.willRemove));
-    summary.append(summaryHead, summaryTitle, smallButton(t.changeAffix, 'craft-change-target', () => browseTargets(true)));
-    wrap.append(summary);
+    summary.append(summaryHead, summaryTitle, smallButton(t.changeAffix, 'craft-change-target', () => dismissTargetSheet()));
+    sheet.append(summary);
     if (!routes?.length) {
-      wrap.append(make('p', 'craft-empty-hint', routes ? [t.noRoute, reason].filter(Boolean).join(' ') : t.loading));
+      if (!routes) {
+        sheet.dataset.loading = 'true';
+        sheet.append(makeMotionLoader(t.loading));
+      } else {
+        sheet.append(make('p', 'craft-empty-hint', [t.noRoute, reason].filter(Boolean).join(' ')));
+      }
+      wrap.append(sheet);
       return;
     }
     const routeCounts = {};
@@ -4778,7 +5267,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       for (const c of routeCats) {
         catBar.append(makeCatPill(c, `${t.catLabels[c] || c} (${routeCounts[c]})`));
       }
-      wrap.append(catBar);
+      sheet.append(catBar);
     }
 
     const visibleRoutes = activeRouteCategory === 'all'
@@ -4812,10 +5301,23 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       btn.addEventListener('click', () => chooseRoute(act));
       list.append(btn);
     }
+    applyListStagger(list.children);
     const shownAux = visibleAuxiliaries();
-    if (!shownAux.length) { wrap.append(list); return; }
+    if (!shownAux.length) {
+      lastRouteOmenKey = '';
+      sheet.append(list);
+      wrap.append(sheet);
+      return;
+    }
+    const routeOmenKey = `${selectedActionMeta?.id || ''}:${shownAux.map(a => a.id).join(',')}`;
+    const routeOmenChanged = lastRouteOmenKey !== routeOmenKey;
+    lastRouteOmenKey = routeOmenKey;
     const activeIds = getSelectedOmenIds();
+    const drawer = make('div', 'craft-motion-collapse craft-route-omen-drawer');
+    drawer.dataset.open = 'true';
+    const drawerInner = make('div', 'craft-motion-collapse-inner');
     const box = make('details', 'craft-omen-box');
+    box.dataset.motionRegion = '1';
     box.open = activeIds.length > 0 || shownAux.length <= 4;
     const activeNames = activeIds
       .map(id => shownAux.find(aux => aux.id === id) || plan?.omens?.find(o => o.id === id))
@@ -4847,8 +5349,79 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       btn.addEventListener('click', () => chooseRoute(selectedActionMeta, aux));
       grid.append(btn);
     }
+    if (routeOmenChanged) {
+      applyListStagger(grid.children);
+      pulseRefresh(box, 420);
+    }
     box.append(grid);
-    wrap.append(box, list);
+    drawerInner.append(box);
+    drawer.append(drawerInner);
+    sheet.append(drawer, list);
+    wrap.append(sheet);
+  }
+
+  function ensureCenterShell(host) {
+    let shell = host.querySelector('#craft-center-shell');
+    if (shell) return shell;
+    shell = make('div', 'craft-center-shell');
+    shell.id = 'craft-center-shell';
+
+    const headBar = make('div', 'craft-panel-head-bar');
+    const kicker = make('div', 'craft-panel-kicker');
+    kicker.id = 'craft-panel-kicker-actions';
+
+    const modeSwitch = make('div', 'craft-mode-switch');
+    modeSwitch.id = 'craft-mode-switch';
+    modeSwitch.setAttribute('role', 'group');
+
+    const slider = make('span', 'craft-mode-slider');
+    slider.setAttribute('aria-hidden', 'true');
+
+    const affixBtn = make('button', 'craft-mode-switch-btn craft-mode-targets-btn craft-back-affixes');
+    affixBtn.type = 'button';
+    affixBtn.id = 'craft-mode-targets-btn';
+    affixBtn.addEventListener('click', () => browseTargets(true));
+
+    const currencyBtn = make('button', 'craft-mode-switch-btn craft-mode-actions-btn craft-more-methods');
+    currencyBtn.type = 'button';
+    currencyBtn.id = 'craft-mode-actions-btn';
+    currencyBtn.addEventListener('click', () => switchMode('actions'));
+
+    modeSwitch.append(slider, affixBtn, currencyBtn);
+    headBar.append(kicker, modeSwitch);
+
+    const body = make('div', 'craft-center-inner');
+    body.id = 'craft-actions-body';
+    shell.append(headBar, body);
+    host.replaceChildren(shell);
+    return shell;
+  }
+
+  function updateCenterSwitch(host, t) {
+    const kicker = host.querySelector('#craft-panel-kicker-actions');
+    if (kicker) kicker.textContent = t.panelMeta.actions;
+    const modeSwitch = host.querySelector('#craft-mode-switch');
+    if (!modeSwitch) return;
+    const isAffix = centerMode === 'targets';
+    modeSwitch.hidden = !plan;
+    modeSwitch.dataset.mode = isAffix ? 'targets' : 'actions';
+    modeSwitch.setAttribute('aria-label', `${t.modeSwitchAffix} / ${t.modeSwitchCurrency}`);
+    const affixBtn = modeSwitch.querySelector('#craft-mode-targets-btn');
+    const currencyBtn = modeSwitch.querySelector('#craft-mode-actions-btn');
+    if (affixBtn) {
+      affixBtn.textContent = t.modeSwitchAffix;
+      affixBtn.setAttribute('aria-pressed', String(isAffix));
+      affixBtn.classList.toggle('is-active', isAffix);
+      const locked = isRevealLocked();
+      affixBtn.disabled = locked;
+      affixBtn.classList.toggle('is-reveal-locked', locked);
+      affixBtn.title = locked ? t.revealLockedHint : '';
+    }
+    if (currencyBtn) {
+      currencyBtn.textContent = t.modeSwitchCurrency;
+      currencyBtn.setAttribute('aria-pressed', String(!isAffix));
+      currencyBtn.classList.toggle('is-active', !isAffix);
+    }
   }
 
   function renderActionsPanel() {
@@ -4861,13 +5434,25 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (planIdBtn) planIdBtn.hidden = !more;
     const t = ui();
 
+    const prevMode = host.dataset.mode || '';
+    const shell = ensureCenterShell(host);
+    const body = shell.querySelector('#craft-actions-body');
+    updateCenterSwitch(host, t);
+
     // Fast path: preserve active search input DOM node when only action list, group pills, or omen change
-    const existingListZone = host.querySelector('#craft-actions-list-zone');
-    if (existingListZone && host.dataset.mode === centerMode && host.dataset.lang === lang() && host.dataset.hasPlan === String(Boolean(plan)) && centerMode === 'actions' && plan) {
-      const existingOmenBox = host.querySelector('#craft-omen-box');
+    const existingListZone = body.querySelector('#craft-actions-list-zone');
+    if (existingListZone && prevMode === centerMode && host.dataset.lang === lang() && host.dataset.hasPlan === String(Boolean(plan)) && centerMode === 'actions' && plan) {
+      const existingOmenBox = body.querySelector('#craft-omen-box');
       if (existingOmenBox) renderOmenBoxContent(existingOmenBox);
-      const groupRow = host.querySelector('#craft-group-pills');
+      const groupRow = body.querySelector('#craft-group-pills');
       if (groupRow) renderActionGroupPills(groupRow);
+      const goalTabBtn = body.querySelector('#craft-mode-tabs-goal');
+      if (goalTabBtn) {
+        const locked = isRevealLocked();
+        goalTabBtn.disabled = locked;
+        goalTabBtn.classList.toggle('is-reveal-locked', locked);
+        goalTabBtn.title = locked ? t.revealLockedHint : '';
+      }
       renderActionsListZone(existingListZone);
       renderStepper();
       return;
@@ -4876,21 +5461,36 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     host.dataset.mode = centerMode;
     host.dataset.lang = lang();
     host.dataset.hasPlan = String(Boolean(plan));
-    const wrap = make('div', 'craft-center-inner');
+    const wrap = body;
+    wrap.replaceChildren();
+
+    if (prevMode && prevMode !== centerMode) {
+      const prevIsAffix = prevMode === 'targets';
+      const nextIsAffix = centerMode === 'targets';
+      if (prevIsAffix !== nextIsAffix) {
+        wrap.classList.remove('is-slide-from-left', 'is-slide-from-right');
+        void wrap.offsetWidth;
+        wrap.classList.add(nextIsAffix ? 'is-slide-from-left' : 'is-slide-from-right');
+      }
+    }
 
     if (centerMode === 'targets') {
       renderAffixFlow(wrap);
-      host.replaceChildren(wrap);
       renderStepper();
       return;
     }
-    wrap.append(make('div', 'craft-panel-kicker', t.panelMeta.actions));
-    wrap.append(smallButton(t.backToAffixes, 'craft-back-affixes', () => browseTargets(true)));
     const tabs = make('div', 'segmented craft-mode-tabs');
     for (const [id, label] of [['actions', t.modeActions], ['goal', t.modeGoal]]) {
-      const btn = make('button', centerMode === id ? 'active' : '', label);
+      const locked = id === 'goal' && isRevealLocked();
+      const btn = make('button', (centerMode === id ? 'active' : '') + (locked ? ' is-reveal-locked' : ''), label);
       btn.type = 'button';
-      btn.addEventListener('click', () => switchMode(id));
+      btn.id = `craft-mode-tabs-${id}`;
+      btn.disabled = locked;
+      if (locked) btn.title = t.revealLockedHint;
+      btn.addEventListener('click', () => {
+        if (id === 'goal' && isRevealLocked()) return;
+        switchMode(id);
+      });
       tabs.append(btn);
     }
     wrap.append(tabs);
@@ -4903,7 +5503,6 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     wrap.append(omenBox);
 
     if (!plan) {
-      host.replaceChildren(wrap);
       return;
     }
 
@@ -5067,7 +5666,6 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       wrap.append(resWrap);
     }
 
-    host.replaceChildren(wrap);
     renderStepper();
   }
 
@@ -5324,11 +5922,17 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!route && outcomesData.counts) {
       children.push(make('div', 'craft-counts-line', t.actionSummary(outcomesData.counts)));
     }
+    if (selectedActionMeta?.kind === 'reveal') {
+      children.push(make('p', 'craft-reveal-priority-hint', t.revealPriorityHint));
+    }
 
     const list = make('div', 'craft-outcomes-list');
     const chosenIds = new Set((selection.adds || []).map(a => a.id));
     for (const row of outcomesData.options || []) {
-      const itemBtn = make('button', `craft-outcome-row is-${row.status}` + (chosenIds.has(row.id) ? ' active' : ''));
+      const rank = selectedActionMeta?.kind === 'reveal' ? (revealPriorityRanks.get(row.id) || 0) : 0;
+      const itemBtn = make('button', `craft-outcome-row is-${row.status}`
+        + (chosenIds.has(row.id) ? ' active' : '')
+        + (rank ? ` is-priority-${rank}` : ''));
       itemBtn.dataset.side = row.affixType;
       itemBtn.type = 'button';
       itemBtn.disabled = row.status === 'blocked';
@@ -5346,6 +5950,22 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         } else if (row.chance.model === 'weight_share' && Number.isFinite(row.chance.weightShare)) {
           rightTags.append(make('span', 'craft-constraint-pill is-weight', t.probWeightTag(formatPct(row.chance.weightShare))));
         }
+      }
+      if (selectedActionMeta?.kind === 'reveal' && row.status === 'available') {
+        const rank = revealPriorityRanks.get(row.id) || 0;
+        const priority = make('span', 'craft-reveal-priority-chip' + (rank ? ` is-priority-${rank}` : ''),
+          rank ? t.revealPriorityLabels[rank] : t.revealPrioritySet);
+        priority.setAttribute('role', 'button');
+        priority.setAttribute('tabindex', '0');
+        priority.setAttribute('aria-label', rank ? t.revealPriorityLabels[rank] : t.revealPrioritySet);
+        priority.dataset.priorityRank = String(rank);
+        priority.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); cycleRevealPriority(row); });
+        priority.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault(); event.stopPropagation(); cycleRevealPriority(row);
+          }
+        });
+        rightTags.append(priority);
       }
       rightTags.append(make('span', 'craft-status-badge is-' + row.status, t.outcomeStatus[row.status] || row.status));
       top.append(rightTags);
@@ -5395,6 +6015,20 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     });
     pager.append(prev, make('span', '', t.pageRange(offset, shown, total)), next);
     children.push(pager);
+    const prioritySig = [...revealPriorityRanks.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, rank]) => `${id}:${rank}`).join(',');
+    const outRenderSig = `${selectedActionId || ''}|${lang()}|${outcomeFilter.affixType}|${outcomeFilter.statCategory}|${outcomeFilter.query}|${outcomeFilter.availableOnly}|${outcomeFilter.offset}|${(selection.adds || []).map(a => a.id).join(',')}|${prioritySig}|${(outcomesData?.options || []).map(o => `${o.id}:${o.status}`).join(',')}`;
+    if (resZone.dataset.renderSig === outRenderSig && resZone.childElementCount > 0) {
+      return;
+    }
+    const outKey = `${selectedActionId || ''}:${outcomeFilter.affixType}:${outcomeFilter.statCategory}:${outcomeFilter.query}:${outcomeFilter.offset}:${(outcomesData?.options || []).slice(0, 3).map(o => o.id).join(',')}`;
+    const outChanged = resZone.dataset.outKey !== outKey;
+    resZone.dataset.motionRegion = '1';
+    resZone.dataset.outKey = outKey;
+    resZone.dataset.renderSig = outRenderSig;
+    if (outChanged) {
+      applyListStagger(list.children);
+      pulseRefresh(resZone, 420);
+    }
     resZone.replaceChildren(...children);
   }
 
@@ -5414,6 +6048,84 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     }
     metaEl.hidden = children.length === 0;
     metaEl.replaceChildren(...children);
+  }
+
+  function renderRevealPriorityBoard(boardEl) {
+    if (!boardEl) return;
+    const t = ui();
+    const isReveal = selectedActionMeta?.kind === 'reveal';
+    boardEl.hidden = !isReveal;
+    if (!isReveal) {
+      boardEl.replaceChildren();
+      return;
+    }
+    const head = make('div', 'craft-reveal-priority-board-head');
+    head.append(make('span', 'craft-reveal-priority-board-title', t.revealPriorityBoardTitle));
+    const clearBtn = make('button', 'button craft-mini-btn craft-reveal-priority-clear', t.revealPriorityClear);
+    clearBtn.type = 'button';
+    clearBtn.id = 'craft-reveal-priority-clear';
+    clearBtn.hidden = revealPriorityRanks.size === 0;
+    clearBtn.addEventListener('click', () => {
+      revealPriorityRanks.clear();
+      renderOutcomesPanel();
+      renderPreviewBox();
+    });
+    head.append(clearBtn);
+
+    const body = make('div', 'craft-reveal-priority-rows');
+    if (!revealPriorityRanks.size) {
+      body.append(make('p', 'craft-reveal-priority-empty', t.revealPriorityEmpty));
+      boardEl.replaceChildren(head, body);
+      return;
+    }
+    for (const rank of [1, 2, 3]) {
+      const entries = [...revealPriorityRanks.entries()].filter(([, r]) => r === rank);
+      if (!entries.length) continue;
+      const row = make('div', `craft-reveal-priority-row is-priority-${rank}`);
+      row.append(make('span', `craft-reveal-priority-pill is-priority-${rank}`, t.revealPriorityLabels[rank]));
+      const chipWrap = make('div', 'craft-priority-chips');
+      for (const [id] of entries) {
+        const meta = selectedRowsMeta.get(id) || outcomesData?.options?.find(o => o.id === id);
+        const chip = make('span', `craft-priority-pinned-chip is-priority-${rank}`);
+        chip.dataset.outcomeId = id;
+        chip.dataset.priorityRank = String(rank);
+        const label = make('button', 'craft-priority-chip-label', '');
+        label.type = 'button';
+        const txt = meta ? pick(meta.templates, id) : id;
+        if (meta?.tier != null) {
+          const tb = make('span', 'affix-tier', t.tierLabel(meta.tier));
+          tb.dataset.tierTone = meta.tier === 1 ? 'top' : meta.tier <= 3 ? 'high' : 'mid';
+          label.append(tb);
+        }
+        const nameSpan = make('span', '', txt);
+        if (meta) attachEnHover(nameSpan, meta.templates?.en, txt);
+        label.append(nameSpan);
+        label.title = t.revealPriorityHint;
+        label.addEventListener('click', () => {
+          if (meta) cycleRevealPriority(meta);
+          else {
+            const next = (rank % 3) + 1;
+            if (rank === 3) revealPriorityRanks.delete(id);
+            else revealPriorityRanks.set(id, next);
+            renderOutcomesPanel();
+            renderPreviewBox();
+          }
+        });
+        const rm = make('button', 'craft-priority-chip-remove', '×');
+        rm.type = 'button';
+        rm.setAttribute('aria-label', t.removeChip);
+        rm.addEventListener('click', () => {
+          revealPriorityRanks.delete(id);
+          renderOutcomesPanel();
+          renderPreviewBox();
+        });
+        chip.append(label, rm);
+        chipWrap.append(chip);
+      }
+      row.append(chipWrap);
+      body.append(row);
+    }
+    boardEl.replaceChildren(head, body);
   }
 
   function renderOutcomesPanel() {
@@ -5455,14 +6167,22 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         const reqAdds = outcomesData?.requiredAdds ?? act.count ?? 1;
         existingAddsZone.replaceChildren(reqAdds > 0 ? renderSelectedAddsEditor(reqAdds) : '');
       }
+      const existingBoard = host.querySelector('#craft-reveal-priority-board');
+      if (existingBoard) renderRevealPriorityBoard(existingBoard);
       renderOutcomesResultsZone(existingResultsZone);
       renderPreviewBox();
       return;
     }
 
+    const prevActionId = host.dataset.actionId || '';
     host.dataset.actionId = act.id;
     host.dataset.lang = lang();
     const frag = make('div', 'craft-right-inner');
+    if (prevActionId !== act.id) {
+      frag.dataset.panelEnter = '1';
+      frag.dataset.motionRegion = '1';
+      pulseRefresh(frag, 420);
+    }
     frag.append(make('div', 'craft-panel-kicker', t.panelMeta.outcomes));
     const actCat = materialCategory(act);
     const outTitleRow = make('div', 'craft-outcomes-title-row');
@@ -5548,6 +6268,11 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (reqAdds > 0) addsZone.append(renderSelectedAddsEditor(reqAdds));
       frag.append(addsZone);
 
+      const priorityBoard = make('div', 'craft-reveal-priority-board');
+      priorityBoard.id = 'craft-reveal-priority-board';
+      renderRevealPriorityBoard(priorityBoard);
+      frag.append(priorityBoard);
+
       if (!route || (selection.adds?.length ?? 0) < reqAdds) {
         const fBar = make('div', 'craft-outcome-filters');
         fBar.id = 'craft-outcomes-filter-bar';
@@ -5580,6 +6305,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
 
         const resZone = make('div');
         resZone.id = 'craft-outcomes-results-zone';
+        resZone.dataset.motionRegion = '1';
         renderOutcomesResultsZone(resZone);
         frag.append(resZone);
       }
@@ -5725,18 +6451,152 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       }
     }
 
+    if (selectedActionMeta?.kind === 'reveal') {
+      const manual = make('section', 'craft-manual-reveal');
+      manual.dataset.motionRegion = '1';
+      if (manualRevealBusy) manual.dataset.loading = 'true';
+
+      const mHeader = make('div', 'craft-manual-reveal-header');
+      const mTitle = make('div', 'craft-manual-reveal-title-wrap');
+      mTitle.append(make('strong', 'craft-manual-reveal-title', t.revealManualTitle));
+      if (manualRevealOffer) {
+        mTitle.append(make('span', 'craft-status-badge ' + (manualRevealOffer.rerolled ? 'is-pending' : 'is-available'),
+          manualRevealOffer.rerolled ? t.revealManualEchoUsed : t.revealOfferFirst));
+      }
+      mHeader.append(mTitle);
+      if (manualRevealOffer) {
+        const discardBtn = make('button', 'button craft-mini-btn craft-manual-reveal-dismiss', t.revealManualDiscard);
+        discardBtn.type = 'button';
+        discardBtn.id = 'craft-manual-reveal-dismiss';
+        discardBtn.disabled = manualRevealBusy;
+        discardBtn.addEventListener('click', dismissManualRevealOffer);
+        mHeader.append(discardBtn);
+      }
+      manual.append(mHeader);
+      manual.append(make('small', 'craft-muted-note', t.revealManualHint));
+
+      if (manualRevealError) {
+        manual.append(make('p', 'craft-preview-reason is-blocked craft-manual-reveal-error', '⚠ ' + manualRevealError));
+      }
+
+      if (!manualRevealOffer) {
+        const drawBtn = make('button', 'button craft-manual-reveal-draw', manualRevealBusy ? t.loading : t.revealManualDraw);
+        drawBtn.type = 'button';
+        drawBtn.disabled = manualRevealBusy;
+        drawBtn.addEventListener('click', drawManualRevealOptions);
+        manual.append(drawBtn);
+      } else {
+        const title = make('div', 'craft-manual-reveal-head');
+        title.append(make('span', '', manualRevealOffer.rerolled ? t.revealOfferEcho : t.revealOfferFirst));
+        if (manualRevealOffer.echoAvailable) {
+          const rerollBtn = make('button', 'button craft-mini-btn craft-manual-reveal-reroll', manualRevealBusy ? t.loading : t.revealManualReroll);
+          rerollBtn.type = 'button';
+          rerollBtn.disabled = manualRevealBusy;
+          rerollBtn.addEventListener('click', rerollManualRevealOptions);
+          title.append(rerollBtn);
+        }
+        manual.append(title);
+        const cards = make('div', 'craft-manual-reveal-options');
+        for (const [index, option] of (manualRevealOffer.options || []).entries()) {
+          const chooseBtn = make('button', 'button craft-manual-reveal-option' + (option.isGuaranteedPool ? ' is-guaranteed' : ''));
+          chooseBtn.type = 'button';
+          chooseBtn.disabled = manualRevealBusy;
+          chooseBtn.dataset.outcomeId = option.id;
+          chooseBtn.dataset.stagger = String(index);
+
+          const optTop = make('div', 'craft-manual-reveal-opt-top');
+          const optBadges = make('div', 'craft-affix-badges');
+          optBadges.append(sideBadge(option.affixType));
+          if (option.tier != null) {
+            const tb = make('span', 'affix-tier', t.tierLabel(option.tier));
+            tb.dataset.tierTone = option.tier === 1 ? 'top' : option.tier <= 3 ? 'high' : 'mid';
+            optBadges.append(tb);
+          }
+          if (option.level > 1) optBadges.append(make('span', 'affix-level-pill', `L${option.level}`));
+          if (option.isGuaranteedPool) {
+            const poolLbl = t.revealPools?.[option.guaranteedPool]
+              ? `${t.revealPools[option.guaranteedPool]} · ${t.revealGuaranteed}`
+              : t.revealGuaranteed;
+            optBadges.append(make('span', 'craft-status-badge is-available craft-guaranteed-badge', poolLbl));
+          }
+          optTop.append(optBadges, make('span', 'craft-manual-reveal-opt-cta', `${t.revealManualChooseCta} →`));
+          chooseBtn.append(optTop);
+
+          const optText = pick(option.templates, option.id);
+          const titleEl = make('strong', '', optText);
+          attachEnHover(titleEl, option.templates?.en, optText);
+          chooseBtn.append(titleEl);
+
+          const rollPct = resolveAffixRollPct(option);
+          if (option.values?.length || option.ranges?.length || rollPct != null) {
+            const rollRow = make('div', 'craft-manual-reveal-opt-roll');
+            const valParts = [];
+            if (option.values?.length) valParts.push(option.values.join(' / '));
+            if (option.ranges?.length) {
+              const rTxt = option.ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(' / ');
+              valParts.push(`(${rTxt})`);
+            }
+            if (valParts.length) rollRow.append(make('span', 'craft-manual-reveal-val-text', valParts.join(' ')));
+            if (rollPct != null) {
+              const pct = Math.max(0, Math.min(100, Math.round(rollPct)));
+              const rollWrap = make('div', 'craft-roll-bar');
+              rollWrap.title = t.rollPctTip(pct);
+              const track = make('div', 'craft-roll-track');
+              const fill = make('div', 'craft-roll-fill' + (pct === 100 ? ' is-max' : pct >= 70 ? ' is-high' : ''));
+              fill.style.width = `${pct}%`;
+              track.append(fill);
+              rollWrap.append(track, make('span', 'craft-roll-pct', `${pct}%`));
+              rollRow.append(rollWrap);
+            }
+            chooseBtn.append(rollRow);
+          }
+
+          chooseBtn.addEventListener('click', () => chooseManualRevealOption(option));
+          cards.append(chooseBtn);
+        }
+        manual.append(cards);
+
+        if (manualRevealOffer.rerolled && manualRevealOffer.previousOptions?.length) {
+          const prevBox = make('details', 'craft-manual-reveal-prev');
+          prevBox.append(make('summary', '', t.revealManualPrevGroup));
+          const prevList = make('div', 'craft-manual-reveal-prev-list');
+          for (const prevOpt of manualRevealOffer.previousOptions) {
+            const pRow = make('div', 'craft-manual-reveal-prev-row');
+            pRow.append(sideBadge(prevOpt.affixType));
+            if (prevOpt.tier != null) {
+              const tb = make('span', 'affix-tier', t.tierLabel(prevOpt.tier));
+              tb.dataset.tierTone = prevOpt.tier === 1 ? 'top' : prevOpt.tier <= 3 ? 'high' : 'mid';
+              pRow.append(tb);
+            }
+            const pTxt = pick(prevOpt.templates, prevOpt.id);
+            const pName = make('span', '', pTxt);
+            attachEnHover(pName, prevOpt.templates?.en, pTxt);
+            pRow.append(pName);
+            if (prevOpt.values?.length) pRow.append(make('small', 'craft-muted-note', prevOpt.values.join(' / ')));
+            prevList.append(pRow);
+          }
+          prevBox.append(prevList);
+          manual.append(prevBox);
+        }
+      }
+      inner.append(manual);
+    }
+
     const applyBtn = make('button', 'button primary craft-apply-btn', applying ? t.applyingBtn : t.applyBtn);
     applyBtn.type = 'button';
     applyBtn.disabled = !previewData.complete || !previewData.previewId || applying || goalViolations.length > 0 || targetMismatch;
     applyBtn.addEventListener('click', applyStep);
     inner.append(applyBtn);
     const simTarget = simulationTargetFromCurrent();
-    const canFreeSim = canRandomSimulateCurrentAction();
+    const canSim = canRandomSimulateCurrentAction();
     const simButton = make('button', 'button craft-simulation-start-btn', simTarget ? t.simStartBtn : t.simStartFreeBtn);
     simButton.type = 'button';
-    simButton.disabled = !selectedActionId || (!simTarget && !canFreeSim) || simulationBusy || simulationCommitting;
+    simButton.disabled = !selectedActionId || !canSim || simulationBusy || simulationCommitting;
     simButton.addEventListener('click', () => startSimulationFromCurrent({ freeRoll: !simTarget }));
     inner.append(simButton);
+    if (simulationStartError) {
+      inner.append(make('p', 'craft-preview-reason is-blocked craft-sim-inline-error', simulationStartError));
+    }
 
     box.replaceChildren(inner);
     renderStepper();
@@ -5752,24 +6612,28 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     sub.id = 'craft-sub';
     titleCol.append(h, sub);
 
-    const statusCol = make('div', 'craft-header-tools');
+    const workbenchToolbar = make('div', 'panel craft-workbench-toolbar');
+    workbenchToolbar.id = 'craft-workbench-toolbar';
+    workbenchToolbar.hidden = true;
+    const toolbarLeft = make('div', 'craft-workbench-toolbar-left');
+    const toolbarRight = make('div', 'craft-workbench-toolbar-right');
     const rulesMeta = make('span', 'setup-badge', '');
     rulesMeta.hidden = true;
     rulesMeta.id = 'craft-rules-meta';
     const stepBadge = make('span', 'setup-badge', '');
     stepBadge.hidden = true;
     stepBadge.id = 'craft-step-badge';
-    const undoBtn = make('button', 'button', t.undoBtn);
+    const undoBtn = make('button', 'button craft-mini-btn craft-undo-btn', t.undoBtn);
     undoBtn.id = 'craft-undo-btn';
     undoBtn.type = 'button';
     undoBtn.disabled = true;
     undoBtn.addEventListener('click', () => undoOrRedo('undo'));
-    const redoBtn = make('button', 'button', t.redoBtn);
+    const redoBtn = make('button', 'button craft-mini-btn craft-redo-btn', t.redoBtn);
     redoBtn.id = 'craft-redo-btn';
     redoBtn.type = 'button';
     redoBtn.disabled = true;
     redoBtn.addEventListener('click', () => undoOrRedo('redo'));
-    const copyIdBtn = make('button', 'button', t.copyPlanId);
+    const copyIdBtn = make('button', 'button craft-mini-btn', t.copyPlanId);
     copyIdBtn.id = 'craft-copy-plan-id';
     copyIdBtn.type = 'button';
     copyIdBtn.hidden = true;
@@ -5780,8 +6644,10 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
         onNotice?.(`${ui().copied}: ${plan.planId}`);
       } catch { /* ignore */ }
     });
-    statusCol.append(rulesMeta, stepBadge, undoBtn, redoBtn, copyIdBtn);
-    head.append(titleCol, statusCol);
+    toolbarLeft.append(stepBadge, undoBtn, redoBtn);
+    toolbarRight.append(rulesMeta, copyIdBtn);
+    workbenchToolbar.append(toolbarLeft, toolbarRight);
+    head.append(titleCol);
 
     const starterBar = make('div', 'panel craft-starter-bar');
     const buildGroup = make('div', 'craft-starter-group');
@@ -5958,7 +6824,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     matPopover.hidden = true;
 
     bindPopoverDismiss();
-    root.replaceChildren(head, starterBar, materialsBar, noticeEl, stepperBar, grid, historyPanel, matPopover, simModal);
+    root.replaceChildren(head, starterBar, materialsBar, noticeEl, stepperBar, workbenchToolbar, grid, historyPanel, matPopover, simModal);
   }
 
   function bindPopoverDismiss() {
@@ -6739,6 +7605,54 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     return card;
   }
 
+  function renderRevealOfferCards(model, t, { phase = 'verdict' } = {}) {
+    const group = make('div', 'craft-sim-reveal-group');
+    group.append(make('strong', '', model.offerIndex === 2 ? t.revealOfferEcho : t.revealOfferFirst));
+    const options = make('div', 'craft-sim-reveal-options');
+    for (const [index, option] of (model.options || []).entries()) {
+      const rank = option.priorityRank || 0;
+      const isScan = phase === 'before';
+      const isRevealPop = phase === 'reveal' && option.selected;
+      const card = make('div', 'craft-sim-reveal-option'
+        + (option.selected ? ' is-selected' : '')
+        + (option.isGuaranteedPool ? ' is-guaranteed' : '')
+        + (rank ? ` is-priority-${rank}` : '')
+        + (isScan ? ' is-sim-scanning' : '')
+        + (isRevealPop ? ' is-sim-chosen-reveal' : ''));
+      card.dataset.stagger = String(index);
+      const top = make('div', 'craft-sim-reveal-option-top');
+      const leftBadges = make('div', 'craft-affix-badges');
+      leftBadges.append(sideBadge(option.affixType));
+      if (option.isGuaranteedPool) {
+        const poolLbl = t.revealPools?.[option.guaranteedPool]
+          ? `${t.revealPools[option.guaranteedPool]} · ${t.revealGuaranteed}`
+          : t.revealGuaranteed;
+        leftBadges.append(make('span', 'craft-status-badge is-available craft-guaranteed-badge', poolLbl));
+      }
+      if (rank) leftBadges.append(make('span', `craft-reveal-priority-pill is-priority-${rank}`, t.revealPriorityLabels[rank]));
+      top.append(leftBadges);
+      if (option.selected) top.append(make('span', 'craft-sim-reveal-chosen-pill', `✓ ${t.revealOfferSelected}`));
+      card.append(top);
+      const optText = pick(option.templates, option.id);
+      const textEl = make('div', 'craft-sim-reveal-option-text', optText);
+      attachEnHover(textEl, option.templates?.en, optText);
+      card.append(textEl);
+      if (option.tier != null || option.values?.length) {
+        const metaRow = make('div', 'craft-sim-reveal-option-meta');
+        if (option.tier != null) {
+          const tb = make('span', 'affix-tier', t.tierLabel(option.tier));
+          tb.dataset.tierTone = option.tier === 1 ? 'top' : option.tier <= 3 ? 'high' : 'mid';
+          metaRow.append(tb);
+        }
+        if (option.values?.length) metaRow.append(make('small', 'craft-simulation-models', option.values.join(' / ')));
+        card.append(metaRow);
+      }
+      options.append(card);
+    }
+    group.append(options);
+    return group;
+  }
+
   function refreshSimulationStage() {
     const panel = root.querySelector('#craft-simulation-panel');
     if (!panel || !simulationData) return;
@@ -6753,8 +7667,18 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       ? (phase === 'before' ? attempt.before : attempt.after)
       : simulationData.item;
 
-    // 1. Left column: Equipment Card + Playback controls
+    // 1. Left column: Equipment Card + Reveal 3-choice tray (when applicable) + Playback controls
     const card = renderSimulationEquipCard(shownItem, attempt, diff, phase, t);
+    const leftChildren = [card];
+    const revealModels = (attempt?.models || []).filter(m => m.type === 'reveal_three_choice' && Array.isArray(m.options));
+    const recoveryModels = (attempt?.models || []).filter(m => m.type === 'reveal_recovery');
+    if (revealModels.length || recoveryModels.length) {
+      const tray = make('div', 'craft-sim-stage-reveal-tray');
+      tray.append(make('div', 'craft-sim-stage-reveal-title', t.revealStageTrayTitle));
+      for (const m of revealModels) tray.append(renderRevealOfferCards(m, t, { phase }));
+      for (const r of recoveryModels) tray.append(make('div', 'craft-sim-recovery-note', `↻ ${r.event}`));
+      leftChildren.push(tray);
+    }
     const controls = make('div', 'craft-sim-playback-bar');
     controls.id = 'craft-sim-playback-bar';
     if (simPlayback.active && simPlayback.queue.length) {
@@ -6784,7 +7708,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (simPlayback.totalInBatch > simPlayback.queue.length && simPlayback.queue.length > 0 && simPlayback.active) {
       controls.append(make('small', 'craft-sim-compressed-hint', t.simCompressedHint(simPlayback.queue.length, simPlayback.totalInBatch)));
     }
-    leftHost.replaceChildren(card, ...(controls.childNodes.length ? [controls] : []));
+    if (controls.childNodes.length) leftChildren.push(controls);
+    leftHost.replaceChildren(...leftChildren);
 
     // 2. Right column summary & progressive material totals
     const matState = computeMaterialsUpTo(simulationData, attempt);
@@ -6884,6 +7809,14 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       }
       if (!changes.childNodes.length) changes.append(make('span', 'craft-empty-hint', '—'));
       row.append(changes);
+
+      for (const model of attempt.models || []) {
+        if (model.type === 'reveal_three_choice' && Array.isArray(model.options)) {
+          row.append(renderRevealOfferCards(model, t, { phase: 'verdict' }));
+        } else if (model.type === 'reveal_recovery') {
+          row.append(make('small', 'craft-sim-recovery-note', `↻ ${model.event}`));
+        }
+      }
 
       const rowActions = make('div', 'craft-sim-attempt-actions');
       const toggleCardBtn = make('button', 'button craft-mini-btn craft-sim-toggle-card', isExpanded ? t.simHideFullCard : t.simToggleFullCard);

@@ -1,0 +1,501 @@
+/* Decoupled crafting workbench motion architecture.
+ * Organized strictly by reusable UI component blocks (never by currency IDs).
+ * Transitions trigger automatically when state classes or data-* attributes change.
+ */
+
+:root {
+  --craft-dur-fast: 180ms;
+  --craft-dur-base: 320ms;
+  --craft-dur-slow: 420ms;
+  --craft-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --craft-ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ============================================================================
+ * Block 1 — Collapsible Alert / Banner Primitive (.craft-motion-collapse)
+ * Used for impact summary banners, route omen drawers, and inline notices.
+ * ============================================================================ */
+.craft-motion-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: -12px;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--craft-dur-base) var(--craft-ease-out),
+    opacity 260ms var(--craft-ease-std),
+    margin-top var(--craft-dur-base) var(--craft-ease-out);
+}
+
+.craft-motion-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 0;
+  pointer-events: auto;
+}
+
+.craft-motion-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.craft-motion-collapse[data-open="false"] .craft-motion-collapse-inner > * {
+  transform: translateY(-6px) scale(0.985);
+  transition: transform 240ms var(--craft-ease-std);
+}
+
+.craft-motion-collapse[data-open="true"] .craft-motion-collapse-inner > * {
+  transform: translateY(0) scale(1);
+  transition: transform var(--craft-dur-base) var(--craft-ease-out);
+}
+
+@keyframes craft-banner-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(213, 157, 78, 0.42);
+    filter: brightness(1.16);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(213, 157, 78, 0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes craft-banner-glow-teal {
+  0% {
+    box-shadow: 0 0 0 0 rgba(88, 194, 179, 0.4);
+    filter: brightness(1.14);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(88, 194, 179, 0);
+    filter: brightness(1);
+  }
+}
+
+.craft-impact-summary-box {
+  min-height: 0;
+  transition:
+    border-color var(--craft-dur-base) var(--craft-ease-out),
+    background-color var(--craft-dur-base) var(--craft-ease-out),
+    color var(--craft-dur-base) var(--craft-ease-out);
+}
+
+.craft-impact-summary-box[data-pulse="1"].is-removal {
+  animation: craft-banner-glow var(--craft-dur-slow) var(--craft-ease-out);
+}
+
+.craft-impact-summary-box[data-pulse="1"].is-fracture,
+.craft-impact-summary-box[data-pulse="1"].is-divine {
+  animation: craft-banner-glow-teal var(--craft-dur-slow) var(--craft-ease-out);
+}
+
+.craft-motion-collapse[data-open="false"] .craft-impact-summary-box:empty {
+  padding-top: 0;
+  padding-bottom: 0;
+  border-width: 0;
+}
+
+.craft-reveal-lock-bar {
+  animation: craft-fade-rise 260ms var(--craft-ease-out);
+}
+
+/* ============================================================================
+ * Block 2 — Item Affix Card State Transitions (.craft-affix-item)
+ * Smoothly shifts candidates into amber/teal highlight and dims excluded rows.
+ * ============================================================================ */
+@keyframes craft-affix-pulse-amber {
+  0% { box-shadow: inset 3px 0 0 #d59d4e, 0 0 0 0 rgba(213, 157, 78, 0.44); }
+  55% { box-shadow: inset 3px 0 0 #e5b262, 0 0 14px 0 rgba(213, 157, 78, 0.24); }
+  100% { box-shadow: inset 3px 0 0 #d59d4e, 0 0 0 0 rgba(213, 157, 78, 0); }
+}
+
+@keyframes craft-affix-pulse-danger {
+  0% { box-shadow: inset 3px 0 0 #e07b7a, 0 0 0 0 rgba(224, 123, 122, 0.44); }
+  55% { box-shadow: inset 3px 0 0 #ee8f8e, 0 0 14px 0 rgba(224, 123, 122, 0.24); }
+  100% { box-shadow: inset 3px 0 0 #e07b7a, 0 0 0 0 rgba(224, 123, 122, 0); }
+}
+
+@keyframes craft-affix-pulse-teal {
+  0% { box-shadow: inset 3px 0 0 #58c2b3, 0 0 0 0 rgba(88, 194, 179, 0.42); }
+  55% { box-shadow: inset 3px 0 0 #7ee3b8, 0 0 14px 0 rgba(88, 194, 179, 0.22); }
+  100% { box-shadow: inset 3px 0 0 #58c2b3, 0 0 0 0 rgba(88, 194, 179, 0); }
+}
+
+@keyframes craft-tag-pop {
+  from { opacity: 0; transform: translateY(2px) scale(0.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes craft-fade-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.craft-affix-item {
+  transition:
+    border-color var(--craft-dur-base) var(--craft-ease-out),
+    background-color var(--craft-dur-base) var(--craft-ease-out),
+    box-shadow var(--craft-dur-base) var(--craft-ease-out),
+    opacity var(--craft-dur-base) var(--craft-ease-out),
+    filter var(--craft-dur-base) var(--craft-ease-out),
+    transform var(--craft-dur-fast) var(--craft-ease-out);
+}
+
+.craft-item-panel .craft-affix-item.is-impact-excluded {
+  opacity: 0.42;
+  filter: grayscale(0.55);
+  border-style: dashed;
+  border-color: #3a4a50;
+  background: #0f1518;
+}
+
+.craft-item-panel .craft-affix-item.is-at-risk {
+  animation: craft-affix-pulse-amber var(--craft-dur-slow) var(--craft-ease-out);
+}
+
+.craft-item-panel .craft-affix-item.is-removing {
+  animation: craft-affix-pulse-danger var(--craft-dur-slow) var(--craft-ease-out);
+}
+
+.craft-item-panel .craft-affix-item.is-impact-target,
+.craft-item-panel .craft-affix-item.is-impact-selected {
+  animation: craft-affix-pulse-teal var(--craft-dur-slow) var(--craft-ease-out);
+}
+
+.craft-affix-dyn-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.craft-affix-dyn-tags .affix-tag {
+  animation: craft-tag-pop 240ms var(--craft-ease-out) both;
+}
+
+.craft-affix-top-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.craft-affix-top-action:empty,
+.craft-affix-dyn-tags:empty,
+.craft-affix-actions-slot:empty {
+  display: none;
+}
+
+.craft-affix-actions-slot .craft-affix-actions {
+  animation: craft-fade-rise 240ms var(--craft-ease-out) both;
+}
+
+/* Reveal offer cards use the same staged, component-driven motion as the workbench. */
+@keyframes craft-reveal-option-enter {
+  from { opacity: 0; transform: translateY(7px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes craft-reveal-option-selected {
+  0% { box-shadow: inset 2px 0 0 #58c2b3, 0 0 0 0 rgba(88, 194, 179, 0.38); }
+  60% { box-shadow: inset 2px 0 0 #7ee3b8, 0 0 12px 0 rgba(88, 194, 179, 0.2); }
+  100% { box-shadow: inset 2px 0 0 #58c2b3, 0 0 0 0 rgba(88, 194, 179, 0); }
+}
+
+.craft-reveal-priority-chip {
+  transition: color var(--craft-dur-fast) var(--craft-ease-out),
+    border-color var(--craft-dur-fast) var(--craft-ease-out),
+    background-color var(--craft-dur-fast) var(--craft-ease-out),
+    transform var(--craft-dur-fast) var(--craft-ease-out);
+}
+
+.craft-reveal-priority-chip:active { transform: scale(0.96); }
+.craft-manual-reveal-option { transition: border-color var(--craft-dur-base) var(--craft-ease-out),
+  background-color var(--craft-dur-base) var(--craft-ease-out), color var(--craft-dur-base) var(--craft-ease-out),
+  transform var(--craft-dur-fast) var(--craft-ease-out); }
+.craft-manual-reveal-option[data-stagger] { animation: craft-reveal-option-enter 300ms var(--craft-ease-out) both; }
+.craft-manual-reveal-option:active { transform: scale(0.985); }
+.craft-sim-reveal-option { transition: border-color var(--craft-dur-base) var(--craft-ease-out),
+  background-color var(--craft-dur-base) var(--craft-ease-out), color var(--craft-dur-base) var(--craft-ease-out),
+  box-shadow var(--craft-dur-base) var(--craft-ease-out), transform var(--craft-dur-base) var(--craft-ease-out); }
+.craft-sim-reveal-option[data-stagger] { animation: craft-reveal-option-enter 300ms var(--craft-ease-out) both; }
+.craft-sim-reveal-option.is-selected { animation: craft-reveal-option-selected var(--craft-dur-slow) var(--craft-ease-out); }
+
+/* ============================================================================
+ * Block 3 — Affix-to-Currency Route Sheet Rise & Drop
+ * ============================================================================ */
+@keyframes craft-sheet-rise {
+  from { opacity: 0; transform: translateY(26px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes craft-sheet-drop {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(24px); }
+}
+
+@keyframes craft-pane-settle {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.craft-route-sheet {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.craft-route-sheet[data-sheet-state="enter"] {
+  animation: craft-sheet-rise 360ms var(--craft-ease-out) both;
+}
+
+.craft-route-sheet[data-sheet-state="exit"] {
+  animation: craft-sheet-drop 200ms ease-in forwards;
+  pointer-events: none;
+}
+
+.craft-browse-pane {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.craft-browse-pane[data-pane-state="enter"] {
+  animation: craft-pane-settle 260ms var(--craft-ease-out) both;
+}
+
+.craft-route-omen-drawer.craft-motion-collapse {
+  margin-top: 0;
+}
+
+/* ============================================================================
+ * Block 4 — Refreshable Lists & 0.3–0.5s Loading / Stagger Feedback
+ * Pure attribute-driven hooks ([data-motion-region], [data-loading], [data-stagger]).
+ * ============================================================================ */
+@keyframes craft-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes craft-shimmer {
+  0% { transform: translateX(-100%); opacity: 0.9; }
+  75% { opacity: 0.9; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+
+@keyframes craft-list-item-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.craft-motion-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.craft-motion-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(127, 212, 168, 0.22);
+  border-top-color: var(--accent);
+  animation: craft-spin 650ms linear infinite;
+  flex-shrink: 0;
+}
+
+[data-motion-region] {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-motion-region][data-loading="true"]::before,
+[data-motion-region][data-refreshing="true"]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(127, 212, 168, 0.85), rgba(240, 196, 112, 0.75), transparent);
+  animation: craft-shimmer var(--craft-dur-slow) var(--craft-ease-out);
+  pointer-events: none;
+  z-index: 3;
+}
+
+[data-motion-region][data-loading="true"]::before {
+  animation: craft-shimmer 780ms var(--craft-ease-std) infinite;
+}
+
+[data-motion-region][data-loading="true"] > :not(.craft-motion-loader) {
+  opacity: 0.56;
+  transition: opacity var(--craft-dur-fast) ease;
+}
+
+#craft-omen-box[data-loading="true"] > .craft-omen-summary,
+#craft-omen-box[data-refreshing="true"] > .craft-omen-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+#craft-omen-box[data-loading="true"] > .craft-omen-summary::after,
+#craft-omen-box[data-refreshing="true"] > .craft-omen-summary::after {
+  content: '';
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(127, 212, 168, 0.25);
+  border-top-color: var(--accent);
+  animation: craft-spin 650ms linear infinite;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+[data-stagger] {
+  animation: craft-list-item-enter 340ms var(--craft-ease-out) both;
+}
+
+[data-stagger="0"] { animation-delay: 0ms; }
+[data-stagger="1"] { animation-delay: 28ms; }
+[data-stagger="2"] { animation-delay: 56ms; }
+[data-stagger="3"] { animation-delay: 84ms; }
+[data-stagger="4"] { animation-delay: 112ms; }
+[data-stagger="5"] { animation-delay: 140ms; }
+[data-stagger="6"] { animation-delay: 168ms; }
+[data-stagger="7"] { animation-delay: 196ms; }
+[data-stagger="8"] { animation-delay: 224ms; }
+[data-stagger="9"] { animation-delay: 252ms; }
+[data-stagger="10"] { animation-delay: 280ms; }
+
+/* ============================================================================
+ * Block 5 — Interactive Cards, Omen Chips, Selected Chips & Right Panel
+ * ============================================================================ */
+@keyframes craft-panel-fade-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.craft-action-card,
+.craft-outcome-row,
+.craft-pill-btn,
+.craft-omen-chip,
+.craft-route-omen,
+.craft-selected-chip,
+.craft-remove-chips button,
+.craft-preview-inner,
+.craft-slot-pip {
+  transition:
+    border-color 260ms var(--craft-ease-out),
+    background-color 260ms var(--craft-ease-out),
+    color 260ms var(--craft-ease-out),
+    opacity 260ms var(--craft-ease-out),
+    filter 260ms var(--craft-ease-out),
+    box-shadow 260ms var(--craft-ease-out),
+    transform 180ms var(--craft-ease-out);
+}
+
+.craft-right-inner[data-panel-enter="1"] {
+  animation: craft-panel-fade-in 340ms var(--craft-ease-out) both;
+}
+
+.craft-selected-chip,
+.craft-remove-box,
+.craft-special-editor {
+  animation: craft-fade-rise 260ms var(--craft-ease-out) both;
+}
+
+/* ============================================================================
+ * Block 5b — Reveal Altar Cards, Priority Chips & Playback Tray
+ * ============================================================================ */
+@keyframes craft-reveal-card-deal {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes craft-reveal-scan-pulse {
+  0%, 100% { border-color: #3a5248; box-shadow: 0 0 0 0 rgba(126, 227, 184, 0); }
+  50% { border-color: #64aa8e; box-shadow: 0 0 10px 0 rgba(126, 227, 184, 0.2); }
+}
+
+@keyframes craft-reveal-chosen-pop {
+  0% { transform: scale(0.99); box-shadow: inset 3px 0 0 #7ee3b8, 0 0 0 0 rgba(244, 214, 123, 0.45); }
+  55% { transform: scale(1.01); box-shadow: inset 3px 0 0 #f4d67b, 0 0 16px 0 rgba(126, 227, 184, 0.3); }
+  100% { transform: scale(1); box-shadow: inset 3px 0 0 #7ee3b8, 0 0 0 0 rgba(126, 227, 184, 0); }
+}
+
+.craft-manual-reveal-option {
+  animation: craft-reveal-card-deal 340ms var(--craft-ease-out) both;
+  transition:
+    border-color 220ms var(--craft-ease-out),
+    background-color 220ms var(--craft-ease-out),
+    box-shadow 220ms var(--craft-ease-out),
+    transform 180ms var(--craft-ease-out);
+}
+
+.craft-manual-reveal-option:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.craft-priority-pinned-chip {
+  animation: craft-tag-pop 220ms var(--craft-ease-out) both;
+}
+
+.craft-reveal-priority-chip {
+  transition:
+    color 220ms var(--craft-ease-out),
+    border-color 220ms var(--craft-ease-out),
+    background-color 220ms var(--craft-ease-out),
+    transform 160ms var(--craft-ease-out);
+}
+
+.craft-sim-stage-reveal-tray .craft-sim-reveal-option.is-sim-scanning {
+  animation: craft-reveal-scan-pulse 520ms var(--craft-ease-std) infinite;
+}
+
+.craft-sim-stage-reveal-tray .craft-sim-reveal-option.is-sim-chosen-reveal {
+  animation: craft-reveal-chosen-pop 420ms var(--craft-ease-out) both;
+}
+
+/* ============================================================================
+ * Block 6 — Reduced Motion Accessibility Guard
+ * ============================================================================ */
+@media (prefers-reduced-motion: reduce) {
+  .craft-motion-collapse,
+  .craft-motion-collapse-inner > *,
+  .craft-impact-summary-box,
+  .craft-affix-item,
+  .craft-affix-dyn-tags .affix-tag,
+  .craft-affix-actions-slot .craft-affix-actions,
+  .craft-reveal-priority-chip,
+  .craft-manual-reveal-option,
+  .craft-sim-reveal-option,
+  .craft-route-sheet,
+  .craft-browse-pane,
+  .craft-reveal-lock-bar,
+  .craft-motion-spinner,
+  .craft-right-inner,
+  .craft-selected-chip,
+  .craft-remove-box,
+  .craft-special-editor,
+  .craft-manual-reveal-option,
+  .craft-priority-pinned-chip,
+  .craft-reveal-priority-chip,
+  .craft-sim-stage-reveal-tray .craft-sim-reveal-option,
+  .craft-action-card,
+  .craft-outcome-row,
+  .craft-pill-btn,
+  .craft-omen-chip,
+  .craft-route-omen,
+  .craft-remove-chips button,
+  .craft-preview-inner,
+  .craft-slot-pip,
+  [data-stagger],
+  [data-motion-region],
+  [data-motion-region]::before,
+  #craft-omen-box > .craft-omen-summary::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
