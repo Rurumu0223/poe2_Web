@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getIcon } from './art.mjs';
 import { createCraftWorkspace } from './craft-planner.mjs';
+import { readCraftPriceSnapshot, refreshCraftPriceSnapshot } from './craft-prices.mjs';
 import { CRAFT_OPERATIONS } from './craft-rules.mjs';
 import { activeAssetsDir } from './assets-store.mjs';
 import { dispatchWithAdapter, getAdapter, probeAllAdapters } from './agents/registry.mjs';
@@ -25,7 +26,7 @@ import { getSkillSources } from './skill-sources.mjs';
 import { getStatSources } from './stat-sources.mjs';
 import { getTree, reloadTreeData, treeAtlases } from './tree.mjs';
 import { encyclopediaEntry, searchEncyclopedia } from './encyclopedia.mjs';
-import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
+import { buildTradeDraftFromGem, buildTradeDraftFromItem, buildTradeDraftFromPassive, compileTradeBatch, compileTradeLink, evaluateTradeStats, getSnapshotHydrationContext, getTradeMeta, getTradeRulesSnapshot, getTradeUniqueTemplate, pickDefaultLeague, queryTradeBases, refreshLiveLeaguesIfStale, reloadTradeMapping, searchTradeGems, searchTradeStats, searchTradeUniques } from './trade-search.mjs';
 import { deleteTradeWishlistEntries, importTradeWishlistBatch, listTradeWishlist, refreshTradeWishlistAll, updateTradeWishlistEntry, upsertTradeWishlistItem } from './trade-wishlist.mjs';
 import { buildUpgradeCatalog, buildUpgradeProblem, listPlannerMetrics, validateUpgradePlan, UpgradeProblemInputError } from './upgrade-planner.mjs';
 import { buildRealPositionCatalog, summarizePositionPotentials } from './upgrade-catalog-builder.mjs';
@@ -140,7 +141,7 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
-const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
+const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
   .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
@@ -815,6 +816,16 @@ async function resolveProblemInputWithServerBuilds(rawInput = {}) {
 }
 
 const craftWorkspace = createCraftWorkspace({ storageDir: join(dataRoot, '.craft-plans') });
+async function refreshScheduledCraftPrices() {
+  const leagues = await refreshLiveLeaguesIfStale(false).catch(() => ({}));
+  const league = pickDefaultLeague(leagues?.intl, 'Early Access');
+  const snapshot = await refreshCraftPriceSnapshot({ dataDir: dataRoot, league });
+  if (snapshot.lastCheck?.status === 'error' && !Object.keys(snapshot.prices ?? {}).length) {
+    console.warn('[craft-prices]', snapshot.lastCheck.message);
+  }
+  return snapshot;
+}
+
 const server = createServer(async (request, response) => {
   try {
     if (request.headers.host !== new URL(origin).host ||
@@ -1353,6 +1364,20 @@ const server = createServer(async (request, response) => {
       if (!data) throw new HttpError(404, '找不到该分析工区。');
       return sendJson(response, 200, data);
     }
+    if (request.method === 'GET' && url.pathname === '/api/crafting/prices') {
+      return sendJson(response, 200, await readCraftPriceSnapshot({ dataDir: dataRoot }));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/crafting/prices/refresh') {
+      if ((request.headers.origin && request.headers.origin !== origin)
+        || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '通货成交价刷新请求必须为本机 JSON 请求。');
+      }
+      const input = await readRequest(request).catch(() => ({}));
+      const leagues = await refreshLiveLeaguesIfStale(false).catch(() => ({}));
+      const league = String(input?.league || pickDefaultLeague(leagues?.intl, 'Early Access'));
+      const snapshot = await refreshCraftPriceSnapshot({ dataDir: dataRoot, league, force: true });
+      return sendJson(response, 200, snapshot);
+    }
     if (request.method === 'POST' && url.pathname.startsWith('/api/crafting/')) {
       if (!request.headers['content-type']?.startsWith('application/json')) {
         throw new HttpError(403, '制作规划需要本机 JSON 请求。');
@@ -1636,6 +1661,11 @@ if (!delegatedToOverlay) {
     setInterval(() => {
       refreshActiveData().catch(error => console.error('[background-refresh]', error.message));
     }, ACTIVE_DATA_REFRESH_INTERVAL);
+    setTimeout(() => refreshScheduledCraftPrices().catch(error => console.error('[craft-prices]', error.message)), 12000).unref();
+    const craftPriceRefreshTimer = setInterval(() => {
+      refreshScheduledCraftPrices().catch(error => console.error('[craft-prices]', error.message));
+    }, 15 * 60_000);
+    craftPriceRefreshTimer.unref();
     console.log('Local: ' + origin);
     console.log('READY ' + JSON.stringify({ origin, port, pid: process.pid, serverStamp }));
     if (shouldOpen) openPage();

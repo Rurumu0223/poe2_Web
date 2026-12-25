@@ -197,6 +197,7 @@ const I18N = {
     socketsLabel: n => `插槽 ${n}`,
     stepCostHeading: '本步預計消耗',
     stepper: {
+      heading: '製作步驟',
       step1Title: '1. 選擇詞綴或操作',
       step1Idle: '點選目標詞綴，或切換更多方式',
       step2Title: '2. 選通貨與輔助預兆',
@@ -401,6 +402,19 @@ const I18N = {
       goalPending: '機率待核',
     },
     materialsTotalHeading: '累計材料消耗',
+    prices: {
+      heading: '通貨成交折算', refresh: '更新成交價', refreshing: '查詢中…',
+      noQuote: '暂无成交价',
+      waiting: '尚無成交快照，背景會定時檢查，也可手動更新。',
+      source: (league, hour, checked) => `GGG 國際服 · ${league || '賽季待核'} · 成交小時 ${hour || '—'} · 最近檢查 ${checked || '—'}`,
+      stale: '最近一次更新失敗，以下保留上一份成交快照。',
+      error: message => `更新失敗：${message}`,
+      total: '神聖石總計', subtotal: '已報價小計',
+      totalValue: value => `≈ ${value} 神聖石`,
+      subtotalValue: (value, count) => `≈ ${value} 神聖石 · ${count} 項未報價`,
+      stepValue: value => `≈ ${value} 神聖石`, stepSubtotal: (value, count) => `≈ ${value} 神聖石 · ${count} 項未報價`,
+      stepMissing: '本步通貨暫無直接成交報價',
+    },
     timeline: {
       heading: '製作時間線與步驟對比',
       refresh: '重新整理',
@@ -701,6 +715,7 @@ const I18N = {
     socketsLabel: n => `插槽 ${n}`,
     stepCostHeading: '本步预计消耗',
     stepper: {
+      heading: '制作步骤',
       step1Title: '1. 选择词缀或操作',
       step1Idle: '点选目标词缀，或切换更多方式',
       step2Title: '2. 选通货与辅助预兆',
@@ -905,6 +920,19 @@ const I18N = {
       goalPending: '概率待核',
     },
     materialsTotalHeading: '累计材料消耗',
+    prices: {
+      heading: '通货成交折算', refresh: '更新成交价', refreshing: '查询中…',
+      noQuote: '暂无成交价',
+      waiting: '尚无成交快照，后台会定时检查，也可手动更新。',
+      source: (league, hour, checked) => `GGG 国际服 · ${league || '赛季待核'} · 成交小时 ${hour || '—'} · 最近检测 ${checked || '—'}`,
+      stale: '最近一次更新失败，以下保留上一份成交快照。',
+      error: message => `更新失败：${message}`,
+      total: '神圣石总计', subtotal: '已报价小计',
+      totalValue: value => `≈ ${value} 神圣石`,
+      subtotalValue: (value, count) => `≈ ${value} 神圣石 · ${count} 项未报价`,
+      stepValue: value => `≈ ${value} 神圣石`, stepSubtotal: (value, count) => `≈ ${value} 神圣石 · ${count} 项未报价`,
+      stepMissing: '本步通货暂无线成交报价',
+    },
     timeline: {
       heading: '制作时间线与步骤对比',
       refresh: '刷新',
@@ -1200,6 +1228,7 @@ const I18N = {
     socketsLabel: n => `${n} Socket(s)`,
     stepCostHeading: 'Step Materials',
     stepper: {
+      heading: 'Crafting Steps',
       step1Title: '1. Pick Mod or Method',
       step1Idle: 'Select target modifier or browse methods',
       step2Title: '2. Currency & Omens',
@@ -1402,6 +1431,19 @@ const I18N = {
       goalPending: 'Odds pending',
     },
     materialsTotalHeading: 'Cumulative Materials',
+    prices: {
+      heading: 'Currency Trade Conversion', refresh: 'Refresh Trade Prices', refreshing: 'Checking…',
+      noQuote: 'No trade quote',
+      waiting: 'No trade snapshot yet. The background check runs periodically, or refresh it now.',
+      source: (league, hour, checked) => `GGG International · ${league || 'League pending'} · Trade hour ${hour || '—'} · Last checked ${checked || '—'}`,
+      stale: 'The latest check failed. Keeping the previous trade snapshot.',
+      error: message => `Refresh failed: ${message}`,
+      total: 'Divine total', subtotal: 'Priced subtotal',
+      totalValue: value => `≈ ${value} Divine Orbs`,
+      subtotalValue: (value, count) => `≈ ${value} Divine Orbs · ${count} unpriced`,
+      stepValue: value => `≈ ${value} Divine Orbs`, stepSubtotal: (value, count) => `≈ ${value} Divine Orbs · ${count} unpriced`,
+      stepMissing: 'No direct trade quote for this step',
+    },
     timeline: {
       heading: 'Crafting Timeline & Step Comparison',
       refresh: 'Refresh',
@@ -1680,6 +1722,11 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   let visible = false;
   let booted = false;
   let plan = null;
+  let priceSnapshot = null;
+  let priceLoading = false;
+  let priceError = '';
+  let priceRequestSeq = 0;
+  let pricePollTimer = null;
   let actionsData = null;
   let outcomesData = null;
   let goalData = null;
@@ -6914,6 +6961,18 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     noticeEl.role = 'status';
     noticeEl.hidden = true;
 
+    const priceBar = make('div', 'panel craft-price-toolbar');
+    priceBar.id = 'craft-price-toolbar';
+    const priceTitle = make('strong', 'craft-price-title', t.prices.heading);
+    const priceStatus = make('span', 'craft-price-status');
+    priceStatus.id = 'craft-price-status';
+    priceStatus.setAttribute('role', 'status');
+    const priceRefresh = make('button', 'button craft-mini-btn craft-price-refresh', t.prices.refresh);
+    priceRefresh.id = 'craft-price-refresh';
+    priceRefresh.type = 'button';
+    priceRefresh.addEventListener('click', () => loadCraftPrices({ refresh: true }));
+    priceBar.append(priceTitle, priceStatus, priceRefresh);
+
     const materialsBar = make('div', 'panel craft-materials-bar');
     materialsBar.id = 'craft-materials-bar';
     materialsBar.hidden = true;
@@ -6959,7 +7018,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     matPopover.hidden = true;
 
     bindPopoverDismiss();
-    root.replaceChildren(head, starterBar, materialsBar, noticeEl, stepperBar, workbenchToolbar, grid, historyPanel, matPopover, simModal);
+    root.replaceChildren(head, starterBar, priceBar, materialsBar, noticeEl, stepperBar, workbenchToolbar, grid, historyPanel, matPopover, simModal);
   }
 
   function bindPopoverDismiss() {
@@ -7240,6 +7299,97 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     placeMaterialPopover(pop, inspectedMaterial.anchorEl);
   }
 
+  function formatDivineAmount(value) {
+    if (!Number.isFinite(value)) return '—';
+    const safe = Math.max(0, value);
+    if (safe > 0 && safe < 0.0001) return safe.toExponential(2);
+    return safe.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function materialDivineEstimate(materials) {
+    const rows = Array.isArray(materials) ? materials : [];
+    let total = 0;
+    let pricedCount = 0;
+    const unpricedIds = new Set();
+    for (const material of rows) {
+      const quantity = Number(material?.quantity);
+      const quote = priceSnapshot?.prices?.[material?.id];
+      if (!Number.isFinite(quantity) || quantity <= 0) continue;
+      if (!Number.isFinite(quote?.divinePerUnit) || quote.divinePerUnit < 0) {
+        unpricedIds.add(material?.id || '');
+        continue;
+      }
+      total += quantity * quote.divinePerUnit;
+      pricedCount++;
+    }
+    return { total, pricedCount, unpricedIds: [...unpricedIds].filter(Boolean), complete: unpricedIds.size === 0 };
+  }
+
+  function formatPriceTime(value) {
+    if (value == null || value === '') return '—';
+    const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
+    if (!Number.isFinite(date.getTime())) return '—';
+    const locale = lang() === 'en' ? 'en-US' : lang() === 'cn' ? 'zh-CN' : 'zh-TW';
+    return date.toLocaleString(locale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderPriceToolbar() {
+    const bar = root.querySelector('#craft-price-toolbar');
+    const status = root.querySelector('#craft-price-status');
+    const refresh = root.querySelector('#craft-price-refresh');
+    if (!bar || !status || !refresh) return;
+    const t = ui();
+    refresh.disabled = priceLoading;
+    refresh.textContent = priceLoading ? t.prices.refreshing : t.prices.refresh;
+    if (!priceSnapshot || priceSnapshot.status === 'missing') {
+      status.textContent = priceError ? t.prices.error(priceError) : t.prices.waiting;
+      status.classList.toggle('is-warning', Boolean(priceError));
+      return;
+    }
+    const sourceHour = formatPriceTime(priceSnapshot.sourceHour);
+    const checkedAt = formatPriceTime(priceSnapshot.checkedAt);
+    const statusLine = t.prices.source(priceSnapshot.league, sourceHour, checkedAt);
+    const lastError = priceSnapshot.lastCheck?.status === 'error'
+      ? ` · ${t.prices.stale} ${priceSnapshot.lastCheck.message || ''}` : '';
+    status.textContent = statusLine + lastError;
+    status.classList.toggle('is-warning', Boolean(lastError) || priceSnapshot.status !== 'ready');
+  }
+
+  async function loadCraftPrices({ refresh = false, quiet = false } = {}) {
+    const seq = ++priceRequestSeq;
+    if (refresh && !quiet) {
+      priceLoading = true;
+      renderPriceToolbar();
+    }
+    try {
+      const result = refresh
+        ? await api('/api/crafting/prices/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        : await api('/api/crafting/prices');
+      if (seq !== priceRequestSeq) return result;
+      priceSnapshot = result;
+      priceError = result?.lastCheck?.status === 'error' ? result.lastCheck.message : '';
+      return result;
+    } catch (error) {
+      if (seq === priceRequestSeq) priceError = error?.message || String(error);
+      return null;
+    } finally {
+      if (seq === priceRequestSeq) {
+        priceLoading = false;
+        renderPriceToolbar();
+        renderStepper();
+        if (historyOpen) renderHistoryPanel();
+      }
+    }
+  }
+
+  function startCraftPricePolling() {
+    if (pricePollTimer) clearInterval(pricePollTimer);
+    pricePollTimer = setInterval(() => {
+      if (visible) loadCraftPrices({ quiet: true });
+    }, 15 * 60_000);
+    pricePollTimer?.unref?.();
+  }
+
   function renderStepper() {
     const bar = root.querySelector('#craft-stepper');
     const itemPanel = root.querySelector('#craft-item-card');
@@ -7325,7 +7475,20 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     });
 
     bar.hidden = false;
-    bar.replaceChildren(s1, make('span', 'craft-step-arrow', '→'), s2, make('span', 'craft-step-arrow', '→'), s3);
+    const totalRows = plan?.materialTotals || [];
+    const totalEstimate = materialDivineEstimate(totalRows);
+    const totalBox = make('div', 'craft-stepper-total');
+    const totalLabel = make('span', 'craft-stepper-total-label', totalEstimate.complete ? t.prices.total : t.prices.subtotal);
+    let totalText;
+    if (totalRows.length && !totalEstimate.pricedCount) totalText = t.prices.noQuote;
+    else if (totalEstimate.complete) totalText = t.prices.totalValue(formatDivineAmount(totalEstimate.total));
+    else totalText = t.prices.subtotalValue(formatDivineAmount(totalEstimate.total), totalEstimate.unpricedIds.length);
+    totalBox.append(totalLabel, make('strong', 'craft-stepper-total-value', totalText));
+    const header = make('div', 'craft-stepper-header');
+    header.append(make('strong', 'craft-stepper-heading', t.stepper.heading), totalBox);
+    const nodes = make('div', 'craft-stepper-nodes');
+    nodes.append(s1, make('span', 'craft-step-arrow', '→'), s2, make('span', 'craft-step-arrow', '→'), s3);
+    bar.replaceChildren(header, nodes);
 
     itemPanel?.classList.toggle('is-step-focus', activeStep === 1 && centerMode === 'targets');
     actionsPanel?.classList.toggle('is-step-focus', activeStep === 1 || activeStep === 2);
@@ -8498,15 +8661,23 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if ((sim.baseUnitsUsed || 1) > 1) {
         hub.append(make('span', 'craft-step-hub-sim-base', t.simBaseUsedBadge(sim.baseUnitsUsed)));
       }
-      if (step.materials?.length) {
-        const matsWrap = make('div', 'craft-step-hub-sim-mats');
-        for (const m of step.materials) {
-          const pill = make('span', 'craft-material-pill');
-          pill.append(makeMaterialIcon(m, 'xs'), make('span', '', `${pick(m.names, m.id)} ×${m.quantity}`));
-          matsWrap.append(pill);
-        }
-        hub.append(matsWrap);
+    }
+
+    if (step?.materials?.length) {
+      const matsWrap = make('div', 'craft-step-hub-sim-mats');
+      for (const m of step.materials) {
+        const pill = make('span', 'craft-material-pill');
+        pill.append(makeMaterialIcon(m, 'xs'), make('span', '', `${pick(m.names, m.id)} ×${m.quantity}`));
+        matsWrap.append(pill);
       }
+      hub.append(matsWrap);
+      const estimate = materialDivineEstimate(step.materials);
+      const costText = estimate.pricedCount
+        ? estimate.complete
+          ? ui().prices.stepValue(formatDivineAmount(estimate.total))
+          : ui().prices.stepSubtotal(formatDivineAmount(estimate.total), estimate.unpricedIds.length)
+        : ui().prices.stepMissing;
+      hub.append(make('span', 'craft-step-cost' + (estimate.complete ? '' : ' is-partial'), costText));
     }
 
     const odds = formatStepOddsBadge(step, t);
@@ -8808,6 +8979,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!root.firstChild) buildSkeleton();
     renderBanner();
     renderStarterControls();
+    renderPriceToolbar();
     renderMaterialsBar();
     renderSimulationPanel();
     renderItemPanel();
@@ -8821,6 +8993,8 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
   async function setVisible(isVisible) {
     visible = Boolean(isVisible);
     if (!visible) {
+      if (pricePollTimer) clearInterval(pricePollTimer);
+      pricePollTimer = null;
       stopSimPlayback();
       closeMaterialPopover();
       return;
@@ -8828,7 +9002,7 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (!booted) {
       booted = true;
       buildSkeleton();
-      await loadBasesAndMeta();
+      await Promise.all([loadBasesAndMeta(), loadCraftPrices()]);
       const savedId = loadActivePlanId();
       if (!plan && savedId) {
         await resumePlanById(savedId);
@@ -8838,7 +9012,9 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
       if (plan) await restoreActiveSimulation();
     } else {
       renderStarterControls();
+      await loadCraftPrices();
     }
+    startCraftPricePolling();
   }
 
   function rerenderLang() {

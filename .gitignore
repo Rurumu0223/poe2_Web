@@ -10,6 +10,7 @@
 /.server-state-*.json
 /.trade-wishlist.json
 /.craft-plans/
+/.craft-currency-prices.json
 /desktop/node_modules/
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/

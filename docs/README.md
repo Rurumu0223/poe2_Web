@@ -19,7 +19,7 @@
 | 本地运行、桌面托盘、安装、热更新或发布 | [桌面与更新](modules/desktop-updates.md) | 哪份代码和数据生效，如何核对客户端版本 |
 | 更新汉化、底材、词池或官方对应关系 | [数据验收](data-validation.md) · [复核基线](maintenance.md) | 来源证据、派生索引、未关联记录和版本缺口 |
 | 开发通货与制作规划 | [制作后台](modules/crafting.md) · [制作设计](crafting-currency-design.md) | 按物品状态双向过滤，玩家指定每一步合法结果，预览和历史回退 |
-| 新增或修改服务接口 | [HTTP 索引](interfaces.md) | 66 个方法和路径及主要输入输出 |
+| 新增或修改服务接口 | [HTTP 索引](interfaces.md) | 82 个方法和路径及主要输入输出 |
 | 准备跨会话交接、复现或验收 | [验证与交接](maintenance.md) | 回归命令、当前数据缺口、接手模板 |
 
 ## 既有专项资料

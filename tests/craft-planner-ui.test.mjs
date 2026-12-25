@@ -140,6 +140,8 @@ test('dist/index.html, app.js and server.mjs wire crafting page and static route
   assert.match(app, /openCraftingForItem/);
   assert.match(app, /error\.status\s*=\s*response\.status/);
   assert.match(server, /'\/craft-planner-ui\.js'/);
+  assert.match(server, /url\.pathname === '\/api\/crafting\/prices'/);
+  assert.match(server, /url\.pathname === '\/api\/crafting\/prices\/refresh'/);
 });
 
 test('craft planner UI mounts, persists planId, handles unique fallback and applies a craft step', async () => {
@@ -181,10 +183,11 @@ test('craft planner UI mounts, persists planId, handles unique fallback and appl
       ...overrides,
     },
     step: stepCount > 0
-      ? { actionId: 'Orb_of_Transmutation', removed: [], added: [{ instanceId: 'plan-1', linesByLang: { cn: ['+94 最大生命'] } }], changed: [] }
+      ? { actionId: 'Orb_of_Transmutation', materials: [{ id: 'Orb_of_Transmutation', names: { cn: '蜕变石', en: 'Orb of Transmutation' }, quantity: 2 }], removed: [], added: [{ instanceId: 'plan-1', linesByLang: { cn: ['+94 最大生命'] } }], changed: [] }
       : null,
     capacity: { prefix: stepCount > 0 ? 1 : 0, suffix: stepCount > 0 ? 1 : 0 },
     stepCount,
+    materialTotals: stepCount > 0 ? [{ id: 'Orb_of_Transmutation', names: { cn: '蜕变石', en: 'Orb of Transmutation' }, quantity: 2 }] : [],
     canUndo: stepCount > 0,
     canRedo: false,
     omens: [{ id: 'Omen_of_Light', names: { cn: '光明预兆', en: 'Omen of Light' }, effect: { desecrated: true }, actionIds: ['Orb_of_Annulment'] }],
@@ -193,6 +196,18 @@ test('craft planner UI mounts, persists planId, handles unique fallback and appl
   const api = async (path, init) => {
     const body = init?.body ? JSON.parse(init.body) : null;
     calls.push([path, body]);
+    if (path === '/api/crafting/prices') {
+      return { schema: 1, status: 'ready', league: 'Early Access', sourceHour: 1_800_000_000, checkedAt: '2026-12-25T01:30:00.000Z', prices: { Orb_of_Transmutation: { divinePerUnit: 0.25 } } };
+    }
+    if (path === '/api/crafting/prices/refresh') {
+      return { schema: 1, status: 'ready', league: 'Early Access', sourceHour: 1_800_003_600, checkedAt: '2026-12-25T02:30:00.000Z', prices: { Orb_of_Transmutation: { divinePerUnit: 0.5 } } };
+    }
+    if (path === '/api/crafting/history') {
+      return { cursor: 1, snapshotId: 'snap-1', total: 2, materialTotals: sampleState(1).materialTotals, frames: [
+        { index: 0, snapshotId: 'snap-0', item: sampleState(0).item, step: null, isCurrent: false, isRedo: false },
+        { index: 1, snapshotId: 'snap-1', item: sampleState(1).item, step: sampleState(1).step, isCurrent: true, isRedo: false },
+      ] };
+    }
     if (path === '/api/trade/meta') {
       return { categories: [{ id: 'accessory.ring', labels: { cn: '戒指', tw: '戒指', en: 'Ring' } }] };
     }
@@ -280,6 +295,24 @@ test('craft planner UI mounts, persists planId, handles unique fallback and appl
   assert.equal(applyBtn.disabled, false);
   await applyBtn.trigger('click');
   await tick();
+
+  assert.match(pageEl.querySelector('#craft-stepper').textContent, /≈ 0\.5 神圣石/);
+  const stepperHeader = pageEl.querySelectorAll('.craft-stepper-header')[0];
+  assert.ok(stepperHeader, 'the total belongs in the stepper header');
+  assert.equal(stepperHeader.children[0].classList.contains('craft-stepper-heading'), true);
+  assert.equal(stepperHeader.children[1].classList.contains('craft-stepper-total'), true,
+    'the cumulative total sits beside the stepper title');
+  assert.match(pageEl.querySelector('#craft-price-status').textContent, /Early Access/);
+  await pageEl.querySelector('#craft-price-refresh').trigger('click');
+  assert.equal(calls.filter(([path]) => path === '/api/crafting/prices/refresh').length, 1);
+  assert.match(pageEl.querySelector('#craft-stepper').textContent, /≈ 1 神圣石/);
+
+  const historyPanel = pageEl.querySelector('#craft-history-panel');
+  historyPanel.open = true;
+  await historyPanel.trigger('toggle');
+  await tick();
+  assert.ok(calls.some(([path]) => path === '/api/crafting/history'));
+  assert.match(pageEl.querySelectorAll('.craft-step-cost')[0].textContent, /≈ 1 神圣石/);
 
   assert.ok(calls.some(([p, b]) => p === '/api/crafting/apply' && b.previewId === 'prev-1'));
   const undoBtn = pageEl.querySelector('#craft-undo-btn');

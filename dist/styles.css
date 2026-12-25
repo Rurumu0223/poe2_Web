@@ -2092,7 +2092,7 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
   .craft-blank-submit { grid-column: span 3; }
   .craft-workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
   .craft-outcomes-panel { grid-column: 1 / -1; }
-  .craft-stepper { flex-wrap: wrap; }
+  .craft-stepper-nodes { flex-wrap: wrap; }
   .craft-step-arrow { display: none; }
   .craft-step-node { flex: 1 1 220px; }
 }
@@ -2109,7 +2109,7 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 @media (max-width: 1380px) {
   body.nav-expanded .craft-workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
   body.nav-expanded .craft-outcomes-panel { grid-column: 1 / -1; }
-  body.nav-expanded .craft-stepper { flex-wrap: wrap; }
+  body.nav-expanded .craft-stepper-nodes { flex-wrap: wrap; }
   body.nav-expanded .craft-step-arrow { display: none; }
   body.nav-expanded .craft-step-node { flex: 1 1 220px; }
 }
@@ -2421,7 +2421,18 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-panel-kicker { font-size: .68rem; font-weight: 700; letter-spacing: .06em; color: #7bb4a4; text-transform: uppercase; }
 .craft-panel.is-step-focus { border-color: #46786b; box-shadow: inset 0 2px 0 rgba(126, 227, 184, .45); }
 
-.craft-stepper { display: flex; align-items: stretch; gap: 8px; padding: 10px 12px; width: 100%; max-width: 100%; min-width: 0; flex-wrap: nowrap; }
+.craft-price-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 12px; width: 100%; max-width: 100%; min-width: 0; border-color: #334b49; background: linear-gradient(110deg, #121c1c, #11191d 48%); }
+.craft-price-title { color: #abd9c7; font-size: .78rem; white-space: nowrap; }
+.craft-price-status { min-width: 0; color: var(--muted); font-size: .72rem; line-height: 1.35; overflow-wrap: anywhere; }
+.craft-price-status.is-warning { color: #e8c47e; }
+.craft-price-refresh { white-space: nowrap; }
+.craft-stepper { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; width: 100%; max-width: 100%; min-width: 0; }
+.craft-stepper-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 1px 2px 3px; }
+.craft-stepper-heading { color: #bed7cf; font-size: .78rem; letter-spacing: .02em; }
+.craft-stepper-total { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; min-width: 0; text-align: right; }
+.craft-stepper-total-label { color: var(--muted); font-size: .7rem; white-space: nowrap; }
+.craft-stepper-total-value { color: #9be5c3; font-size: .8rem; overflow-wrap: anywhere; }
+.craft-stepper-nodes { display: flex; align-items: stretch; gap: 8px; min-width: 0; flex-wrap: nowrap; }
 .craft-step-node { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid #2b3a40; border-radius: 8px; background: #11191d; color: var(--muted); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .craft-step-node:disabled { cursor: default; opacity: .75; }
 .craft-step-node.is-active { border-color: var(--accent); background: #152b26; color: var(--text); }
@@ -2435,6 +2446,8 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-step-body small { font-size: .71rem; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .craft-step-node.is-ready .craft-step-body small { color: #9de8c7; }
 .craft-step-arrow { align-self: center; color: #567074; font-size: .88rem; user-select: none; }
+.craft-step-cost { justify-self: center; color: #9be5c3; font-size: .72rem; font-weight: 700; text-align: center; }
+.craft-step-cost.is-partial { color: #e8c47e; }
 
 /* Rich Equipment Card & Snapshot Specs */
 .craft-item-head-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
@@ -2651,7 +2664,7 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-route-cats { margin-bottom: 2px; }
 
 @media (max-width: 1080px) {
-  .craft-stepper { flex-wrap: wrap; }
+  .craft-stepper-nodes { flex-wrap: wrap; }
   .craft-step-arrow { display: none; }
   .craft-step-node { flex: 1 1 220px; }
 }
@@ -2735,6 +2748,17 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .craft-step-hub-odds.is-known { border-color: #366c57; background: #142922; color: #99ecc9; }
 .craft-step-hub-odds.is-pending { border-color: #6b5629; background: #241d11; color: #efd190; }
 .craft-step-hub-states { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; width: 100%; }
+.craft-step-cost { justify-self: center; color: #9be5c3; font-size: .72rem; font-weight: 700; text-align: center; }
+.craft-step-cost.is-partial { color: #e8c47e; }
+
+@media (max-width: 720px) {
+  .craft-price-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .craft-price-title { grid-column: 1; }
+  .craft-price-refresh { grid-column: 2; grid-row: 1; }
+  .craft-price-status { grid-column: 1 / -1; }
+  .craft-stepper-header { align-items: flex-start; flex-direction: column; }
+  .craft-stepper-total { justify-content: flex-start; text-align: left; flex-wrap: wrap; }
+}
 
 @media (max-width: 1240px) {
   .craft-step-compare-stage { grid-template-columns: minmax(0, 1fr) minmax(128px, 160px) minmax(0, 1fr); gap: 10px; }
