@@ -50,7 +50,7 @@ export function tradePartRolls(part, officialText, actualText) {
   if (part.negate) {
     // The signed Trade2 form and PoB's positive reduction use opposite
     // bound directions. Only accept this explicitly reviewed one-slot form.
-    if (part.officialText !== officialText || !/^#% increased /i.test(officialText)
+    if (part.officialText !== officialText || !/^(?:Notable Passive Skills in Radius also grant )?#% increased /i.test(officialText)
       || part.sourceText !== officialText.replace(/increased/i, 'reduced')
       || tradeSkeleton(part.sourceText) !== tradeSkeleton(actualText)) return null;
     const rolls = tradeRolls(part.sourceText, actualText);
@@ -339,7 +339,7 @@ export function buildPassiveLinks({ baseRoot = MODULE_ROOT, dataDir = baseRoot, 
   };
   for (const stat of market?.stats ?? []) {
     if (!stat?.id) continue;
-    const allocMatch = stat.id.match(/^(?:enchant|explicit|fractured)\.stat_2954116742\|(\d+)$/);
+    const allocMatch = stat.id.match(/^(?:enchant|explicit|fractured|crafted)\.stat_2954116742\|(\d+)$/);
     if (allocMatch) {
       const passiveName = String(stat.en ?? '').match(/^Allocates\s+(.+)$/i)?.[1]?.trim() ?? null;
       if (passiveName) pushOpt(allocMatch[1], stat.id, passiveName);

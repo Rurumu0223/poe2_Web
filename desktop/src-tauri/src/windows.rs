@@ -5,14 +5,19 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Child;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Networking::WinHttp::*;
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 };
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
+const CF_UNICODETEXT: u32 = 13;
 
 fn wide(text: &str) -> Vec<u16> {
     OsStr::new(text).encode_wide().chain(Some(0)).collect()
@@ -36,6 +41,47 @@ pub fn open_url(url: &str) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+pub fn clipboard_sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+pub fn clipboard_text() -> io::Result<Option<String>> {
+    if unsafe { OpenClipboard(null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = unsafe {
+        let data = GetClipboardData(CF_UNICODETEXT);
+        if data.is_null() {
+            Ok(None)
+        } else {
+            let pointer = GlobalLock(data);
+            if pointer.is_null() {
+                Err(io::Error::last_os_error())
+            } else {
+                let units = pointer.cast::<u16>();
+                let mut length = 0usize;
+                while length <= 64_000 && *units.add(length) != 0 {
+                    length += 1;
+                }
+                let text = if length > 64_000 {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "剪贴板文本超过装备复制长度限制",
+                    ))
+                } else {
+                    Ok(Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                        units, length,
+                    ))))
+                };
+                GlobalUnlock(data);
+                text
+            }
+        }
+    };
+    unsafe { CloseClipboard() };
+    result
 }
 
 pub struct Job(OwnedHandle);

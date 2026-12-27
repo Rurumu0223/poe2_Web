@@ -54,7 +54,9 @@ export function normalizeCraftItem(input, catalog) {
   const implicits = [...rawImplicit, ...extras.filter(m => m.affixType === 'implicit')].map((m, index) => {
     const affixType = m.affixType ?? 'implicit';
     const flags = [...(m.tagKeys ?? []), ...(m.sourceFlags ?? [])];
-    const variableBase = affixType === 'implicit' && !flags.some(f => f !== 'implicit' && nonAffixKinds.has(f));
+    const variableBase = affixType === 'implicit'
+      && !flags.some(f => f !== 'implicit' && nonAffixKinds.has(f))
+      && !/^Grants Skill:/i.test(m.text ?? '');
     const base = variableBase && matchBaseImplicit(catalog.base, m);
     const templates = (m.templates?.cn || m.templates?.tw)
       ? m.templates
@@ -186,7 +188,9 @@ export function checkValues(row, values) {
 export function renderValues(affix, values) {
   const en = fillLocalizedTemplate(affix.templates?.en, values);
   const linesByLang = { en };
-  for (const lang of ['cn', 'tw']) linesByLang[lang] = fillLocalizedTemplate(affix.templates?.[lang], values) ?? en;
+  // Fixed base descriptions may reorder constants or spell out "one".
+  const localizedValues = affix.affixType === 'implicit' && affix.ranges?.every(([lo, hi]) => lo === hi) ? [] : values;
+  for (const lang of ['cn', 'tw']) linesByLang[lang] = fillLocalizedTemplate(affix.templates?.[lang], localizedValues) ?? en;
   return { ...affix, values: [...values], rollPct: computeRollPct(values, affix.ranges),
     linesByLang, lines: en, text: en?.join(' / ') ?? null };
 }

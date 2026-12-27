@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
-import { translateUniqueSentences } from './unique-l10n.mjs';
+import { reverseLegacyLine, translateUniqueSentences } from './unique-l10n.mjs';
 import { fetchSingleSlug, mergePreviousSlugRecords, poe2dbAffixPage } from './scripts/sync-poe2db.mjs';
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
 import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks, plainTradeText, tradeRolls, tradeSkeleton } from './trade-affix-links.mjs';
@@ -32,6 +32,7 @@ export const tagI18n = {
   enchant: { tw: '附魔', cn: '附魔', en: 'Enchant' },
   anoint: { tw: '塗油', cn: '涂灌', en: 'Anoint' },
   fractured: { tw: '破裂', cn: '破裂', en: 'Fractured' },
+  bloodmarked: { tw: '染血', cn: '染血', en: 'Bloodmarked' },
   desecrated: { tw: '褻瀆', cn: '亵渎', en: 'Desecrated' },
   crafted: { tw: '工藝', cn: '工艺', en: 'Crafted' },
   corrupted: { tw: '腐化', cn: '腐化', en: 'Corrupted' },
@@ -62,7 +63,7 @@ const poolPriority = {
   default: [
     'normal', 'essence', 'perfect_essence', 'desecrated',
     'breach_minion', 'breach_caster', 'breach_otherworldly',
-    'liquid', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother',
+    'liquid', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother', 'bloodmarked',
   ],
 };
 
@@ -80,6 +81,7 @@ const dbCache = new Map();
 const basesIndexCache = new Map();
 const baseImplicitDictCache = new Map();
 const uniqueDisplayCache = new Map();
+const tradeReverseCache = new Map();
 
 const IMPLICIT_TOKEN_RE = /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)(\d+(?:\.\d+)?)/g;
 const IMPLICIT_PLACEHOLDER_RE = /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)#|([+-]?)(\d+(?:\.\d+)?)/g;
@@ -143,6 +145,8 @@ function adaptLocalizedImplicitTemplate(locTpl, enTokens) {
 
 function localizeBaseImplicitTemplate(enTemplate, ctx) {
   if (!enTemplate || !ctx || (!ctx.rootDir && !ctx.dataDir)) return { en: enTemplate };
+  const exact = loadDatabase(ctx.rootDir, ctx.installRoot, ctx.dataDir)?.reviewed?.baseImplicitTranslations?.[enTemplate];
+  if (exact?.tw && exact?.cn) return { en: enTemplate, tw: exact.tw, cn: exact.cn };
   const dict = loadBaseImplicitDict(ctx);
   const candidates = dict.get(implicitSkeleton(enTemplate)) ?? [];
   const enTokens = [...String(enTemplate).matchAll(IMPLICIT_TOKEN_RE)].map(m => (
@@ -378,8 +382,8 @@ function compileClassPools(poolsObj, reviewed) {
         syntheticModId: mod.syntheticModId,
         affixLinkKey: affixLinkKey(poolName, raw),
         name: mod.name,
-        sourceNames: poolName === 'normal' ? null : sourceNames(raw),
-        sourceSlug: poolName === 'normal' ? null : sourceSlug(raw),
+        sourceNames: (poolName === 'normal' || poolName === 'bloodmarked') ? null : sourceNames(raw),
+        sourceSlug: (poolName === 'normal' || poolName === 'bloodmarked') ? null : sourceSlug(raw),
         level: mod.level,
         weight: mod.weight,
         pool: poolName,
@@ -566,6 +570,7 @@ export function clearAffixCache() {
   basesIndexCache.clear();
   baseImplicitDictCache.clear();
   uniqueDisplayCache.clear();
+  tradeReverseCache.clear();
   clearGemPackCache();
 }
 
@@ -601,10 +606,17 @@ export async function updateL10nSlug(rootDir, installRoot, slug, dataDir = rootD
   });
 }
 
+const bloodmarked = JSON.parse(readFileSync(new URL('./scripts/bloodmarked-imports.json', import.meta.url)));
+
 function getCompiledClass(db, slug) {
   if (!db || !slug || !db.rawClasses[slug]) return null;
   if (!db.compiledClasses.has(slug)) {
-    db.compiledClasses.set(slug, compileClassPools(db.rawClasses[slug], db.reviewed));
+    const pools = db.rawClasses[slug];
+    // These are import identities, with no ordinary crafting weight. Only use
+    // a PoB mapping verified for every indexed base in this class and patch.
+    const extra = db.patch === bloodmarked.patch && bloodmarked.records.filter(r => r.classes.includes(slug));
+    db.compiledClasses.set(slug, compileClassPools(extra?.length && !pools.bloodmarked
+      ? { ...pools, bloodmarked: extra } : pools, db.reviewed));
   }
   return db.compiledClasses.get(slug);
 }
@@ -821,6 +833,7 @@ function findModMatch(compiledClass, texts, rawTags, itemLevel, templates = text
 
   for (const mode of [...(hasTemplate ? ['template'] : []), ...(unresolved ? [] : taggedPool ? ['value'] : ['value', 'outside'])]) {
     for (const poolName of order) {
+      if (poolName === 'bloodmarked' && mode === 'outside') continue;
       const pool = compiledClass.pools.get(poolName);
       if (!pool) continue;
       const candidates = pool.bySkeleton.get(key);
@@ -1122,12 +1135,16 @@ function translateUniqueTradeLine(line, lang, ctx, domain) {
   return translations.size === 1 ? translations.values().next().value : null;
 }
 
-function resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay) {
+function resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay, tradeCtx = null, rawTags = []) {
   const en = texts;
   const localize = (line, lang) => {
     const pobText = translateStatFallback(engineDir, installRoot, line, lang, uniqueDisplay?.ctx);
-    if (uniqueDisplay && /^Grants Skill:/.test(line) && /[a-z]{3}/i.test(pobText)) {
-      return translateUniqueTradeLine(line, lang, uniqueDisplay.ctx, 'skill') ?? pobText;
+    const skillCtx = uniqueDisplay?.ctx ?? tradeCtx;
+    if (skillCtx && /^Grants Skill:/i.test(line) && /[a-z]{3}/i.test(pobText)) {
+      return translateUniqueTradeLine(line, lang, skillCtx, 'skill') ?? pobText;
+    }
+    if (skillCtx && (/^Allocates\s+/i.test(line) || rawTags?.includes('enchant')) && /[a-z]{3}/i.test(pobText)) {
+      return translateUniqueTradeLine(line, lang, skillCtx, 'enchant') ?? pobText;
     }
     if (!uniqueDisplay || /\p{Script=Han}/u.test(pobText)) return pobText;
     return translateUniqueTradeLine(line, lang, uniqueDisplay.ctx, uniqueDisplay.domain) ?? pobText;
@@ -1191,7 +1208,7 @@ function extractLineNumbers(lines) {
   return nums;
 }
 
-function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot, uniqueDisplay, origin = craftOrigin(rawTags, match) }) {
+function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, modDbUrls, fallbackUrls, engineDir, installRoot, uniqueDisplay, tradeCtx = null, origin = craftOrigin(rawTags, match) }) {
   const entry = match?.entry;
   const tagKeys = buildTagKeys(rawTags, texts, match, isImplicit, origin);
   const tagsByLang = {
@@ -1199,7 +1216,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     cn: tagKeys.map(k => tagI18n[k].cn),
     en: tagKeys.map(k => tagI18n[k].en),
   };
-  const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay);
+  const linesByLang = resolveLocalizedLines(texts, match, engineDir, installRoot, uniqueDisplay, tradeCtx, rawTags);
   const unresolvedRoll = texts.some(line => rollPattern.test(line));
   const values = unresolvedRoll ? [] : Array.isArray(match?.values) && match.values.length
     ? match.values.map(Number).filter(Number.isFinite)
@@ -1264,7 +1281,311 @@ export function matchBaseImplicit(base, record) {
   return hits.length === 1 ? hits[0] : null;
 }
 
+export function listSocketableEntries({ rootDir, dataDir = rootDir, installRoot } = {}, slug) {
+  const db = loadDatabase(rootDir, installRoot, dataDir);
+  const pools = slug ? db?.rawClasses?.[slug] : null;
+  if (!pools) return { socketable: [], bonded: [] };
+  const mapRows = rows => (Array.isArray(rows) ? rows : []).map(row => ({
+    en: readableStat(row.en ?? row.stat_text ?? ''),
+    tw: readableStat(row.tw, 'tw') ?? null,
+    cn: readableStat(row.cn, 'cn') ?? null,
+    names: sourceNames(row),
+    slug: sourceSlug(row),
+  })).filter(row => row.en);
+  return {
+    socketable: mapRows(pools.socketable),
+    bonded: mapRows(pools.bonded),
+  };
+}
+
+function stripQualifiers(text) {
+  return String(text ?? '')
+    .replace(/\s*\((?:local|部分|区域|區域|全局|global)\)\s*/gi, ' ')
+    .replace(/[’‘]/g, "'")
+    .replace(/：/g, ':')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const REV_NUMERIC = /[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/.source;
+const REV_INTERVAL = `\\(\\s*(${REV_NUMERIC})\\s*[-–—]\\s*(${REV_NUMERIC})\\s*\\)`;
+const REV_ACTUAL_RE = new RegExp(`(${REV_NUMERIC})(?:\\s*${REV_INTERVAL})?`, 'g');
+const REV_TPL_RE = new RegExp(`([+-]?)${REV_INTERVAL}|([+-]?)#|(${REV_NUMERIC})`, 'g');
+const revNum = token => Number(String(token).replaceAll(',', ''));
+
+function revNormalizeKey(raw, isCjk = /\p{Script=Han}/u.test(raw)) {
+  let s = stripQualifiers(raw).toLowerCase();
+  if (isCjk) {
+    s = s.replace(/\s*([#%+\-:,.()])\s*/g, '$1')
+      .replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, '$1')
+      .replace(/(\p{Script=Han})\s+(?=[#a-z0-9])/gu, '$1')
+      .replace(/([#a-z0-9])\s+(?=\p{Script=Han})/gu, '$1');
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function revMeasureLine(raw) {
+  const clean = stripQualifiers(raw);
+  const isCjk = /\p{Script=Han}/u.test(clean);
+  const parts = [];
+  const skel = clean.replace(REV_ACTUAL_RE, (_, roll, lo, hi) => {
+    parts.push({
+      raw: roll,
+      value: revNum(roll),
+      bounds: lo == null ? null : [Math.min(revNum(lo), revNum(hi)), Math.max(revNum(lo), revNum(hi))],
+    });
+    return '#';
+  });
+  return { clean, isCjk, skel: revNormalizeKey(skel, isCjk), parts };
+}
+
+function revMatchTemplate(tpl, measured, { allowFixedAsVar = false } = {}) {
+  if (!tpl) return null;
+  const cleanTpl = stripQualifiers(tpl);
+  const isCjk = /\p{Script=Han}/u.test(cleanTpl);
+  if (isCjk !== measured.isCjk) return null;
+  const slots = [];
+  const skel = cleanTpl.replace(REV_TPL_RE, (_, rSign, lo, hi, hSign, fixed) => {
+    if (lo != null) {
+      const scale = rSign === '-' ? -1 : 1;
+      const a = scale * revNum(lo);
+      const b = scale * revNum(hi);
+      slots.push({ kind: 'var', range: [Math.min(a, b), Math.max(a, b)], sign: rSign || '' });
+    } else if (hSign !== undefined) {
+      slots.push({ kind: 'var', range: null, sign: hSign || '' });
+    } else if (fixed != null) {
+      slots.push({ kind: 'fixed', value: revNum(fixed), sign: '' });
+    }
+    return '#';
+  });
+  if (revNormalizeKey(skel, isCjk) !== measured.skel || slots.length !== measured.parts.length) return null;
+  const varValues = [];
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const part = measured.parts[i];
+    if (!Number.isFinite(part.value)) return null;
+    if (slot.kind === 'fixed') {
+      if (Math.abs(part.value - slot.value) > 1e-6) return null;
+      if (allowFixedAsVar) varValues.push(part.value);
+    } else {
+      if (slot.range && (part.value < slot.range[0] - 1e-6 || part.value > slot.range[1] + 1e-6)) return null;
+      if (part.bounds && (part.value < part.bounds[0] - 1e-6 || part.value > part.bounds[1] + 1e-6)) return null;
+      varValues.push(part.value);
+    }
+  }
+  return { varValues, allValues: measured.parts.map(p => p.value), slots };
+}
+
+function revFillEnglish(enTpl, values) {
+  const cleanEn = stripQualifiers(enTpl);
+  if (!values.length) return /#/.test(cleanEn) ? null : cleanEn;
+  let result = null;
+  const hashRe = /([+-]?)#/g;
+  const hashMatches = [...cleanEn.matchAll(hashRe)];
+  if (hashMatches.length === values.length && hashMatches.length > 0) {
+    let i = 0;
+    result = cleanEn.replace(hashRe, (whole, sign) => {
+      const v = values[i++];
+      if (!Number.isFinite(v)) return whole;
+      const f = formatNumber(v);
+      if (sign === '+') return f.startsWith('-') ? f : '+' + f;
+      if (sign === '-') return f.startsWith('-') ? f : '-' + f;
+      return f;
+    });
+  } else {
+    const rangeRe = /([+-]?)\(([+-]?\d+(?:\.\d+)?)\s*[-–—]\s*([+-]?\d+(?:\.\d+)?)\)/g;
+    const rangeMatches = [...cleanEn.matchAll(rangeRe)];
+    if (rangeMatches.length === values.length && rangeMatches.length > 0) {
+      let i = 0;
+      result = cleanEn.replace(rangeRe, (whole, sign) => {
+        const v = values[i++];
+        if (!Number.isFinite(v)) return whole;
+        const f = formatNumber(v);
+        if (sign === '+') return f.startsWith('-') ? f : '+' + f;
+        if (sign === '-') return f.startsWith('-') ? f : '-' + f;
+        return f;
+      });
+    }
+  }
+  return result && !/#/.test(result) ? result : null;
+}
+
+function loadTradeReverseIndex({ rootDir, dataDir = rootDir }) {
+  const key = JSON.stringify([rootDir, dataDir]);
+  if (tradeReverseCache.has(key)) return tradeReverseCache.get(key);
+  const byId = new Map();
+  const bySkel = new Map();
+  const pushForm = (domain, form, entry) => {
+    if (!form) return;
+    const clean = stripQualifiers(form);
+    const isCjk = /\p{Script=Han}/u.test(clean);
+    const skel = revNormalizeKey(clean.replace(REV_TPL_RE, '#'), isCjk);
+    if (!skel) return;
+    const mapKey = `${domain}:${isCjk ? 'c' : 'e'}:${skel}`;
+    let list = bySkel.get(mapKey);
+    if (!list) { list = []; bySkel.set(mapKey, list); }
+    list.push({ form: clean, entry });
+  };
+  for (const [path] of l10nFileCandidates(rootDir, dataDir, TRADE_MAPPING_FILE)) {
+    if (!existsSync(path)) continue;
+    try {
+      const { stats } = JSON.parse(gunzipSync(readFileSync(path)));
+      if (!Array.isArray(stats) || !stats.length) continue;
+      for (const row of stats) {
+        if (typeof row?.en !== 'string' || row.opt || !['explicit', 'implicit', 'desecrated', 'enchant', 'augment', 'skill', 'sanctum'].includes(row.d)) continue;
+        byId.set(row.id, row);
+        pushForm(row.d, row.en, row);
+        if (row.tw) pushForm(row.d, row.tw, row);
+        if (row.cn) pushForm(row.d, row.cn, row);
+        if (row.d === 'explicit' && /^(?:Remembrancing # songworthy deeds by the line of |Glorifying the defilement of # souls in tribute to )/.test(row.en)) {
+          const enLines = row.en.split('\n');
+          const twLines = row.tw?.split('\n');
+          const cnLines = row.cn?.split('\n');
+          if (enLines.length === twLines?.length && enLines.length === cnLines?.length) {
+            enLines.forEach((line, i) => {
+              const synthetic = { id: row.id, d: row.d, en: line, tw: twLines[i], cn: cnLines[i] };
+              pushForm(row.d, line, synthetic);
+              pushForm(row.d, twLines[i], synthetic);
+              pushForm(row.d, cnLines[i], synthetic);
+            });
+          }
+        }
+      }
+      break;
+    } catch { /* try next data generation */ }
+  }
+  const index = { byId, bySkel };
+  tradeReverseCache.set(key, index);
+  return index;
+}
+
+export function translateTradeStatReverse({ rootDir, dataDir = rootDir } = {}, line, domains = ['explicit'], { uniqueRecord = null } = {}) {
+  const measured = revMeasureLine(line);
+  if (!measured.clean) return null;
+  // Preserve already-English lines verbatim (stripping only Ctrl+Alt+C tooltip roll bounds),
+  // preventing sign flips on negative ranges or placeholder corruption on fixed constants.
+  if (!measured.isCjk) {
+    const stripped = measured.clean.replace(REV_ACTUAL_RE, '$1');
+    return /#/.test(stripped) ? null : stripped;
+  }
+  // Support localized Mageblood legacy display aliases (e.g. 红玉之遗 / 黄金之遗) as well as raw Trade2 aliases.
+  const legacyEn = reverseLegacyLine(measured.clean);
+  if (legacyEn) return legacyEn;
+  const { byId, bySkel } = loadTradeReverseIndex({ rootDir, dataDir });
+
+  // Tier 1: match directly against the unique item's own implicit/explicit mod catalog.
+  if (uniqueRecord) {
+    const isImp = domains.includes('implicit') && !domains.includes('explicit');
+    const ownMods = isImp ? (uniqueRecord.imp ?? []) : [...(uniqueRecord.exp ?? []), ...(uniqueRecord.imp ?? [])];
+    const ownHits = new Set();
+    for (const m of ownMods) {
+      const tradeEntry = m.statId ? byId.get(m.statId) : null;
+      const forms = [m.en, m.tw, m.cn, tradeEntry?.en, tradeEntry?.tw, tradeEntry?.cn].filter(Boolean);
+      for (const form of forms) {
+        const hit = revMatchTemplate(form, measured);
+        if (!hit) continue;
+        const enTarget = tradeEntry?.en ?? m.en;
+        const enText = revFillEnglish(enTarget, hit.varValues)
+          ?? revFillEnglish(enTarget, hit.allValues)
+          ?? (m.fixed ? stripQualifiers(enTarget) : null);
+        if (enText) { ownHits.add(enText); break; }
+      }
+    }
+    if (ownHits.size === 1) return [...ownHits][0];
+  }
+
+  // Tier 2: reverse lookup across the official Trade2 stat mapping for the given domains.
+  const preferredIds = new Set();
+  if (uniqueRecord) {
+    for (const m of [...(uniqueRecord.imp ?? []), ...(uniqueRecord.exp ?? [])]) {
+      if (m.statId) preferredIds.add(m.statId);
+      for (const cid of m.candidateIds ?? []) preferredIds.add(cid);
+    }
+  }
+  const allCandidates = new Map();
+  for (const domain of domains) {
+    const mapKey = `${domain}:${measured.isCjk ? 'c' : 'e'}:${measured.skel}`;
+    const bucket = bySkel.get(mapKey);
+    if (!bucket) continue;
+    for (const { form, entry } of bucket) {
+      const hit = revMatchTemplate(form, measured);
+      if (!hit) continue;
+      const enText = revFillEnglish(entry.en, hit.varValues) ?? revFillEnglish(entry.en, hit.allValues);
+      if (!enText) continue;
+      const prev = allCandidates.get(enText);
+      const isPref = preferredIds.has(entry.id);
+      if (!prev || (isPref && !prev.isPref)) {
+        allCandidates.set(enText, { enText, isPref, domain });
+      }
+    }
+  }
+  if (allCandidates.size === 1) return [...allCandidates.keys()][0];
+  if (allCandidates.size > 1 && preferredIds.size) {
+    const prefs = [...allCandidates.values()].filter(c => c.isPref);
+    if (prefs.length === 1) return prefs[0].enText;
+  }
+  // If multiple domains matched, prefer the highest-priority domain in order.
+  for (const domain of domains) {
+    const domHits = [...allCandidates.values()].filter(c => c.domain === domain);
+    if (domHits.length === 1) return domHits[0].enText;
+  }
+  return null;
+}
+
+export function translateClipboardSpecialLine({ rootDir, dataDir = rootDir } = {}, line, domain, preferredEnList = []) {
+  const clean = normalizeText(line);
+  if (!clean || !['skill', 'enchant'].includes(domain)) return null;
+  const templates = loadUniqueDisplayTemplates({ rootDir, dataDir });
+  const inputSkel = tradeSkeleton(clean);
+  const numTokens = [...plainTradeText(clean).matchAll(/(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?![A-Za-z0-9_])/g)].map(m => Number(m[0]));
+  const skelFor = text => {
+    let norm = normalizeText(String(text ?? '').replace(/：/g, ':')).replace(/\s*:\s*/g, ': ');
+    if (domain === 'skill') {
+      norm = norm.replace(/^(?:Granted Skill|Grants Skill|賦予技能|赋予技能|授予技能)\s*:\s*/i, '');
+    }
+    return norm.replace(/(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?![A-Za-z0-9_])/g, '#').toLowerCase();
+  };
+  const normInput = skelFor(clean);
+  const matches = [];
+  for (const [key, rows] of templates.entries()) {
+    if (!key.startsWith(domain + ':')) continue;
+    for (const row of rows) {
+      if (!row?.en) continue;
+      const forms = [row.en, row.tw, row.cn].filter(Boolean);
+      const hit = forms.some(form => {
+        if (skelFor(form) === normInput) return true;
+        if (tradeSkeleton(form) === inputSkel && domain === 'enchant') return true;
+        return false;
+      });
+      if (!hit) continue;
+      const hashCount = (row.en.match(/#/g) ?? []).length;
+      if (hashCount > 0 && numTokens.length !== hashCount) continue;
+      let idx = 0;
+      const fill = tpl => tpl ? normalizeText(tpl.replace(/#/g, () => String(numTokens[idx++] ?? '#'))) : null;
+      idx = 0;
+      const en = hashCount ? fill(row.en) : row.en;
+      idx = 0;
+      const tw = row.tw ? (hashCount ? fill(row.tw) : row.tw) : null;
+      idx = 0;
+      const cn = row.cn ? (hashCount ? fill(row.cn) : row.cn) : null;
+      matches.push({ en, tw, cn, id: row.id });
+    }
+  }
+  const uniqueByEn = [...new Map(matches.map(m => [m.en, m])).values()];
+  if (!uniqueByEn.length) return null;
+  if (uniqueByEn.length === 1) return uniqueByEn[0];
+  if (preferredEnList?.length) {
+    const pref = uniqueByEn.filter(m => preferredEnList.some(p => {
+      const skillName = m.en.replace(/^Grants Skill:\s*Level\s+\d+\s+/i, '').trim().toLowerCase();
+      return skillName && String(p).toLowerCase().includes(skillName);
+    }));
+    if (pref.length === 1) return pref[0];
+  }
+  return null;
+}
+
 export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir, bonded = false }, item) {
+  const tradeCtx = { rootDir, dataDir };
   const raw = parseRawItem(item, engineDir);
   const db = loadDatabase(rootDir, installRoot, dataDir);
   const slug = resolveSlug(db, item, raw.properties);
@@ -1299,6 +1620,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       rawTags: imp.tags,
       match: impMatch,
       uniqueDisplay: uniqueDisplayFor('implicit', imp.tags),
+      tradeCtx,
       isJewel,
       isImplicit: true,
       slug: isUnique ? null : slug,
@@ -1310,7 +1632,14 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     });
     if (baseMods && record.affixType === 'implicit') {
       const matched = matchBaseImplicit(baseMods, record);
-      if (matched) Object.assign(record, matched, { pool: 'base_implicit' });
+      if (matched) {
+        Object.assign(record, matched, { pool: 'base_implicit',
+          rangeText: formatRangeText(matched.ranges), rollPct: computeRollPct(matched.values, matched.ranges) });
+        for (const lang of ['tw', 'cn']) {
+          const lines = fillLocalizedTemplate(matched.templates[lang], rollPattern.test(matched.templates.en) ? matched.values : []);
+          if (lines) record.linesByLang[lang] = lines;
+        }
+      }
     }
     groups.implicits.push(record);
   }
@@ -1323,6 +1652,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         rawTags: exp.tags,
         match: null,
         uniqueDisplay: uniqueDisplayFor('explicit', exp.tags),
+        tradeCtx,
         isJewel,
         isImplicit: false,
         slug: null,
@@ -1350,6 +1680,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         texts: slice.map(entry => entry.text),
         rawTags: [...new Set(slice.flatMap(entry => entry.tags))],
         match,
+        tradeCtx,
         isJewel,
         isImplicit: false,
         slug,
@@ -1451,6 +1782,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   enText = '',
   domain = 'explicit',
   affixType: requestedAffixType = null,
+  revealedNormal = false,
   linkedParts = [],
   knownAffixes = {},
 } = {}) {
@@ -1476,7 +1808,8 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     : poolPriority.default.filter(p => p !== 'corrupted' && p !== 'corruption_upgrade');
   // An abyssal prefix and a regular suffix may have identical wording, but
   // their official filters belong to separate domains.
-  const poolOrder = domain === 'desecrated' ? ['desecrated'] : explicitPools.filter(p => p !== 'desecrated');
+  const poolOrder = domain === 'desecrated' ? (revealedNormal ? ['normal'] : ['desecrated'])
+    : explicitPools.filter(p => p !== 'desecrated');
 
   let chosenPool = null;
   let collected = [];
@@ -1535,6 +1868,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
       maxRoll: null,
       hybridMax: null,
       combinedMaxRoll: null,
+      hasBothSides: false,
       tierCount: 0,
       tiers: [],
     };
@@ -1627,6 +1961,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
       }
     }
   }
+  const hasBothSides = maxByType.has('prefix') && maxByType.has('suffix');
   const additionalAffixMax = [...maxByType.entries()]
     .filter(([type]) => type !== affixType)
     .reduce((sum, [, max]) => sum + Math.max(0, max), 0);
@@ -1646,6 +1981,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     maxRoll,
     hybridMax: hybridMax > 0 ? hybridMax : null,
     additionalAffixMax: additionalAffixMax > 0 ? additionalAffixMax : null,
+    hasBothSides,
     combinedMaxRoll,
     tierCount: tiers.length,
     tiers,
@@ -1755,7 +2091,9 @@ export function parseBaseImplicits(baseName, impRaw, ctx = null) {
   if (!impRaw || typeof impRaw !== 'string') {
     return { implicitLines: [], implicitAffixes: [], hasSpecialImplicit: false };
   }
-  const segments = impRaw.split(/\s+\/\s+|\r?\n/).map(normalizeText).filter(Boolean);
+  // PoB wraps this single sentence at "on / Hit". The game displays one roll.
+  const segments = impRaw.replace(/(Ambushing Hits with this Weapon inflict Corrupted Blood on) \/ (Hit equal to )/, '$1 $2')
+    .split(/\s+\/\s+|\r?\n/).map(normalizeText).filter(Boolean);
   const implicitLines = [];
   const implicitAffixes = [];
   let hasSpecialImplicit = false;

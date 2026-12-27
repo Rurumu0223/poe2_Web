@@ -44,6 +44,19 @@
 | `POST /api/updates/start` | `target` 取 `app / l10n / assets` | 发起任务，202。词库 `mode` 可取 `release / local / upstream` |
 | `POST /api/shutdown` | 宿主专用 | 请求本地服务退出 |
 
+## 游戏装备历史
+
+| 方法与路径 | 主要输入 | 输出或副作用 |
+| --- | --- | --- |
+| `GET /api/game-items/status` | 无 | 桌面剪贴板捕获状态 |
+| `GET /api/game-items/history` | 无 | 返回本机保存的装备记录 |
+| `POST /api/game-items/import` | `text` | 解析浏览器剪贴板装备并保存记录 |
+| `POST /api/game-items/capture` | `text`，桌面宿主令牌 | 桌面后台捕获装备并保存记录 |
+| `DELETE /api/game-items/history` | 无 | 清空本机游戏装备历史 |
+| `DELETE /api/game-items/history/:id` | 记录编号 | 删除一条装备历史 |
+
+游戏装备页和剪贴板捕获的边界见[游戏装备导入](modules/game-items.md)。
+
 ## 市集
 
 | 方法与路径 | 主要输入 | 输出或副作用 |

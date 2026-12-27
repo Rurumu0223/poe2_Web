@@ -13,6 +13,7 @@ import { renderCampaignRewardsPanel } from './campaign-rewards-panel.js';
 import { setupEncyclopedia } from './encyclopedia.js';
 import { hasAvailableUpdates } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
+import { setupGameItemHistory } from './game-item-history.js';
 
 const $ = id => document.getElementById(id);
 const craftingEnabled = $('nav-crafting')?.hidden === false;
@@ -67,7 +68,7 @@ let itemLang = (() => {
 const uiText = {
   tw: {
     rarity: { RARE: '稀有', UNIQUE: '傳奇', MAGIC: '魔法', NORMAL: '普通' },
-    prop: { Quality: '品質', 'Item Level': '物品等級', LevelReq: '需求等級', Armour: '護甲', Armor: '護甲', Evasion: '閃避', 'Energy Shield': '能量護盾', 'Runic Ward': '符文護衛', Spirit: '精魂', Sockets: '插槽', Rune: '鑲嵌符文', 'Physical Damage': '物理傷害', 'Critical Strike Chance': '暴擊率', 'Attacks per Second': '每秒攻擊次數', 'Block Chance': '格擋率', Radius: '範圍', 'Limited to': '上限', 'Charm Slots': '護符欄位' },
+    prop: { Quality: '品質', 'Item Level': '物品等級', LevelReq: '需求等級', Requirements: '需求', 'Granted Skill': '賦予技能', Armour: '護甲', Armor: '護甲', Evasion: '閃避', 'Energy Shield': '能量護盾', 'Runic Ward': '符文護衛', Spirit: '精魂', Sockets: '插槽', Rune: '鑲嵌符文', 'Physical Damage': '物理傷害', 'Critical Strike Chance': '暴擊率', 'Attacks per Second': '每秒攻擊次數', 'Block Chance': '格擋率', Radius: '範圍', 'Limited to': '上限', 'Charm Slots': '護符欄位' },
     corrupted: '已腐化',
     prefix: '前綴',
     suffix: '後綴',
@@ -96,7 +97,7 @@ const uiText = {
   },
   cn: {
     rarity: { RARE: '稀有', UNIQUE: '传奇', MAGIC: '魔法', NORMAL: '普通' },
-    prop: { Quality: '品质', 'Item Level': '物品等级', LevelReq: '需求等级', Armour: '护甲', Armor: '护甲', Evasion: '闪避', 'Energy Shield': '能量护盾', 'Runic Ward': '符文护卫', Spirit: '精魂', Sockets: '插槽', Rune: '镶嵌符文', 'Physical Damage': '物理伤害', 'Critical Strike Chance': '暴击率', 'Attacks per Second': '每秒攻击次数', 'Block Chance': '格挡率', Radius: '范围', 'Limited to': '上限', 'Charm Slots': '咒符槽位' },
+    prop: { Quality: '品质', 'Item Level': '物品等级', LevelReq: '需求等级', Requirements: '需求', 'Granted Skill': '赋予技能', Armour: '护甲', Armor: '护甲', Evasion: '闪避', 'Energy Shield': '能量护盾', 'Runic Ward': '符文护卫', Spirit: '精魂', Sockets: '插槽', Rune: '镶嵌符文', 'Physical Damage': '物理伤害', 'Critical Strike Chance': '暴击率', 'Attacks per Second': '每秒攻击次数', 'Block Chance': '格挡率', Radius: '范围', 'Limited to': '上限', 'Charm Slots': '咒符槽位' },
     corrupted: '已腐化',
     prefix: '前缀',
     suffix: '后缀',
@@ -1613,6 +1614,16 @@ function openCraftingForItem(item) {
   showPage('crafting');
   craftPlanner.openForItem(item);
 }
+const gameItemHistory = setupGameItemHistory({
+  $, make, api, makeInlineCopyButton, makeDbLink,
+  getLang: () => itemLang,
+  onNotice: notice,
+  onTrade: item => {
+    showPage('build');
+    tradeModal.openForItem(item);
+  },
+  onCraft: openCraftingForItem,
+});
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   make, art, makeDbLink, makeTradeButton, makeCraftButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
   getLang: () => itemLang,
@@ -2662,6 +2673,7 @@ function applyItemLang(lang, rerender = true) {
   tradeWishlist?.rerenderLang();
   upgradePlanner?.rerenderLang();
   craftPlanner?.rerenderLang();
+  gameItemHistory.rerenderLang();
   encyclopedia.rerenderLang();
 }
 
@@ -3304,13 +3316,15 @@ function showPage(page) {
   $('setup-page').hidden = !['setup', 'updates'].includes(page);
   $('encyclopedia-page').hidden = page !== 'encyclopedia';
   encyclopedia.setVisible(page === 'encyclopedia');
+  $('game-items-page').hidden = page !== 'game-items';
+  gameItemHistory.setVisible(page === 'game-items');
   $('crafting-page').hidden = page !== 'crafting';
   craftPlanner?.setVisible(page === 'crafting');
   document.querySelector('.overview').hidden = !isBuild || upgradePlannerOpen;
   $('empty').hidden = !isBuild || Boolean(build) || upgradePlannerOpen;
   $('viewer').hidden = !isBuild || !build || upgradePlannerOpen;
   window.scrollTo(0, 0);
-  if (isBuild || page === 'encyclopedia' || page === 'crafting') return;
+  if (isBuild || page === 'encyclopedia' || page === 'crafting' || page === 'game-items') return;
 
   $('setup-heading').textContent = page === 'updates' ? '版本更新' : '环境配置';
   for (const section of $('setup-page').querySelectorAll('[data-show-on-page]')) {

@@ -53,6 +53,20 @@ impl LocalHttp {
         )
     }
 
+    pub fn capture_game_item(&self, origin: &str, token: &str, text: &str) -> Result<()> {
+        let response = self
+            .0
+            .post(format!("{origin}/api/game-items/capture"))
+            .header("X-Server-Token", token)
+            .timeout(Duration::from_secs(8))
+            .json(&serde_json::json!({ "text": text }))
+            .send()?;
+        if !response.status().is_success() {
+            return Err(format!("游戏装备导入返回 HTTP {}", response.status()).into());
+        }
+        Ok(())
+    }
+
     fn shutdown(&self, origin: &str, token: &str, timeout: Duration) {
         let _ = self
             .0
@@ -252,6 +266,7 @@ impl Service {
             .env("POB_GUIDE_PORT", port.to_string())
             .env("POE2_WEB_DATA_DIR", &paths.data)
             .env("POE2_SHUTDOWN_TOKEN", &token)
+            .env("POE2_NATIVE_CAPTURE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(append_log()?)
@@ -322,6 +337,10 @@ impl Service {
             }
         }
         Err("10 秒内未收到本地服务的 READY 握手".into())
+    }
+
+    pub fn capture_token(&self) -> &str {
+        &self.token
     }
 
     fn exited(&mut self) -> bool {

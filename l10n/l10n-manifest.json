@@ -2,31 +2,31 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.1",
-  "updatedAt": "2026-12-24T08:13:32.483Z",
+  "updatedAt": "2026-12-25T17:38:11.698Z",
   "slugCount": 81,
   "gemCount": 1358,
   "passiveCount": 1622,
   "file": "poe2db-mods.json.gz",
-  "size": 1861812,
-  "sha256": "597a13447a015cd79350864bab0da4664f467bc3fb62fd97fefa5f8c1aa5612e",
-  "dataRevision": 14,
+  "size": 1861986,
+  "sha256": "683c65adeb5a2d1a1e40e4d402a4a8b6e91251b03f5eeefcced8973cd5520eae",
+  "dataRevision": 16,
   "companions": {
     "trade2-mapping.json.gz": {
-      "size": 337954,
-      "sha256": "fa6604df6d90256ac061c65c8612cab2866937702f5651ca6292ebedbdfcba1f"
+      "size": 337873,
+      "sha256": "99ada34622774fe89ee6ccc67541731df62a5265350c842908cf5d208bf58cdc"
     },
     "trade-affix-links.json.gz": {
-      "size": 239295,
-      "sha256": "dbdc077f07c5e04a7cc611066cf4dc82862966471fbe18a94ee9081c404e6266"
+      "size": 247055,
+      "sha256": "a5e9523ce2f4b956168158881286e203c77628048f014b7066e405ea5a34797d"
     },
     "reviewed-mappings.json": {
-      "size": 2549010,
-      "sha256": "9491bf9351110d46b836aa31ad47349c4f5badaee757becbdcf5dda2236382f9"
+      "size": 2555545,
+      "sha256": "fafd0ec85698e70e1abf2e613a5e7d03ffc93a6b233f740a2885d8cebf310c33"
     },
     "trade-rules.json": {
-      "size": 11601,
-      "sha256": "90f12ac637792dccc915896396defe9424af0b4e7de2d3f514f352fac3d08e68",
-      "version": "1.0.0"
+      "size": 11626,
+      "sha256": "7e1c6ba409a18b6ee065710acf412d72fea378ba076b927c518d4fd764a2fbcc",
+      "version": "1.0.1"
     },
     "uniques-index.json.gz": {
       "size": 184769,
@@ -39,11 +39,11 @@
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-24T17:14:04.503Z",
+    "checkedAt": "2026-12-26T16:43:54.712Z",
     "checked": {
       "records": 24457,
-      "links": 2018,
-      "parts": 2287,
+      "links": 2020,
+      "parts": 2290,
       "gems": 1245,
       "passives": 2645,
       "bases": 1048,
@@ -61,16 +61,16 @@
     },
     "coverage": {
       "total": 11442,
-      "linked": 9722,
-      "missing": 1720,
-      "localizedById": 9722,
-      "ratio": 0.8496766299597972,
+      "linked": 9728,
+      "missing": 1714,
+      "localizedById": 9728,
+      "ratio": 0.8502010138087747,
       "ambiguous": 0
     },
     "warnings": 67,
     "roundTrips": {
-      "queries": 3791,
-      "imports": 2018
+      "queries": 4731,
+      "imports": 2020
     }
   }
 }

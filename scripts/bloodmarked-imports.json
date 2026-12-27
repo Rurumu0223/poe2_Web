@@ -1,0 +1,1097 @@
+{
+  "patch": "1.0.1",
+  "source": "ModBloodmarked.lua",
+  "sha256": "b67cb7e56b1c4aa822e3f035f084415a8da6a79a38e822ebd48eceeeff0248c4",
+  "records": [
+    {
+      "id": "ConquerorsMarakethRingWindSkillLevel1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GlobalIncreaseWindSkillGemLevel"
+      ],
+      "en": "+1 to Level of all Wind Skill Gems",
+      "tw": "+1全部疾風技能寶石等級",
+      "cn": "+1全部疾风技能宝石等级",
+      "classes": [
+        "Rings"
+      ],
+      "tradeHash": "653358410"
+    },
+    {
+      "id": "ConquerorsMarakethRingEnemyStormElementalResistance1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "EnemyElementalResistanceInStorms"
+      ],
+      "en": "Enemies in your Storms have (-25--15)% to all Elemental Resistances",
+      "tw": "位於你風暴中的敵人會(-25--15)%全元素抗性",
+      "cn": "你风暴中的敌人所有元素抗性 (-25--15)%",
+      "classes": [
+        "Rings"
+      ],
+      "tradeHash": "1427421137"
+    },
+    {
+      "id": "ConquerorsMarakethRingSkillSpeedInStorm1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "SkillSpeedWhileInYourStorms"
+      ],
+      "en": "(10-12)% increased Skill Speed while in Storm Skills you use yourself",
+      "tw": "當你處於由你親自使用的風暴技能中時，增加(10-12)%技能速度",
+      "cn": "当你处于由你亲自使用的风暴技能中时，增加(10-12)%技能速度",
+      "classes": [
+        "Rings"
+      ],
+      "tradeHash": "1631992509"
+    },
+    {
+      "id": "ConquerorsMarakethRingBreakArmourOnStun1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ArmourBreakOnStun"
+      ],
+      "en": "Break (10-25)% of Armour on Heavy Stunning an Enemy",
+      "tw": "對一個敵人造成沉重暈眩時，破壞其(10-25)%護甲值",
+      "cn": "重度晕眩一名敌人会粉碎 (10-25)% 的护甲",
+      "classes": [
+        "Rings"
+      ],
+      "tradeHash": "3419511257"
+    },
+    {
+      "id": "ConquerorsMarakethRingReservationEfficiency1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ReservationEfficiency"
+      ],
+      "en": "(5-10)% increased Reservation Efficiency of Skills",
+      "tw": "增加(5-10)%技能的保留效用",
+      "cn": "增加(5-10)%技能的保留效用",
+      "classes": [
+        "Rings"
+      ],
+      "tradeHash": "2587176568"
+    },
+    {
+      "id": "ConquerorsAmuletUnleash1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsUnleash"
+      ],
+      "en": "Grants Skill: Unleash",
+      "tw": "賦予技能：釋放",
+      "cn": "赋予技能：释放",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "4154227677"
+    },
+    {
+      "id": "ConquerorsAmuletImpurty1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsImpurity"
+      ],
+      "en": "Grants Skill: Impurity",
+      "tw": "賦予技能：不淨",
+      "cn": "赋予技能：不淨",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "969061981"
+    },
+    {
+      "id": "ConquerorsAmuletSpellslinger1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsSpellslinger"
+      ],
+      "en": "Grants Skill: Spellslinger",
+      "tw": "賦予技能：法術回音",
+      "cn": "赋予技能：法术回音",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "1610325947"
+    },
+    {
+      "id": "ConquerorsAmuletSigilOfPower1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsSigilOfPower"
+      ],
+      "en": "Grants Skill: Sigil of Power",
+      "tw": "賦予技能：",
+      "cn": "赋予技能：",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "1927418181"
+    },
+    {
+      "id": "ConquerorsAmuletBloodGroundBoost1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "VorticesCanBeBoostedByBloodGround"
+      ],
+      "en": "Skills which can be boosted by Elemental Ground Surfaces can\nalso be Boosted by Blood Ground",
+      "tw": "可以被元素地面強化的技能\n同時可以被鮮血地面強化",
+      "cn": "可以被元素地面强化的技能\n同时可以被鲜血地面强化",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "1094683419"
+    },
+    {
+      "id": "ConquerorsAmuletOpeningStrikeLeech1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "OpeningStrikeLifeLeech"
+      ],
+      "en": "Opening Blows Leech 30% of Physical Attack Damage as Life",
+      "tw": "起手打擊會偷取等同於30%的物理攻擊傷害為生命",
+      "cn": "起手打击会偷取等同于30%的物理攻击伤害为生命",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "2352969338"
+    },
+    {
+      "id": "ConquerorsAmuletBlindOnWarcry1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "BlindOnWarcry"
+      ],
+      "en": "Warcries inflict Blind",
+      "tw": "戰吼施加致盲",
+      "cn": "战吼施加致盲",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "1926991362"
+    },
+    {
+      "id": "ConquerorsAmuletGainDarknessChaosSkills1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GainDarknessOnHitWithChaosSkills"
+      ],
+      "en": "Gain 1 Darkness on Hit with Chaos Skills",
+      "tw": "混沌技能擊中時獲得1黑暗",
+      "cn": "混沌技能击中时获得1黑暗",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "3834562438"
+    },
+    {
+      "id": "ConquerorsAmuletWarcrySkillLevels1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GlobalIncreaseWarcrySkillGemLevel"
+      ],
+      "en": "+(2-3) to Level of all Warcry Skill Gems",
+      "tw": "+(2-3)全部戰吼技能寶石等級",
+      "cn": "所有战吼技能宝石等级提高 +(2-3)",
+      "classes": [
+        "Amulets"
+      ],
+      "tradeHash": "2148999925"
+    },
+    {
+      "id": "ConquerorsHelmetVampireShrines1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ShrinesBecomeVampireShrines"
+      ],
+      "en": "Shrine Buffs you gain become Vampiric Shrine Buffs",
+      "tw": "你所獲得的神殿增益會改為吸血神殿增益",
+      "cn": "你获得的神龛增益会变为吸血神龛增益",
+      "classes": [
+        "Helmets_dex",
+        "Helmets_dex_int",
+        "Helmets_int",
+        "Helmets_str",
+        "Helmets_str_dex",
+        "Helmets_str_dex_int",
+        "Helmets_str_int"
+      ],
+      "tradeHash": "2951841104"
+    },
+    {
+      "id": "ConquerorsHelmetGainGloryOnWarcry1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GloryOnWarcry"
+      ],
+      "en": "Skills generate (3-5) Glory when you Warcry",
+      "tw": "當你戰吼時技能會生成(3-5)榮耀",
+      "cn": "当你战吼时技能会生成(3-5)荣耀",
+      "classes": [
+        "Helmets_dex",
+        "Helmets_dex_int",
+        "Helmets_int",
+        "Helmets_str",
+        "Helmets_str_dex",
+        "Helmets_str_dex_int",
+        "Helmets_str_int"
+      ],
+      "tradeHash": "4264461288"
+    },
+    {
+      "id": "ConquerorsShieldFociAdditionalTotem1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "AdditionalTotems"
+      ],
+      "en": "+1 to maximum number of Summoned Totems",
+      "tw": "+1召喚圖騰最大數量",
+      "cn": "+1召唤图腾最大数量",
+      "classes": [
+        "Bucklers",
+        "Foci",
+        "Shields_str",
+        "Shields_str_dex",
+        "Shields_str_int"
+      ],
+      "tradeHash": "429867172"
+    },
+    {
+      "id": "ConquerorsShieldFociCooldownRecovery1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GlobalCooldownRecovery"
+      ],
+      "en": "(20-30)% increased Cooldown Recovery Rate",
+      "tw": "增加(20-30)%冷卻時間恢復率",
+      "cn": "冷却回复速度提高 (20-30)%",
+      "classes": [
+        "Bucklers",
+        "Foci",
+        "Shields_str",
+        "Shields_str_dex",
+        "Shields_str_int"
+      ],
+      "tradeHash": "1004011302"
+    },
+    {
+      "id": "ConquerorsShieldMaxBlock1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "MaximumBlockChance"
+      ],
+      "en": "+(2-4)% to maximum Block chance",
+      "tw": "+(2-4)%至最大格擋機率",
+      "cn": "+(2-4)%至最大格挡机率",
+      "classes": [
+        "Bucklers",
+        "Shields_str",
+        "Shields_str_dex",
+        "Shields_str_int"
+      ],
+      "tradeHash": "480796730"
+    },
+    {
+      "id": "ConquerorsShieldFociReducedCritDamageTaken1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "EnemyCriticalMultiplier"
+      ],
+      "en": "Hits against you have (75-100)% reduced Critical Damage Bonus",
+      "tw": "對你的擊中減少(75-100)%暴擊傷害加成",
+      "cn": "对你的击中的暴击伤害加成降低 (75-100)%",
+      "classes": [
+        "Bucklers",
+        "Foci",
+        "Shields_str",
+        "Shields_str_dex",
+        "Shields_str_int"
+      ],
+      "tradeHash": "3855016469"
+    },
+    {
+      "id": "ConquerorsDaggerEngulfInDarknessChaosSkills1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "EngulfInDarknessOnHitWithChaosSkills"
+      ],
+      "en": "Trigger Engulf In Darkness on Hit with Chaos Skills",
+      "tw": "以混沌技能擊中時會觸發沒於影中",
+      "cn": "以混沌技能击中时会触发没于影中",
+      "classes": [
+        "Daggers"
+      ],
+      "tradeHash": "4097332380"
+    },
+    {
+      "id": "ConquerorsSpearCorruptedBlood1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "LocalPhysicalDamageInflictsCorruptedBlood"
+      ],
+      "en": "Inflicts Corrupted Blood equal to (25-35)% of Physical Hit Damage",
+      "tw": "擊中時施加等同於(25-35)%造成物理傷害的腐化之血",
+      "cn": "施加等同于物理击中伤害 (25-35)% 的腐化之血",
+      "classes": [
+        "Spears"
+      ],
+      "tradeHash": "4272554393"
+    },
+    {
+      "id": "ConquerorsCasterPhysicalSpellsInflictBleed1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "PhysicalSpellsInflictBleed"
+      ],
+      "en": "Physical Spell Hits inflict Bleeding",
+      "tw": "物理法術會於擊中時施加流血",
+      "cn": "物理法术会于击中时施加流血",
+      "classes": [
+        "Staves",
+        "Wands"
+      ],
+      "tradeHash": "860496443"
+    },
+    {
+      "id": "ConquerorsTalismanAllFormsLunarBlessing1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "TalismanAllFormsLunarBlessing"
+      ],
+      "en": "Lunar Blessing remains active in Bear and Wyvern Forms",
+      "tw": "月光賜福會於巨熊和飛龍型態期間保持啟用",
+      "cn": "月光赐福会于巨熊和飞龙型态期间保持启用",
+      "classes": [
+        "Talismans"
+      ],
+      "tradeHash": "3471964705"
+    },
+    {
+      "id": "ConquerorsTalismanAllFormsWalkingCalamity1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "TalismanAllFormsWalkingCalamity"
+      ],
+      "en": "Walking Calamity remains active in Werewolf and Wyvern Forms",
+      "tw": "行走災厄會於狼人和飛龍型態期間保持啟用",
+      "cn": "行走灾厄会于狼人和飞龙型态期间保持启用",
+      "classes": [
+        "Talismans"
+      ],
+      "tradeHash": "1516616862"
+    },
+    {
+      "id": "ConquerorsMeleeStrikesSplash1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "MeleeSplash"
+      ],
+      "en": "Strikes deal Splash Damage",
+      "tw": "打擊造成擴散傷害",
+      "cn": "打击造成扩散伤害",
+      "classes": [
+        "One_Hand_Maces",
+        "One_Hand_Swords",
+        "Spears",
+        "Talismans",
+        "Two_Hand_Maces",
+        "Two_Hand_Swords",
+        "Quarterstaves"
+      ],
+      "tradeHash": "3675300253"
+    },
+    {
+      "id": "ConquerorsMaceSlamsInflictImpales1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "LocalSlamsInflictImpales"
+      ],
+      "en": "Impales (1-2) time on Hit with Slam Skills",
+      "tw": "重擊技能會於擊中時穿刺(1-2)次",
+      "cn": "重击技能会于击中时穿刺(1-2)次",
+      "classes": [
+        "One_Hand_Maces",
+        "Two_Hand_Maces"
+      ],
+      "tradeHash": "2852392113"
+    },
+    {
+      "id": "ConquerorsCrossbowMergingProjectiles1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "MergingDoubleProjectiles"
+      ],
+      "en": "(15-25)% chance to double Projectiles of Merging Skills",
+      "tw": "融合技能有(15-25)%機率會使投射物數量變為兩倍",
+      "cn": "融合技能有 (15-25)% 的几率使投射物数量翻倍",
+      "classes": [
+        "Crossbows"
+      ],
+      "tradeHash": "2523260499"
+    },
+    {
+      "id": "ConquerorsCrossbowLastBoltBleeds1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "CrossbowLastBoltBleeds"
+      ],
+      "en": "The final bolt of Crossbow Attacks inflicts Bleeding on Hit",
+      "tw": "十字弓的最後一發弩箭攻擊會於擊中時施加流血",
+      "cn": "十字弓的最后一发弩箭攻击会于击中时施加流血",
+      "classes": [
+        "Crossbows"
+      ],
+      "tradeHash": "3595175826"
+    },
+    {
+      "id": "ConquerorsBowNaturesArchonOnOvergrow1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ChanceToGainNaturesArchon"
+      ],
+      "en": "(20-30)% chance to gain Nature's Archon when your Plants Overgrow",
+      "tw": "當你的植物過度生長時有(20-30)%機率獲得自然統治者",
+      "cn": "当你的植物过度生长时有(20-30)%机率获得自然统治者",
+      "classes": [
+        "Bows"
+      ],
+      "tradeHash": "3518449420"
+    },
+    {
+      "id": "ConquerorsBowAttacksRepeat1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "AttackRepeatChance"
+      ],
+      "en": "Repeatable Attacks have (15-25)% chance to Repeat an additional time",
+      "tw": "可重複攻擊有(15-25)%機率額外重複一次",
+      "cn": "可重复攻击有(15-25)%机率额外重复一次",
+      "classes": [
+        "Bows"
+      ],
+      "tradeHash": "3182919012"
+    },
+    {
+      "id": "ConquerorsQuarterstaffFreezeConsumption1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "AdditionalFreezeConsumption"
+      ],
+      "en": "Freeze you inflict can be Consumed +1 times before being removed",
+      "tw": "你所施加的冰凍可以於移除之前被消耗+1次",
+      "cn": "你所施加的冰冻可以于移除之前被消耗+1次",
+      "classes": [
+        "Quarterstaves"
+      ],
+      "tradeHash": "1799735797"
+    },
+    {
+      "id": "ConquerorsBodyArmourWitheringPresence1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsWitheringPresence"
+      ],
+      "en": "Grants Skill: Withering Presence",
+      "tw": "賦予技能：凋零光環",
+      "cn": "赋予技能：凋零光环",
+      "classes": [
+        "Body_Armours_dex",
+        "Body_Armours_dex_int",
+        "Body_Armours_int",
+        "Body_Armours_str",
+        "Body_Armours_str_dex",
+        "Body_Armours_str_dex_int",
+        "Body_Armours_str_int"
+      ],
+      "tradeHash": "3201613524"
+    },
+    {
+      "id": "ConquerorsBodyArmourHeartOfIce1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsHeartOfIce"
+      ],
+      "en": "Grants Skill: Heart of Ice",
+      "tw": "賦予技能：冰雪之心",
+      "cn": "赋予技能：冰雪之心",
+      "classes": [
+        "Body_Armours_dex",
+        "Body_Armours_dex_int",
+        "Body_Armours_int",
+        "Body_Armours_str",
+        "Body_Armours_str_dex",
+        "Body_Armours_str_dex_int",
+        "Body_Armours_str_int"
+      ],
+      "tradeHash": "309313137"
+    },
+    {
+      "id": "ConquerorsBodyArmourImmuneToCorruptedBlood1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "CorruptedBloodImmunity"
+      ],
+      "en": "Corrupted Blood cannot be inflicted on you",
+      "tw": "無法對你造成腐化之血",
+      "cn": "腐化之血无法施加于你",
+      "classes": [
+        "Body_Armours_dex",
+        "Body_Armours_dex_int",
+        "Body_Armours_int",
+        "Body_Armours_str",
+        "Body_Armours_str_dex",
+        "Body_Armours_str_dex_int",
+        "Body_Armours_str_int"
+      ],
+      "tradeHash": "1658498488"
+    },
+    {
+      "id": "ConquerorsBodyArmourAvoidArmourBreak1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ArmourBreakTaken"
+      ],
+      "en": "100% reduced Armour Break taken",
+      "tw": "減少100%承受的護甲破壞",
+      "cn": "受到的护甲破损降低 100%",
+      "classes": [
+        "Body_Armours_str",
+        "Body_Armours_str_dex",
+        "Body_Armours_str_dex_int",
+        "Body_Armours_str_int"
+      ],
+      "tradeHash": "2712223935"
+    },
+    {
+      "id": "ConquerorsBodyArmourDexAppliesToEle1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "AssassinCoinSustainablePractices"
+      ],
+      "en": "(10-15)% of Evasion Rating also grants Elemental Damage reduction",
+      "tw": "閃避值的(10-15)%也會賦予元素傷害減免",
+      "cn": "(10-15)% 的闪避值也会提供元素伤害减免",
+      "classes": [
+        "Body_Armours_dex",
+        "Body_Armours_dex_int",
+        "Body_Armours_str_dex",
+        "Body_Armours_str_dex_int"
+      ],
+      "tradeHash": "2733471571"
+    },
+    {
+      "id": "ConquerorsBodyArmourManaRecoupFromEle1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ElementalDamageRecoupedAsMana"
+      ],
+      "en": "(15-20)% of Elemental Damage taken Recouped as Life",
+      "tw": "承受的元素傷害的(15-20)%補償為生命",
+      "cn": "承受的元素伤害的(15-20)%补偿为生命",
+      "classes": [
+        "Body_Armours_dex_int",
+        "Body_Armours_int",
+        "Body_Armours_str_dex_int",
+        "Body_Armours_str_int"
+      ],
+      "tradeHash": "3348123876"
+    },
+    {
+      "id": "ConquerorsBodyArmourGainLifeAsEnergyShield1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "MaximumEnergyShieldAsPercentageOfLife"
+      ],
+      "en": "Gain (5-10)% of maximum Life as Extra maximum Energy Shield",
+      "tw": "獲得等同於最大生命(5-10)%的額外最大能量護盾",
+      "cn": "获得等同生命上限 (5-10)% 的额外能量护盾",
+      "classes": [
+        "Body_Armours_dex",
+        "Body_Armours_dex_int",
+        "Body_Armours_int",
+        "Body_Armours_str",
+        "Body_Armours_str_dex",
+        "Body_Armours_str_dex_int",
+        "Body_Armours_str_int"
+      ],
+      "tradeHash": "1228337241"
+    },
+    {
+      "id": "ConquerorsGlovesPinConsumption1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "PinConsumptionVsRareAndUnique"
+      ],
+      "en": "Pinned you inflict on Rare or Unique targets can be Consumed +1 time before being removed",
+      "tw": "你施加於稀有或傳奇目標的釘身可以在被移除前消耗+1次",
+      "cn": "你施加于稀有或传奇目标的钉身可以在被移除前消耗+1次",
+      "classes": [
+        "Gloves_dex",
+        "Gloves_dex_int",
+        "Gloves_int",
+        "Gloves_str",
+        "Gloves_str_dex",
+        "Gloves_str_dex_int",
+        "Gloves_str_int"
+      ],
+      "tradeHash": "3793216008"
+    },
+    {
+      "id": "ConquerorsGlovesCriticalCullingStrike1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "CullingStrikeOnCriticalHit"
+      ],
+      "en": "Critical Strikes have Culling Strike",
+      "tw": "暴擊打擊具有撲殺",
+      "cn": "暴击具有终结效果",
+      "classes": [
+        "Gloves_dex",
+        "Gloves_dex_int",
+        "Gloves_int",
+        "Gloves_str",
+        "Gloves_str_dex",
+        "Gloves_str_dex_int",
+        "Gloves_str_int"
+      ],
+      "tradeHash": "2996445420"
+    },
+    {
+      "id": "ConquerorsGlovesBlindEffect1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "BlindEffect"
+      ],
+      "en": "(40-50)% increased Blind Effect",
+      "tw": "增加(40-50)%致盲效果",
+      "cn": "增加(40-50)%致盲效果",
+      "classes": [
+        "Gloves_dex",
+        "Gloves_dex_int",
+        "Gloves_int",
+        "Gloves_str",
+        "Gloves_str_dex",
+        "Gloves_str_dex_int",
+        "Gloves_str_int"
+      ],
+      "tradeHash": "1585769763"
+    },
+    {
+      "id": "ConquerorsBootsImmuneToChill1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ImmuneToChill"
+      ],
+      "en": "Immune to Chill",
+      "tw": "免疫冰緩",
+      "cn": "免疫冰缓",
+      "classes": [
+        "Boots_dex",
+        "Boots_dex_int",
+        "Boots_int",
+        "Boots_str",
+        "Boots_str_dex",
+        "Boots_str_dex_int",
+        "Boots_str_int"
+      ],
+      "tradeHash": "3510243006"
+    },
+    {
+      "id": "ConquerorsBootsImmuneToFreeze1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "CannotBeFrozen"
+      ],
+      "en": "Cannot be Frozen",
+      "tw": "無法被冰凍",
+      "cn": "无法被冰冻",
+      "classes": [
+        "Boots_dex",
+        "Boots_dex_int",
+        "Boots_int",
+        "Boots_str",
+        "Boots_str_dex",
+        "Boots_str_dex_int",
+        "Boots_str_int"
+      ],
+      "tradeHash": "876831634"
+    },
+    {
+      "id": "ConquerorsSceptrePuppetMasterEffect1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "PuppeteerEffect"
+      ],
+      "en": "(20-30)% increased Effect of Puppet Master",
+      "tw": "增加(20-30)%傀儡大師的效果",
+      "cn": "增加(20-30)%傀儡大师的效果",
+      "classes": [
+        "Sceptres"
+      ],
+      "tradeHash": "2692607668"
+    },
+    {
+      "id": "ConquerorsSceptreAlliesGainRage1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "AlliesGainRage"
+      ],
+      "en": "Allies in your Presence Regenerate 3 Rage per second if you have gained Rage Recently",
+      "tw": "如果你近期獲得盛怒，你存在中的友方每秒獲得3盛怒",
+      "cn": "如果你近期获得盛怒，你存在中的友方每秒获得3盛怒",
+      "classes": [
+        "Sceptres"
+      ],
+      "tradeHash": "678416802"
+    },
+    {
+      "id": "ConquerorsBeltPurityOfFire1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsPurityOfFire"
+      ],
+      "en": "Grants Skill: Purity of Fire",
+      "tw": "賦予技能：火焰淨化",
+      "cn": "赋予技能：火焰淨化",
+      "classes": [
+        "Belts"
+      ],
+      "tradeHash": "1523029617"
+    },
+    {
+      "id": "ConquerorsBeltPurityOfIce1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsPurityOfice"
+      ],
+      "en": "Grants Skill: Purity of Ice",
+      "tw": "賦予技能：冰霜淨化",
+      "cn": "获得技能：冰霜净化",
+      "classes": [
+        "Belts"
+      ],
+      "tradeHash": "2759282717"
+    },
+    {
+      "id": "ConquerorsBeltPurityOfLightning1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "ConquerorsPurityOfLightning"
+      ],
+      "en": "Grants Skill: Purity of Lightning",
+      "tw": "賦予技能：閃電淨化",
+      "cn": "赋予技能：闪电淨化",
+      "classes": [
+        "Belts"
+      ],
+      "tradeHash": "3215540405"
+    },
+    {
+      "id": "ConquerorsBeltLeftRingEffect1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "IncreasedLeftRingBonuses"
+      ],
+      "en": "(15-20)% increased bonuses gained from left Equipped Ring",
+      "tw": "增加(15-20)%自已裝備左手戒指獲得的加成",
+      "cn": "增加(15-20)%自已装备左手戒指获得的加成",
+      "classes": [
+        "Belts"
+      ],
+      "tradeHash": "513747733"
+    },
+    {
+      "id": "ConquerorsBeltRightRingEffect1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "IncreasedRightRingBonuses"
+      ],
+      "en": "(15-20)% increased bonuses gained from right Equipped Ring",
+      "tw": "增加(15-20)%自已裝備右手戒指獲得的加成",
+      "cn": "增加(15-20)%自已装备右手戒指获得的加成",
+      "classes": [
+        "Belts"
+      ],
+      "tradeHash": "3885501357"
+    },
+    {
+      "id": "ConquerorsBeltGrantsTriggerBloodNovaOnUsingLifeFlask1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerBloodNovaOnUsingLifeFlask"
+      ],
+      "en": "Trigger Blood Nova when you use a Life Flask",
+      "tw": "當你使用生命藥劑時，觸發觸發鮮血新星",
+      "cn": "当你使用生命药剂时，触发触发鲜血新星",
+      "classes": [
+        "Belts"
+      ],
+      "tradeHash": "1374233449"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerToxicPustuleOnPoison1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerToxicPustuleOnPoison"
+      ],
+      "en": "Trigger Toxic Pustule when you Poison an enemy",
+      "tw": "當你使一名敵人中毒時，觸發劇毒膿包",
+      "cn": "当你使一名敌人中毒时，触发剧毒脓包",
+      "classes": [
+        "Bows",
+        "Daggers"
+      ],
+      "tradeHash": "784771706"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerFleshChunksOnKill1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerFleshChunksOnKill"
+      ],
+      "en": "Trigger Flesh Chunks on kill",
+      "tw": "擊殺時觸發血肉塊",
+      "cn": "击杀时触发血肉块",
+      "classes": [
+        "One_Hand_Swords",
+        "Talismans",
+        "Two_Hand_Swords"
+      ],
+      "tradeHash": "1549421412"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerImpalingBladeOnHeavyStun1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerImpalingBladeOnHeavyStun"
+      ],
+      "en": "Trigger Impaling Blade when you Heavy Stun an enemy",
+      "tw": "當你沉重暈眩一名敵人時，觸發穿刺利刃",
+      "cn": "当你沉重晕眩一名敌人时，触发穿刺利刃",
+      "classes": [
+        "Daggers",
+        "One_Hand_Swords",
+        "Two_Hand_Swords"
+      ],
+      "tradeHash": "3566888924"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerIceFragmentsOnHitVsFrozenEnemy1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerIceFragmentsOnHitVsFrozenEnemy"
+      ],
+      "en": "Trigger Ice Fragments when you Hit a Frozen enemy",
+      "tw": "當你擊中一名冰凍敵人時，觸發寒冰碎片",
+      "cn": "当你击中一名冰冻敌人时，触发寒冰碎片",
+      "classes": [
+        "Crossbows",
+        "Spears",
+        "Quarterstaves"
+      ],
+      "tradeHash": "4172329735"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerElementalDischargeOnConsumeIgnite1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerElementalDischargeOnConsumeIgnite"
+      ],
+      "en": "Trigger Elemental Discharge when you Consume Ignite",
+      "tw": "消耗點燃時，觸發元素解放",
+      "cn": "消耗点燃时，触发元素解放",
+      "classes": [
+        "Staves",
+        "Wands"
+      ],
+      "tradeHash": "2083919829"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerAcceleratedGrowthOnDrench1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerAcceleratedGrowthOnDrench"
+      ],
+      "en": "Trigger Accelerated Growth when you Drench an enemy",
+      "tw": "當你使一名敵人濕透時，觸發飛速生長",
+      "cn": "当你使一名敌人湿透时，触发飞速生长",
+      "classes": [
+        "Staves",
+        "Wands"
+      ],
+      "tradeHash": "101185621"
+    },
+    {
+      "id": "ConquerorsGrantsSpendPowerChargeToTriggerMoonbeamOnHit1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsSpendPowerChargeToTriggerMoonbeamOnHit"
+      ],
+      "en": "Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams",
+      "tw": "擊中一名敵人時若允許，則消耗一顆暴擊球並觸發映月光束",
+      "cn": "击中一名敌人时若允许，则消耗一颗暴击球并触发映月光束",
+      "classes": [
+        "Spears",
+        "Talismans",
+        "Quarterstaves"
+      ],
+      "tradeHash": "608798325"
+    },
+    {
+      "id": "ConquerorsGrantsSpendEnduranceChargeToTriggerCraterOnSlamLanding1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsSpendEnduranceChargeToTriggerCraterOnSlamLanding"
+      ],
+      "en": "Spend an Endurance Charge if able when you Slam to Trigger Crater",
+      "tw": "重擊一名敵人時若允許，則消耗一顆耐力球並觸發隕坑衝擊",
+      "cn": "重击一名敌人时若允许，则消耗一颗耐力球并触发陨坑冲击",
+      "classes": [
+        "One_Hand_Maces",
+        "Talismans",
+        "Two_Hand_Maces"
+      ],
+      "tradeHash": "3114348029"
+    },
+    {
+      "id": "ConquerorsGrantsTriggerSkitteringStoneOnSlam1",
+      "g": 2,
+      "n": "of Blood",
+      "l": 65,
+      "f": [
+        "GrantsTriggerSkitteringStoneOnSlam"
+      ],
+      "en": "Trigger Skittering Stone on Slam",
+      "tw": "重擊會觸發飛掠之石",
+      "cn": "重击会触发飞掠之石",
+      "classes": [
+        "One_Hand_Maces",
+        "Talismans",
+        "Two_Hand_Maces",
+        "Quarterstaves"
+      ],
+      "tradeHash": "4101210464"
+    }
+  ]
+}

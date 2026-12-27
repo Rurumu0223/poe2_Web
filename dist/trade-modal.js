@@ -2823,11 +2823,28 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     if (!draft) return;
     const ratio = pct / 100;
     for (const row of draft.stats) {
-      if (!row.actualValues?.length) continue;
+      const isFixedOption = String(row.statId || '').includes('|') && !(row.officialTextByLang?.en || '').includes('#');
+      if (isFixedOption || !row.actualValues?.length) continue;
+      if (row.domain === 'skill' && pct !== 100) continue;
       const base = row.actualValues.length === 1
         ? row.actualValues[0]
         : Math.round(((row.actualValues[0] + row.actualValues[1]) / 2) * 10) / 10;
-      if (row.domain !== 'skill' || pct === 100) row.min = pct === 100 ? base : Math.floor(base * ratio);
+      const isFixedRoll = Boolean(
+        row.tierLadder?.poolChecked && row.tierLadder?.available
+        && Number.isFinite(row.tierLadder.minRoll)
+        && row.tierLadder.minRoll === row.tierLadder.maxRoll
+        && base === row.tierLadder.minRoll,
+      );
+      const isUpperBound = Boolean(row.upperBound || (row.min == null && row.max != null && base < 0));
+      if (isUpperBound) {
+        row.max = (pct === 100 || isFixedRoll)
+          ? base
+          : (base < 0 ? Math.ceil(base * ratio) : Math.ceil(base / ratio));
+      } else {
+        row.min = (pct === 100 || isFixedRoll)
+          ? base
+          : (base < 0 ? Math.floor(base / ratio) : Math.floor(base * ratio));
+      }
     }
     renderStatsList();
     scheduleCompile();

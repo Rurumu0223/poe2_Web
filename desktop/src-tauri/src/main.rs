@@ -73,13 +73,14 @@ fn serve(
     http: LocalHttp,
     actions: mpsc::Receiver<Action>,
     origin: Arc<Mutex<Option<String>>>,
+    capture_token: Arc<Mutex<Option<String>>>,
 ) {
     let mut settings = Settings::load(&paths.data).unwrap_or_else(|error| {
         paths.log(&format!("读取 launcher.json 失败：{error}"));
         fail(&app, "无法读取 PoB2 路径设置", error);
         Settings::default()
     });
-    let mut service = start_service(&app, &paths, &settings, &origin, None);
+    let mut service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
     let mut last_crash = None;
 
     loop {
@@ -93,7 +94,14 @@ fn serve(
         if let Some(ServiceExit::PlannedReload { preferred_port }) = exit {
             drop(service.take());
             paths.log(&format!("本体更新请求重启，优先复用端口 {preferred_port}"));
-            service = start_service(&app, &paths, &settings, &origin, Some(preferred_port));
+            service = start_service(
+                &app,
+                &paths,
+                &settings,
+                &origin,
+                &capture_token,
+                Some(preferred_port),
+            );
             if let Some(service) = &service {
                 if service.port != preferred_port || matches!(action, Ok(Action::Open)) {
                     open(&app, &format!("{}/", service.origin));
@@ -108,15 +116,15 @@ fn serve(
                     service = None;
                 }
                 if service.is_none() {
-                    service = start_service(&app, &paths, &settings, &origin, None);
+                    service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
                 }
                 if let Some(service) = &service {
                     open(&app, &format!("{}/", service.origin));
                 }
             }
             Ok(Action::Restart) => {
-                stop_service(&mut service, &http, &paths, &origin);
-                service = start_service(&app, &paths, &settings, &origin, None);
+                stop_service(&mut service, &http, &paths, &origin, &capture_token);
+                service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
                 last_crash = None;
                 if let Some(service) = &service {
                     inform(&app, "本地服务已重启", &service.origin);
@@ -131,15 +139,15 @@ fn serve(
                     continue;
                 }
                 settings = candidate;
-                stop_service(&mut service, &http, &paths, &origin);
-                service = start_service(&app, &paths, &settings, &origin, None);
+                stop_service(&mut service, &http, &paths, &origin, &capture_token);
+                service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
                 last_crash = None;
                 if service.is_some() {
                     show_pob_status(&app);
                 }
             }
             Ok(Action::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                stop_service(&mut service, &http, &paths, &origin);
+                stop_service(&mut service, &http, &paths, &origin, &capture_token);
                 app.exit(0);
                 return;
             }
@@ -159,7 +167,7 @@ fn serve(
                     );
                 } else {
                     last_crash = Some(Instant::now());
-                    service = start_service(&app, &paths, &settings, &origin, None);
+                    service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
                 }
             }
         }
@@ -171,12 +179,15 @@ fn start_service(
     paths: &Paths,
     settings: &Settings,
     origin: &Mutex<Option<String>>,
+    capture_token: &Mutex<Option<String>>,
     preferred_port: Option<u16>,
 ) -> Option<Service> {
     *origin.lock().unwrap() = None;
+    *capture_token.lock().unwrap() = None;
     match Service::start(paths, settings, preferred_port) {
         Ok(service) => {
             *origin.lock().unwrap() = Some(service.origin.clone());
+            *capture_token.lock().unwrap() = Some(service.capture_token().to_owned());
             Some(service)
         }
         Err(error) => {
@@ -196,11 +207,50 @@ fn stop_service(
     http: &LocalHttp,
     paths: &Paths,
     origin: &Mutex<Option<String>>,
+    capture_token: &Mutex<Option<String>>,
 ) {
     *origin.lock().unwrap() = None;
+    *capture_token.lock().unwrap() = None;
     if let Some(service) = service.take() {
         service.stop(http, paths);
     }
+}
+
+fn watch_game_clipboard(
+    origin: Arc<Mutex<Option<String>>>,
+    token: Arc<Mutex<Option<String>>>,
+    http: LocalHttp,
+) {
+    thread::spawn(move || {
+        let mut last_sequence = windows::clipboard_sequence();
+        loop {
+            thread::sleep(Duration::from_millis(450));
+            let sequence = windows::clipboard_sequence();
+            if sequence == last_sequence {
+                continue;
+            }
+            let text = match windows::clipboard_text() {
+                Ok(Some(text)) => text,
+                Ok(None) => {
+                    last_sequence = sequence;
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            if text.len() > 64_000 || !text.contains("--------") {
+                last_sequence = sequence;
+                continue;
+            }
+            let (Some(origin), Some(token)) = (
+                origin.lock().unwrap().clone(),
+                token.lock().unwrap().clone(),
+            ) else {
+                continue;
+            };
+            last_sequence = sequence;
+            let _ = http.capture_game_item(&origin, &token, &text);
+        }
+    });
 }
 
 fn local_connection(app: &AppHandle) -> Option<(String, LocalHttp)> {
@@ -398,6 +448,7 @@ fn main() {
                 .map_err(io::Error::other)?;
             let http = LocalHttp::new().map_err(io::Error::other)?;
             let origin = Arc::new(Mutex::new(None));
+            let capture_token = Arc::new(Mutex::new(None));
             let (tx, rx) = mpsc::channel();
             app.manage(Launcher {
                 actions: tx,
@@ -469,7 +520,8 @@ fn main() {
                 })
                 .build(app)?;
             let handle = app.handle().clone();
-            thread::spawn(move || serve(handle, paths, http, rx, origin));
+            watch_game_clipboard(origin.clone(), capture_token.clone(), http.clone());
+            thread::spawn(move || serve(handle, paths, http, rx, origin, capture_token));
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 14,
-  "reviewedAt": "2026-12-24T16:58:46.839Z",
+  "revision": 16,
+  "reviewedAt": "2026-12-26T16:42:44.068Z",
   "affixes": {
     "3aa4d60d739e9690441cf71de6994dc8": {
       "pool": "normal",
@@ -70925,6 +70925,94 @@
         "PoB2/PoE2/Data/ModVeiled.lua#AbyssModTrapKurgalPrefixAdditionalTrapCooldown",
         "https://www.pathofexile.com/api/trade2/data/stats#desecrated.stat_4001105802"
       ]
+    },
+    "0d6c3f49a55a80d0c45fc611d98c2ee0": {
+      "pool": "normal",
+      "source": {
+        "g": 1,
+        "l": 1,
+        "f": [
+          "JewelRadiusLargerRadius"
+        ],
+        "en": "Upgrades Radius to Large\n25% reduced Effect of Small Passive Skills in Radius",
+        "h": "?s=LZ4ujEwczH6dppHQ47uquKNvSSwj%2Fe3JPEKEZ0mMr2N"
+      },
+      "link": {
+        "domain": "explicit",
+        "modIds": [
+          "JewelRadiusLargeSize"
+        ],
+        "parts": [
+          {
+            "id": "explicit.stat_3891355829|2",
+            "start": 0,
+            "count": 1,
+            "ranges": [],
+            "officialText": "Upgrades Radius to Large"
+          },
+          {
+            "id": "explicit.stat_1060572482",
+            "start": 1,
+            "count": 1,
+            "ranges": [
+              [
+                -25,
+                -25
+              ]
+            ],
+            "officialText": "#% increased Effect of Small Passive Skills in Radius",
+            "sourceText": "#% reduced Effect of Small Passive Skills in Radius",
+            "negate": true
+          }
+        ]
+      },
+      "reason": "失落珠宝。核对编年史词缀名、位置、等级、完整数值区间和 PoB2 ModJewel.lua 的逐行 tradeHashes，确认两行分别对应官方大范围选项与小型天赋效果提高的负值上限。",
+      "evidence": [
+        "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ47uquKNvSSwj%2Fe3JPEKEZ0mMr2N",
+        "PoB2/PoE2/Data/ModJewel.lua#JewelRadiusLargeSize",
+        "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_3891355829|2",
+        "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_1060572482"
+      ]
+    },
+    "c45884d38b671d0169d521ba95213f32": {
+      "pool": "normal",
+      "source": {
+        "g": 2,
+        "l": 1,
+        "f": [
+          "SlowPotency"
+        ],
+        "en": "Notable Passive Skills in Radius also grant (2-5)% reduced Slowing Potency of Debuffs on You",
+        "h": "?s=LZ4ujEwczH6dppHQ47uquKNvSSwj%2Fe3O%2FwXAb0TPaKLGLOSiJubtw%3D%3D"
+      },
+      "link": {
+        "domain": "explicit",
+        "modIds": [
+          "JewelRadiusSlowEffectOnSelf"
+        ],
+        "parts": [
+          {
+            "id": "explicit.stat_2580617872",
+            "start": 0,
+            "count": 1,
+            "ranges": [
+              [
+                -5,
+                -2
+              ]
+            ],
+            "officialText": "Notable Passive Skills in Radius also grant #% increased Slowing Potency of Debuffs on You",
+            "sourceText": "Notable Passive Skills in Radius also grant #% reduced Slowing Potency of Debuffs on You",
+            "negate": true
+          }
+        ]
+      },
+      "reason": "失落珠宝。核对编年史词缀名、位置、等级、完整数值区间和 PoB2 ModJewel.lua 的逐行 tradeHashes，确认降低使用官方提高词条的负值上限。",
+      "evidence": [
+        "https://poe2db.tw/us/hover?s=LZ4ujEwczH6dppHQ47uquKNvSSwj%2Fe3O%2FwXAb0TPaKLGLOSiJubtw%3D%3D",
+        "PoB2/PoE2/Data/ModJewel.lua#JewelRadiusSlowEffectOnSelf",
+        "https://www.pathofexile.com/api/trade2/data/stats#explicit.stat_2580617872"
+      ]
     }
   },
   "gems": {
@@ -74564,6 +74652,96 @@
         },
         "sourceHash": "a332d711a3019ca47db2ae8a31c37f177761d7d7de32a9b2ca753cd0372f639a"
       }
+    }
+  },
+  "baseImplicitTranslations": {
+    "+2 Prefix Modifiers allowed": {
+      "tw": "允許+2條前綴",
+      "cn": "允许的前缀 +2"
+    },
+    "-2 Suffix Modifiers allowed": {
+      "tw": "允許-2條後綴",
+      "cn": "允许的后缀 -2"
+    },
+    "-2 Prefix Modifiers allowed": {
+      "tw": "允許-2條前綴",
+      "cn": "允许的前缀 -2"
+    },
+    "+2 Suffix Modifiers allowed": {
+      "tw": "允許+2條後綴",
+      "cn": "允许的后缀 +2"
+    },
+    "Has +3 to Evasion Rating per 2 player levels": {
+      "tw": "每2玩家等級+3閃避值",
+      "cn": "每有 2 级玩家等级，+3 闪避值"
+    },
+    "Has +1 to maximum Energy Shield per 2 player levels": {
+      "tw": "每2玩家等級+1最大能量護盾",
+      "cn": "每有 2 级玩家等级，+1 能量护盾上限"
+    },
+    "Used when you become Cursed": {
+      "tw": "當你被詛咒時使用",
+      "cn": "被诅咒时自动使用"
+    },
+    "50% reduced Projectile Range": {
+      "tw": "減少50%投射物範圍",
+      "cn": "投射物射程降低 50%"
+    },
+    "Ambushing Hits with this Weapon inflict Corrupted Blood on Hit equal to (21-37)% of Damage dealt": {
+      "tw": "以此武器造成的伏擊擊中會於擊中時施加等同於(21-37)%造成傷害的腐化之血",
+      "cn": "伏击使用此武器击中会在击中时施加等同于所造成伤害 (21-37)% 的腐化之血"
+    },
+    "Ambushing Hits with this weapon inflict Bleeding": {
+      "tw": "以此武器造成的伏擊擊中會施加流血",
+      "cn": "伏击使用该武器击中时，施加流血"
+    },
+    "Projectile Attacks Chain an additional time": {
+      "tw": "投射物攻擊會額外連鎖一次",
+      "cn": "投射物攻击额外连锁一次"
+    },
+    "Unblockable": {
+      "tw": "無法被格擋",
+      "cn": "无法被格挡"
+    },
+    "10% increased Damage taken": {
+      "tw": "增加10%承受傷害",
+      "cn": "承受伤害提高 10%"
+    },
+    "Has no Accuracy Penalty from Range": {
+      "tw": "遠程無命中懲罰",
+      "cn": "没有远距离命中惩罚"
+    },
+    "40% chance to Daze on Hit": {
+      "tw": "擊中時有40%機率造成目眩",
+      "cn": "击中时有 40% 的几率使目标恍惚"
+    },
+    "Has 3 Sockets": {
+      "tw": "有3個插槽",
+      "cn": "有 3 个插槽"
+    },
+    "Ready Stance has 25% less Movement Speed Penalty": {
+      "tw": "準備姿態擁有25%更少移動速度懲罰",
+      "cn": "预备姿态的移动速度惩罚总降 25%"
+    },
+    "Gains 1 to 2 Added Chaos damage per Rage": {
+      "tw": "每1盛怒獲得1至2附加混沌傷害",
+      "cn": "每有一点怒火，获得 1 到 2 附加混沌伤害"
+    },
+    "Warcries Empower an additional Attack": {
+      "tw": "戰吼賦能額外1次攻擊",
+      "cn": "战吼额外被强化 1 次攻击"
+    },
+    "Intimidate enemies in your Presence on kill": {
+      "tw": "擊殺時威嚇處於你存在範圍中的敵人",
+      "cn": "击败敌人时，威吓在场的敌人"
+    },
+    "(20-50)% chance to Daze on Hit": {
+      "tw": "擊中時有(20-50)%機率造成目眩",
+      "cn": "击中时有 (20-50)% 的几率使目标恍惚"
+    },
+    "You can apply an additional Curse": {
+      "tw": "你可以施加1個額外的詛咒",
+      "cn": "你能施加一个额外诅咒"
     }
   }
 }

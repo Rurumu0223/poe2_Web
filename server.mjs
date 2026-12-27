@@ -40,6 +40,8 @@ import { isPoeNinjaUrl, poeNinjaCharacter } from './dist/poe-ninja-character.js'
 import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
 import { assessCampaignRewards, campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
 import { cmpSemver } from './semver.mjs';
+import { createGameItemHistory } from './game-item-history.mjs';
+import { parseGameItemClipboard } from './game-item-import.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -141,9 +143,15 @@ const port = Number(process.env.POB_GUIDE_PORT || 4387);
 const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
+const nativeCaptureEnabled = isDesktopHost && process.env.POE2_NATIVE_CAPTURE === '1';
+const gameItemHistory = createGameItemHistory({
+  filePath: join(dataRoot, '.game-item-history.json'),
+  reparse: text => parseGameItemClipboard(text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir }),
+});
 const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
   .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
-    'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js')
+    'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
+    'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -178,6 +186,7 @@ const staticFiles = new Map([
   ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
   ['/upgrade-planner-ui.js', ['dist', 'upgrade-planner-ui.js', 'text/javascript; charset=utf-8']],
   ['/craft-planner-ui.js', ['dist', 'craft-planner-ui.js', 'text/javascript; charset=utf-8']],
+  ['/game-item-history.js', ['dist', 'game-item-history.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -851,6 +860,38 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && url.pathname === '/api/status') {
       return sendJson(response, 200, await status());
+    }
+    if (request.method === 'GET' && url.pathname === '/api/game-items/status') {
+      return sendJson(response, 200, { nativeCapture: nativeCaptureEnabled });
+    }
+    if (request.method === 'GET' && url.pathname === '/api/game-items/history') {
+      return sendJson(response, 200, { items: await gameItemHistory.list() });
+    }
+    if (request.method === 'DELETE' && url.pathname === '/api/game-items/history') {
+      return sendJson(response, 200, await gameItemHistory.clear());
+    }
+    const gameItemHistoryMatch = url.pathname.match(/^\/api\/game-items\/history\/([^/]+)$/);
+    if (request.method === 'DELETE' && gameItemHistoryMatch) {
+      const id = decodeURIComponent(gameItemHistoryMatch[1]);
+      if (!id || id.length > 160) throw new HttpError(400, '装备历史编号无效。');
+      return sendJson(response, 200, await gameItemHistory.remove(id));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/game-items/import') {
+      const input = await readRequest(request);
+      if (typeof input?.text !== 'string') throw new HttpError(400, '请提供游戏复制的装备文本。');
+      const parsed = parseGameItemClipboard(input.text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir });
+      const record = await gameItemHistory.add({ ...parsed, source: 'manual' });
+      return sendJson(response, 201, record);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/game-items/capture') {
+      if (!nativeCaptureEnabled || request.headers['x-server-token'] !== shutdownToken) {
+        throw new HttpError(403, '桌面剪贴板捕获未获授权。');
+      }
+      const input = await readRequest(request);
+      if (typeof input?.text !== 'string') throw new HttpError(400, '请提供游戏复制的装备文本。');
+      const parsed = parseGameItemClipboard(input.text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir });
+      const record = await gameItemHistory.add({ ...parsed, source: 'game-clipboard' });
+      return sendJson(response, 201, record);
     }
     if (request.method === 'GET' && url.pathname === '/api/encyclopedia') {
       const ctx = { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir };

@@ -18,8 +18,17 @@ export const legacies = [
 ];
 
 const legacyNames = new Map(legacies.map(([, en, cn, tw]) => ['Legacy of ' + en, { cn: cn + '之遗', tw: tw + '之遺' }]));
+const legacyReverseNames = new Map();
+for (const [, en, cn, tw] of legacies) {
+  const canonical = 'Legacy of ' + en;
+  legacyReverseNames.set(cn + '之遗', canonical);
+  legacyReverseNames.set(tw + '之遺', canonical);
+}
 export function translateLegacyLine(line, lang) {
   return legacyNames.get(line)?.[lang] ?? null;
+}
+export function reverseLegacyLine(line) {
+  return legacyReverseNames.get(String(line ?? '').trim()) ?? null;
 }
 
 // PoB may split a jewel effect into rows. Keep each row's roll and condition

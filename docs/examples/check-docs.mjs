@@ -30,17 +30,17 @@ console.log(pages.length, 'pages,', links.size, 'distinct local link targets');
 
 // Compare the explicit local HTTP routes in server.mjs with the endpoint table.
 const server = read('server.mjs');
-const expected = [...server.matchAll(/request\.method === '(GET|POST)' && url\.pathname === '(\/api\/[^']+)'/g)]
+const expected = [...server.matchAll(/request\.method === '(GET|POST|DELETE)' && url\.pathname === '(\/api\/[^']+)'/g)]
   .map(([, method, route]) => method + ' ' + route);
 for (const [, name, matcher] of server.matchAll(/const (\w+) = url\.pathname\.match\(\/\^(.+?)\$\/i?\)/g)) {
-  const method = server.match(new RegExp("request\\.method === '(GET|POST)' && " + name + "\\b"))?.[1];
+  const method = server.match(new RegExp("request\\.method === '(GET|POST|DELETE)' && " + name + "\\b"))?.[1];
   assert.ok(method, 'Check method for ' + name);
-  const route = matcher.replaceAll('\\/', '/').replace(/\(ana_[^)]+\)/, ':id');
+  const route = matcher.replaceAll('\\/', '/').replace(/\/\([^)]+\)$/, '/:id').replace(/\(ana_[^)]+\)/, ':id');
   expected.push(method + ' ' + route);
 }
 assert.ok(server.includes("request.method === 'POST' && url.pathname.startsWith('/api/crafting/')"));
 expected.push(...CRAFT_OPERATIONS.map(operation => 'POST /api/crafting/' + operation));
-const documented = [...read('docs/interfaces.md').matchAll(/^\| `((?:GET|POST) \/api\/[^`]+)` \|/gm)]
+const documented = [...read('docs/interfaces.md').matchAll(/^\| `((?:GET|POST|DELETE) \/api\/[^`]+)` \|/gm)]
   .map(match => match[1]);
 assert.deepEqual(documented.sort(), expected.sort(), 'Route table differs from server.mjs');
 console.log(expected.length, 'documented routes');

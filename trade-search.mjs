@@ -1007,6 +1007,8 @@ function matchAffixToTradeStats(db, affix, categoryId, rules) {
       domain: hit.domain,
       officialTexts: hit.texts,
       actualValues,
+      upperBound: ['explicit.stat_1427421137', 'fractured.stat_1427421137'].includes(hit.id)
+        && hit.texts.en === 'Enemies in your Storms have #% to all Elemental Resistances' && actualValues[0] < 0,
       candidates: [{ id: hit.id, domain: hit.domain, texts: hit.texts, isLocal: hit.isLocal }],
       reason: null,
     };
@@ -1076,7 +1078,7 @@ function classifyTradeRowGroup(row, ladder, isUnique) {
   if (isUnique) {
     return 'unique';
   }
-  if (row?.matchMethod === 'affix-total' && ladder?.additionalAffixMax) return 'other';
+  if (row?.matchMethod === 'affix-total' && (ladder?.hasBothSides || ladder?.additionalAffixMax)) return 'other';
   if (ladder?.poolChecked && ladder?.available && (ladder.affixType === 'prefix' || ladder.affixType === 'suffix')) {
     return ladder.affixType;
   }
@@ -1240,6 +1242,8 @@ function buildRowTierLadder(row, target, ctx = {}) {
       category: target?.category || null,
       enText,
       domain: row?.domain || 'explicit',
+      revealedNormal: row?.domain === 'desecrated' && row.origin?.kind === 'desecrated'
+        && linked?.affixLinks?.[row.affixLinkKey]?.domain === 'explicit',
       affixType: ['affix-id', 'affix-side'].includes(row.matchMethod) ? row.affixType : null,
       linkedParts: linked?.affixPartsByStat.get(row.statId),
       knownAffixes: linked?.affixLinks,
@@ -1301,6 +1305,10 @@ export function evaluateTradeStats(spec, ctx = {}) {
     maxAffixPerSide: getMaxAffixPerSide(category, rules),
     stats,
   };
+}
+
+export function listTradeUniques(ctx) {
+  return loadUniquesIndex(ctx).uniques;
 }
 
 export function searchTradeUniques(ctx, { query = '', category = null, limit = 20 } = {}) {
@@ -1518,7 +1526,6 @@ export function buildTradeDraftFromItem(item, {
     if (affix.unresolvedRoll) matched = { ...matched, actualValues: [], reason: '只有词缀范围，未提供实际数值，请手动确认筛选条件。' };
     const multiNonRange = matched.actualValues.length > 1 && !isDamageRangeLine(lineText);
     const rawMin = suggestInitialMin(matched.actualValues, lineText);
-    const min = rawMin != null && ratio !== 1 && matched.domain !== 'skill' ? Math.floor(rawMin * ratio) : rawMin;
     const isRune = (affix.tagKeys ?? []).includes('rune') || affix.affixType === 'rune';
     // When a single line has multiple non-range numbers and Trade2 numeric semantics cannot be inferred, prompt user explicitly instead of guessing
     let matchStatus = matched.matchStatus;
@@ -1546,6 +1553,7 @@ export function buildTradeDraftFromItem(item, {
       affixType: affix.affixType ?? affix._group,
       isHybridPart: isHybridPart || undefined,
       hybridGroupId: hybridGroupId || undefined,
+      upperBound: Boolean(matched.upperBound) || undefined,
       originUnique: isUnique ? uniqueName : null,
       defaultOnUnique: isUnique && !db.uniqueEffects.verified.has(matched.statId),
       tagKeys: Array.isArray(affix.tagKeys) ? affix.tagKeys : [],
@@ -1563,8 +1571,8 @@ export function buildTradeDraftFromItem(item, {
       reason,
       candidates: matched.candidates,
       actualValues: matched.actualValues,
-      min: matched.upperBound ? null : min,
-      max: matched.upperBound && rawMin != null ? Math.ceil(rawMin * ratio) : null,
+      min: null,
+      max: null,
       weight: 1,
       groupRole: 'main',
       textByLang: db.uniqueEffects.verified.has(matched.statId) ? db.byId.get(matched.statId).displayTexts : displayByLang,
@@ -1572,7 +1580,21 @@ export function buildTradeDraftFromItem(item, {
     };
     const tierLadder = buildRowTierLadder(baseRow, target, ctx);
     const group = classifyTradeRowGroup(baseRow, tierLadder, isUnique);
-    return { ...baseRow, group, tierLadder };
+    const isFixedRoll = Boolean(
+      rawMin != null
+      && tierLadder?.poolChecked && tierLadder?.available
+      && Number.isFinite(tierLadder.minRoll)
+      && tierLadder.minRoll === tierLadder.maxRoll
+      && rawMin === tierLadder.minRoll,
+    );
+    const shouldRelax = rawMin != null && ratio !== 1 && matched.domain !== 'skill' && !isFixedRoll;
+    const min = matched.upperBound
+      ? null
+      : (shouldRelax ? (rawMin < 0 ? Math.floor(rawMin / ratio) : Math.floor(rawMin * ratio)) : rawMin);
+    const max = matched.upperBound && rawMin != null
+      ? (shouldRelax ? (rawMin < 0 ? Math.ceil(rawMin * ratio) : Math.ceil(rawMin / ratio)) : rawMin)
+      : null;
+    return { ...baseRow, min, max, group, tierLadder };
   };
 
   const stats = [];
@@ -1791,7 +1813,7 @@ export function buildTradeDraftFromPassive(node, {
   }
   const belongsToThisNode = (id) => {
     if (typeof id !== 'string') return false;
-    const direct = id.match(/^(?:enchant|explicit|fractured)\.stat_(?:2954116742|2422708892)\|(\d+)$/);
+    const direct = id.match(/^(?:enchant|explicit|fractured|crafted)\.stat_(?:2954116742|2422708892)\|(\d+)$/);
     if (direct) {
       if (!hasValidNodeId) return false;
       if (direct[1] === String(nodeId)) return true;
@@ -1817,6 +1839,7 @@ export function buildTradeDraftFromPassive(node, {
   const enchantAnoint = optionIds.find(id => id.startsWith('enchant.stat_2954116742|'));
   const explicitAnoint = optionIds.find(id => id.startsWith('explicit.stat_2954116742|'));
   const fracturedAnoint = optionIds.find(id => id.startsWith('fractured.stat_2954116742|'));
+  const craftedAnoint = optionIds.find(id => id.startsWith('crafted.stat_2954116742|'));
   const fromNothingId = optionIds.find(id => id.startsWith('explicit.stat_2422708892|'));
   const keystoneGrantId = optionIds.find(id => id.startsWith('explicit.stat_3831171903|'));
 
@@ -1827,6 +1850,7 @@ export function buildTradeDraftFromPassive(node, {
     else if (explicitAnoint) resolvedMode = 'megalomaniac';
     else if (keystoneGrantId) resolvedMode = 'keystone_item';
     else if (fracturedAnoint) resolvedMode = 'fractured';
+    else if (craftedAnoint) resolvedMode = 'crafted';
   }
 
   let statId = null;
@@ -1855,6 +1879,9 @@ export function buildTradeDraftFromPassive(node, {
   } else if (resolvedMode === 'fractured' && fracturedAnoint) {
     statId = fracturedAnoint;
     category = '';
+  } else if (resolvedMode === 'crafted' && craftedAnoint) {
+    statId = craftedAnoint;
+    category = '';
   }
 
   if (!statId) {
@@ -1869,9 +1896,9 @@ export function buildTradeDraftFromPassive(node, {
   const names = {
     en: isUnique ? uniqueName : `${nodeName} (${resolvedMode === 'anoint' ? 'Anoint Amulet' : 'Passive'})`,
     tw: isUnique ? (resolvedMode === 'from_nothing' ? '無中生有' : '妄想症')
-      : ({ anoint: '塗油項鍊', fractured: '破裂天賦', keystone_item: '核心天賦' })[resolvedMode] + ' · ' + (node?.names?.tw || nodeName),
+      : ({ anoint: '塗油項鍊', fractured: '破裂天賦', crafted: '工藝天賦', keystone_item: '核心天賦' })[resolvedMode] + ' · ' + (node?.names?.tw || nodeName),
     cn: isUnique ? (resolvedMode === 'from_nothing' ? '无中生有' : '妄想症')
-      : ({ anoint: '涂油项链', fractured: '破裂天赋', keystone_item: '核心天赋' })[resolvedMode] + ' · ' + (node?.names?.cn || nodeName),
+      : ({ anoint: '涂油项链', fractured: '破裂天赋', crafted: '工艺天赋', keystone_item: '核心天赋' })[resolvedMode] + ' · ' + (node?.names?.cn || nodeName),
   };
 
   return {
@@ -2363,29 +2390,119 @@ function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
 
 // Trade2 exposes one total, even when two independently chosen affixes
 // contribute to it. Preserve the original rows for side capacity and tier checks.
-function combineRequiredSides(stats, target, ctx) {
+function combineRequiredSides(stats, target, ctx, { groupError = null, lang = 'cn' } = {}) {
+  const blockedKeys = new Set();
   const byId = new Map();
   for (const stat of stats) {
     if (stat.effectiveGroup !== 'and' || stat.domain !== 'explicit') continue;
     if (!byId.has(stat.id)) byId.set(stat.id, []);
     byId.get(stat.id).push(stat);
   }
+  const sideLabel = (group) => ({
+    prefix: { cn: '前缀', tw: '前綴', en: 'Prefix' },
+    suffix: { cn: '后缀', tw: '後綴', en: 'Suffix' },
+  }[group]?.[lang] || group);
+  const formatBound = (row) => {
+    const parts = [];
+    if (Number.isFinite(row.min)) parts.push(`>= ${row.min}`);
+    if (Number.isFinite(row.max)) parts.push(`<= ${row.max}`);
+    return parts.join(' & ');
+  };
+  const formatPool = (min, max) => (min === max ? String(min) : `${min}–${max}`);
+
   for (const rows of byId.values()) {
     if (rows.length !== 2 || !rows.every(r => r.sideLadder) || rows[0].group === rows[1].group) continue;
     const [first, second] = rows[1].hybridGroupId ? [rows[1], rows[0]] : rows;
     const total = buildRowTierLadder({ statId: first.id, domain: first.domain }, target, ctx);
-    if (!total.additionalAffixMax) continue;
+    if (!total.hasBothSides && !total.additionalAffixMax) continue;
+
+    const intersect = (row) => {
+      const poolMin = row.sideLadder.minRoll;
+      const poolMax = row.sideLadder.maxRoll;
+      const userMin = Number.isFinite(row.min) ? row.min : -Infinity;
+      const userMax = Number.isFinite(row.max) ? row.max : Infinity;
+      if (Number.isFinite(poolMin) && Number.isFinite(poolMax)) {
+        const effMin = Math.max(userMin, poolMin);
+        const effMax = Math.min(userMax, poolMax);
+        return { min: effMin, max: effMax, poolMin, poolMax, empty: effMin > effMax };
+      }
+      return {
+        min: Number.isFinite(row.min) ? row.min : poolMin,
+        max: Number.isFinite(row.max) ? row.max : poolMax,
+        poolMin,
+        poolMax,
+        empty: Number.isFinite(row.min) && Number.isFinite(row.max) && row.min > row.max,
+      };
+    };
+
+    const effFirst = intersect(first);
+    const effSecond = intersect(second);
+    if (effFirst.empty || effSecond.empty) {
+      blockedKeys.add(`${first.id}\0${first.option ?? ''}`);
+      if (groupError) {
+        const label = first.texts?.[lang] || first.texts?.en || first.id;
+        for (const [row, eff] of [[first, effFirst], [second, effSecond]]) {
+          if (!eff.empty) continue;
+          const side = sideLabel(row.group);
+          const reqStr = formatBound(row);
+          const reason = Number.isFinite(eff.poolMin) && Number.isFinite(eff.poolMax)
+            ? {
+                cn: `${side}条件无法满足：当前底材可达范围为 ${formatPool(eff.poolMin, eff.poolMax)}，要求 ${reqStr}。`,
+                tw: `${side}條件無法滿足：目前底材可達範圍為 ${formatPool(eff.poolMin, eff.poolMax)}，要求 ${reqStr}。`,
+                en: `${side} bound is unattainable: reachable pool range is ${formatPool(eff.poolMin, eff.poolMax)}, requested ${reqStr}.`,
+              }[lang]
+            : {
+                cn: `${side}条件数值冲突：要求 ${reqStr}。`,
+                tw: `${side}條件數值衝突：要求 ${reqStr}。`,
+                en: `${side} bounds conflict: requested ${reqStr}.`,
+              }[lang];
+          groupError(label, reason);
+        }
+      }
+      continue;
+    }
+
     const value = {};
-    for (const bound of ['min', 'max']) {
-      if (first[bound] == null && second[bound] == null) continue;
-      const a = first[bound] ?? first.sideLadder[bound + 'Roll'];
-      const b = second[bound] ?? second.sideLadder[bound + 'Roll'];
-      if (Number.isFinite(a) && Number.isFinite(b)) value[bound] = Number((a + b).toFixed(4));
+    if (first.min != null || second.min != null) {
+      if (Number.isFinite(effFirst.min) && Number.isFinite(effSecond.min)) {
+        value.min = Number((effFirst.min + effSecond.min).toFixed(4));
+      }
+    }
+    if (first.max != null || second.max != null) {
+      if (Number.isFinite(effFirst.max) && Number.isFinite(effSecond.max)) {
+        value.max = Number((effFirst.max + effSecond.max).toFixed(4));
+      }
     }
     first.min = value.min ?? null;
     first.max = value.max ?? null;
     first.filterObj = { id: first.id, ...(Object.keys(value).length ? { value } : {}) };
     stats.splice(stats.indexOf(second), 1);
+  }
+  return blockedKeys;
+}
+
+function checkRequiredStatConflicts(stats, groupError, lang, skipKeys = null) {
+  const byKey = new Map();
+  for (const stat of stats) {
+    if (stat.effectiveGroup !== 'and') continue;
+    const key = `${stat.id}\0${stat.option ?? ''}`;
+    if (skipKeys?.has(key)) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(stat);
+  }
+  for (const rows of byKey.values()) {
+    const mins = rows.map(r => (Number.isFinite(r.min) ? r.min : -Infinity));
+    const maxs = rows.map(r => (Number.isFinite(r.max) ? r.max : Infinity));
+    const maxMin = Math.max(...mins);
+    const minMax = Math.min(...maxs);
+    if (Number.isFinite(maxMin) && Number.isFinite(minMax) && maxMin > minMax) {
+      const label = rows[0].texts?.[lang] || rows[0].texts?.en || rows[0].id;
+      groupError(label, {
+        cn: `必选条件数值冲突：要求 >= ${maxMin} 且 <= ${minMax}，无法同时满足。`,
+        tw: `必選條件數值衝突：要求 >= ${maxMin} 且 <= ${minMax}，無法同時滿足。`,
+        en: `Conflicting required bounds: >= ${maxMin} and <= ${minMax} cannot both be satisfied.`,
+      }[lang]);
+    }
   }
 }
 
@@ -2609,7 +2726,8 @@ export function compileTradeLink(spec, ctx = {}) {
     });
   }
 
-  if (!target.isUnique) combineRequiredSides(appliedStats, target, ctx);
+  const blockedSideKeys = !target.isUnique ? combineRequiredSides(appliedStats, target, ctx, { groupError, lang }) : null;
+  checkRequiredStatConflicts(appliedStats, groupError, lang, blockedSideKeys);
   const enabledPrefixCount = enabledPrefixKeys.size;
   let excessCountOptions = 0;
   for (const { group, and, count } of effectChoices.values()) {

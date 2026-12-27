@@ -4835,10 +4835,12 @@ export function setupCraftPlannerUI({ $, api, make, getLang, getBuild, getRefere
     if (statusFlags.childNodes.length) head.append(statusFlags);
     frag.append(head);
 
+    const hasGrantedSkillInImplicits = (item.implicits || []).some(m => /^Grants Skill:/i.test(String(m?.text || '').trim()));
     const propLines = (item.properties || []).filter(line => {
       const trimmed = String(line || '').trim();
       if (/^(?:Item Level|Quality):/i.test(trimmed)) return false;
       if (item.sockets && /^Sockets:/i.test(trimmed)) return false;
+      if (hasGrantedSkillInImplicits && /^(?:Granted Skill|Grants Skill):/i.test(trimmed)) return false;
       return true;
     });
     const runeList = Array.isArray(item.runes) ? item.runes.filter(Boolean) : [];

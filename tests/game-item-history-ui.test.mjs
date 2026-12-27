@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setupGameItemHistory } from '../dist/game-item-history.js';
+
+class FakeElement {
+  constructor(tag, className = '', text = '') {
+    this.tagName = tag;
+    this.className = className;
+    this.textContent = text;
+    this.children = [];
+    this.listeners = new Map();
+    this.attributes = {};
+    this.dataset = {};
+    this.classList = {
+      add: (...names) => {
+        for (const name of names) {
+          if (!this.className.split(/\s+/).includes(name)) {
+            this.className = `${this.className} ${name}`.trim();
+          }
+        }
+      },
+      contains: name => this.className.split(/\s+/).includes(name),
+    };
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = [...nodes]; }
+  addEventListener(name, callback) { this.listeners.set(name, callback); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  dispatch(name) { return this.listeners.get(name)?.({ stopPropagation() {} }); }
+}
+
+const find = (node, predicate) => {
+  if (predicate(node)) return node;
+  for (const child of node.children) {
+    const match = find(child, predicate);
+    if (match) return match;
+  }
+  return null;
+};
+
+const findAll = (node, predicate, out = []) => {
+  if (predicate(node)) out.push(node);
+  for (const child of node.children) findAll(child, predicate, out);
+  return out;
+};
+
+test('history item cards open the existing trade and crafting flows with the parsed snapshot', async () => {
+  const page = new FakeElement('section');
+  const badge = new FakeElement('span');
+  const item = { title: 'Doom Loop', baseName: 'Iron Ring', rarity: 'RARE', itemLevel: 82, affixData: { groups: { prefixes: [], suffixes: [], implicits: [], others: [] } } };
+  let traded;
+  let crafted;
+  const api = async path => path === '/api/game-items/history' ? { items: [{ id: 'record-1', capturedAt: new Date().toISOString(), item, warnings: [], rawText: 'copied text' }] } : { nativeCapture: false };
+  const controller = setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : id === 'nav-game-item-count' ? badge : null,
+    make: (tag, className, content) => new FakeElement(tag, className, content ?? ''),
+    api,
+    getLang: () => 'cn',
+    onTrade: value => { traded = value; },
+    onCraft: value => { crafted = value; },
+    onNotice() {},
+  });
+  controller.setVisible(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  controller.setVisible(false);
+  assert.equal(badge.textContent, '1');
+
+  const tradeButton = find(page, node => node.tagName === 'button' && node.textContent === '市集搜索');
+  const craftButton = find(page, node => node.tagName === 'button' && node.textContent === '通货制作');
+  assert.ok(tradeButton);
+  assert.ok(craftButton);
+  tradeButton.dispatch('click');
+  craftButton.dispatch('click');
+  assert.equal(traded, item);
+  assert.equal(crafted, item);
+});
+
+test('compact card renders rich affix badges, tiers, ranges, localized specs and EN hover-copy metadata', async () => {
+  const page = new FakeElement('section');
+  const badge = new FakeElement('span');
+  const dbLinks = [];
+  const item = {
+    title: '遺忘 靈曲',
+    names: { en: 'Oblivion Gnarl', tw: '遺忘 靈曲', cn: '遗忘 灵曲' },
+    baseName: 'Paralysing Staff',
+    bases: { en: 'Paralysing Staff', tw: '麻木長杖', cn: '麻痹长杖' },
+    rarity: 'RARE',
+    itemLevel: 81,
+    quality: 20,
+    sockets: 'Sockets: S S',
+    fractured: true,
+    properties: [
+      'Quality: +20% (augmented)',
+      'Requirements: 等級 64, 62 (augmented) 智慧',
+      'Sockets: S S',
+      'Item Level: 81',
+      'Granted Skill: 等級 17 超能新星',
+    ],
+    affixData: {
+      fractured: true,
+      dbUrls: { tw: 'https://poe2db.tw/tw/Staves#ModifiersCalc', cn: 'https://poe2db.tw/cn/Staves#ModifiersCalc', en: 'https://poe2db.tw/us/Staves#ModifiersCalc' },
+      groups: {
+        implicits: [
+          {
+            text: '50% increased Spell Damage',
+            lines: ['50% increased Spell Damage'],
+            linesByLang: { tw: ['增加50%法術傷害'], cn: ['法术伤害提高 50%'], en: ['50% increased Spell Damage'] },
+            tagKeys: ['rune'],
+            tags: ['符文'],
+            tagsByLang: { tw: ['符文'], cn: ['符文'], en: ['Rune'] },
+            origin: { kind: 'rune', evidence: 'socket', names: { en: 'Greater Iron Rune', tw: '高階鍛鐵符文', cn: '高级钢铁符文' } },
+          },
+          {
+            text: 'Grants Skill: Level 17 Enervating Nova',
+            lines: ['Grants Skill: Level 17 Enervating Nova'],
+            linesByLang: { tw: ['賦予技能: 等級 17 超能新星'], cn: ['赋予技能: 等级 17 超能新星'], en: ['Grants Skill: Level 17 Enervating Nova'] },
+            tagKeys: ['implicit'],
+            tags: ['基底'],
+            tagsByLang: { tw: ['基底'], cn: ['基底'], en: ['Implicit'] },
+          },
+        ],
+        prefixes: [
+          {
+            text: '+4 to Level of all Spell Skills',
+            lines: ['+4 to Level of all Spell Skills'],
+            linesByLang: { tw: ['+4全部法術技能等級'], cn: ['所有法术技能等级 +4'], en: ['+4 to Level of all Spell Skills'] },
+            tier: 1, tierCount: 4, ilvlReq: 78, rangeText: '4', families: ['IncreaseSocketedGemLevel'],
+            sourceFlags: ['fractured'], tagKeys: ['fractured'], tags: ['破裂'], tagsByLang: { tw: ['破裂'], cn: ['破裂'], en: ['Fractured'] },
+          },
+          {
+            text: 'Gain 60% of Damage as Extra Cold Damage',
+            lines: ['Gain 60% of Damage as Extra Cold Damage'],
+            linesByLang: { tw: ['獲得等同於傷害60%的額外冰冷傷害'], cn: ['获得等同于60%伤害的额外冰霜伤害'], en: ['Gain 60% of Damage as Extra Cold Damage'] },
+            tier: 1, tierCount: 6, ilvlReq: 80, rangeText: '55–60', rollPct: 100, families: ['ColdDamage'],
+            sourceFlags: ['desecrated'], tagKeys: ['desecrated'], tags: ['褻瀆'], tagsByLang: { tw: ['褻瀆'], cn: ['亵渎'], en: ['Desecrated'] },
+          },
+        ],
+        suffixes: [
+          {
+            text: 'Gain 15% of Elemental Damage as Extra Cold Damage / 40% increased Cast Speed',
+            lines: ['Gain 15% of Elemental Damage as Extra Cold Damage', '40% increased Cast Speed'],
+            linesByLang: { tw: ['獲得等同於15%元素傷害的額外冰冷傷害', '增加40%施法速度'], en: ['Gain 15% of Elemental Damage as Extra Cold Damage', '40% increased Cast Speed'] },
+            ilvlReq: 65, rangeText: '11–16 / 39–47', families: ['IncreasedCastSpeed'],
+            tagKeys: ['alloy'], tags: ['合金'], tagsByLang: { tw: ['合金'], cn: ['合金'], en: ['Alloy'] },
+            origin: { kind: 'alloy', evidence: 'inferred', names: { en: 'Transcendent Alloy', tw: '超凡合金', cn: '超凡合金' } },
+          },
+        ],
+        others: [],
+      },
+    },
+  };
+  let removedId = null;
+  const api = async (path, opts) => {
+    if (opts?.method === 'DELETE' && path.includes('/history/')) {
+      removedId = decodeURIComponent(path.split('/').at(-1));
+      return { removed: true, count: 0 };
+    }
+    return path === '/api/game-items/history'
+      ? { items: [{ id: 'rec-staff', parserVersion: 4, capturedAt: '2026-12-26T01:34:03.000Z', item, warnings: [], rawText: 'raw' }] }
+      : { nativeCapture: true };
+  };
+  const controller = setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : id === 'nav-game-item-count' ? badge : null,
+    make: (tag, className, content) => new FakeElement(tag, className, content ?? ''),
+    makeDbLink: (url, label) => { dbLinks.push({ url, label }); return new FakeElement('a', 'db-link', ''); },
+    api,
+    getLang: () => 'tw',
+    onNotice() {},
+  });
+  controller.setVisible(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  controller.setVisible(false);
+
+  const card = find(page, n => n.classList.contains('game-item-card'));
+  assert.equal(card?.dataset.rarity, 'rare');
+  const specTexts = findAll(card, n => n.classList.contains('game-item-spec')).map(n => n.textContent);
+  assert.ok(specTexts.includes('物等 81'));
+  assert.ok(specTexts.includes('前 2 · 後 1'));
+  assert.ok(specTexts.includes('Q20%'));
+  assert.ok(specTexts.includes('插槽 S S'));
+  assert.ok(specTexts.some(s => s.startsWith('需求 等級 64, 62 智慧')));
+  assert.ok(!specTexts.some(s => /Quality:|Granted Skill:|Item Level:|Requirements:/i.test(s)));
+
+  const impHeading = find(card, n => n.classList.contains('game-item-mod-group-title'));
+  assert.equal(impHeading?.textContent, '基底與符文 (2)');
+  const tagTexts = findAll(card, n => n.classList.contains('affix-tag')).map(n => n.textContent);
+  assert.ok(tagTexts.includes('高階鍛鐵符文'));
+  assert.ok(tagTexts.includes('基底'));
+  assert.ok(tagTexts.includes('破裂'));
+  assert.ok(tagTexts.includes('褻瀆'));
+  assert.ok(tagTexts.includes('可能來自超凡合金'));
+
+  const modRows = findAll(card, n => n.classList.contains('game-item-mod'));
+  assert.ok(modRows.some(m => m.classList.contains('is-fractured')));
+  assert.ok(modRows.some(m => m.classList.contains('is-desecrated')));
+  assert.ok(find(card, n => n.classList.contains('is-max-roll') && n.textContent.includes('滿')));
+  assert.ok(find(card, n => n.classList.contains('affix-level-pill') && n.textContent === 'L78'));
+  assert.ok(find(card, n => n.dataset.enOriginal === 'Gain 60% of Damage as Extra Cold Damage'));
+  assert.ok(dbLinks.length >= 1);
+
+  const removeBtn = find(card, n => n.classList.contains('game-item-remove'));
+  assert.ok(removeBtn);
+  removeBtn.dispatch('click');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(removedId, 'rec-staff');
+});
+
+test('non-craftable Time-Lost jewel card keeps trade enabled and disables craft with tooltip', async () => {
+  const page = new FakeElement('section');
+  const badge = new FakeElement('span');
+  let crafted = null;
+  let traded = null;
+  const item = {
+    title: 'Storm Eye',
+    baseName: 'Time-Lost Sapphire',
+    rarity: 'RARE',
+    itemLevel: 82,
+    craftable: false,
+    affixData: { groups: { prefixes: [], suffixes: [], implicits: [], others: [] } },
+  };
+  const api = async path => path === '/api/game-items/history'
+    ? { items: [{ id: 'rec-tl', parserVersion: 7, capturedAt: new Date().toISOString(), item, warnings: [], rawText: 'raw' }] }
+    : { nativeCapture: true };
+  const controller = setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : id === 'nav-game-item-count' ? badge : null,
+    make: (tag, className, content) => new FakeElement(tag, className, content ?? ''),
+    api,
+    getLang: () => 'cn',
+    onTrade: value => { traded = value; },
+    onCraft: value => { crafted = value; },
+    onNotice() {},
+  });
+  controller.setVisible(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  controller.setVisible(false);
+
+  const tradeButton = find(page, n => n.tagName === 'button' && n.textContent === '市集搜索');
+  const craftButton = find(page, n => n.tagName === 'button' && n.textContent === '通货制作');
+  assert.equal(tradeButton?.disabled, false);
+  assert.equal(craftButton?.disabled, true);
+  assert.match(craftButton?.title ?? '', /暂不支持通货制作/);
+  tradeButton.dispatch('click');
+  craftButton.dispatch('click');
+  assert.equal(traded, item);
+  assert.equal(crafted, null);
+});

@@ -23,6 +23,24 @@ const snapshot = (version, name) => normalizeBuildSnapshot({
 });
 const option = 'enchant.stat_2954116742|44765';
 
+test('new allocation IDs are keyed by tree, English identity and trade domain', () => {
+  for (const [id, name, domains] of [
+    [52880, 'Vampiric Transfusion', ['explicit', 'crafted']],
+    [6681, 'Ancestral Blockade', ['explicit', 'crafted']],
+    [47490, 'For Honour', ['explicit', 'crafted']],
+    [44424, 'For Battle', ['explicit', 'crafted', 'fractured']],
+    [32979, 'Blademaster', ['explicit', 'crafted']],
+    [7128, 'Dangerous Blossom', ['fractured']],
+    [13693, 'Rhythm of Ice', ['fractured']],
+  ]) {
+    for (const domain of domains) {
+      const spec = draft({ treeVersion: '1_0', id, name }, domain === 'explicit' ? 'megalomaniac' : domain);
+      const compiled = compileTradeLink(spec, ctx);
+      assert.deepEqual(compiled.queryPayload.query.stats[0].filters, [{ id: domain + '.stat_2954116742|' + id }]);
+    }
+  }
+});
+
 test('the same ID on two trees cannot leak an option or count as a common passive', () => {
   const bundle = buildAnalysisBundle({ current: snapshot('1_0', 'Momentum'), reference: snapshot('0_5', 'Distracting Presence') });
   const context = getSnapshotHydrationContext(ctx);

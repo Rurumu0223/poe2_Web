@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "rulesVersion": "1.0.0",
-  "gamePatch": "1.0.0",
-  "updatedAt": "2026-12-10T03:30:00Z",
+  "rulesVersion": "1.0.1",
+  "gamePatch": "1.0.1",
+  "updatedAt": "2026-12-25T17:38:11.698Z",
   "description": "PoE2 市集筛选器时效性规则配置（独立于业务引擎，支持 .l10n-cache/trade-rules.json 热更新覆盖）",
   "defaultRealm": "intl",
   "realmAdapters": {
@@ -120,7 +120,8 @@
       "decay",
       "soul",
       "berserking",
-      "rotmother"
+      "rotmother",
+      "bloodmarked"
     ],
     "domainPriorityByTag": {
       "fractured": ["fractured", "explicit"],
