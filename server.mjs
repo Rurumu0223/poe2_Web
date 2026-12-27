@@ -268,7 +268,8 @@ async function executeCli(args, { online = false, text = false, timeout = 45000 
     }
   }
   else env.POB2_OFFLINE = '1';
-  const options = { env, cwd: root, windowsHide: true, timeout, maxBuffer: 4_000_000 };
+  // Long-lived PoB workers inherit this directory. Keep it outside the replaceable overlay.
+  const options = { env, cwd: baseRoot, windowsHide: true, timeout, maxBuffer: 4_000_000 };
   const command = text ? [...args] : [...args, '--json'];
   if (proxy && !args.includes('--proxy')) command.push('--proxy', proxy);
   let output;
@@ -1638,7 +1639,7 @@ function triggerAppReload(overlayDir, version = null) {
         };
         delete nextEnv.POE2_SKIP_APP_OVERLAY;
         const child = spawn(process.execPath, [nextEntry], {
-          cwd: overlayDir,
+          cwd: baseRoot,
           env: nextEnv,
           detached: true,
           stdio: 'ignore',

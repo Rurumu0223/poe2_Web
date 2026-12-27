@@ -2778,7 +2778,7 @@ function renderUpdateProgress(target, job) {
   bar.style.width = percent + '%';
   bar.classList.toggle('is-reloading', job.status === 'reloading');
   bar.classList.toggle('is-error', job.status === 'error');
-  const sizePart = job.receivedBytes > 0
+  const sizePart = job.receivedBytes > 0 && (target !== 'app' || job.phase === 'download')
     ? (job.totalBytes ? ` (${formatBytes(job.receivedBytes)} / ${formatBytes(job.totalBytes)})` : ` (${formatBytes(job.receivedBytes)})`)
     : '';
   msg.textContent = (job.message || '处理中…') + sizePart;

@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { reloadArtIndex } from './art.mjs';
@@ -692,6 +693,123 @@ async function findExtractedRoot(dir, requiredFile) {
   return null;
 }
 
+const isFileBusy = error => ['EBUSY', 'EPERM', 'EACCES'].includes(error?.code);
+
+async function moveAppPath(from, to) {
+  const waits = [60, 150, 300, 500];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      if (!isFileBusy(error) || attempt >= waits.length) throw error;
+      await delay(waits[attempt]);
+    }
+  }
+}
+
+// All moves stay on the data volume. Never recursively remove the running overlay.
+async function activateAppOverlay(dataDir, staged, work) {
+  const overlay = join(dataDir, '.app-update');
+  const previous = join(dataDir, '.app-update-prev');
+  const old = join(work, 'old');
+  const undo = [];
+  const move = async (from, to) => {
+    await moveAppPath(from, to);
+    undo.push([to, from]);
+  };
+  try {
+    const installed = existsSync(overlay);
+    // A failed legacy update may have left an empty overlay and a usable backup.
+    const keepOld = installed && existsSync(join(overlay, 'server.mjs'))
+      && existsSync(join(overlay, 'dist', 'index.html')) && readJsonSafe(join(overlay, 'app-manifest.json'))?.version;
+    if (keepOld && existsSync(previous)) await move(previous, join(work, 'previous'));
+
+    let inPlace = false;
+    if (installed) {
+      try {
+        await move(overlay, old);
+      } catch (error) {
+        if (!isFileBusy(error)) throw error;
+        // Older workers can hold the root as their Windows working directory.
+        // Swap each child in place, leaving the version marker until last.
+        inPlace = true;
+        await mkdir(old);
+        const before = new Set(await readdir(overlay));
+        const after = new Set(await readdir(staged));
+        const names = new Set([...before, ...after]);
+        for (const name of ['server.mjs', 'app-manifest.json']) {
+          names.delete(name);
+          names.add(name);
+        }
+        for (const name of names) {
+          if (before.has(name)) await move(join(overlay, name), join(old, name));
+          if (after.has(name)) await move(join(staged, name), join(overlay, name));
+        }
+      }
+    }
+    if (!inPlace) await move(staged, overlay);
+    if (keepOld) await move(old, previous);
+    return overlay;
+  } catch (error) {
+    let recoveryError;
+    for (const [from, to] of undo.reverse()) {
+      try { await moveAppPath(from, to); } catch (cause) { recoveryError ??= cause; }
+    }
+    if (recoveryError) {
+      throw Object.assign(new Error(`本体切换失败，旧版未能完全恢复。已保留恢复文件：${work}。请勿删除此目录。`,
+        { cause: recoveryError }), { preserveWork: true });
+    }
+    if (isFileBusy(error)) {
+      throw new Error('程序目录被占用或没有写入权限，已保留原版本。请关闭占用该目录的程序后重试更新。', { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function installAppUpdate(dataDir, bytes, probe, local, job) {
+  const temp = join(dataDir, '.app-update-tmp');
+  await mkdir(temp, { recursive: true });
+  const work = await mkdtemp(join(temp, 'install-'));
+  let preserveWork = false;
+  try {
+    const zipPath = join(work, 'app.zip');
+    const extractDir = join(work, 'extracted');
+    await writeFile(zipPath, bytes);
+    await expandZipWindows(zipPath, extractDir);
+    const staged = await findExtractedRoot(extractDir, 'server.mjs');
+    if (!staged || !existsSync(join(staged, 'dist', 'index.html'))) {
+      throw new Error('下载的本体包不完整（缺少 server.mjs 或 dist/index.html），已中止更新。');
+    }
+    job.phase = 'verify';
+    job.percent = 88;
+    job.message = '正在校验新版服务端语法…';
+    await run(process.execPath, ['--check', join(staged, 'server.mjs')], { windowsHide: true, timeout: 10_000 });
+    const stagedManifest = readJsonSafe(join(staged, 'app-manifest.json')) || {};
+    const manifest = {
+      kind: 'app',
+      schema: 1,
+      ...stagedManifest,
+      version: probe.remoteVersion || stagedManifest.version || local.app.version,
+      commit: probe.remoteCommit || stagedManifest.commit || null,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeFile(join(staged, 'app-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    job.phase = 'apply';
+    job.percent = 95;
+    job.message = '正在切换至新版本覆盖层…';
+    const overlayDir = await activateAppOverlay(dataDir, staged, work);
+    return { version: manifest.version, overlayDir };
+  } catch (error) {
+    preserveWork = error.preserveWork;
+    throw error;
+  } finally {
+    if (!preserveWork) {
+      await rm(work, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      await rmdir(temp).catch(() => {});
+    }
+  }
+}
+
 function createJob(target) {
   const job = {
     jobId: `upd_${target}_${Date.now().toString(36)}_${randomBytes(2).toString('hex')}`,
@@ -845,59 +963,18 @@ export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release'
         job.phase = 'extract';
         job.percent = 78;
         job.message = '正在解压新版程序本体…';
-        const tmpBase = join(dataDir, '.app-update-tmp');
-        const zipPath = join(tmpBase, 'app.zip');
-        const extractDir = join(tmpBase, 'extracted');
-        await rm(tmpBase, { recursive: true, force: true });
-        await mkdir(tmpBase, { recursive: true });
-        await writeFile(zipPath, res.body);
-        await expandZipWindows(zipPath, extractDir);
-
-        const extractedRoot = await findExtractedRoot(extractDir, 'server.mjs');
-        if (!extractedRoot || !existsSync(join(extractedRoot, 'dist', 'index.html'))) {
-          throw new Error('下载的本体包不完整（缺少 server.mjs 或 dist/index.html），已中止更新。');
-        }
-
-        job.phase = 'verify';
-        job.percent = 88;
-        job.message = '正在校验新版服务端语法…';
-        await run(process.execPath, ['--check', join(extractedRoot, 'server.mjs')], { windowsHide: true, timeout: 10_000 });
-
-        const stagedManifest = readJsonSafe(join(extractedRoot, 'app-manifest.json')) || {};
-        const finalManifest = {
-          kind: 'app',
-          schema: 1,
-          ...stagedManifest,
-          version: probe.remoteVersion || stagedManifest.version || local.app.version,
-          commit: probe.remoteCommit || stagedManifest.commit || null,
-          updatedAt: new Date().toISOString(),
-        };
-        await writeFile(join(extractedRoot, 'app-manifest.json'), JSON.stringify(finalManifest, null, 2) + '\n', 'utf8');
-
-        job.phase = 'apply';
-        job.percent = 95;
-        job.message = '正在切换至新版本覆盖层…';
-        const overlayDir = join(dataDir, '.app-update');
-        const backupDir = join(dataDir, '.app-update-prev');
-        await rm(backupDir, { recursive: true, force: true });
-        if (existsSync(overlayDir)) {
-          await cp(overlayDir, backupDir, { recursive: true, force: true });
-          await rm(overlayDir, { recursive: true, force: true });
-        }
-        await mkdir(overlayDir, { recursive: true });
-        await cp(extractedRoot, overlayDir, { recursive: true, force: true });
-        await rm(tmpBase, { recursive: true, force: true });
+        const result = await installAppUpdate(dataDir, res.body, probe, local, job);
 
         job.status = 'reloading';
         job.phase = 'reloading';
         job.percent = 100;
         job.autoReload = 'restart';
         job.finishedAt = new Date().toISOString();
-        job.result = { version: finalManifest.version, overlayDir };
-        job.message = `程序本体 v${finalManifest.version} 已就绪，正在自动重启服务并加载新版本…`;
+        job.result = result;
+        job.message = `程序本体 v${result.version} 已就绪，正在自动重启服务并加载新版本…`;
 
         if (typeof onAppUpdated === 'function') {
-          setTimeout(() => onAppUpdated({ overlayDir, version: finalManifest.version }), 400);
+          setTimeout(() => onAppUpdated(result), 400);
         }
       }
     } catch (error) {
