@@ -1,0 +1,195 @@
+/* ==========================================================================
+ * PoE2 Web — Standalone Theme & Design Token Configuration
+ *
+ * Decouples ALL colors, surfaces, borders, text, rarity/affix semantics,
+ * craft-motion FX palettes, and passive-tree canvas colors from component
+ * stylesheets and animation keyframes.
+ *
+ * Switching themes only requires toggling <html data-theme="<id>"> (via
+ * dist/theme.js). All layout rules, transitions, and @keyframes stay intact.
+ * ========================================================================== */
+
+:root,
+:root[data-theme="emerald-obsidian"] {
+  color-scheme: dark;
+
+  /* Typography & Layout */
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-serif: Georgia, serif;
+  --nav-rail-width: 64px;
+  --nav-expanded-width: min(224px, calc(100vw - 56px));
+  --nav-transition: 200ms cubic-bezier(.22, 1, .36, 1);
+  --trade-rail-width: 64px;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+
+  /* Core Neutral Surfaces (darkest -> elevated) */
+  --surface-0: #0a0f12;
+  --surface-1: #0e1417;
+  --bg: #101417;
+  --surface-bg: var(--bg);
+  --surface-glow: #29433d;
+  --surface-2: #12181b;
+  --panel: #171d21;
+  --surface-3: var(--panel);
+  --surface-4: #1e282c;
+  --surface-5: #273439;
+  --surface-overlay-top: #101a19;
+  --surface-overlay: #0a0f12;
+  --surface-header-scrolled: #0d1417;
+
+  /* Shadow, Scrim & Sheen Bases */
+  --shadow-base: #000000;
+  --sheen-base: #ffffff;
+  --backdrop: rgba(6, 10, 12, 0.72);
+  --backdrop-soft: rgba(6, 10, 12, 0.47);
+  --backdrop-strong: rgba(6, 10, 12, 0.82);
+
+  /* Borders */
+  --border-subtle: #1f2b2f;
+  --border: #2b363c;
+  --border-strong: #3b4d54;
+  --border-focus: #5a7c76;
+  --border-accent: #486c60;
+
+  /* Text / Ink (includes --ink alias for legacy selectors) */
+  --text-strong: #f1f6f4;
+  --text: #edf1ee;
+  --ink: var(--text);
+  --text-soft: #c7d9d3;
+  --muted: #a7b3b5;
+  --text-dim: #7e9296;
+  --text-on-accent: #0c1c17;
+
+  /* Brand Accent / Primary / Prefix / Ok (Emerald) */
+  --accent-bg: #132622;
+  --accent-surface: #1b3831;
+  --accent-surface-hover: #254c43;
+  --accent-border: #3d7565;
+  --accent-border-strong: #5ca892;
+  --accent: #8cd7ba;
+  --accent-bright: #b8f2dc;
+  --accent-glow: rgba(110, 198, 168, 0.35);
+
+  --ok-bg: #15332a;
+  --ok-surface: #1c4739;
+  --ok-border: #2f6c58;
+  --ok: #6bd8ae;
+  --ok-bright: #9ae5c8;
+
+  /* Gold / Rare / Fractured / Warn */
+  --gold-bg: #241d11;
+  --gold-surface: #362a14;
+  --gold-border: #7c6230;
+  --gold-border-strong: #b89143;
+  --gold: #dfc68c;
+  --gold-bright: #ffe599;
+  --gold-glow: rgba(246, 204, 96, 0.36);
+
+  --fractured-border: #d4a648;
+  --fractured: #ffd978;
+  --fractured-bright: #ffe8a6;
+
+  /* Unique / Ember */
+  --unique-bg: #2b190d;
+  --unique-surface: #3b2413;
+  --unique-border: #9e5624;
+  --unique: #df8949;
+  --unique-bright: #f5be82;
+  --unique-glow: rgba(217, 130, 59, 0.32);
+
+  /* Danger / Error / Corrupted / Fire */
+  --danger-bg: #2a1618;
+  --danger-surface: #3d1d21;
+  --danger-border: #823c42;
+  --danger-border-strong: #b8525a;
+  --danger: #f19e90;
+  --danger-bright: #ffd4cf;
+  --danger-glow: rgba(240, 102, 86, 0.42);
+
+  /* Magic / Info / Cold / Mana */
+  --magic-bg: #132231;
+  --magic-surface: #1c2f4a;
+  --magic-border: #3f6699;
+  --magic-border-strong: #5b8ee0;
+  --magic: #9ac3f8;
+  --magic-bright: #cde2ff;
+  --magic-glow: rgba(118, 188, 255, 0.4);
+
+  /* Suffix / Crafted / Alloy / Chaos */
+  --suffix-bg: #231a30;
+  --suffix-surface: #312445;
+  --suffix-border: #6e5094;
+  --suffix: #c299eb;
+  --suffix-bright: #dfc4fa;
+  --suffix-glow: rgba(184, 138, 240, 0.34);
+
+  /* Desecrated / Abyssal */
+  --desecrated-bg: #0f2b1d;
+  --desecrated-surface: #16442a;
+  --desecrated-border: #2f9960;
+  --desecrated: #34e68b;
+  --desecrated-bright: #b7f9d4;
+  --desecrated-glow: rgba(56, 236, 143, 0.45);
+
+  /* Craft Motion FX Theme Palettes (consumed by craft-motion.css) */
+  --fx-fracture-accent: #ffd978;
+  --fx-fracture-border: #eab952;
+  --fx-fracture-glow: rgba(255, 217, 120, 0.48);
+  --fx-fracture-bg: rgba(110, 80, 22, 0.52);
+
+  --fx-burn-accent: #ff6b3d;
+  --fx-burn-border: #f05a32;
+  --fx-burn-glow: rgba(255, 92, 46, 0.52);
+  --fx-burn-bg: rgba(112, 30, 18, 0.58);
+
+  --fx-desecrate-accent: #38ec8f;
+  --fx-desecrate-border: #2dc475;
+  --fx-desecrate-glow: rgba(56, 236, 143, 0.48);
+  --fx-desecrate-bg: rgba(16, 86, 50, 0.54);
+
+  --fx-add-accent: #d9efe7;
+  --fx-add-border: #7ecdb2;
+  --fx-add-glow: rgba(190, 240, 224, 0.38);
+  --fx-add-bg: rgba(34, 66, 58, 0.44);
+
+  --fx-reroll-accent: #8cc8ff;
+  --fx-reroll-border: #5aa3e8;
+  --fx-reroll-glow: rgba(118, 188, 255, 0.44);
+  --fx-reroll-bg: rgba(24, 58, 96, 0.5);
+
+  /* Passive Tree Canvas Palette (consumed by dist/passive-tree.js) */
+  --tree-cur-0: #e4bb69;
+  --tree-cur-1: #ef6475;
+  --tree-cur-2: #46d895;
+  --tree-ref-0: #fff0b4;
+  --tree-ref-1: #ffc3ce;
+  --tree-ref-2: #bcffd3;
+  --tree-cur-hi-0: #ffe18d;
+  --tree-cur-hi-1: #ff929f;
+  --tree-cur-hi-2: #78ffb6;
+  --tree-ref-hi-0: #fff8de;
+  --tree-ref-hi-1: #ffe5ea;
+  --tree-ref-hi-2: #e1ffec;
+  --tree-jewel-unique: #f29c68;
+  --tree-jewel-rare: #e9d089;
+  --tree-jewel-magic: #a9b8fc;
+  --tree-jewel-other: #9ab0ba;
+  --tree-edge-idle: #536368;
+  --tree-node-idle: #617376;
+  --tree-node-fill: #111a1c;
+  --tree-node-ring: #84909390;
+  --tree-backdrop-fill: #1e292b;
+  --tree-backdrop-stroke: #3f4c46;
+
+  /* Base Typography */
+  font-family: var(--font-sans);
+  font-size: 16px;
+}

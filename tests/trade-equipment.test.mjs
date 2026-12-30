@@ -9,7 +9,7 @@ import {
   getTradeMeta, getTradeUniqueTemplate, queryTradeBases, searchTradeStats,
 } from '../trade-search.mjs';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
-import { buildAddedDamageSumSpec, summarizeAddedDamage } from '../dist/trade-stat-groups.js';
+import { buildAddedDamageSumSpec, resolveTierForMinValue, summarizeAddedDamage } from '../dist/trade-stat-groups.js';
 import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
@@ -306,6 +306,40 @@ test('native damage alone is an effective batch search target', () => {
   assert.equal(batch.items[0].ok, true);
   assert.equal(batch.items[0].linkResult.ready, true);
   assert.deepEqual(batch.items[0].linkResult.queryPayload.query.filters.equipment_filters.filters.dps, { min: 1000 });
+});
+
+test('minimum tier checks handle shared boundaries, gaps and distinct damage pools', () => {
+  const ladder = (category, statId) => evaluateTradeStats({
+    ...spec, category, stats: [{ statId, domain: 'explicit', enabled: true }],
+  }, ctx).stats[0].tierLadder;
+  const lightning = ladder('accessory.ring', 'explicit.stat_1754445556');
+  for (const [value, expected] of [[24.5, [2, 3]], [30, [2]], [30.5, [1, 2]], [31, [1, 2]], [31.5, [1]]]) {
+    assert.deepEqual(resolveTierForMinValue(value, lightning).matches.map(t => t.tier), expected);
+  }
+  const bow = ladder('weapon.bow', 'explicit.stat_1940865751');
+  const overlap = resolveTierForMinValue(40, bow);
+  assert.equal(overlap.status, 'overlap');
+  assert.equal(overlap.tier, null);
+  assert.deepEqual([overlap.overlapMin, overlap.overlapMax], [35, 42]);
+  assert.equal(resolveTierForMinValue(53, bow).status, 'exceeds_max');
+  const fire = ladder('armour.gloves', 'explicit.stat_1573130764');
+  assert.equal(resolveTierForMinValue(30, fire).tier, 2);
+  assert.equal(resolveTierForMinValue(30.5, fire).tier, 1);
+  assert.equal(resolveTierForMinValue(31, fire).tier, 1);
+  assert.equal(resolveTierForMinValue(null, fire), null);
+});
+
+test('original damage uses both actual rolls independently of the market average', () => {
+  for (const [lo, hi, source] of [[16, 22, 'T1'], [12, 26, 'T1 / T2'], [11, 25, 'T2']]) {
+    const ring = { rarity: 'RARE', type: 'Ring', baseName: 'Iron Ring',
+      raw: 'Item Level: 82\nImplicits: 0\nAdds ' + lo + ' to ' + hi + ' Physical Damage to Attacks' };
+    const draft = buildTradeDraftFromItem({ ...ring, ...enrichItemAffixes({ rootDir: ctx.baseRoot }, ring) }, { ctx, league: 'Standard' });
+    const [row] = draft.stats;
+    assert.equal(row.tierLabel, source);
+    assert.equal(resolveTierForMinValue(row.min, row.tierLadder).status, 'overlap');
+    assert.deepEqual(compileTradeLink(draft, ctx).queryPayload.query.stats[0].filters,
+      [{ id: 'explicit.stat_3032590688', value: { min: (lo + hi) / 2 } }]);
+  }
 });
 
 test('gloves sum added damage ranges and compile one equal-weight group with other affixes required', () => {

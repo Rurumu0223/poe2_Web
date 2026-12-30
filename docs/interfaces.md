@@ -51,6 +51,7 @@
 | `GET /api/game-items/status` | 无 | 桌面剪贴板捕获状态，支持快捷键的宿主另返回 hotkey |
 | `POST /api/game-items/hotkey` | `hotkey` | 仅新版桌面端，保存游戏内快捷键，off 表示关闭 |
 | `GET /api/game-items/history` | 无 | 返回本机保存的装备记录 |
+| `GET /api/game-items/history/:id` | 记录编号 | 返回一条装备记录，不存在返回 404 |
 | `POST /api/game-items/import` | `text` | 解析浏览器剪贴板装备并保存记录 |
 | `POST /api/game-items/capture` | `text`，桌面宿主令牌 | 桌面后台捕获装备并保存记录 |
 | `DELETE /api/game-items/history` | 无 | 清空本机游戏装备历史 |

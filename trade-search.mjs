@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
+import { resolveTierForMinValue } from './dist/trade-stat-groups.js';
 import { buildPoE2DBUrls, lookupPoE2DBItemNames, translateJewelOption } from './l10n.mjs';
-import { translateAffinityLine } from './unique-l10n.mjs';
+import { reviewedUniqueTemplate, translateAffinityLine } from './unique-l10n.mjs';
 import { uniqueEffectCatalog, uniqueEffectOwner } from './unique-effects.mjs';
 import { foldSearchText } from './search-fold.mjs';
 import { jewelTemplateLabels, lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
@@ -287,6 +288,71 @@ export function queryTradeBases(ctx, { category = null, subType = null, query = 
   };
 }
 
+// Bind only after seeing the full English effect, its domain and its rolls.
+// Shared wording can supply a translation without proving a particular ID.
+function supplementUniqueMod(mod, owner, mapping, gems) {
+  if (mod.tw && mod.cn) return mod;
+  const reviewed = reviewedUniqueTemplate(mod.en);
+  const grant = /^Grants Skill: (Level \(\d+-\d+\) )?(.+)$/.exec(mod.en);
+  // PoB's -(15-10) is the signed interval [-15,-10]. Keep its original
+  // wording for ownership but use signed endpoints for Trade2 and the UI.
+  const signed = /-\((\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\)/;
+  const normalized = mod.en.replace(signed, '(-$1--$2)');
+  const matches = findTradeStatMatches(mapping, normalized, grant ? 'skill' : mod.d);
+  const aliases = new Set();
+  let source = 'trade';
+  let { tw, cn } = mod;
+  if (reviewed) {
+    source = 'reviewed';
+    tw ||= reviewed.tw;
+    cn ||= reviewed.cn;
+    for (const alias of reviewed.aliases) aliases.add(alias);
+  } else if (grant) {
+    const gem = gems.get(grant[2].toLowerCase());
+    if (gem?.name === grant[2]) {
+      source = 'gem';
+      const level = grant[1]?.slice(6).trim();
+      tw ||= '賦予技能: ' + (level ? '等級 ' + level + ' ' : '') + gem.names.tw;
+      cn ||= '获得技能: ' + (level ? '等级 ' + level + ' ' : '') + gem.names.cn;
+    }
+  }
+  for (const { entry, rolls } of matches) {
+    for (const lang of ['tw', 'cn']) {
+      let i = 0;
+      const text = entry.texts[lang];
+      if (!/\p{Script=Han}/u.test(text) || (text.match(/#/g) ?? []).length !== rolls.length) continue;
+      const bound = text.replace(/#/g, () => {
+        const [lo, hi] = rolls[i++];
+        return lo === hi ? String(lo) : '(' + lo + '-' + hi + ')';
+      });
+      if (lang === 'tw') tw ||= bound;
+      else cn ||= bound;
+      aliases.add(bound);
+    }
+  }
+  if (!tw && !cn) return mod;
+  aliases.delete(tw);
+  aliases.delete(cn);
+  // Base-granted and triggered variants have identical names and level ranges.
+  const skillId = grant && ({
+    'Choir of the Storm': 'skill.unique_breach_lightning_bolt',
+    Earthbound: 'skill.lightning_bolt',
+    Corpsewade: 'skill.corpse_cloud_triggered',
+    Cursecarver: 'skill.corpse_cloud',
+  })[owner];
+  const ids = matches.map(({ entry }) => entry.id);
+  const statId = mod.statId ?? (ids.length === 1 ? ids[0] : ids.includes(skillId) ? skillId : null);
+  if (normalized !== mod.en && !mod.isRange && mod.min >= 0 && mod.max > 0) {
+    mod = { ...mod, min: -mod.max, max: -mod.min, range: '-' + mod.max + '–-' + mod.min };
+  }
+  if (mod.fixed && mod.isRange && matches.length && matches.every(m => !m.rolls.length)) {
+    // Two fixed durations are conditions, not the endpoints of a damage roll.
+    mod = { ...mod, min: null, max: null, range: null, isRange: false };
+  }
+  return { ...mod, tw, cn, localeSource: source, localeAliases: [...aliases], statId,
+    ...(statId ? { d: grant ? 'skill' : mod.d, reason: undefined } : ids.length > 1 ? { candidateIds: ids } : {}) };
+}
+
 function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   const key = `${baseRoot ?? ''}|${dataDir ?? ''}|${installRoot ?? ''}`;
   if (uniquesIndexCache.has(key)) return uniquesIndexCache.get(key);
@@ -320,11 +386,17 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   const effects = mapping?.uniqueEffects;
   for (const [id, effect] of effects?.verified ?? []) exclByStatId.set(id, [effect.owner.en]);
   const exclBySkel = new Map(Object.entries(payload.exclBySkel ?? {}));
+  const gems = loadGemCatalog({ baseRoot, dataDir, installRoot }).byName;
   const mergeIndexedRows = (rows, owner) => mergeTradeStatRows(rows, mapping, m => m.en, (parts, text) => {
     const first = parts[0];
     if (parts.some(m => m.d !== first.d || (m.tags ?? []).join('|') !== (first.tags ?? []).join('|'))) return null;
     const matches = findTradeStatMatches(mapping, text, first.d);
-    if (!matches.length) return null;
+    if (!matches.length) {
+      if (!reviewedUniqueTemplate(text) || parts.some(m => m.statId || m.tw || m.cn)) return null;
+      // Keep the component metadata that actually carries the roll.
+      const rolled = parts.find(m => m.range) ?? first;
+      return { ...rolled, en: text, parts: parts.map(m => m.en) };
+    }
     const ids = matches.map(({ entry }) => entry.id);
     const exclusive = parts.some(m => m.excl);
     if (exclusive) {
@@ -335,14 +407,17 @@ function loadUniquesIndex({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     }
     const rolls = sharedTradeRolls(matches);
     const [roll] = rolls.length === 1 ? rolls : [];
+    // A merged stat needs the complete localized sentence, not its first fragment.
+    const localized = matches.length === 1 ? matches[0].entry.texts : null;
     return {
       ...first, en: text, statId: ids.length === 1 ? ids[0] : null,
+      tw: localized?.tw ?? null, cn: localized?.cn ?? null,
       candidateIds: ids.length > 1 ? ids : undefined,
       min: roll?.[0] ?? null, max: roll?.[1] ?? null,
       range: roll ? (roll[0] === roll[1] ? String(roll[0]) : `${roll[0]}–${roll[1]}`) : null,
       fixed: Boolean(roll && roll[0] === roll[1]), isRange: false, excl: exclusive,
     };
-  });
+  }).map(m => supplementUniqueMod(m, owner, mapping, gems));
 
   const byNameLower = new Map();
   const uniques = payload.uniques.map(u => {
@@ -424,7 +499,7 @@ function findMatchingModOnUnique(uRec, row) {
   const skel = normalizeSkeleton(enText);
   const allMods = [...uRec.imp.map(m => ({ ...m, _isImp: true })), ...uRec.exp.map(m => ({ ...m, _isImp: false }))];
   if (statId) {
-    const byId = allMods.find(m => m.statId === statId);
+    const byId = allMods.find(m => m.statId === statId || m.candidateIds?.includes(statId));
     if (byId) return byId;
   }
   if (skel) {
@@ -779,9 +854,12 @@ function grantedSkillIndex(ctx) {
   }
   for (const item of loadUniquesIndex(ctx).uniques) {
     for (const mod of [...item.imp, ...item.exp]) {
-      const entry = db.byId.get(mod.statId);
-      if (entry?.domain !== 'skill' || mod.candidateIds?.length) continue;
-      add(byUnique, item.name, entry, mod.min, mod.max);
+      // Both Storm Caster variants are eligible. This index narrows the
+      // choices, while the draft still requires confirmation for ties.
+      for (const id of mod.candidateIds ?? [mod.statId]) {
+        const entry = db.byId.get(id);
+        if (entry?.domain === 'skill') add(byUnique, item.name, entry, mod.min, mod.max);
+      }
     }
   }
   db.grantedSkills = { byBase, byCategory, byUnique };
@@ -1092,46 +1170,6 @@ function classifyTradeRowGroup(row, ladder, isUnique) {
     return affixType;
   }
   return 'other';
-}
-
-function resolveTierForMinValue(val, ladder) {
-  if (val === null || val === undefined || !Number.isFinite(val)) return null;
-  if (!ladder?.poolChecked) return null;
-  if (!ladder.available) return { status: 'unavailable' };
-  const combinedCap = ladder.combinedMaxRoll ?? ladder.maxRoll;
-  if (combinedCap !== null && combinedCap !== undefined && val > combinedCap) {
-    return { status: 'exceeds_max', maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap };
-  }
-  if (ladder.maxRoll !== null && ladder.maxRoll !== undefined && val > ladder.maxRoll) {
-    return {
-      status: 'hybrid_stack',
-      tier: 1,
-      tierCount: ladder.tierCount,
-      maxRoll: ladder.maxRoll,
-      combinedMaxRoll: combinedCap,
-      ilvlReq: ladder.tiers?.[0]?.ilvlReq ?? 1,
-    };
-  }
-  const tiers = Array.isArray(ladder.tiers) ? ladder.tiers : [];
-  if (!tiers.length) return { status: 'ok', tier: null };
-  let matched = tiers[0];
-  for (let i = tiers.length - 1; i >= 0; i--) {
-    const t = tiers[i];
-    if (t.max !== null && t.max !== undefined && t.max >= val) {
-      matched = t;
-      break;
-    }
-  }
-  return {
-    status: 'tier',
-    tier: matched.tier,
-    tierCount: ladder.tierCount,
-    min: matched.min,
-    max: matched.max,
-    rangeText: matched.rangeText,
-    ilvlReq: matched.ilvlReq,
-    pool: matched.pool,
-  };
 }
 
 function buildRowTierLadder(row, target, ctx = {}) {
@@ -1522,7 +1560,7 @@ export function buildTradeDraftFromItem(item, {
 
   const buildDraftRow = (affix, matched, rowId, { isHybridPart = false, hybridGroupId = null } = {}) => {
     const lineText = (Array.isArray(affix.lines) && affix.lines.length ? affix.lines.join(' ') : (affix.text || ''));
-    if (matched.domain === 'skill' && matched.matchStatus === 'ambiguous' && !isUnique) {
+    if (matched.domain === 'skill' && matched.matchStatus === 'ambiguous') {
       const ids = new Set(targetSkills(target, ctx).map(skill => skill.id));
       const candidates = matched.candidates.filter(c => ids.has(c.id));
       if (candidates.length === 1) matched = { ...matched, matchStatus: 'matched', reason: null,
@@ -1585,6 +1623,20 @@ export function buildTradeDraftFromItem(item, {
     };
     const tierLadder = buildRowTierLadder(baseRow, target, ctx);
     const group = classifyTradeRowGroup(baseRow, tierLadder, isUnique);
+    // The original item's two rolls and an advanced copy's explicit tier
+    // provide more information than the editable Trade2 average.
+    if (!isUnique && !isHybridPart && tierLadder.isRangeMod && !multiNonRange
+      && matched.actualValues.length === 2 && !affix.tierNote) {
+      const candidates = tierLadder.tiers.filter(t => t.rollRanges?.every(([lo, hi], i) =>
+        lo <= matched.actualValues[i] && matched.actualValues[i] <= hi));
+      const copied = candidates.find(t => t.tier === affix.clipboard?.tier);
+      const possible = copied ? [copied] : candidates;
+      if (possible.length) {
+        baseRow.tier = possible.length === 1 ? possible[0].tier : null;
+        baseRow.tierLabel = possible.map(t => 'T' + t.tier).join(' / ');
+        baseRow.rangeText = possible.length === 1 ? possible[0].rangeText : null;
+      }
+    }
     const isFixedRoll = Boolean(
       rawMin != null
       && tierLadder?.poolChecked && tierLadder?.available

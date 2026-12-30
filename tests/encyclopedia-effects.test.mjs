@@ -15,6 +15,7 @@ test('affinity pages parse Simplified and Traditional branch labels directly', (
     + '<div><span class="text-secondary">1:</span> 火焰傷害增加 10%</div></div></div></div>';
   const rows = parseAffinityCards(page, 'tw');
   assert.deepEqual(rows['低階熔火親和'], { tag: '火焰', rewards: ['火焰傷害增加 10%'] });
+  assert.deepEqual(parseAffinityCards(page.replace('低階熔火親和', '<span data-hover="detail">低階熔火親和</span>'), 'tw'), rows);
 });
 
 test('skill effects preserve subskills, quality and separate raw PoB properties even without the engine', async () => {

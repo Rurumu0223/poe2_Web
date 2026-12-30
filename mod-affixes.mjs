@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
-import { reverseLegacyLine, translateUniqueSentences } from './unique-l10n.mjs';
+import { affinityClientLines, reviewedUniqueTemplates, reverseLegacyLine, translateAffinityLine, translateUniqueSentences } from './unique-l10n.mjs';
 import { fetchSingleSlug, mergePreviousSlugRecords, poe2dbAffixPage } from './scripts/sync-poe2db.mjs';
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
 import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks, plainTradeText, tradeRolls, tradeSkeleton } from './trade-affix-links.mjs';
@@ -1116,6 +1116,10 @@ function translateSocketLines(records, ctx, pools) {
 }
 
 function translateUniqueTradeLine(line, lang, ctx, domain) {
+  if (domain === 'implicit' || domain === 'explicit') {
+    const localized = localizeUniqueRoll(line, lang);
+    if (localized) return localized;
+  }
   const key = domain + ':' + tradeSkeleton(line);
   const candidates = loadUniqueDisplayTemplates(ctx).get(key) ?? [];
   const translations = new Set();
@@ -1326,7 +1330,8 @@ const REV_TPL_RE = new RegExp(`([+-]?)${REV_INTERVAL}|([+-]?)#|(${REV_NUMERIC})`
 const revNum = token => Number(String(token).replaceAll(',', ''));
 
 function revNormalizeKey(raw, isCjk = /\p{Script=Han}/u.test(raw)) {
-  let s = stripQualifiers(raw).toLowerCase();
+  let s = stripQualifiers(raw).toLowerCase()
+    .replace(/^(?:granted skill|grants skill|賦予技能|赋予技能|授予技能|获得技能|獲得技能)\s*:\s*/, 'grants skill: ');
   if (isCjk) {
     s = s.replace(/\s*([#%+\-:,.()])\s*/g, '$1')
       .replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, '$1')
@@ -1422,6 +1427,33 @@ function revFillEnglish(enTpl, values) {
   return result && !/#/.test(result) ? result : null;
 }
 
+// Use the same signed range checks in both directions. Do not translate
+// a fragment of a sentence or a roll outside the reviewed interval.
+let reviewedByText;
+function localizeUniqueRoll(line, lang, rows = null) {
+  const measured = revMeasureLine(line);
+  if (!rows) {
+    if (!reviewedByText) {
+      reviewedByText = new Map();
+      for (const row of reviewedUniqueTemplates()) {
+        const key = revNormalizeKey(row.en.replace(REV_TPL_RE, '#'));
+        if (!reviewedByText.has(key)) reviewedByText.set(key, []);
+        reviewedByText.get(key).push(row);
+      }
+    }
+    rows = reviewedByText.get(measured.skel) ?? [];
+  }
+  const hits = new Set();
+  for (const row of rows) {
+    if (!row[lang]) continue;
+    const hit = revMatchTemplate(row.en, measured);
+    if (!hit) continue;
+    const text = revFillEnglish(row[lang], hit.varValues);
+    if (text) hits.add(text);
+  }
+  return hits.size === 1 ? [...hits][0] : null;
+}
+
 function loadTradeReverseIndex({ rootDir, dataDir = rootDir }) {
   const key = JSON.stringify([rootDir, dataDir]);
   if (tradeReverseCache.has(key)) return tradeReverseCache.get(key);
@@ -1449,6 +1481,17 @@ function loadTradeReverseIndex({ rootDir, dataDir = rootDir }) {
         pushForm(row.d, row.en, row);
         if (row.tw) pushForm(row.d, row.tw, row);
         if (row.cn) pushForm(row.d, row.cn, row);
+        // The TW client omits the per-enemy qualifier on Winter's Bite.
+        if (row.id === 'explicit.stat_4029077262' && row.en === 'Freezes targets with Opening Blows, no more than once per enemy') {
+          pushForm(row.d, '起手打擊目標時造成冰凍', row);
+        }
+        const client = row.d === 'explicit' && affinityClientLines(row.en);
+        if (client) {
+          for (const lang of ['tw', 'cn']) {
+            pushForm(row.d, client[lang], row);
+            pushForm(row.d, translateAffinityLine(row.en, lang), row);
+          }
+        }
         if (row.d === 'explicit' && /^(?:Remembrancing # songworthy deeds by the line of |Glorifying the defilement of # souls in tribute to )/.test(row.en)) {
           const enLines = row.en.split('\n');
           const twLines = row.tw?.split('\n');
@@ -1492,14 +1535,14 @@ export function translateTradeStatReverse({ rootDir, dataDir = rootDir } = {}, l
     const ownHits = new Set();
     for (const m of ownMods) {
       const tradeEntry = m.statId ? byId.get(m.statId) : null;
-      const forms = [m.en, m.tw, m.cn, tradeEntry?.en, tradeEntry?.tw, tradeEntry?.cn].filter(Boolean);
+      const forms = [m.en, m.tw, m.cn, ...(m.localeAliases ?? []), tradeEntry?.en, tradeEntry?.tw, tradeEntry?.cn].filter(Boolean);
       for (const form of forms) {
         const hit = revMatchTemplate(form, measured);
         if (!hit) continue;
         const enTarget = tradeEntry?.en ?? m.en;
         const enText = revFillEnglish(enTarget, hit.varValues)
           ?? revFillEnglish(enTarget, hit.allValues)
-          ?? (m.fixed ? stripQualifiers(enTarget) : null);
+          ?? (m.fixed && m.en && !m.en.includes('#') ? stripQualifiers(m.en) : null);
         if (enText) { ownHits.add(enText); break; }
       }
     }
@@ -1684,6 +1727,18 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     translateUniqueSentences(groups.implicits, true);
     translateUniqueSentences(groups.others);
     translateGroupedLines(groups.others, { rootDir, dataDir }, 'explicit');
+    if (clipboard?.uniqueRecord) {
+      for (const [records, mods] of [[groups.implicits, clipboard.uniqueRecord.imp], [groups.others, clipboard.uniqueRecord.exp]]) {
+        const supplemental = mods.filter(m => m.localeSource);
+        for (const row of records) {
+          if (!supplemental.length || row.tagKeys.some(tag => tag !== 'implicit')) continue;
+          for (const lang of ['tw', 'cn']) {
+            const text = localizeUniqueRoll(row.text, lang, supplemental);
+            if (text) row.linesByLang[lang] = [text];
+          }
+        }
+      }
+    }
   } else {
     const list = [...parsed.explicitEntries];
     const matched = [];
@@ -1938,6 +1993,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
         ilvlReq: entry.level ?? 1,
         pool: chosenPool,
         rangeText: formatRangeText(entry.ranges),
+        ...(rm ? { rollRanges: entry.ranges.map(pair => [...pair]) } : {}),
         modId: entry.modId ?? null,
       });
     }
@@ -1958,6 +2014,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     ilvlReq: t.ilvlReq,
     pool: t.pool,
     rangeText: t.rangeText,
+    ...(t.rollRanges ? { rollRanges: t.rollRanges } : {}),
     modId: t.modId,
   }));
 

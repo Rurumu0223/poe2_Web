@@ -7,12 +7,82 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { jewelModsByLang } from '../dist/jewel-compare.js';
 import { translateStatFallback } from '../l10n.mjs';
-import { clearAffixCache, enrichItemAffixes } from '../mod-affixes.mjs';
-import { buildTradeDraftFromItem, compileTradeLink, searchTradeStats } from '../trade-search.mjs';
+import { clearAffixCache, enrichItemAffixes, translateTradeStatReverse } from '../mod-affixes.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, getTradeUniqueTemplate, listTradeUniques, searchTradeStats } from '../trade-search.mjs';
+import { parseGameItemClipboard } from '../game-item-import.mjs';
+import { tradeRolls } from '../trade-affix-links.mjs';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const ctx = { baseRoot: rootDir };
 const tradeFile = 'trade2-mapping.json.gz';
+
+test('every indexed unique template reverses without leaving a placeholder or inventing a roll', () => {
+  const { stats } = JSON.parse(gunzipSync(readFileSync(join(rootDir, 'l10n', tradeFile))));
+  const byId = new Map(stats.map(s => [s.id, s]));
+  const uniques = listTradeUniques(ctx);
+  assert.ok(uniques.length >= 508);
+  assert.equal(translateTradeStatReverse({ rootDir }, '起手打擊目標時造成冰凍', ['explicit'], { requireMatch: true }),
+    'Freezes targets with Opening Blows, no more than once per enemy');
+  const roll = t => t.replace(/\(([+-]?\d+(?:\.\d+)?)\s*[-–—]\s*([+-]?\d+(?:\.\d+)?)\)/g, '$1').replaceAll('+-', '-');
+  const numbers = t => (t.match(/[+-]?\d+(?:\.\d+)?/g) ?? []).map(Number);
+  for (const uniqueRecord of uniques) {
+    for (const [group, domains] of [['imp', ['implicit', 'skill', 'enchant']], ['exp', ['explicit', 'desecrated']]]) {
+      for (const mod of uniqueRecord[group]) {
+        for (const lang of ['tw', 'cn']) assert.match(mod[lang] ?? '', /\p{Script=Han}/u, uniqueRecord.name + ' ' + mod.en);
+        const en = roll(mod.en);
+        const rolls = tradeRolls(byId.get(mod.statId)?.en ?? '', en) ?? [];
+        for (const template of [mod.en, mod.tw, mod.cn, ...(mod.localeAliases ?? [])]) {
+          let i = 0;
+          const actual = roll(template).replace(/[+-]?#/g, () => String(rolls[i++]?.[0] ?? '#'));
+          const mapped = translateTradeStatReverse({ rootDir }, actual, domains, { uniqueRecord, requireMatch: true });
+          const context = uniqueRecord.name + ' / ' + actual;
+          assert.ok(mapped && !mapped.includes('#'), context);
+          assert.deepEqual(numbers(mapped), numbers(en), context);
+        }
+      }
+    }
+  }
+});
+
+test('supplemental unique translations survive copy, market drafts and offline item cards', () => {
+  const read = (name, lines) => {
+    const unique = listTradeUniques(ctx).find(x => x.name === name);
+    const { item, warnings } = parseGameItemClipboard(['Rarity: Unique', name, unique.baseName, '--------',
+      'Item Level: 82', '--------', ...lines].join('\n'), ctx);
+    assert.deepEqual(warnings, []);
+    return item;
+  };
+  const dual = read('Double Vision', ['{ 傳奇詞綴 }', '當你裝填時，觸發雙靈波動，交替獲得3(2-6)冰冷波動或6(2-6)火焰波動']);
+  assert.deepEqual(dual.affixData.groups.others.map(row => row.values), [[3, 6]]);
+  assert.match(dual.affixData.groups.others[0].linesByLang.cn[0], /3 次冰霜.*6 次火焰/);
+  const negative = getTradeUniqueTemplate(ctx, { name: 'Blistering Bond' }).stats.find(r => r.statId === 'explicit.stat_4220027924');
+  assert.deepEqual([negative.tierLadder.minRoll, negative.tierLadder.maxRoll], [-15, -10]);
+  const shield = read('Aegis Aurora', ['賦予技能: 舉盾']);
+  assert.equal(shield.affixData.groups.implicits[0].text, 'Grants Skill: Raise Shield');
+  for (const [name, skill, id] of [
+    ['Choir of the Storm', '雷彈', 'skill.unique_breach_lightning_bolt'],
+    ['Earthbound', '雷彈', 'skill.lightning_bolt'],
+    ['Corpsewade', '分解', 'skill.corpse_cloud_triggered'],
+    ['Cursecarver', '分解', 'skill.corpse_cloud'],
+  ]) {
+    const [row] = buildTradeDraftFromItem(read(name, ['賦予技能: 等級 17 ' + skill]), { ctx }).stats;
+    assert.deepEqual([row.statId, row.matchStatus, row.min], [id, 'matched', 17]);
+  }
+  const storm = getTradeUniqueTemplate(ctx, { name: 'Byrnabas' }).stats.find(x => x.domain === 'skill');
+  assert.equal(storm.matchStatus, 'ambiguous');
+  assert.equal(storm.candidates.length, 2);
+  assert.deepEqual([storm.tierLadder.minRoll, storm.tierLadder.maxRoll], [1, 20]);
+  const draft = { realm: 'intl', league: 'Standard', isUnique: true, uniqueName: 'Byrnabas', stats: [{ ...storm, enabled: true, min: 17 }] };
+  assert.equal(compileTradeLink(draft, ctx).requiresConfirmation, true);
+  for (const u of listTradeUniques(ctx)) for (const group of ['imp', 'exp']) {
+    for (const mod of u[group].filter(m => m.localeSource)) {
+      const line = mod.en.replace(/\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g, '$2').replaceAll('+-', '-');
+      const item = uniqueItem(u.name, u.baseName, u.category, [line], group === 'imp' ? 1 : 0);
+      const [row] = Object.values(enrichItemAffixes({ rootDir }, item).affixData.groups).flat();
+      for (const lang of ['cn', 'tw']) assert.match(row.linesByLang[lang].join(''), /\p{Script=Han}/u, u.name + ' ' + line);
+    }
+  }
+});
 
 function uniqueItem(title, baseName, type, lines, implicitCount = 0) {
   return { rarity: 'UNIQUE', title, baseName, type, raw: [`Implicits: ${implicitCount}`, ...lines].join('\n') };

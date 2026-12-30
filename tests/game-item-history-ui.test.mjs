@@ -323,3 +323,131 @@ test('non-craftable Time-Lost jewel card keeps trade enabled and disables craft 
   assert.equal(traded, item);
   assert.equal(crafted, null);
 });
+
+test('shortcut recording modal shows live keycaps, explains rejection reasons and supports trilingual copy', async () => {
+  const page = new FakeElement('section');
+  const changes = [];
+  let lang = 'cn';
+  const controller = setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : null,
+    make: (tag, classes, text) => new FakeElement(tag, classes, text),
+    getLang: () => lang,
+    api: async (path, opts) => {
+      if (path.endsWith('/history')) return { items: [] };
+      if (opts) changes.push(JSON.parse(opts.body).hotkey);
+      return { nativeCapture: true, hotkey: changes.at(-1) ?? 'Alt+V' };
+    },
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  const getOverlay = () => find(page, n => n.classList.contains('game-item-hotkey-overlay'));
+  const getCaps = () => findAll(getOverlay(), n => n.classList.contains('game-item-hotkey-cap')).map(n => n.textContent);
+  const getReason = () => find(getOverlay(), n => n.classList.contains('game-item-hotkey-reason'));
+  const getStage = () => find(getOverlay(), n => n.classList.contains('game-item-hotkey-stage'));
+  const getEdit = () => find(page, n => n.tagName === 'button' && ['修改快捷键', '修改快捷鍵', 'Change shortcut'].includes(n.textContent));
+  const fire = (extra) => getEdit().listeners.get('keydown')({ preventDefault() {}, stopPropagation() {}, ...extra });
+
+  // Open modal and inspect waiting state
+  getEdit().dispatch('click');
+  assert.ok(getOverlay());
+  assert.deepEqual(getCaps(), []);
+  assert.equal(getReason().hidden, true);
+
+  // Modifier held alone shows live keycap without saving
+  await fire({ altKey: true, key: 'Alt', code: 'AltLeft' });
+  assert.deepEqual(getCaps(), ['Alt']);
+  assert.ok(getStage().classList.contains('is-holding'));
+  assert.equal(getReason().hidden, true);
+
+  // Alt+C shows [Alt] + [C] and explains Ctrl+Alt+C collision
+  await fire({ altKey: true, key: 'c', code: 'KeyC' });
+  assert.deepEqual(getCaps(), ['Alt', 'C']);
+  assert.ok(getStage().classList.contains('is-invalid'));
+  assert.equal(getReason().hidden, false);
+  assert.match(getReason().textContent, /Ctrl\+Alt\+C/);
+  assert.deepEqual(changes, []);
+
+  // Shift, Win, F12, bare Q, and unsupported key each show specific reason
+  await fire({ shiftKey: true, key: 'F9', code: 'F9' });
+  assert.deepEqual(getCaps(), ['Shift', 'F9']);
+  assert.match(getReason().textContent, /Shift/);
+
+  await fire({ metaKey: true, key: 'd', code: 'KeyD' });
+  assert.deepEqual(getCaps(), ['Win', 'D']);
+  assert.match(getReason().textContent, /Win/);
+
+  await fire({ key: 'F12', code: 'F12' });
+  assert.deepEqual(getCaps(), ['F12']);
+  assert.match(getReason().textContent, /F12/);
+
+  await fire({ key: 'q', code: 'KeyQ' });
+  assert.deepEqual(getCaps(), ['Q']);
+  assert.match(getReason().textContent, /Alt\+Q/);
+
+  await fire({ key: ' ', code: 'Space' });
+  assert.deepEqual(getCaps(), ['Space']);
+  assert.match(getReason().textContent, /Space/);
+  assert.deepEqual(changes, []);
+
+  // Escape closes overlay cleanly
+  await fire({ key: 'Escape', code: 'Escape' });
+  assert.equal(getOverlay(), null);
+
+  // Verify tw & en rejection messages
+  lang = 'tw';
+  controller.rerenderLang();
+  getEdit().dispatch('click');
+  await fire({ altKey: true, key: 'c', code: 'KeyC' });
+  assert.match(getReason().textContent, /Ctrl\+Alt\+C/);
+  assert.match(getReason().textContent, /衝突/);
+  await fire({ key: 'Escape', code: 'Escape' });
+
+  lang = 'en';
+  controller.rerenderLang();
+  getEdit().dispatch('click');
+  await fire({ altKey: true, key: 'c', code: 'KeyC' });
+  assert.match(getReason().textContent, /Ctrl\+Alt\+C/);
+  assert.match(getReason().textContent, /physical C/i);
+
+  // Valid key saves and closes overlay
+  await fire({ key: 'F6', code: 'F6' });
+  assert.equal(getOverlay(), null);
+  assert.deepEqual(changes, ['F6']);
+  assert.ok(find(page, n => n.tagName === 'kbd' && n.textContent === 'F6'));
+});
+
+test('focusRecord highlights the matching item card and scrolls it into view', async () => {
+  const page = new FakeElement('section');
+  let scrolled = 0;
+  const make = (tag, classes, text) => {
+    const el = new FakeElement(tag, classes, text);
+    el.scrollIntoView = () => {
+      assert.equal(find(page, node => node === el), el, 'scroll only after the card is mounted');
+      scrolled += 1;
+    };
+    return el;
+  };
+  const itemA = { title: 'Alpha Ring', baseName: 'Iron Ring', rarity: 'RARE', itemLevel: 80, affixData: { groups: { prefixes: [], suffixes: [], implicits: [], others: [] } } };
+  const itemB = { title: 'Beta Ring', baseName: 'Ruby Ring', rarity: 'RARE', itemLevel: 82, affixData: { groups: { prefixes: [], suffixes: [], implicits: [], others: [] } } };
+  const controller = setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : null,
+    make,
+    getLang: () => 'cn',
+    api: async path => path.endsWith('/history')
+      ? {
+          items: [
+            { id: 'rec-a', capturedAt: new Date().toISOString(), item: itemA, warnings: [], rawText: 'a' },
+            { id: 'rec-b', capturedAt: new Date().toISOString(), item: itemB, warnings: [], rawText: 'b' },
+          ],
+        }
+      : { nativeCapture: true },
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  const found = await controller.focusRecord('rec-b');
+  assert.equal(found, true);
+  assert.equal(scrolled, 1);
+  const cards = findAll(page, n => n.classList.contains('game-item-card'));
+  assert.equal(cards.find(c => c.dataset.recordId === 'rec-a').classList.contains('is-focused-from-overlay'), false);
+  assert.equal(cards.find(c => c.dataset.recordId === 'rec-b').classList.contains('is-focused-from-overlay'), true);
+});

@@ -1,4 +1,4 @@
-import { buildAddedDamageSumSpec, groupTradeStats, summarizeAddedDamage } from './trade-stat-groups.js';
+import { buildAddedDamageSumSpec, groupTradeStats, resolveTierForMinValue, summarizeAddedDamage } from './trade-stat-groups.js';
 import { affixTagLabel } from './affix-origin.js';
 
 const TRADE_UI = {
@@ -15,6 +15,9 @@ const TRADE_UI = {
     hybridDelete: '移除整條複合詞綴',
     hybridSourceTier: tier => `原裝備 ${tier}`,
     hybridSearchTier: tier => `篩選 ${tier}`,
+    averageRoll: '平均',
+    tierOverlap: others => `市集按數值篩選，也可能搜到 ${others}。`,
+    overlapHint: (value, span) => `下限 ${value} 落在重疊區間 ${span}，僅憑此數值無法確定階級。市集仍按數值篩選。`,
     updateWishlist: '儲存並關閉',
     discardChanges: '放棄修改',
     unsavedBadge: '● 有未儲存修改',
@@ -232,6 +235,9 @@ const TRADE_UI = {
     hybridDelete: '移除整条复合词缀',
     hybridSourceTier: tier => `原装备 ${tier}`,
     hybridSearchTier: tier => `筛选 ${tier}`,
+    averageRoll: '平均',
+    tierOverlap: others => `市集按数值筛选，也可能搜到 ${others}。`,
+    overlapHint: (value, span) => `下限 ${value} 落在重叠区间 ${span}，仅凭该数值无法确定阶级。市集仍按数值筛选。`,
     updateWishlist: '保存并关闭',
     discardChanges: '放弃修改',
     unsavedBadge: '● 有未保存修改',
@@ -449,6 +455,9 @@ const TRADE_UI = {
     hybridDelete: 'Remove the complete hybrid modifier',
     hybridSourceTier: tier => `Equipped ${tier}`,
     hybridSearchTier: tier => `Filter ${tier}`,
+    averageRoll: 'Avg.',
+    tierOverlap: others => `Trade filters by value and may also return ${others}.`,
+    overlapHint: (value, span) => `The minimum ${value} falls in the overlap at ${span}. Trade filters by value and cannot distinguish these tiers.`,
     updateWishlist: 'Save & Close',
     discardChanges: 'Discard',
     unsavedBadge: '● Unsaved Changes',
@@ -685,29 +694,11 @@ function resolveLiveTier(val, ladder) {
   if (val === null || val === undefined || !Number.isFinite(val)) {
     return { status: 'blank', tierCount: ladder.tierCount, t1: tiers[0] || null, maxRoll: ladder.maxRoll, hybridMax: ladder.hybridMax };
   }
-  const combinedCap = ladder.combinedMaxRoll ?? ladder.maxRoll;
-  if (combinedCap !== null && combinedCap !== undefined && val > combinedCap) {
-    return { status: 'exceeds_max', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap, isUnique: false };
-  }
-  if (ladder.maxRoll !== null && ladder.maxRoll !== undefined && val > ladder.maxRoll) {
-    return { status: 'hybrid_stack', val, maxRoll: ladder.maxRoll, combinedMaxRoll: combinedCap };
-  }
-  if (!tiers.length) return { status: 'ok' };
-  let matched = tiers[0];
-  for (let i = tiers.length - 1; i >= 0; i--) {
-    if (tiers[i].max !== null && tiers[i].max !== undefined && tiers[i].max >= val) {
-      matched = tiers[i];
-      break;
-    }
-  }
-  return {
-    status: 'tier',
-    tier: matched.tier,
-    tierObj: matched,
-    tierCount: ladder.tierCount,
-    maxRoll: ladder.maxRoll,
-    hybridMax: ladder.hybridMax,
-  };
+  return resolveTierForMinValue(val, ladder);
+}
+
+function tierSpan(min, max) {
+  return min === max ? String(min) : `${min}–${max}`;
 }
 
 function tierTone(tier) {
@@ -1410,12 +1401,19 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     const ladder = row.tierLadder;
     const liveVal = row.min !== null && row.min !== undefined && row.min !== '' ? Number(row.min) : null;
     const res = resolveLiveTier(liveVal, ladder);
+    // A chip records intent that cannot be recovered from an overlapping minimum.
+    const picked = res.matches?.find(tr => tr.tier === row.selectedTier && (tr.min ?? tr.max) === liveVal);
+    if (!picked) delete row.selectedTier;
+    const displayed = picked ? [picked] : (res.matches ?? []);
 
     refs.rowEl.classList.remove('is-over-cap', 'is-unavailable', 'is-hybrid-stack', 'is-foreign-unique');
     refs.badgeSlot.replaceChildren();
     refs.ladderHintEl.textContent = '';
     refs.ladderHintEl.className = 'trade-ladder-hint';
     refs.ladderHintEl.hidden = true;
+    for (const chip of refs.chipsWrap?.querySelectorAll('.trade-tier-chip') ?? []) {
+      chip.classList.toggle('is-active', displayed.some(tr => tr.tier === Number(chip.dataset.tier)));
+    }
 
     if (row.domain === 'skill') {
       if (ladder?.poolChecked && !ladder.available) {
@@ -1510,18 +1508,23 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       return;
     }
 
-    if (res.status === 'tier') {
-      const tierText = row.hybridGroupId ? t.hybridSearchTier(`T${res.tier}`) : `T${res.tier}`;
+    if (res.status === 'tier' || res.status === 'overlap') {
+      const label = displayed.map(tr => 'T' + tr.tier).join(' / ');
+      const tierText = row.hybridGroupId ? t.hybridSearchTier(label) : label;
       const tierBadge = make('span', 'affix-tier trade-live-tier-pill', tierText);
-      tierBadge.dataset.tierTone = tierTone(res.tier);
+      tierBadge.dataset.tierTone = displayed.length > 1 ? 'mid' : tierTone(displayed[0].tier);
       refs.badgeSlot.append(tierBadge);
-      refs.ladderHintEl.textContent = t.tierHint(res.tierObj, res.maxRoll, res.hybridMax);
-      refs.ladderHintEl.hidden = false;
-      if (refs.chipsWrap) {
-        for (const chip of refs.chipsWrap.querySelectorAll('.trade-tier-chip')) {
-          chip.classList.toggle('is-active', Number(chip.dataset.tier) === res.tier);
-        }
+      if (displayed.length > 1) {
+        const value = ladder.isRangeMod ? `${t.averageRoll} ${liveVal}` : liveVal;
+        const span = tierSpan(res.overlapMin, res.overlapMax);
+        refs.ladderHintEl.textContent = t.overlapHint(value, span);
+        tierBadge.title = res.matches.map(tr => t.tierHint(tr, res.maxRoll, res.hybridMax)).join('\n');
+      } else {
+        const hint = t.tierHint(displayed[0], res.maxRoll, res.hybridMax);
+        const others = res.matches.filter(tr => tr !== displayed[0]).map(tr => 'T' + tr.tier);
+        refs.ladderHintEl.textContent = others.length ? hint + ' · ' + t.tierOverlap(others.join(' / ')) : hint;
       }
+      refs.ladderHintEl.hidden = false;
       return;
     }
 
@@ -1606,6 +1609,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     const subParts = [];
     if (row.actualValues?.length) {
+      if (row.tierLadder?.isRangeMod && row.tierLabel && !row.hybridGroupId) subParts.push(t.hybridSourceTier(row.tierLabel));
       subParts.push(`${t.actualValue}: ${row.actualValues.join(' – ')}`);
     } else if (row.domain === 'skill') {
       subParts.push(GRANTED_SKILL[l].hint);
@@ -1623,7 +1627,9 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
       const summary = make('summary', '', t.ladderToggle(row.tierLadder.tiers.length));
       chipsWrap = make('div', 'trade-tier-chips');
       for (const tr of row.tierLadder.tiers) {
-        const chip = make('button', 'trade-tier-chip', `T${tr.tier}: ${tr.rangeText} (iLvl ${tr.ilvlReq})`);
+        const average = row.tierLadder.isRangeMod && Number.isFinite(tr.min) && Number.isFinite(tr.max)
+          ? ` · ${t.averageRoll} ${tierSpan(tr.min, tr.max)}` : '';
+        const chip = make('button', 'trade-tier-chip', `T${tr.tier}: ${tr.rangeText}${average} (iLvl ${tr.ilvlReq})`);
         chip.type = 'button';
         chip.dataset.tier = String(tr.tier);
         chip.dataset.tierTone = tierTone(tr.tier);
@@ -1631,6 +1637,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
           const val = tr.min ?? tr.max;
           if (val != null) {
             row.min = val;
+            row.selectedTier = tr.tier;
             minIn.value = String(val);
             if (!row.enabled) {
               row.enabled = true;
@@ -1768,6 +1775,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
     const refs = { rowEl: el, badgeSlot, ladderHintEl, minIn, maxIn, chipsWrap };
     minIn.addEventListener('input', () => {
+      delete row.selectedTier;
       row.min = readNumericInput(minIn);
       if (row.tierLadder?.additionalAffixMax) updateGroupCounters();
       // Typing a roll value into an unchecked non-foreign row auto-enables it for convenience

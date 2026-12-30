@@ -94,3 +94,11 @@ flowchart TD
 3. 让新功能消费已有结构。增加字段时追踪原始解析、台账、规范化、差异、回填、查询和界面中真正需要它的环节。
 4. 用一个正常例和一个反例验证。尤其覆盖同文不同域、同 ID 不同阶级、切换来源、数据代更换和旧方案重用。
 5. 把已确认的行为记入[产品约定](product-decisions.md)，按[验证与交接](maintenance.md)留下可复现证据。
+
+## 界面主题配置层
+
+主界面、环境配置、版本更新、游戏装备、通货制作动效色板、天赋盘 Canvas 与游戏内悬浮卡的全部配色与基础视觉变量已统一抽离到独立配置层，与布局和动画曲线（`@keyframes`、`transition`）解耦：
+
+- 主题 Token 配置见 [`dist/theme.css`](../dist/theme.css)，默认主题为 `emerald-obsidian`（翡翠黑曜），包含表面、边框、文字（含 `--ink` 别名）、状态、稀有度、词缀来源、制作动效 `--fx-*` 以及天赋盘 Canvas `--tree-*` 变量。
+- 主题注册、持久化（`localStorage` 键 `poe2_theme`）、跨标签页/悬浮窗同步与 Canvas 读取见 [`dist/theme.js`](../dist/theme.js)。
+- 零硬编码色值、变量完整性、HTML 加载顺序与关键帧保留由 [`tests/theme-tokens.test.mjs`](../tests/theme-tokens.test.mjs) 守护。

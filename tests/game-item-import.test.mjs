@@ -6,7 +6,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createGameItemHistory } from '../game-item-history.mjs';
 import { parseGameItemClipboard } from '../game-item-import.mjs';
-import { enumerateClassAffixes, parseBaseImplicits } from '../mod-affixes.mjs';
+import { enumerateClassAffixes, parseBaseImplicits, translateTradeStatReverse } from '../mod-affixes.mjs';
+import { affinityClientLines } from '../unique-l10n.mjs';
+import { affinityCatalog } from '../encyclopedia-effects.mjs';
 import { buildTradeDraftFromItem, compileTradeLink, listTradeUniques, queryTradeBases } from '../trade-search.mjs';
 import { craftCatalog } from '../craft-catalog.mjs';
 import { normalizeCraftItem } from '../craft-item.mjs';
@@ -15,6 +17,84 @@ import { GAME_ITEM_PARSER_VERSION } from '../game-item-import.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ctx = { baseRoot: root, dataDir: root };
+
+const jewelInstructions = '放置到一個天賦樹的珠寶插槽中以產生效果。右鍵點擊以移出插槽。';
+const paleCopy = [
+  '物品種類: 珠寶', '稀有度: 傳奇', '蒼白君主的號令', '鑽石', '--------', '僅限: 1',
+  '--------', '物品等級: 82', '--------',
+  '{ 傳奇詞綴 }', '賦予低階閃避親和(...) — 無法變動的值',
+  '{ 傳奇詞綴 }', '賦予中階渴望親和(...) — 無法變動的值',
+  '{ 傳奇詞綴 }', '賦予高階不屈親和(...) — 無法變動的值',
+  '--------', '她為了阻止甦醒衰敗所做的努力需要鮮血，', '而各國爭先恐後地響應她的號召。',
+  '每一份貢品都是一縷新絲，助她解開血肉之瑕，', '不過，開拓未知領域，難免會有些失敗……',
+  '--------', jewelInstructions,
+].join('\n');
+
+test('v10 Pale Sovereign history reparses eight apparent groups into exactly three verified options', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poe2-affinity-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const history = createGameItemHistory({ filePath: join(dir, 'history.json'), reparse: text => parseGameItemClipboard(text, ctx) });
+  await history.add({ id: 'record', parserVersion: 10, item: { id: 'pale' }, rawText: paleCopy, warnings: ['8 组词缀尚未匹配，已保留原文。'] });
+  const [{ item, rawText, warnings, id }] = await history.list();
+  assert.equal(rawText, paleCopy);
+  assert.equal(id, 'record');
+  assert.equal(item.id, 'pale');
+  assert.deepEqual(warnings, []);
+  assert.ok(item.properties.includes('Limited to: 1'));
+  assert.doesNotMatch(item.raw, /珠寶插槽|鮮血|失敗|無法變動/);
+  assert.deepEqual(item.affixData.groups.others.map(m => m.linesByLang.tw[0]),
+    ['賦予低階閃避親和', '賦予中階渴望親和', '賦予高階不屈親和']);
+  assert.equal(item.affixData.groups.others[0].clipboard.lines[0], '賦予低階閃避親和(...) — 無法變動的值');
+  const draft = buildTradeDraftFromItem(item, { ctx });
+  assert.deepEqual(draft.stats.map(r => r.statId), ['explicit.stat_1867001943|10', 'explicit.stat_3850797892|22', 'explicit.stat_2541588780|17']);
+  assert.ok(draft.stats.every(r => r.matchStatus === 'matched'));
+  const unknown = parseGameItemClipboard(paleCopy.replace('低階閃避', '低階未收錄'), ctx);
+  assert.match(unknown.warnings.join(), /1 组词缀/);
+  assert.equal(unknown.item.affixData.groups.others[0].clipboard.mapping, 'unmapped');
+});
+
+test('all affinity options resolve independently in client and project wording without rank collisions', () => {
+  const options = affinityCatalog();
+  assert.equal(options.length, 97);
+  for (const { names } of options) {
+    const en = 'Grants ' + names.en;
+    const client = affinityClientLines(en);
+    for (const line of [en, client.tw, client.cn, '賦予' + names.tw, '赋予' + names.cn]) {
+      assert.equal(translateTradeStatReverse({ rootDir: root }, line, ['explicit'], { requireMatch: true }), en, line);
+    }
+  }
+});
+
+test('jewel instructions and fixed-value annotations do not become stats or hide real modifiers', () => {
+  const jewel = ['物品種類: 珠寶', '稀有度: 稀有', '暮色精華', '藍寶石', '--------', '物品等級: 81', '--------',
+    '{ 前綴 "怨恨的"(階層：1) — 傷害,暴擊,異常狀態 }', '增加17(12-18)%你以暴擊施加之傷害型異常狀態的幅度',
+    '{ 後綴 "能量之"(階層：1) — 魔力 }', '增加12(8-12)%魔力回復率',
+    '{ 後綴 "習慣之"(階層：1) — 異常狀態 }', '增加等同於你8(8-12)%最大能量護盾的異常狀態門檻', '--------'];
+  for (const footer of [jewelInstructions, '放置到一个天赋树的珠宝插槽中以产生效果。右键点击以移出插槽。',
+    'Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.']) {
+    const { item, warnings } = parseGameItemClipboard([...jewel, footer].join('\n'), ctx);
+    assert.deepEqual(warnings, []);
+    const { prefixes, suffixes, others } = item.affixData.groups;
+    assert.deepEqual([prefixes.length, suffixes.length, others.length], [1, 2, 0]);
+    assert.equal(buildTradeDraftFromItem(item, { ctx }).stats.length, 3);
+  }
+  const { item, warnings } = parseGameItemClipboard(['稀有度: 傳奇', '藍焰護腕', '金鑄腕帶', '--------',
+    '物品等級: 79', '--------', '{ 傳奇詞綴 — 元素,火焰,異常狀態 }',
+    '擊中造成的冰冷傷害也會貢獻至易燃和點燃幅度 — 無法變動的值'].join('\n'), ctx);
+  assert.deepEqual(warnings, []);
+  assert.equal(buildTradeDraftFromItem(item, { ctx }).stats[0].statId, 'explicit.stat_1888494262');
+  const effect = 'Recover Energy Shield equal to 2% of Armour over 4 seconds when you Block';
+  const aegis = parseGameItemClipboard(['Rarity: Unique', 'Aegis Aurora', 'Deified Crest Shield', '--------',
+    'Item Level: 82', '--------', '{ Unique Modifier }', effect + ' — Unscalable Value'].join('\n'), ctx);
+  assert.equal(aegis.item.affixData.groups.others[0].text, effect);
+  assert.deepEqual(aegis.warnings, []);
+  for (const [name, variant] of [['眼', 'Eye'], ['心', 'Heart'], ['靈', 'Mind']]) {
+    const result = parseGameItemClipboard(['稀有度: 傳奇', '引導之掌：' + name, '神殿權杖', '--------',
+      '物品等級: 82', '--------', '50% reduced Spirit'].join('\n'), ctx);
+    assert.equal(result.item.name, 'Guiding Palm of the ' + variant);
+    assert.deepEqual(result.warnings, []);
+  }
+});
 
 const fallenFormation = `物品種類: 胸甲
 稀有度: 傳奇

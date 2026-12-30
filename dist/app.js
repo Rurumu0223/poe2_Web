@@ -14,6 +14,9 @@ import { setupEncyclopedia } from './encyclopedia.js';
 import { hasAvailableUpdates, hasPobUpdate } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
 import { setupGameItemHistory } from './game-item-history.js';
+import { initTheme } from './theme.js';
+
+initTheme();
 
 const $ = id => document.getElementById(id);
 const craftingEnabled = $('nav-crafting')?.hidden === false;
@@ -2431,7 +2434,7 @@ function prepareRoleRefreshDialog(character = null) {
   openLink.href = profileUrl || '#';
   openLink.hidden = !hasSource;
   $('role-refresh-status').textContent = hasSource
-    ? '请在忍者网登录拥有该角色的账号，然后到个人角色页右上角点「Refresh character」。等「Last fetched」更新后，回来点「同步装备」。'
+    ? '若已在忍者网刷新过角色，可直接点击「同步装备」；如需前往刷新，请先点击「打开忍者网个人角色页」，登录对应账号后点右上角「Refresh character」，等「Last fetched」更新后再回来同步。'
     : '粘贴忍者网个人角色详情页或公开构筑详情页的链接。绑定后会每 10 分钟读取忍者网已有的最新配装，也可手动同步。';
   if (!roleRefreshDialog.open) roleRefreshDialog.showModal();
 }
@@ -2440,7 +2443,6 @@ function startRoleRefresh() {
   const entry = activeCurrentHistoryEntry();
   const character = poeNinjaCharacter(entry?.sourceUrl);
   if (character) {
-    window.open(character.profileUrl, '_blank', 'noopener,noreferrer');
     prepareRoleRefreshDialog(character);
     return;
   }
@@ -2461,8 +2463,6 @@ async function bindNinjaSourceAndOpen() {
     return;
   }
 
-  const popup = window.open('about:blank', '_blank');
-  if (popup) popup.opener = null;
   const bindButton = $('role-refresh-bind-open');
   bindButton.disabled = true;
   error.hidden = true;
@@ -2476,10 +2476,7 @@ async function bindNinjaSourceAndOpen() {
     if (result.history) setHistoryState(result.history);
     if (build && result.historyId) build.historyId = result.historyId;
     prepareRoleRefreshDialog(character);
-    if (popup) popup.location.href = character.profileUrl;
-    else $('role-refresh-status').textContent += ' 浏览器阻止了自动开页，请点击「打开忍者网个人角色页」。';
   } catch (bindError) {
-    popup?.close();
     error.textContent = bindError.message;
     error.hidden = false;
     $('role-refresh-status').textContent = '无法保存刷新来源。当前角色快照未被替换。';
@@ -3684,6 +3681,17 @@ syncScrolledHeader();
 const state = await refresh();
 if (state?.serverStamp) lastServerStamp = state.serverStamp;
 if (state?.appVersion) lastAppVersion = state.appVersion;
+{
+  const startupParams = new URLSearchParams(window.location.search);
+  const startupPage = startupParams.get('page');
+  const startupRecordId = startupParams.get('recordId')?.trim() || '';
+  if (startupPage === 'game-items' || startupRecordId) {
+    hasSelectedPage = true;
+    showPage('game-items');
+    if (startupRecordId) gameItemHistory.focusRecord?.(startupRecordId);
+    window.history?.replaceState?.(null, '', window.location.pathname + window.location.hash);
+  }
+}
 if (!hasSelectedPage) {
   if (readUnifiedUpdateQueue()) showPage('updates');
   else if (!state?.installed || !state?.engine) showPage('setup');

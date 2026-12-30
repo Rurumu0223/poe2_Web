@@ -16,8 +16,9 @@ import { listTradeUniques, queryTradeBases } from './trade-search.mjs';
 import { craftCatalog } from './craft-catalog.mjs';
 import { foldSearchText } from './search-fold.mjs';
 import { loadTradeRules } from './trade-rules.mjs';
+import { affinityClientLines } from './unique-l10n.mjs';
 
-export const GAME_ITEM_PARSER_VERSION = 10;
+export const GAME_ITEM_PARSER_VERSION = 12;
 
 export function gameItemMappingVersion({ baseRoot, dataDir = baseRoot }) {
   const stamp = path => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
@@ -69,11 +70,11 @@ const propertyLabels = [
   [/^(?:Attacks per Second|每秒攻擊次數|每秒攻击次数)\s*:\s*/i, 'Attacks per Second:'],
   [/^(?:Block Chance|格擋率|格挡率)\s*:\s*/i, 'Block Chance:'],
   [/^(?:Radius|範圍|范围)\s*:\s*/i, 'Radius:'],
-  [/^(?:Limited to|上限)\s*:\s*/i, 'Limited to:'],
+  [/^(?:Limited to|上限|僅限|仅限|限用)\s*:\s*/i, 'Limited to:'],
   [/^(?:Charm Slots|護符欄位|护符栏位)\s*:\s*/i, 'Charm Slots:'],
   [/^(?:Requirements?|需求)\s*:\s*/i, 'Requirements:'],
   [/^Requires\s+(?=Level\b)/i, 'Requirements:'],
-  [/^(?:Granted Skill|Grants Skill|賦予技能|赋予技能|授予技能)\s*:\s*/i, 'Granted Skill:'],
+  [/^(?:Granted Skill|Grants Skill|賦予技能|赋予技能|授予技能|获得技能|獲得技能)\s*:\s*/i, 'Granted Skill:'],
 ];
 const supportedPools = [
   'normal', 'essence', 'perfect_essence', 'desecrated', 'corrupted', 'corruption_upgrade',
@@ -249,7 +250,23 @@ function uniqueFlavourSection(section) {
   const stanza = section.join('\n');
   if (/^["“「『‘][\s\S]+["”」』’]/u.test(stanza)) return true;
   if (section.length > 1 && /^(?:[-—–]\s+|——)\S/u.test(section.at(-1))) return true;
-  return !/\d/.test(stanza) && /[。！？.!?]$/u.test(stanza);
+  return !/\d/.test(stanza) && (/[。！？.!?]$/u.test(stanza)
+    || (section.length > 1 && /[。！？.!?，,]/u.test(stanza) && /…+$/u.test(stanza)));
+}
+
+// Instructions are a separate clipboard section, never a passive modifier.
+function jewelInstructions(block) {
+  const text = block.map(r => r.line).join(' ').replace(/\s+/g, ' ');
+  if (/^Place into (?:an? (?:allocated )?)?Jewel Socket (?:on|in) (?:your|the) Passive (?:Skill )?Tree\.\s*Right[- ]click to remove from (?:the )?Socket\.?$/i.test(text)) return true;
+  const compact = text.replace(/\s+/g, '');
+  return /^(?:放置|放入|插入|[鑲镶]嵌).{0,18}天[賦赋][樹树].{0,12}珠[寶宝]插槽.{0,15}。右[鍵键].{0,15}(?:取出|移出|移除|拔出)(?:插槽|珠[寶宝])?。?$/u.test(compact);
+}
+
+// Keep the complete tooltip in clipboard.lines. Only strip UI annotations
+// from the lookup text, leaving actual ranges and conditions intact.
+function modifierText(line) {
+  return line.replace(/\s*—\s*(?:無法變動的值|无法变动的值|Unscalable Value|Unmodifiable Value)$/i, '')
+    .replace(/\s*\((?:\.{3}|…+)\)$/, '').trim();
 }
 
 const classField = /^(?:Item Class|物品种类|物品種類|物品类别|物品類別|物品類型|物品类型)\s*:\s*/i;
@@ -286,6 +303,10 @@ function clipboardFacts(text) {
   for (const [section, block] of blocks.entries()) {
     if (!section || !block.length) continue;
     const kinds = new Set();
+    if (jewelInstructions(block)) {
+      sections.push({ section, start: block[0].number, end: block.at(-1).number, kinds: ['instructions'] });
+      continue;
+    }
     const propertyBlock = block.some(({ line }) => propertyLabels.some(([pattern]) => pattern.test(line)));
     const flavour = rarity === 'UNIQUE' && uniqueFlavourSection(block.map(r => r.line).filter(s => !statusAliases.has(searchKey(s))));
     let active = null;
@@ -352,7 +373,7 @@ function collectAdvancedMods(groups, joinKnownStat) {
     const { tags } = group;
     if (!group.lines.length) continue;
     const canJoin = joinKnownStat && !tags.includes('rune') && !tags.includes('enchant');
-    let lines = group.lines;
+    let lines = group.lines.map(modifierText);
     let original = group.lines;
     let end = group.end;
     if (canJoin && group.raw && lines.length > 1) {
@@ -364,10 +385,10 @@ function collectAdvancedMods(groups, joinKnownStat) {
       const span = [lines[0]];
       for (const next of groups.slice(i + 1, i + 4)) {
         if (next.boundary !== group.boundary || next.raw || next.tags.length) break;
-        span.push(next.lines[0]);
+        span.push(modifierText(next.lines[0]));
       }
       while (span.length > 1 && !joinKnownStat(span.join(' '), tags)) span.pop();
-      original = span;
+      original = groups.slice(i, i + span.length).map(g => g.lines[0]);
       i += span.length - 1;
       end = groups[i].end;
       lines = [span.join(' ')];
@@ -806,7 +827,8 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
   const { header, rarity, properties, statuses, itemClass } = facts;
   const category = categoryForClass(itemClass, ctx);
   const rarityIndex = header.findIndex(line => /^(?:Rarity|稀有度|物品稀有度)\s*:/i.test(line));
-  const headerNames = header.slice(rarityIndex + 1).filter(line => !line.includes(':') && !statusAliases.has(searchKey(line)));
+  // A colon may be part of the item name (e.g. 引導之掌：眼).
+  const headerNames = header.slice(rarityIndex + 1).filter(line => !classField.test(line) && !statusAliases.has(searchKey(line)));
   const bases = [...queryTradeBases(ctx, {}).items, ...IMPORTABLE_JEWEL_BASES];
   let matchedBase = (category && exactBaseFromHeader(headerNames, bases.filter(b => b.category === category)))
     || exactBaseFromHeader(headerNames, bases);
@@ -875,11 +897,13 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
     if (index >= 0) {
       const [row] = unusedImplicitRows.splice(index, 1);
       const translated = translateModLine(line, [row]) ?? line;
+      implicitSources[implicitSources.length - 1] = { ...entry.evidence, mapping: 'matched' };
       localizedImplicit.push(taggedLine(tags, translated));
     } else if (tags.includes('implicit')) {
-      const translated = translateTradeStatReverse(l10nCtx, stripAdvancedTags(line), ['implicit', 'skill', 'enchant'], { uniqueRecord })
-        ?? stripAdvancedTags(line).replace(actualToken, '$1');
-      localizedImplicit.push(taggedLine(tags, translated));
+      const translated = translateTradeStatReverse(l10nCtx, stripAdvancedTags(line), ['implicit', 'skill', 'enchant'],
+        { uniqueRecord, requireMatch: true });
+      if (translated) implicitSources[implicitSources.length - 1] = { ...entry.evidence, mapping: 'matched' };
+      localizedImplicit.push(taggedLine(tags, translated ?? stripAdvancedTags(line).replace(actualToken, '$1')));
     } else {
       implicitSources.pop();
       explicitLines.push(entry);
@@ -889,9 +913,10 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
   const grantedSkillProperties = properties.filter(line => /^Granted Skill:/i.test(line));
   const unresolvedGrantedSkillProps = [];
   for (const prop of grantedSkillProperties) {
-    const matchedSkill = translateClipboardSpecialLine(l10nCtx, prop, 'skill', base.implicitLines ?? (base.imp ? [base.imp] : []));
-    if (matchedSkill?.en) {
-      localizedImplicit.push(taggedLine(['implicit'], matchedSkill.en));
+    const own = uniqueRecord && translateTradeStatReverse(l10nCtx, prop, ['skill', 'implicit'], { uniqueRecord, requireMatch: true });
+    const matchedSkill = own ?? translateClipboardSpecialLine(l10nCtx, prop, 'skill', base.implicitLines ?? (base.imp ? [base.imp] : []))?.en;
+    if (matchedSkill) {
+      localizedImplicit.push(taggedLine(['implicit'], matchedSkill));
     } else {
       unresolvedGrantedSkillProps.push(prop);
     }
@@ -982,6 +1007,7 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
     engineDir: ctx.engineDir,
     bonded: false,
     clipboard: {
+      uniqueRecord,
       implicits: localizedImplicit.map((raw, i) => ({ raw, evidence: implicitSources[i] })),
       explicits: localizedExplicit.map((raw, i) => ({ raw, evidence: explicitLines[i].evidence })),
     },
@@ -992,6 +1018,11 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
   for (const row of Object.values(enriched.affixData.groups).flat()) {
     const source = row.clipboard;
     if (!source) continue;
+    const affinity = isUnique && source.mapping === 'matched' && affinityClientLines(row.text);
+    if (affinity) {
+      row.linesByLang.tw = [affinity.tw];
+      row.linesByLang.cn = [affinity.cn];
+    }
     source.mapping ??= row.modId || row.origin?.names || row.affixType === 'enchant' ? 'matched' : 'unmapped';
     if (!source.lines.length) continue;
     const parts = (source.effect ? [source.effect] : source.lines).flatMap(line => measuredLine(line).parts);
@@ -1037,8 +1068,10 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
   if (pending) warnings.push('底材尚未收录，保留复制原文，暂不可用于制作或市集。');
   if (conflict) warnings.push('物品类别「' + itemClass + '」与底材「' + headerNames[baseHeaderIndex] + '」冲突，请核对原文。');
   if (facts.levels.length > 1) warnings.push('复制文本出现不同的物品等级，请核对原文。');
-  const unmapped = resolved.affixData.groups.others.filter(row => row.clipboard?.mapping === 'unmapped');
-  if (unmapped.length) warnings.push(unmapped.length + ' 组词缀尚未匹配，已保留原文。');
+  const unmapped = new Set(Object.values(resolved.affixData.groups).flat()
+    .filter(row => row.clipboard?.mapping === 'unmapped')
+    .map(row => row.clipboard.start));
+  if (unmapped.size) warnings.push(unmapped.size + ' 组词缀尚未匹配，已保留原文。');
   if (!facts.levels.length) warnings.push('复制文本没有物品等级，制作可用性与市集物等条件需要手动确认。');
   if (unknownSide.length) warnings.push(`${unknownSide.length} 条词缀的前后缀或词族未能确定，制作器会保留待核状态。`);
   if (item.fractured && ![...(resolved.affixData?.groups?.prefixes ?? []), ...(resolved.affixData?.groups?.suffixes ?? [])].some(mod => mod.sourceFlags?.includes('fractured'))) {

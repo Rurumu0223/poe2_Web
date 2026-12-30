@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { poeNinjaCharacter } from '../dist/poe-ninja-character.js';
 import { fetchPoeNinjaCharacterCode } from '../poe-ninja.mjs';
@@ -40,4 +41,21 @@ test('character refresh uses the current export without authentication and repor
   await assert.rejects(fetchPoeNinjaCharacterCode(character, async () => ({
     ok: true, body: Buffer.from('<html>Unavailable</html>'),
   })), /分享码无效/);
+});
+
+test('role refresh dialog never auto-opens poe.ninja and keeps explicit open and sync controls', async () => {
+  const [appJs, indexHtml] = await Promise.all([
+    readFile(new URL('../dist/app.js', import.meta.url), 'utf8'),
+    readFile(new URL('../dist/index.html', import.meta.url), 'utf8'),
+  ]);
+  const startFn = appJs.match(/function startRoleRefresh\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+  const bindFn = appJs.match(/async function bindNinjaSourceAndOpen\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.ok(startFn.length > 0 && bindFn.length > 0);
+  assert.doesNotMatch(startFn, /window\.open\s*\(/);
+  assert.doesNotMatch(bindFn, /window\.open\s*\(/);
+
+  const dialog = indexHtml.match(/<dialog id="role-refresh-dialog"[\s\S]*?<\/dialog>/)?.[0] ?? '';
+  assert.match(dialog, /id="role-refresh-open-link"[^>]*target="_blank"/);
+  assert.match(dialog, /id="role-refresh-check"[^>]*>同步装备</);
+  assert.match(dialog, /id="role-refresh-bind-open"[^>]*>保存链接</);
 });

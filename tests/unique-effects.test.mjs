@@ -70,6 +70,8 @@ test('aliases and multilingual effect text find the reviewed variants in trade a
   assert.equal(search('Mageblood', '护甲 150%').items[0].id, 'explicit.stat_264262054|2');
   const branch = search(pale, '次級 Molten 火焰抗性上限').items[0];
   assert.equal(branch.id, lesser);
+  assert.equal(search(pale, '中階渴望親和').items[0].id, 'explicit.stat_3850797892|22');
+  assert.equal((await searchEncyclopedia(ctx, { type: 'unique', query: '高階不屈親和' })).items[0].tradeId, 'explicit.stat_2541588780|17');
   assert.equal(branch.tierLadder.uniqueEffect.rewards[2].cn, '+1% 火焰抗性上限');
   const directory = await searchEncyclopedia(ctx, { type: 'unique' });
   assert.equal(directory.count, 157);

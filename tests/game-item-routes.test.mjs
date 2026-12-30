@@ -137,6 +137,18 @@ test('game item HTTP routes import, persist, guard native capture and delete his
 
   const history = await fetch(`${origin}/api/game-items/history`).then(response => response.json());
   assert.deepEqual(history.items.map(item => item.id), [captured.id, manual.id]);
+  const single = await fetch(`${origin}/api/game-items/history/${encodeURIComponent(captured.id)}`);
+  assert.equal(single.status, 200);
+  const singleBody = await single.json();
+  assert.equal(singleBody.id, captured.id);
+  assert.equal(singleBody.item.baseName, 'Iron Ring');
+  assert.equal((await fetch(`${origin}/api/game-items/history/nonexistent-record-id`)).status, 404);
+  const overlayHtml = await fetch(`${origin}/game-item-overlay.html`);
+  assert.equal(overlayHtml.status, 200);
+  assert.match(await overlayHtml.text(), /id="overlay-root"/);
+  assert.equal((await fetch(`${origin}/game-item-overlay.js`)).status, 200);
+  assert.equal((await fetch(`${origin}/game-item-overlay.css`)).status, 200);
+  assert.equal((await fetch(`${origin}/game-item-card.js`)).status, 200);
   const removed = await fetch(`${origin}/api/game-items/history/${encodeURIComponent(manual.id)}`, { method: 'DELETE' }).then(response => response.json());
   assert.equal(removed.removed, true);
   const cleared = await fetch(`${origin}/api/game-items/history`, { method: 'DELETE' }).then(response => response.json());

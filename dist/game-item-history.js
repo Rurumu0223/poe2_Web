@@ -1,4 +1,114 @@
-import { affixTagLabel } from './affix-origin.js';
+import { renderGameItemCard } from './game-item-card.js';
+
+const SPECIAL_KEY_LABELS = Object.freeze({
+  Space: 'Space',
+  Enter: 'Enter',
+  NumpadEnter: 'NumEnter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Insert: 'Insert',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  CapsLock: 'CapsLock',
+  ScrollLock: 'ScrollLock',
+  NumLock: 'NumLock',
+  Pause: 'Pause',
+  PrintScreen: 'PrtSc',
+  ContextMenu: 'Menu',
+});
+
+function modifierLabels(event) {
+  const mods = [];
+  if (event?.ctrlKey) mods.push('Ctrl');
+  if (event?.altKey) mods.push('Alt');
+  if (event?.shiftKey) mods.push('Shift');
+  if (event?.metaKey) mods.push('Win');
+  return mods;
+}
+
+function normalizeShortcutMainKey(event) {
+  const rawCode = String(event?.code || '');
+  if (/^(?:Key[A-Z]|Digit[0-9])$/.test(rawCode)) {
+    const token = rawCode.replace(/^(?:Key|Digit)/, '');
+    return { code: token, label: token };
+  }
+  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(rawCode)) {
+    return { code: rawCode, label: rawCode };
+  }
+  if (Object.hasOwn(SPECIAL_KEY_LABELS, rawCode)) {
+    return { code: rawCode, label: SPECIAL_KEY_LABELS[rawCode] };
+  }
+  if (rawCode.startsWith('Numpad')) {
+    const tail = rawCode.slice(6);
+    const label = tail ? `Num${tail}` : rawCode;
+    return { code: rawCode, label };
+  }
+  const rawKey = String(event?.key || '');
+  if (rawKey === ' ') return { code: 'Space', label: 'Space' };
+  const label = rawKey.length === 1 ? rawKey.toUpperCase() : (rawKey || rawCode || '?');
+  return { code: label, label };
+}
+
+export function classifyShortcutKeyEvent(event, ui = {}) {
+  const key = String(event?.key || '');
+  if (key === 'Escape' || key === 'Tab') {
+    return { kind: 'cancel', keys: [key], value: null, reason: '' };
+  }
+  const mods = modifierLabels(event);
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) {
+    const reason = event?.metaKey
+      ? (ui.keyErrWin || '')
+      : (event?.shiftKey ? (ui.keyErrShift || '') : '');
+    const self = { Control: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Meta: 'Win' }[key];
+    const keys = mods.length ? mods : [self];
+    return { kind: 'modifier', keys, value: null, reason };
+  }
+  const { code, label } = normalizeShortcutMainKey(event);
+  const keys = [...mods, label];
+  if (event?.metaKey) {
+    return { kind: 'invalid', keys, value: null, reason: ui.keyErrWin || '' };
+  }
+  if (event?.shiftKey) {
+    return { kind: 'invalid', keys, value: null, reason: ui.keyErrShift || '' };
+  }
+  if (code === 'C') {
+    return { kind: 'invalid', keys, value: null, reason: ui.keyErrC || '' };
+  }
+  if (code === 'F12') {
+    return { kind: 'invalid', keys, value: null, reason: ui.keyErrF12 || '' };
+  }
+  if (/^F(?:[1-9]|10|11)$/.test(code)) {
+    const value = (event?.ctrlKey ? 'Ctrl+' : '') + (event?.altKey ? 'Alt+' : '') + code;
+    return { kind: 'valid', keys, value, reason: '' };
+  }
+  if (/^[A-BD-Z0-9]$/.test(code)) {
+    if (event?.ctrlKey || event?.altKey) {
+      const value = (event?.ctrlKey ? 'Ctrl+' : '') + (event?.altKey ? 'Alt+' : '') + code;
+      return { kind: 'valid', keys, value, reason: '' };
+    }
+    const reason = typeof ui.keyErrBare === 'function' ? ui.keyErrBare(code) : '';
+    return { kind: 'invalid', keys, value: null, reason };
+  }
+  const reason = typeof ui.keyErrUnsupported === 'function' ? ui.keyErrUnsupported(label) : '';
+  return { kind: 'invalid', keys, value: null, reason };
+}
 
 export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeDbLink, getLang, onTrade, onCraft, onNotice }) {
   const root = $('game-items-page');
@@ -11,14 +121,29 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
   let hotkey = null;
   let savingKey = false;
   let recordingKey = false;
+  let hotkeyModalEl = null;
+  let hotkeyStageRefs = null;
+  let showingInvalidKey = false;
+  let handledKeyEvents = new WeakSet();
   let busy = false;
   let requestSeq = 0;
   let lastRenderSig = '';
+  let focusedRecordId = null;
+  let focusTimer = null;
+  let pendingScrollRecordId = null;
 
   const copy = {
     tw: {
       keyLabel: '快速辨識', keyEdit: '修改快捷鍵', keyReset: '恢復預設', keyOff: '停用', keyDisabled: '已停用',
       keyPrompt: '按下新組合鍵 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、數字（保留 C）。僅在遊戲前景生效。辨識成功後移除本次裝備文字，還原先前純文字。剪貼簿含圖片、檔案或格式時跳過。',
+      keyModalTitle: '錄製快速辨識快捷鍵', keyCurrent: '目前設定', keyWaiting: '請按下你想設定的按鍵組合…', keyHolding: '繼續按下主按鍵…', keyCancel: '取消 (Esc)',
+      keyRules: '支援：F1–F11（可單按或搭配 Ctrl / Alt），或 Ctrl / Alt + 字母 / 數字（保留 C，不支援 Shift / Win）。',
+      keyErrC: '無法使用 C 鍵：快速辨識會在遊戲中送出 Ctrl+Alt+C 觸發複製；按住實體 C 會與原生複製衝突並中斷觸發。請改用 Alt+V、Alt+Q、Ctrl+D 或 F1–F11。',
+      keyErrShift: '無法使用 Shift 組合：按住實體 Shift 會把送出的 Ctrl+Alt+C 變成 Ctrl+Alt+Shift+C，遊戲會忽略此按鍵。請移除 Shift 後重試。',
+      keyErrWin: '無法使用 Win 鍵：Windows 系統保留 Win 組合鍵，無法穩定攔截作為遊戲快捷鍵。',
+      keyErrF12: '無法使用 F12：Windows 系統將 F12 保留給偵錯器，請改用 F1–F11。',
+      keyErrBare: k => `無法單獨使用「${k}」：單按字母或數字會影響遊戲內技能與聊天輸入。請搭配 Alt 或 Ctrl（例如 Alt+${k}、Ctrl+${k}），或改用 F1–F11。`,
+      keyErrUnsupported: k => `不支援「${k}」：僅支援 F1–F11，或 Ctrl / Alt 搭配字母（C 除外）或數字鍵。`,
       title: '遊戲裝備', subtitle: '把遊戲複製的裝備文字轉成可用的裝備快照。資料只保存在本機。',
       desktop: '桌面版會在背景監聽遊戲複製。遊戲中將游標移到裝備上按 Ctrl+C，高級複製可用 Ctrl+Alt+C。',
       manual: '瀏覽器版請先在遊戲中複製裝備，再點「從剪貼簿讀取」。',
@@ -50,6 +175,14 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     cn: {
       keyLabel: '快捷识别', keyEdit: '修改快捷键', keyReset: '恢复默认', keyOff: '停用', keyDisabled: '已停用',
       keyPrompt: '按下新组合键 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、数字（保留 C）。仅在游戏前台生效。识别成功后移除本次装备文本，恢复之前的纯文本。剪贴板含图片、文件或格式时跳过。',
+      keyModalTitle: '录制快捷识别快捷键', keyCurrent: '当前设置', keyWaiting: '请按下你想设置的按键组合…', keyHolding: '继续按下主按键…', keyCancel: '取消 (Esc)',
+      keyRules: '支持：F1–F11（可单按或搭配 Ctrl / Alt），或 Ctrl / Alt + 字母 / 数字（保留 C，不支持 Shift / Win）。',
+      keyErrC: '无法使用 C 键：快捷识别会在游戏中发送 Ctrl+Alt+C 触发复制；按住物理 C 会与原生复制冲突并中止触发。请改用 Alt+V、Alt+Q、Ctrl+D 或 F1–F11。',
+      keyErrShift: '无法使用 Shift 组合：按住物理 Shift 会把发送的 Ctrl+Alt+C 变成 Ctrl+Alt+Shift+C，游戏会忽略该按键。请松开 Shift 后重试。',
+      keyErrWin: '无法使用 Win 键：Windows 系统保留 Win 组合键，无法稳定注册为游戏快捷键。',
+      keyErrF12: '无法使用 F12：Windows 系统将 F12 保留给调试器，请改用 F1–F11。',
+      keyErrBare: k => `无法单独使用「${k}」：单按字母或数字会影响游戏内技能与聊天输入。请搭配 Alt 或 Ctrl（例如 Alt+${k}、Ctrl+${k}），或改用 F1–F11。`,
+      keyErrUnsupported: k => `不支持「${k}」：仅支持 F1–F11，或 Ctrl / Alt 搭配字母（C 除外）或数字键。`,
       title: '游戏装备', subtitle: '把游戏复制的装备文本转成可用的装备快照。数据只保存在本机。',
       desktop: '桌面版会在后台监听游戏复制。在游戏中将鼠标移到装备上按 Ctrl+C，高级复制可用 Ctrl+Alt+C。',
       manual: '浏览器版请先在游戏中复制装备，再点“从剪贴板读取”。',
@@ -81,6 +214,14 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     en: {
       keyLabel: 'Quick capture', keyEdit: 'Change shortcut', keyReset: 'Reset', keyOff: 'Disable', keyDisabled: 'Disabled',
       keyPrompt: 'Press shortcut · Esc to cancel', keyHint: 'Use F1–F11 or Ctrl / Alt with a letter or digit (except C). In-game only. Successful capture removes the item text and restores prior plain text. Skips images, files and formatted content.',
+      keyModalTitle: 'Record Quick Capture Shortcut', keyCurrent: 'Current', keyWaiting: 'Press the key combination you want to use…', keyHolding: 'Now press a main key…', keyCancel: 'Cancel (Esc)',
+      keyRules: 'Supported: F1–F11 (alone or with Ctrl / Alt), or Ctrl / Alt + letter / digit (C is reserved; Shift / Win are not supported).',
+      keyErrC: 'Cannot use C: quick capture sends Ctrl+Alt+C to copy items in game. Holding physical C collides with native copy and aborts the trigger. Try Alt+V, Alt+Q, Ctrl+D, or F1–F11.',
+      keyErrShift: 'Cannot use Shift: holding physical Shift turns the synthesized Ctrl+Alt+C into Ctrl+Alt+Shift+C, which PoE2 ignores. Release Shift and try again.',
+      keyErrWin: 'Cannot use Win: Windows reserves Win key combinations, so they cannot be reliably registered for in-game capture.',
+      keyErrF12: 'Cannot use F12: Windows reserves F12 for the system debugger. Try F1–F11 instead.',
+      keyErrBare: k => `Cannot use bare "${k}": unmodified letters or digits interfere with in-game skills and chat. Combine with Alt or Ctrl (e.g. Alt+${k} or Ctrl+${k}), or use F1–F11.`,
+      keyErrUnsupported: k => `"${k}" is not supported: use F1–F11, or Ctrl / Alt with a letter (except C) or digit.`,
       title: 'Game Items', subtitle: 'Turn copied in-game item text into local item snapshots. Data stays on this device.',
       desktop: 'The desktop app listens for game copies in the background. Hover an item and press Ctrl+C, or Ctrl+Alt+C for advanced copy.',
       manual: 'In browser mode, copy an item in game, then choose Read Clipboard.',
@@ -107,279 +248,10 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
 
   const lang = () => getLang?.() ?? 'tw';
   const t = () => copy[lang()] ?? copy.tw;
-  const pickMap = (map, fallback = '') => map?.[lang()] ?? map?.tw ?? map?.cn ?? map?.en ?? fallback;
-  const itemTitle = item => pickMap(item?.names, item?.title || item?.name || '');
-  const itemBase = item => pickMap(item?.bases, item?.baseName || '');
-  const pickDbUrl = (urls, fallback) => pickMap(urls, fallback);
-
-  function localizedLines(affix) {
-    const raw = pickMap(affix?.linesByLang, null);
-    if (Array.isArray(raw) && raw.length) return raw.filter(Boolean);
-    if (Array.isArray(affix?.lines) && affix.lines.length) return affix.lines.filter(Boolean);
-    return affix?.text ? [String(affix.text)] : [];
-  }
-
-  function englishLines(affix) {
-    const raw = affix?.linesByLang?.en ?? affix?.lines;
-    if (Array.isArray(raw) && raw.length) return raw.filter(Boolean);
-    return affix?.text ? [String(affix.text)] : [];
-  }
-
-  function formatSockets(rawSockets) {
-    if (!rawSockets) return '';
-    const cleaned = String(rawSockets).replace(/^Sockets:\s*/i, '').trim();
-    return cleaned ? `${t().sockets} ${cleaned}` : '';
-  }
-
-  function formatReqValue(rawValue) {
-    const words = t().reqWord;
-    return String(rawValue ?? '')
-      .replace(/\s*\(augmented\)\s*/gi, ' ')
-      .replace(/\(unmet\)/gi, '(' + words.unmet + ')')
-      .replace(/\bLevel\b|等級|等级/gi, words.level)
-      .replace(/\bStr(?:ength)?\b|力量/gi, words.str)
-      .replace(/\bDex(?:terity)?\b|敏捷/gi, words.dex)
-      .replace(/\bInt(?:elligence)?\b|智慧/gi, words.int)
-      .replace(/\s*,\s*/g, ', ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  function formatPropertyPill(line) {
-    const index = line.indexOf(':');
-    if (index < 0) return line;
-    const key = line.slice(0, index).trim();
-    const val = line.slice(index + 1).trim();
-    if (!val) return '';
-    if (/^Requirements?$/i.test(key)) return `${t().req} ${formatReqValue(val)}`;
-    const label = t().prop?.[key] || key;
-    const cleanVal = val.replace(/\s*\(augmented\)\s*/gi, '').trim();
-    return `${label} ${cleanVal}`;
-  }
-
-  function renderModRow(row, side, isUnique) {
-    const ui = t();
-    const tagKeys = Array.isArray(row?.tagKeys) ? row.tagKeys : [];
-    const sourceFlags = Array.isArray(row?.sourceFlags) ? row.sourceFlags : [];
-    const isFractured = sourceFlags.includes('fractured') || tagKeys.includes('fractured');
-    const isDesecrated = sourceFlags.includes('desecrated') || tagKeys.includes('desecrated');
-    const isUnresolved = !row?.families?.length && side !== 'implicit' && !isUnique;
-
-    const card = make('div', 'game-item-mod');
-    if (isFractured) card.classList.add('is-fractured');
-    if (isDesecrated) card.classList.add('is-desecrated');
-    if (isUnresolved) card.classList.add('is-unresolved');
-
-    const top = make('div', 'game-item-mod-top');
-    const badges = make('div', 'game-item-mod-badges');
-    const copied = row?.clipboard;
-    if (copied?.raw) card.title = [copied.raw, ...copied.lines].join('\n');
-    if (copied?.tier || row?.tierNote || row?.tier) {
-      const tierText = copied?.tier ? 'T' + copied.tier : row.tierNote ?? 'T' + row.tier;
-      const tb = make('span', 'affix-tier', tierText);
-      const tier = copied?.tier ?? row.tier;
-      tb.dataset.tierTone = tier === 1 || row.tierNote ? 'top' : tier <= 3 ? 'high' : 'mid';
-      tb.title = ui.tierTip(tierText, row.tierCount, row.ilvlReq);
-      badges.append(tb);
-    }
-    if (copied?.name) badges.append(make('span', 'affix-tag', copied.name));
-    if (Number.isFinite(row?.ilvlReq) && row.ilvlReq > 1) {
-      badges.append(make('span', 'affix-level-pill', `L${row.ilvlReq}`));
-    }
-    const tags = pickMap(row?.tagsByLang, row?.tags) ?? [];
-    for (const [index, tag] of (Array.isArray(tags) ? tags : []).entries()) {
-      const key = tagKeys[index] ?? '';
-      const label = affixTagLabel(tag, key, row?.origin, lang());
-      const chip = make('span', 'affix-tag', label);
-      chip.dataset.tagKey = key;
-      if (key === 'fractured') chip.classList.add('is-fractured');
-      if (key === 'desecrated') chip.classList.add('is-desecrated');
-      if (key === 'alloy') chip.classList.add('is-pool-alloy');
-      if (key === 'crafted') chip.classList.add('is-pool-crafted');
-      badges.append(chip);
-    }
-
-    const right = make('div', 'game-item-mod-right');
-    if (row?.rangeText) {
-      const isMax = row.rollPct === 100;
-      const rangeLabel = isMax ? `(${row.rangeText} · ${ui.maxRoll})` : `(${row.rangeText})`;
-      const rangeEl = make('span', `game-item-mod-range${isMax ? ' is-max-roll' : ''}`, rangeLabel);
-      if (row.rollPct != null) rangeEl.title = ui.rollTip(row.rollPct);
-      right.append(rangeEl);
-    }
-    const modDbUrl = pickDbUrl(row?.dbUrls, row?.dbUrl);
-    if (modDbUrl && typeof makeDbLink === 'function') {
-      const parts = [ui.viewOnDb];
-      if (row?.origin?.names) parts.push(pickMap(row.origin.names));
-      if (row?.tierNote || row?.tier) parts.push(row.tierNote ?? `T${row.tier}`);
-      if (row?.ilvlReq > 1) parts.push(`iLvl ${row.ilvlReq}`);
-      const link = makeDbLink(modDbUrl, parts.join(' · '));
-      if (link) right.append(link);
-    }
-    if (badges.children.length || right.children.length) {
-      top.append(badges, right);
-      card.append(top);
-    }
-
-    const lines = localizedLines(row);
-    const enList = englishLines(row);
-    const shownText = lines.length ? lines.join(' / ') : '—';
-    const enText = enList.join(' / ');
-    const textWrap = make('div', 'game-item-mod-text', lines.length <= 1 ? shownText : '');
-    if (lines.length > 1) {
-      lines.forEach((line, idx) => {
-        if (idx) textWrap.append(make('br'));
-        textWrap.append(typeof document !== 'undefined' ? document.createTextNode(line) : make('span', '', line));
-      });
-    }
-    if (enText && enText !== shownText) {
-      textWrap.dataset.enOriginal = enText;
-      textWrap.dataset.enCopyable = '1';
-    }
-    card.append(textWrap);
-    return card;
-  }
-
-  function renderAffixGroup(parent, title, rows, side, isUnique) {
-    if (!rows?.length) return;
-    const group = make('section', `game-item-mod-group is-${side}`);
-    group.append(make('h3', 'game-item-mod-group-title', `${title} (${rows.length})`));
-    const list = make('div', 'game-item-mod-list');
-    for (const row of rows) list.append(renderModRow(row, side, isUnique));
-    group.append(list);
-    parent.append(group);
-  }
-
-  function implicitHeading(implicits) {
-    const ui = t();
-    const keys = new Set((implicits ?? []).flatMap(row => row?.tagKeys ?? []));
-    const hasRune = keys.has('rune') || keys.has('bonded');
-    const hasImplicit = keys.has('implicit') || keys.has('corrupted') || keys.has('enchant');
-    if (hasRune) return hasImplicit ? ui.implicitsRune : ui.runesOnly;
-    if (keys.has('anoint')) return ui.anointImplicits;
-    return ui.implicit;
-  }
 
   function renderRecord(record) {
     const ui = t();
     const item = record.item;
-    const rarity = item?.rarity ? item.rarity.toLowerCase() : '';
-    const card = make('article', 'panel game-item-card');
-    card.dataset.recordId = record.id;
-    if (rarity) card.dataset.rarity = rarity;
-
-    const head = make('div', 'game-item-card-head');
-    const icon = make('span', 'game-item-icon');
-    const iconFallback = make('span', 'game-item-icon-fallback', '◇');
-    icon.append(iconFallback);
-    const iconNames = [...new Set([item?.rarity === 'UNIQUE' ? item?.title : '', item?.names?.en, item?.baseName, item?.bases?.en, item?.name].filter(Boolean))];
-    if (iconNames.length) {
-      const image = make('img');
-      image.alt = '';
-      image.decoding = 'async';
-      image.hidden = true;
-      image.addEventListener('load', () => { iconFallback.hidden = true; image.hidden = false; });
-      image.addEventListener('error', () => image.remove());
-      image.src = '/api/icon?v=2&name=' + encodeURIComponent(iconNames.join('|'));
-      icon.append(image);
-    }
-
-    const headMain = make('div', 'game-item-head-main');
-    const titleRow = make('div', 'game-item-title-row');
-    const shownTitle = item ? itemTitle(item) : ui.unknown;
-    const enTitle = item?.names?.en || item?.title || item?.name || '';
-    const titleEl = make('h2', 'game-item-title', shownTitle);
-    if (enTitle && enTitle !== shownTitle) {
-      titleEl.dataset.enOriginal = enTitle;
-      titleEl.dataset.enCopyable = '1';
-    }
-    titleRow.append(titleEl);
-    if (item && enTitle && enTitle !== shownTitle && typeof makeInlineCopyButton === 'function') {
-      const copyBtn = makeInlineCopyButton(enTitle);
-      if (copyBtn) titleRow.append(copyBtn);
-    }
-    if (rarity) titleRow.append(make('span', `game-item-rarity is-${rarity}`, ui.rarity?.[item.rarity] || rarity));
-    headMain.append(titleRow);
-
-    const subRow = make('div', 'game-item-sub-row');
-    const shownBase = itemBase(item);
-    const enBase = item?.bases?.en || item?.baseName || '';
-    if (shownBase) {
-      const baseEl = make('span', 'game-item-base', shownBase);
-      if (enBase && enBase !== shownBase) {
-        baseEl.dataset.enOriginal = enBase;
-        baseEl.dataset.enCopyable = '1';
-      }
-      subRow.append(baseEl);
-    }
-    const captured = new Date(record.capturedAt);
-    const when = Number.isFinite(captured.getTime())
-      ? captured.toLocaleString(lang() === 'en' ? 'en-US' : lang() === 'cn' ? 'zh-CN' : 'zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-      : '';
-    if (when) subRow.append(make('time', 'game-item-captured-at', when));
-    headMain.append(subRow);
-
-    const headTools = make('div', 'game-item-head-tools');
-    const itemDbUrl = pickDbUrl(item?.affixData?.dbUrls, item?.affixData?.dbUrl);
-    if (itemDbUrl && typeof makeDbLink === 'function') {
-      const dbLink = makeDbLink(itemDbUrl, `${ui.viewOnDb} ${item?.rarity === 'UNIQUE' ? shownTitle : (shownBase || shownTitle)}`);
-      if (dbLink) headTools.append(dbLink);
-    }
-    const remove = make('button', 'button game-item-remove', '×');
-    remove.type = 'button';
-    remove.setAttribute('aria-label', ui.remove);
-    remove.title = ui.remove;
-    remove.addEventListener('click', () => removeRecord(record.id));
-    headTools.append(remove);
-
-    head.append(icon, headMain, headTools);
-    card.append(head);
-
-    if (item) {
-      const groups = item.affixData?.groups ?? {};
-      const isUnique = Boolean(item.affixData?.isUnique || item.rarity === 'UNIQUE');
-      const hasGrantedSkillInImplicits = (groups.implicits ?? []).some(m => /^Grants Skill:/i.test(m?.text ?? ''));
-
-      const specs = make('div', 'game-item-specs');
-      if (item.itemLevel != null) specs.append(make('span', 'game-item-spec', `${ui.level} ${item.itemLevel}`));
-      if (!isUnique && (groups.prefixes?.length || groups.suffixes?.length)) {
-        specs.append(make('span', 'game-item-spec', `${ui.prefixShort(groups.prefixes?.length ?? 0)} · ${ui.suffixShort(groups.suffixes?.length ?? 0)}`));
-      }
-      if (item.quality) specs.append(make('span', 'game-item-spec', `Q${item.quality}%`));
-      const socketPill = formatSockets(item.sockets ?? item.affixData?.sockets);
-      if (socketPill) specs.append(make('span', 'game-item-spec', socketPill));
-
-      for (const line of item.properties || []) {
-        if (/^(?:Item Level|Quality|Sockets|Rune):/i.test(line)) continue;
-        if (hasGrantedSkillInImplicits && /^(?:Granted Skill|Grants Skill):/i.test(line)) continue;
-        const formatted = formatPropertyPill(line);
-        if (formatted) specs.append(make('span', 'game-item-spec', formatted));
-      }
-
-      const isFractured = Boolean(item.fractured || item.affixData?.fractured);
-      if (isFractured) specs.append(make('span', 'game-item-flag is-fractured', ui.flags.fractured));
-      for (const flag of ['corrupted', 'mirrored', 'sanctified', 'unidentified']) {
-        if (item[flag] || item.affixData?.[flag]) {
-          specs.append(make('span', `game-item-flag is-${flag}`, ui.flags[flag] || flag));
-        }
-      }
-      if (specs.children.length) card.append(specs);
-
-      if (record.warnings?.length) {
-        const warnings = make('ul', 'game-item-warnings');
-        for (const message of record.warnings) warnings.append(make('li', '', message));
-        card.append(warnings);
-      }
-
-      const modsWrap = make('div', 'game-item-mods');
-      renderAffixGroup(modsWrap, implicitHeading(groups.implicits), groups.implicits, 'implicit', isUnique);
-      renderAffixGroup(modsWrap, ui.prefix, groups.prefixes, 'prefix', isUnique);
-      renderAffixGroup(modsWrap, ui.suffix, groups.suffixes, 'suffix', isUnique);
-      renderAffixGroup(modsWrap, isUnique ? ui.uniqueMods : ui.other, groups.others, 'other', isUnique);
-      card.append(modsWrap);
-    }
-
-    const controls = make('div', 'game-item-card-actions');
     const trade = make('button', 'button', ui.toTrade);
     trade.type = 'button';
     trade.disabled = !item?.baseName || item?.tradeable === false;
@@ -393,14 +265,15 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     craft.disabled = !canCraft;
     craft.title = !item?.baseName ? ui.actionsDisabled : !canCraft ? ui.craftUnsupported : '';
     craft.addEventListener('click', () => item && canCraft && onCraft?.(item));
-    controls.append(trade, craft);
-    card.append(controls);
-
-    const details = make('details', 'game-item-raw');
-    details.append(make('summary', '', ui.raw));
-    details.append(make('pre', '', record.rawText || item?.raw || ''));
-    card.append(details);
-    return card;
+    return renderGameItemCard(record, {
+      make,
+      lang: lang(),
+      makeInlineCopyButton,
+      makeDbLink,
+      onRemove: removeRecord,
+      actions: [trade, craft],
+      showRaw: true,
+    });
   }
 
   function computeRenderSig() {
@@ -409,9 +282,175 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
       [e.id, e.parserVersion, e.capturedAt, e.item?.importInfo?.mappingVersion, e.warnings])]);
   }
 
+  function detachShortcutListeners() {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', handleShortcutKeydown, true);
+      window.removeEventListener('keyup', handleShortcutKeyup, true);
+    }
+  }
+
+  function removeModalElement() {
+    const el = hotkeyModalEl;
+    hotkeyModalEl = null;
+    hotkeyStageRefs = null;
+    if (!el) return;
+    if (typeof el.remove === 'function') el.remove();
+    else if (Array.isArray(root.children)) {
+      const idx = root.children.indexOf(el);
+      if (idx >= 0) root.children.splice(idx, 1);
+    }
+  }
+
+  function closeShortcutModal() {
+    recordingKey = false;
+    showingInvalidKey = false;
+    detachShortcutListeners();
+    removeModalElement();
+  }
+
+  function updateModalStage({ keys = [], status = 'waiting', prompt = '', reason = '' } = {}) {
+    if (!hotkeyStageRefs) return;
+    const { stage, keysWrap, promptEl, reasonEl } = hotkeyStageRefs;
+    stage.className = `game-item-hotkey-stage is-${status}`;
+    if (stage.style && status === 'invalid') {
+      stage.style.animation = 'none';
+      void stage.offsetWidth;
+      stage.style.animation = '';
+    }
+    if (keys.length) {
+      const nodes = [];
+      keys.forEach((label, idx) => {
+        if (idx > 0) nodes.push(make('span', 'game-item-hotkey-plus', '+'));
+        nodes.push(make('kbd', 'game-item-hotkey-cap', label));
+      });
+      keysWrap.replaceChildren(...nodes);
+    } else {
+      keysWrap.replaceChildren(make('span', 'game-item-hotkey-empty', '—'));
+    }
+    promptEl.textContent = prompt;
+    reasonEl.textContent = reason;
+    reasonEl.hidden = !reason;
+  }
+
+  function handleShortcutKeydown(event) {
+    if (!recordingKey) return;
+    if (event && typeof event === 'object') {
+      if (handledKeyEvents.has(event)) return;
+      handledKeyEvents.add(event);
+    }
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (event?.repeat) return;
+    const ui = t();
+    const res = classifyShortcutKeyEvent(event, ui);
+    if (res.kind === 'cancel') {
+      closeShortcutModal();
+      return;
+    }
+    if (res.kind === 'modifier') {
+      showingInvalidKey = false;
+      updateModalStage({
+        keys: res.keys,
+        status: res.reason ? 'invalid' : 'holding',
+        prompt: res.reason ? ui.keyWaiting : ui.keyHolding,
+        reason: res.reason,
+      });
+      return;
+    }
+    if (res.kind === 'invalid') {
+      showingInvalidKey = true;
+      updateModalStage({
+        keys: res.keys,
+        status: 'invalid',
+        prompt: ui.keyWaiting,
+        reason: res.reason,
+      });
+      return;
+    }
+    showingInvalidKey = false;
+    return saveKey(res.value);
+  }
+
+  function handleShortcutKeyup(event) {
+    if (!recordingKey || showingInvalidKey) return;
+    if (['Escape', 'Tab'].includes(event?.key)) return;
+    const ui = t();
+    const mods = modifierLabels(event);
+    if (!mods.length) {
+      updateModalStage({ keys: [], status: 'waiting', prompt: ui.keyWaiting, reason: '' });
+      return;
+    }
+    const reason = event?.metaKey ? ui.keyErrWin : (event?.shiftKey ? ui.keyErrShift : '');
+    updateModalStage({
+      keys: mods,
+      status: reason ? 'invalid' : 'holding',
+      prompt: reason ? ui.keyWaiting : ui.keyHolding,
+      reason,
+    });
+  }
+
+  function openShortcutModal() {
+    closeShortcutModal();
+    const ui = t();
+    recordingKey = true;
+    showingInvalidKey = false;
+
+    const overlay = make('div', 'game-item-hotkey-overlay');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', ui.keyModalTitle);
+    overlay.addEventListener('click', event => {
+      if (event?.target === overlay) closeShortcutModal();
+    });
+
+    const modal = make('div', 'game-item-hotkey-modal');
+    const head = make('div', 'game-item-hotkey-head');
+    head.append(make('h3', '', ui.keyModalTitle));
+    const closeIcon = make('button', 'button icon-button game-item-hotkey-close', '×');
+    closeIcon.type = 'button';
+    closeIcon.setAttribute('aria-label', ui.keyCancel);
+    closeIcon.addEventListener('click', closeShortcutModal);
+    head.append(closeIcon);
+
+    const currentRow = make('div', 'game-item-hotkey-current');
+    currentRow.append(
+      make('span', '', ui.keyCurrent),
+      make('kbd', '', hotkey === 'off' ? ui.keyDisabled : hotkey),
+    );
+
+    const stage = make('div', 'game-item-hotkey-stage is-waiting');
+    const keysWrap = make('div', 'game-item-hotkey-keys');
+    const promptEl = make('p', 'game-item-hotkey-prompt', '');
+    stage.append(keysWrap, promptEl);
+
+    const reasonEl = make('div', 'game-item-hotkey-reason');
+    reasonEl.setAttribute('role', 'alert');
+    reasonEl.hidden = true;
+
+    const rulesEl = make('p', 'game-item-hotkey-rules', ui.keyRules);
+
+    const foot = make('div', 'game-item-hotkey-foot');
+    const cancelBtn = make('button', 'button', ui.keyCancel);
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', closeShortcutModal);
+    foot.append(cancelBtn);
+
+    modal.append(head, currentRow, stage, reasonEl, rulesEl, foot);
+    overlay.append(modal);
+    root.append(overlay);
+    hotkeyModalEl = overlay;
+    hotkeyStageRefs = { stage, keysWrap, promptEl, reasonEl };
+    updateModalStage({ keys: [], status: 'waiting', prompt: ui.keyWaiting, reason: '' });
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', handleShortcutKeydown, true);
+      window.addEventListener('keyup', handleShortcutKeyup, true);
+    }
+  }
+
   async function saveKey(value) {
     if (savingKey) return;
-    recordingKey = false;
+    closeShortcutModal();
     savingKey = true;
     ++requestSeq;
     render({ force: true });
@@ -440,26 +479,9 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
       return el;
     }
     const edit = button(ui.keyEdit, () => {
-      recordingKey = true;
-      edit.textContent = ui.keyPrompt;
-      edit.focus?.();
+      openShortcutModal();
     });
-    const cancel = () => { recordingKey = false; edit.textContent = ui.keyEdit; };
-    edit.addEventListener('blur', cancel);
-    edit.addEventListener('keydown', event => {
-      if (!recordingKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === 'Escape' || event.key === 'Tab') return cancel();
-      if (event.repeat || ['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
-      const code = event.code.replace(/^(Key|Digit)/, '');
-      if (event.metaKey || event.shiftKey || !(/^F(?:[1-9]|10|11)$/.test(code)
-        || ((event.ctrlKey || event.altKey) && /^[A-BD-Z0-9]$/.test(code)))) {
-        onNotice?.(ui.keyHint);
-        return;
-      }
-      return saveKey((event.ctrlKey ? 'Ctrl+' : '') + (event.altKey ? 'Alt+' : '') + code);
-    });
+    edit.addEventListener('keydown', handleShortcutKeydown);
     if (hotkey !== 'Ctrl+Alt+F9') button(ui.keyReset, () => saveKey('Ctrl+Alt+F9'));
     if (hotkey !== 'off') button(ui.keyOff, () => saveKey('off'));
     info.append(bar, make('small', 'game-item-shortcut-hint', ui.keyHint));
@@ -467,7 +489,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
 
   function render({ force = false } = {}) {
     if (!root) return;
-    if (force) recordingKey = false;
+    if (force) closeShortcutModal();
     const sig = computeRenderSig();
     if (!force && sig === lastRenderSig) return;
     lastRenderSig = sig;
@@ -499,9 +521,23 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     const listHead = make('div', 'game-item-history-heading');
     listHead.append(make('h2', '', ui.status(entries.length)));
     const list = make('div', 'game-item-history-list');
+    let scrollTarget = null;
     if (!entries.length) list.append(make('div', 'panel game-item-empty', ui.empty));
-    else for (const record of entries) list.append(renderRecord(record));
+    else {
+      for (const record of entries) {
+        const card = renderRecord(record);
+        if (focusedRecordId && record.id === focusedRecordId) {
+          card.classList?.add('is-focused-from-overlay');
+          if (pendingScrollRecordId === record.id) {
+            pendingScrollRecordId = null;
+            scrollTarget = card;
+          }
+        }
+        list.append(card);
+      }
+    }
     root.replaceChildren(header, info, listHead, list);
+    scrollTarget?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     if (countBadge) {
       countBadge.textContent = entries.length ? String(entries.length) : '';
       countBadge.hidden = !entries.length;
@@ -572,6 +608,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     visible = Boolean(next);
     if (timer) clearInterval(timer);
     timer = null;
+    if (!visible) closeShortcutModal();
     if (visible) {
       loadHistory();
       timer = setInterval(() => loadHistory({ quiet: true }), 2500);
@@ -579,7 +616,38 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     }
   }
 
+  function scheduleClearFocus() {
+    if (focusTimer) clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = null;
+      if (!focusedRecordId) return;
+      focusedRecordId = null;
+      pendingScrollRecordId = null;
+      root.querySelector?.('.is-focused-from-overlay')?.classList.remove('is-focused-from-overlay');
+    }, 2600);
+    focusTimer.unref?.();
+  }
+
+  async function focusRecord(id) {
+    const targetId = String(id ?? '').trim();
+    if (!targetId) return false;
+    focusedRecordId = targetId;
+    pendingScrollRecordId = targetId;
+    if (!entries.some(row => row.id === targetId)) {
+      await loadHistory();
+    } else {
+      render({ force: true });
+    }
+    const found = entries.some(row => row.id === targetId);
+    if (found) scheduleClearFocus();
+    else {
+      focusedRecordId = null;
+      pendingScrollRecordId = null;
+    }
+    return found;
+  }
+
   render({ force: true });
   loadHistory({ quiet: true });
-  return { setVisible, rerenderLang: () => render({ force: true }) };
+  return { setVisible, rerenderLang: () => render({ force: true }), focusRecord };
 }

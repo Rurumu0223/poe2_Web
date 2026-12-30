@@ -8,18 +8,22 @@ use serde::Deserialize;
 use service::{L10nStatus, LocalHttp, Paths, PobStatus, Service, ServiceExit, Settings};
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::menu::{MenuBuilder, SubmenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const POB_SETUP: &str = "https://github.com/exilemoulei/pob4agents#2-初始化本地-pob-引擎与语言";
 const RELEASES: &str = "https://github.com/Rurumu0223/poe2_Web/releases";
 const ASSETS_RELEASE: &str = "https://github.com/Rurumu0223/poe2_Web/releases/tag/assets-latest";
+const OVERLAY_LABEL: &str = "game-item-overlay";
+const OVERLAY_LOGICAL_W: f64 = 416.0;
+const OVERLAY_LOGICAL_H: f64 = 560.0;
+static OVERLAY_SEQ: AtomicU64 = AtomicU64::new(1);
 
 enum Action {
     Open,
@@ -123,6 +127,7 @@ fn serve(
                 }
             }
             Ok(Action::Restart) => {
+                hide_item_overlay(&app);
                 stop_service(&mut service, &http, &paths, &origin, &capture_token);
                 service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
                 last_crash = None;
@@ -139,6 +144,7 @@ fn serve(
                     continue;
                 }
                 settings = candidate;
+                hide_item_overlay(&app);
                 stop_service(&mut service, &http, &paths, &origin, &capture_token);
                 service = start_service(&app, &paths, &settings, &origin, &capture_token, None);
                 last_crash = None;
@@ -147,6 +153,7 @@ fn serve(
                 }
             }
             Ok(Action::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                hide_item_overlay(&app);
                 stop_service(&mut service, &http, &paths, &origin, &capture_token);
                 app.exit(0);
                 return;
@@ -216,7 +223,120 @@ fn stop_service(
     }
 }
 
+fn hide_item_overlay(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
+            let _ = window.eval("window.__poe2OverlayClear && window.__poe2OverlayClear()");
+            let _ = window.hide();
+        }
+    });
+}
+
+fn is_allowed_overlay_external_url(url: &Url, allowed_origin: &str) -> bool {
+    match url.scheme() {
+        "http" | "https" => {
+            if url.origin().ascii_serialization() == allowed_origin {
+                return true;
+            }
+            url.scheme() == "https" && matches!(url.host_str(), Some("poe2db.tw"))
+        }
+        _ => false,
+    }
+}
+
+fn show_item_overlay(
+    app: &AppHandle,
+    origin: String,
+    record_id: String,
+    cursor: Option<windows::ScreenPoint>,
+) {
+    let seq = OVERLAY_SEQ.fetch_add(1, Ordering::Relaxed);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let point = cursor.unwrap_or(windows::ScreenPoint { x: 120, y: 120 });
+        let work = windows::monitor_work_area(point).unwrap_or(windows::WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        });
+        let existing = handle.get_webview_window(OVERLAY_LABEL);
+        let scale = handle
+            .monitor_from_point(point.x as f64, point.y as f64)
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .or_else(|| existing.as_ref().and_then(|win| win.scale_factor().ok()))
+            .or_else(|| handle.primary_monitor().ok().flatten().map(|m| m.scale_factor()))
+            .unwrap_or(1.0);
+        let width_px = (OVERLAY_LOGICAL_W * scale).round() as i32;
+        let height_px = (OVERLAY_LOGICAL_H * scale).round() as i32;
+        let margin_px = (12.0 * scale).round() as i32;
+        let placement = windows::place_overlay(point, width_px, height_px, work, margin_px);
+        let Ok(mut url) = Url::parse(&format!("{origin}/game-item-overlay.html")) else {
+            return;
+        };
+        url.query_pairs_mut()
+            .append_pair("recordId", &record_id)
+            .append_pair("side", placement.side.as_str())
+            .append_pair("seq", &seq.to_string());
+
+        if let Some(window) = existing {
+            let same_origin = window
+                .url()
+                .ok()
+                .is_some_and(|current| current.origin().ascii_serialization() == url.origin().ascii_serialization());
+            let _ = window.set_position(PhysicalPosition::new(placement.x, placement.y));
+            if same_origin {
+                let id_json = serde_json::to_string(&record_id).unwrap_or_else(|_| "\"\"".into());
+                let side_json = serde_json::to_string(placement.side.as_str()).unwrap_or_else(|_| "\"right\"".into());
+                let script = format!(
+                    "if (window.__poe2OverlayLoad) window.__poe2OverlayLoad({id_json}, {side_json}, {seq}); else window.__poe2PendingOverlay = [{id_json}, {side_json}, {seq}]"
+                );
+                let _ = window.eval(&script);
+            } else {
+                let _ = window.navigate(url);
+            }
+            let _ = window.set_always_on_top(true);
+            let _ = window.show();
+            return;
+        }
+
+        let allowed_origin = url.origin().ascii_serialization();
+        if let Ok(window) = WebviewWindowBuilder::new(&handle, OVERLAY_LABEL, WebviewUrl::External(url))
+            .title("PoE2 装备悬浮卡")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .inner_size(OVERLAY_LOGICAL_W, OVERLAY_LOGICAL_H)
+            .position(placement.x as f64 / scale, placement.y as f64 / scale)
+            .on_new_window(move |target_url, _| {
+                if is_allowed_overlay_external_url(&target_url, &allowed_origin) {
+                    let _ = windows::open_url(target_url.as_str());
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
+            .build()
+        {
+            let _ = window.set_position(PhysicalPosition::new(placement.x, placement.y));
+            let win = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = win.hide();
+                }
+            });
+        }
+    });
+}
+
 fn watch_game_clipboard(
+    app: AppHandle,
     settings: PathBuf,
     origin: Arc<Mutex<Option<String>>>,
     token: Arc<Mutex<Option<String>>>,
@@ -245,6 +365,7 @@ fn watch_game_clipboard(
                 .is_some_and(|(_, deadline)| now >= *deadline)
             {
                 request = None;
+                hide_item_overlay(&app);
             }
             if !check && request.is_none() {
                 continue;
@@ -256,7 +377,9 @@ fn watch_game_clipboard(
             let text = match windows::clipboard_text() {
                 Ok(Some(text)) => text,
                 Ok(None) => {
-                    request = None;
+                    if request.take().is_some() {
+                        hide_item_overlay(&app);
+                    }
                     last_sequence = sequence;
                     continue;
                 }
@@ -267,6 +390,9 @@ fn watch_game_clipboard(
             }
             let cleanup = request.take();
             if !text.contains("--------") {
+                if cleanup.is_some() {
+                    hide_item_overlay(&app);
+                }
                 last_sequence = sequence;
                 continue;
             }
@@ -274,13 +400,24 @@ fn watch_game_clipboard(
                 origin.lock().unwrap().clone(),
                 token.lock().unwrap().clone(),
             ) else {
+                if cleanup.is_some() {
+                    hide_item_overlay(&app);
+                }
                 continue;
             };
             last_sequence = sequence;
-            if http.capture_game_item(&origin, &token, &text).is_ok() {
-                if let Some((copy, _)) = cleanup {
-                    if let Some(restored) = hotkey.complete(&copy, sequence, &text) {
-                        last_sequence = restored;
+            match http.capture_game_item(&origin, &token, &text) {
+                Ok(captured) => {
+                    if let Some((copy, _)) = cleanup {
+                        if let Some(restored) = hotkey.complete(&copy, sequence, &text) {
+                            last_sequence = restored;
+                        }
+                        show_item_overlay(&app, origin, captured.id, copy.cursor);
+                    }
+                }
+                Err(_) => {
+                    if cleanup.is_some() {
+                        hide_item_overlay(&app);
                     }
                 }
             }
@@ -556,6 +693,7 @@ fn main() {
                 .build(app)?;
             let handle = app.handle().clone();
             watch_game_clipboard(
+                handle.clone(),
                 paths.data.join(".game-item-hotkey"),
                 origin.clone(),
                 capture_token.clone(),
@@ -575,4 +713,27 @@ fn main() {
             api.prevent_exit();
         }
     });
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn overlay_external_url_filter_allows_local_origin_and_poe2db_only() {
+        let local = Url::parse("http://127.0.0.1:4387/?page=game-items&recordId=abc").unwrap();
+        assert!(is_allowed_overlay_external_url(&local, "http://127.0.0.1:4387"));
+        assert!(!is_allowed_overlay_external_url(&local, "http://127.0.0.1:4399"));
+        let db = Url::parse("https://poe2db.tw/tw/Staves#ModifiersCalc").unwrap();
+        assert!(is_allowed_overlay_external_url(&db, "http://127.0.0.1:4387"));
+        for blocked in [
+            "http://poe2db.tw/tw/Staves",
+            "https://example.com/",
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+        ] {
+            let parsed = Url::parse(blocked).unwrap();
+            assert!(!is_allowed_overlay_external_url(&parsed, "http://127.0.0.1:4387"), "{blocked}");
+        }
+    }
 }

@@ -8,7 +8,7 @@
 
 ### 桌面快捷识别
 
-在「游戏装备 → 修改快捷键」点击后按新组合，Esc 取消，支持停用和恢复默认。仅支持该功能的桌面宿主会展示设置，默认 `Ctrl+Alt+F9`，允许 F1–F11，以及 Ctrl、Alt 或两者搭配字母或数字，保留 C。设置保存在本机数据目录的 `.game-item-hotkey`，更改后自动生效。切到游戏前台后才向 Windows 注册，若被其他程序占用请换键。
+在「游戏装备 → 修改快捷键」点击后弹出居中按键录制层，实时显示当前按下的键帽，Esc / Tab / 取消按钮或点击遮罩关闭，支持停用和恢复默认。按下不可用组合（如含 C、Shift、Win、F12、单独字母/数字或不支持按键）时会在弹窗内直接显示具体原因。仅支持该功能的桌面宿主会展示设置，默认 `Ctrl+Alt+F9`，允许 F1–F11，以及 Ctrl、Alt 或两者搭配字母或数字，保留 C。设置保存在本机数据目录的 `.game-item-hotkey`，更改后自动生效。切到游戏前台后才向 Windows 注册，若被其他程序占用请换键。
 
 1. 按快捷键时再次核对前台游戏进程。剪贴板为空或仅含可完整保存的纯文本时，暂存旧文本，向当前游戏发一次 Ctrl+Alt+C。图片、文件、格式化内容、私有格式或超长文本会跳过。此时可用游戏原生复制。
 2. 只等待这次操作产生的新内容，读取后送本机服务。解析失败、超时或无法确定复制来源时不执行清理。清理前核对游戏进程、剪贴板序号及完整内容，锁定后再次复核。期间用户复制其他内容时放弃恢复。
@@ -16,7 +16,15 @@
 
 服务端匹配已收录底材和词条模板，解析物等、品质、属性、状态与符文，并复用现有词缀富化逻辑生成显性词条、隐式、前后缀侧、数值和词族。高级复制格式中的破裂、亵渎、工艺、附魔和前后缀标签会应用到对应词缀，中文词条会按实际 roll 匹配词缀模板。已识别的附带技能归入固有词，未识别的附带技能保留为装备属性。无法确认的内容保留原始文本并显示待核提示。
 
-解析器 v10 按分隔线和高级复制标题提取事实。头部类别使用市集三语分类表核对。原始标题、行号、词缀名称、品阶、位置、来源标记及关键词随词缀存入 `clipboard`，物品身份与分段记录在 `importInfo`。标题中的名称是原文给出的词缀名，不能据此断定具体使用过哪种通货。汉化比对先提取有符号数值与区间，再折叠中文空格与繁简字形。没有物等仍继续读取词条。有标题的复合前后缀按标题计一次，普通复制的传奇跨行模板最多向后合看四行。引文仅保留在原文中。殞落之形的主手伤害光环 `14(10-15)%` 显示区间 10–15，市集只带入一个 `explicit.stat_3868419741` 的实值 14。
+解析器 v12 按分隔线和高级复制标题提取事实。头部类别使用市集三语分类表核对。原始标题、行号、词缀名称、品阶、位置、来源标记及关键词随词缀存入 `clipboard`，物品身份与分段记录在 `importInfo`。标题中的名称是原文给出的词缀名，不能据此断定具体使用过哪种通货。汉化比对先提取有符号数值与区间，再折叠中文空格与繁简字形。没有物等仍继续读取词条。有标题的复合前后缀按标题计一次，普通复制的传奇跨行模板最多向后合看四行。引文仅保留在原文中。殞落之形的主手伤害光环 `14(10-15)%` 显示区间 10–15，市集只带入一个 `explicit.stat_3868419741` 的实值 14。
+
+**暗金词条补全**　加载暗金目录时，[市集映射](../../trade-search.mjs)按完整英文、来源域和数值核对 Trade2 模板。附带技能引用技能库，保留无等级的技能原文。其余缺口使用[已复核的三语对照](../../unique-l10n.mjs)，只接受完整句子和对应区间。相邻的 PoB 片段须满足来源与标签一致、整句命中才合并。装备原始快照不变。负数区间 `-(15-10)` 对应 −15 至 −10，固定的两个持续时间不参与平均点伤计算。
+
+补全后的 `localeSource` 标示市集、技能库或复核表，`localeAliases` 保留其他可识别写法。翻译和市集 ID 分别校验。主动与触发版雷弹、分解根据装备来源区分，风暴施法保留两种候选。执行 `node --test tests/unique-affix-l10n.test.mjs` 核查缺失译文、数值、跨行关系与市集候选。目录有新缺口时先核对新版本技能及市集定义，再为完整暗金效果补充对照表。
+
+**未匹配提示**　按 `clipboard.mapping === 'unmapped'` 的原始组起始行去重。普通词缀以底材词池匹配为准，暗金显性词缀先核对装备自带模板，再查市集词表。能识别文本的词缀仍可能有多个市集 ID，具体筛选由市集独立校验。珠宝佩戴限制写入 `Limited to` 属性，天赋树插槽说明与独立背景段保留在原文中。高级复制的 `(...)` 和「無法變動的值」只在匹配时剥离。
+
+蒼白君主的號令按当前 Trade2 选项建立 19 个低阶、59 个中阶和 19 个高阶亲和的反查索引。[亲和名称表](../../unique-l10n.mjs)同时保留项目旧译、[台服市集](https://pathofexile.tw/api/trade2/data/stats)和[编年史简中](https://poe2db.tw/cn/Pale_Sovereigns_Demand)及[繁中](https://poe2db.tw/tw/Pale_Sovereigns_Demand)的客户端用词。未收录的分支保留原文，不用同阶其他选项代替。
 
 多行插槽属性按顺序合并，统计符文容量时只计算 S 孔，保留 J 孔供展示。读取历史列表时，旧解析器版本或汉化清单、覆盖表时间戳变化会触发按原文重读，保留历史编号、装备编号、原始文本和采集时间。历史文件限制为最近 100 条，放在桌面本机数据目录的 `.game-item-history.json`。页面提供单条删除和全部清空。
 
@@ -30,15 +38,27 @@
 
 装备历史卡可直接打开现有市集搜索和通货制作入口。市集与制作功能分别接收同一规范装备快照，复用现有的底材和词缀校验。
 
+## 后续待办 · 游戏内装备悬浮卡
+
+目标交互为鼠标指向装备，按已配置的快捷键，在鼠标附近显示本次识别的装备卡。
+
+- [x] **悬浮入口**　桌面端在确认快捷键捕获成功后按记录 ID 调用 `GET /api/game-items/history/:id` 读取本次单件快照，复用 [`dist/game-item-card.js`](../../dist/game-item-card.js) 渲染装备卡、词缀来源与待核提示。支持关闭（Esc / × / 关闭 / 遮罩）、连续识别原地替换、屏幕工作区边缘避让（靠右翻左与上下夹紧）、三语切换、原文展开/复制、英文原文悬停复制层，以及点击「前往游戏装备 ↗」直达网页版 `/?page=game-items&recordId=...` 并高亮定位该装备卡（Tauri 拦截同源与 `poe2db.tw` 链接交由系统浏览器打开，禁止派生多余 WebView 弹窗）。任意失败都会清理旧结果并隐藏/清空，不展示上一次装备。
+- [ ] **查价**　第一步将快照带入[市集](trade.md)现有检索与跳转流程。后续由市集模块评估官方授权接口、区服、赛季、相似条件、报价时间和限流。保留官方跳转入口，不读取浏览器密钥、Cookie 或会话令牌。
+- [ ] **对比**　按当前角色、武器组和装备部位定位替换对象，戒指等有多个位置时允许选槽。先显示两件装备的词缀差异，明确标出未生效或待核项。
+- [ ] **模拟**　与对比共用替换目标。先梳理 PoB2 换装计算入口，在相同技能、配置和武器组下对比替换前后的 DPS、防御与属性需求，计算使用副本，保留原配装。计算不可用时说明原因。
+- [ ] **制作**　复用[制作工作台](crafting.md)现有的单件导入、词族及状态校验。清楚区分从当前装备开始和回退到空白底材。
+- [ ] **收藏**　沿用本机已有装备快照和原文，区分主动收藏与最近捕获，避免自动历史淘汰导致收藏丢失。
+
 ## 实现位置
 
 - 复制文本解析与词缀富化调用见 [`game-item-import.mjs`](../../game-item-import.mjs)。
 - 有界、原子写入的记录存储见 [`game-item-history.mjs`](../../game-item-history.mjs)。
-- 历史卡片、手动导入以及跳转按钮见 [`dist/game-item-history.js`](../../dist/game-item-history.js)。
+- 历史卡片、手动导入以及跳转按钮见 [`dist/game-item-history.js`](../../dist/game-item-history.js)，共享单件装备卡渲染见 [`dist/game-item-card.js`](../../dist/game-item-card.js)。
+- 游戏内装备悬浮卡见 [`dist/game-item-overlay.html`](../../dist/game-item-overlay.html)、[`dist/game-item-overlay.js`](../../dist/game-item-overlay.js) 和 [`dist/game-item-overlay.css`](../../dist/game-item-overlay.css)。
 - 页面结构和导航见 [`dist/index.html`](../../dist/index.html)，接线见 [`dist/app.js`](../../dist/app.js)，页面样式见 [`dist/styles.css`](../../dist/styles.css)。
 - 服务端路由和桌面捕获令牌校验见 [`server.mjs`](../../server.mjs)。
 - Windows 剪贴板读序号与文本见 [`desktop/src-tauri/src/windows.rs`](../../desktop/src-tauri/src/windows.rs)，后台监听和令牌传递见 [`desktop/src-tauri/src/main.rs`](../../desktop/src-tauri/src/main.rs) 与 [`desktop/src-tauri/src/service.rs`](../../desktop/src-tauri/src/service.rs)。
-- 解析、接口及历史卡跳转回归见 [`tests/game-item-import.test.mjs`](../../tests/game-item-import.test.mjs)、[`tests/game-item-routes.test.mjs`](../../tests/game-item-routes.test.mjs) 和 [`tests/game-item-history-ui.test.mjs`](../../tests/game-item-history-ui.test.mjs)。
+- 解析、接口、历史卡及悬浮卡回归见 [`tests/game-item-import.test.mjs`](../../tests/game-item-import.test.mjs)、[`tests/game-item-routes.test.mjs`](../../tests/game-item-routes.test.mjs)、[`tests/game-item-history-ui.test.mjs`](../../tests/game-item-history-ui.test.mjs) 和 [`tests/game-item-overlay.test.mjs`](../../tests/game-item-overlay.test.mjs)。
 
 ## 已知边界
 

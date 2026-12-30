@@ -53,7 +53,12 @@ impl LocalHttp {
         )
     }
 
-    pub fn capture_game_item(&self, origin: &str, token: &str, text: &str) -> Result<()> {
+    pub fn capture_game_item(
+        &self,
+        origin: &str,
+        token: &str,
+        text: &str,
+    ) -> Result<CapturedGameItem> {
         let response = self
             .0
             .post(format!("{origin}/api/game-items/capture"))
@@ -64,7 +69,7 @@ impl LocalHttp {
         if !response.status().is_success() {
             return Err(format!("游戏装备导入返回 HTTP {}", response.status()).into());
         }
-        Ok(())
+        Ok(response.json::<CapturedGameItem>()?)
     }
 
     fn shutdown(&self, origin: &str, token: &str, timeout: Duration) {
@@ -91,6 +96,11 @@ fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
         return Err(message.into());
     }
     Ok(response.json()?)
+}
+
+#[derive(Deserialize)]
+pub struct CapturedGameItem {
+    pub id: String,
 }
 
 #[derive(Deserialize)]

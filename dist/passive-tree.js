@@ -1,16 +1,9 @@
 import { benefitDisplay, collectTreeNodes, nodeDetails, passiveBenefitRows, passivePointCounts, treeVersion } from './passive-data.js';
 import { jewelIconNames, jewelMods, jewelName } from './jewel-compare.js';
 import { searchPassiveNodes } from './passive-search.js';
+import { onThemeChange, readCanvasTheme } from './theme.js';
 
-const routeColors = [
-  ['#e4bb69', '#ef6475', '#46d895'],
-  ['#fff0b4', '#ffc3ce', '#bcffd3'],
-];
-const highlightColors = [
-  ['#ffe18d', '#ff929f', '#78ffb6'],
-  ['#fff8de', '#ffe5ea', '#e1ffec'],
-];
-const jewelColors = { UNIQUE: '#f29c68', RARE: '#e9d089', MAGIC: '#a9b8fc' };
+let canvasTheme = readCanvasTheme();
 const sideLabels = ['当前', '参照'];
 const cap = (value, low, high) => Math.max(low, Math.min(high, value));
 const edgeKey = (from, to) => Math.min(from, to) + '/' + Math.max(from, to);
@@ -287,8 +280,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function drawEdges(width, height, quietAlpha) {
     const inactive = new Path2D();
-    const routes = routeColors.map(colors => colors.map(() => new Path2D()));
-    const accents = routeColors.map(colors => colors.map(() => new Path2D()));
+    const routes = canvasTheme.routeColors.map(colors => colors.map(() => new Path2D()));
+    const accents = canvasTheme.routeColors.map(colors => colors.map(() => new Path2D()));
     const routeNodes = new Set();
     const visibleSides = passiveTreeRouteVisibility(routeView);
     for (const edge of graph.edges) {
@@ -321,16 +314,16 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const referenceDash = [widthCurrent * 1.25, widthCurrent * .9];
     context.save();
     context.globalAlpha = quietAlpha;
-    stroke(inactive, '#536368', cap(camera.zoom * 15, .6, 1.7));
+    stroke(inactive, canvasTheme.edgeIdle, cap(camera.zoom * 15, .6, 1.7));
     routes.forEach((paths, side) => {
       paths.forEach((path, mode) => {
         const dash = side === 1 ? referenceDash : undefined;
-        stroke(path, routeColors[side][mode], widths[side], dash);
+        stroke(path, canvasTheme.routeColors[side][mode], widths[side], dash);
         context.save();
         context.globalAlpha = 1;
         context.shadowBlur = side === 0 ? 8 : 3;
-        context.shadowColor = highlightColors[side][mode];
-        stroke(accents[side][mode], highlightColors[side][mode], accentWidths[side], dash);
+        context.shadowColor = canvasTheme.highlightColors[side][mode];
+        stroke(accents[side][mode], canvasTheme.highlightColors[side][mode], accentWidths[side], dash);
         context.restore();
       });
     });
@@ -352,7 +345,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function nodeColor(id, side, highlighted = false) {
     const mode = allocations[side].get(id)?.weaponMode ?? 0;
-    return (highlighted ? highlightColors : routeColors)[side][mode] ?? routeColors[side][0];
+    const palette = highlighted ? canvasTheme.highlightColors : canvasTheme.routeColors;
+    return palette[side][mode] ?? palette[side][0];
   }
 
   function nodeRadius(node, active) {
@@ -367,10 +361,10 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const [atlas, sx, sy, sw, sh] = node.icon ?? [];
     const image = images[atlas];
     const showIcon = radius >= 2.35 && image?.complete && image.naturalWidth;
-    const color = left ? nodeColor(node.id, 0) : right ? nodeColor(node.id, 1) : '#617376';
+    const color = left ? nodeColor(node.id, 0) : right ? nodeColor(node.id, 1) : canvasTheme.nodeIdle;
     context.beginPath();
     context.arc(x, y, radius, 0, Math.PI * 2);
-    context.fillStyle = showIcon || node.isQuestReward ? '#111a1c' : color;
+    context.fillStyle = showIcon || node.isQuestReward ? canvasTheme.nodeFill : color;
     context.fill();
     if (showIcon) {
       context.save();
@@ -386,7 +380,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       context.fill(rewardMark);
       context.restore();
     }
-    if (showIcon || node.isQuestReward || lit) stroke(contextPath(x, y, radius), lit ? color : '#84909390', lit ? 1.5 : .65,
+    if (showIcon || node.isQuestReward || lit) stroke(contextPath(x, y, radius), lit ? color : canvasTheme.nodeRing, lit ? 1.5 : .65,
       right && !left ? [3, 2] : undefined);
     if (left && right) stroke(contextPath(x, y, radius, -Math.PI / 2, Math.PI / 2), nodeColor(node.id, 1), 1.8, [3, 2]);
   }
@@ -411,7 +405,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   function drawJewelSocket(entries, x, y, radius, id) {
     const shared = Boolean(entries[0] && entries[1]);
     const frame = contextPath(x, y, radius);
-    context.fillStyle = '#111a1c';
+    context.fillStyle = canvasTheme.nodeFill;
     context.fill(frame);
     context.save();
     context.clip(contextPath(x, y, radius - 1));
@@ -433,7 +427,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
         context.lineTo(center, y + half);
         context.lineTo(center - half, y);
         context.closePath();
-        context.fillStyle = jewelColors[item.rarity] ?? '#9ab0ba';
+        context.fillStyle = canvasTheme.jewelColors[item.rarity] ?? canvasTheme.jewelOther;
         context.fill();
       }
     }
@@ -453,9 +447,9 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (graphTrees.some(tree => tree?.ascendancyStart)) {
       const backdrop = contextPath(camera.x, camera.y, 1470 * camera.zoom);
-      context.fillStyle = '#1e292b';
+      context.fillStyle = canvasTheme.backdropFill;
       context.fill(backdrop);
-      stroke(backdrop, '#3f4c46', 1);
+      stroke(backdrop, canvasTheme.backdropStroke, 1);
     }
     const visibleSides = passiveTreeRouteVisibility(routeView);
     const activeHighlights = highlightedNodes.map((ids, side) => visibleSides[side] ? ids : new Set());
@@ -509,6 +503,10 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   function drawSoon() {
     if (!drawFrame) drawFrame = requestAnimationFrame(draw);
   }
+  onThemeChange(() => {
+    canvasTheme = readCanvasTheme();
+    drawSoon();
+  });
 
   function centerAt(x, y, zoom) {
     camera.zoom = zoom;

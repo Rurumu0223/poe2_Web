@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { parseGameItemClipboard } from '../game-item-import.mjs';
+import { setupGameItemOverlay } from '../dist/game-item-overlay.js';
+
+const rootDir = fileURLToPath(new URL('..', import.meta.url));
+
+class FakeElement {
+  constructor(tag, className = '', text = '') {
+    this.tagName = tag;
+    this.className = className;
+    this.textContent = text;
+    this.children = [];
+    this.listeners = new Map();
+    this.attributes = {};
+    this.dataset = {};
+    this.hidden = false;
+    this.style = { setProperty(k, v) { this[k] = v; } };
+    this.classList = {
+      add: (...names) => {
+        const set = new Set(this.className.split(/\s+/).filter(Boolean));
+        for (const name of names) set.add(name);
+        this.className = [...set].join(' ');
+      },
+      remove: (...names) => {
+        const set = new Set(this.className.split(/\s+/).filter(Boolean));
+        for (const name of names) set.delete(name);
+        this.className = [...set].join(' ');
+      },
+      contains: name => this.className.split(/\s+/).includes(name),
+    };
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = [...nodes]; }
+  addEventListener(name, callback) { this.listeners.set(name, callback); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  contains(node) {
+    if (node === this) return true;
+    return this.children.some(child => child?.contains?.(node));
+  }
+  remove() {}
+  dispatch(name, event = {}) {
+    return this.listeners.get(name)?.({ target: this, preventDefault() {}, stopPropagation() {}, ...event });
+  }
+}
+
+const find = (node, predicate) => {
+  if (!node) return null;
+  if (predicate(node)) return node;
+  for (const child of node.children ?? []) {
+    const match = find(child, predicate);
+    if (match) return match;
+  }
+  return null;
+};
+
+const findAll = (node, predicate, out = []) => {
+  if (!node) return out;
+  if (predicate(node)) out.push(node);
+  for (const child of node.children ?? []) findAll(child, predicate, out);
+  return out;
+};
+
+const staffRecord = {
+  id: 'rec-staff',
+  capturedAt: '2026-12-30T16:00:00.000Z',
+  ...parseGameItemClipboard(`稀有度: 稀有
+遺忘 靈曲
+麻木長杖
+--------
+品質: +20% (augmented)
+--------
+插槽: S S
+--------
+物品等級: 81
+--------
++4 全部法術技能等級
+增加 101% 法術暴擊率`, { baseRoot: rootDir }),
+};
+
+const ringRecord = {
+  id: 'rec-ring',
+  capturedAt: '2026-12-30T16:01:00.000Z',
+  ...parseGameItemClipboard(`Rarity: Rare
+Doom Loop
+Iron Ring
+--------
+Item Level: 82
+--------
++94 to maximum Life
++34% to Fire Resistance`, { baseRoot: rootDir }),
+};
+
+test('overlay loads exact record, swaps consecutively, ignores stale responses and clears on failure', async () => {
+  const root = new FakeElement('main', 'item-overlay-root');
+  const popover = new FakeElement('div', 'item-overlay-en-popover');
+  const resolvers = new Map();
+  let fetchCount = 0;
+  let closed = 0;
+  const copied = [];
+  const opened = [];
+
+  const overlay = setupGameItemOverlay({
+    root,
+    popover,
+    make: (tag, cls, text) => new FakeElement(tag, cls, text),
+    initialLang: 'tw',
+    closeDelayMs: 5,
+    copyText: async text => { copied.push(text); return true; },
+    onOpenInWeb: (record, url) => { opened.push({ id: record.id, url }); },
+    onClose: () => { closed += 1; },
+    api: path => {
+      fetchCount += 1;
+      const id = decodeURIComponent(path.split('/').at(-1));
+      if (id === 'missing') return Promise.reject(Object.assign(new Error('未找到对应的装备记录。'), { status: 404 }));
+      if (id === 'slow-old') return new Promise(resolve => resolvers.set(id, resolve));
+      if (id === 'rec-staff') return Promise.resolve(staffRecord);
+      if (id === 'rec-ring') return Promise.resolve(ringRecord);
+      return Promise.reject(new Error(`unexpected ${path}`));
+    },
+  });
+
+  // Load first item
+  await overlay.loadRecord('rec-staff', { side: 'right' });
+  assert.equal(root.dataset.side, 'right');
+  assert.equal(overlay.getState().recordId, 'rec-staff');
+  assert.match(find(root, n => n.classList.contains('game-item-title')).textContent, /遺忘 靈曲/);
+  assert.ok(find(root, n => n.classList.contains('item-overlay-shell')).classList.contains('is-entering'));
+
+  // Switch language without refetching
+  const beforeLangFetch = fetchCount;
+  overlay.setLang('cn');
+  assert.equal(fetchCount, beforeLangFetch);
+  assert.equal(find(root, n => n.classList.contains('item-overlay-badge')).children[1].textContent, '实时识别');
+  overlay.setLang('en');
+  assert.equal(fetchCount, beforeLangFetch);
+  assert.equal(find(root, n => n.classList.contains('item-overlay-badge')).children[1].textContent, 'Captured');
+
+  // Toggle raw text and copy raw
+  const rawBtn = find(root, n => n.tagName === 'button' && n.textContent === 'Show raw');
+  rawBtn.dispatch('click');
+  assert.ok(find(root, n => n.classList.contains('item-overlay-raw-drawer')));
+  const copyBtn = find(root, n => n.tagName === 'button' && n.textContent === 'Copy raw');
+  await copyBtn.dispatch('click');
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /遺忘 靈曲/);
+
+  // Consecutive replacement updates side and triggers swap state
+  await overlay.loadRecord('rec-ring', { side: 'left' });
+  assert.equal(root.dataset.side, 'left');
+  assert.equal(overlay.getState().recordId, 'rec-ring');
+  assert.equal(find(root, n => n.classList.contains('game-item-title')).textContent, 'Doom Loop');
+  assert.ok(find(root, n => n.classList.contains('item-overlay-shell')).classList.contains('is-swapping'));
+
+  // Open in Web Game Items page hands off exact recordId and closes overlay
+  const openWebBtn = find(root, n => n.classList.contains('item-overlay-open-web'));
+  assert.ok(openWebBtn);
+  openWebBtn.dispatch('click');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].id, 'rec-ring');
+  assert.match(opened[0].url, /\/\?page=game-items&recordId=rec-ring$/);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(closed, 1);
+
+  // Stale out-of-order response must NOT overwrite newer record
+  const slowPromise = overlay.loadRecord('slow-old', { side: 'right' });
+  assert.equal(overlay.getState().recordId, null);
+  assert.equal(find(root, n => n.classList.contains('item-overlay-open-web')), null);
+  assert.equal(find(root, n => n.classList.contains('game-item-card')), null);
+  await overlay.loadRecord('rec-staff', { side: 'right' });
+  resolvers.get('slow-old')(ringRecord);
+  await slowPromise;
+  assert.equal(overlay.getState().recordId, 'rec-staff');
+
+  const mismatch = overlay.loadRecord('slow-old');
+  resolvers.get('slow-old')(ringRecord);
+  assert.equal(await mismatch, null);
+  assert.equal(overlay.getState().recordId, null);
+  await overlay.loadRecord('rec-staff');
+
+  // Failed fetch must clear previous item immediately (never show stale card)
+  await overlay.loadRecord('missing', { side: 'left' });
+  assert.equal(overlay.getState().recordId, null);
+  assert.equal(find(root, n => n.classList.contains('game-item-card')), null);
+  assert.match(find(root, n => n.classList.contains('item-overlay-state')).children[0].textContent, /未找到/);
+
+  // Close button adds closing class and invokes onClose
+  const closeBtn = find(root, n => n.classList.contains('item-overlay-close'));
+  closeBtn.dispatch('click');
+  assert.ok(find(root, n => n.classList.contains('item-overlay-shell')).classList.contains('is-closing'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(closed, 2);
+
+  // Explicit clear empties root
+  overlay.clear();
+  assert.deepEqual(root.children, []);
+  assert.equal(findAll(root, () => true).length - 1, 0);
+});

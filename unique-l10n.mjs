@@ -1,3 +1,99 @@
+// PoE2DB item cards (1.0.1) and reviewed PoB wording. Keys are complete
+// effects with their signed intervals. A changed roll or incomplete sentence
+// must be reviewed again. Optional fourth column preserves a raw client alias.
+const reviewedTemplates = new Map([
+  ["-(10-5)% to all Maximum Elemental Resistances","(-10--5)%最大全元素抗性","(-10--5)% 元素抗性上限"],
+  ["-(12-6)% to amount of Damage Prevented by Deflection","(-12--6)%偏斜抵禦傷害量","偏转阻挡的伤害(-12--6)%"],
+  ["-(15-10)% to Cold Resistance","(-15--10)%冰冷抗性","冰霜抗性 (-15--10)%"],
+  ["-(15-10)% to Fire Resistance","(-15--10)%火焰抗性","火焰抗性 (-15--10)%"],
+  ["-(20-10) to Strength","(-20--10)點力量","(-20--10) 力量"],
+  ["-(20-10)% to Cold Resistance","(-20--10)%冰冷抗性","冰霜抗性 (-20--10)%"],
+  ["-(20-10)% to Fire Resistance","(-20--10)%火焰抗性","火焰抗性 (-20--10)%"],
+  ["-(20-5)% to all Elemental Resistances","(-20--5)%全元素抗性","所有元素抗性 (-20--5)%"],
+  ["-(300-200) to Accuracy Rating","(-300--200)命中值","(-300--200) 命中值"],
+  ["-(40-20)% to Lightning Resistance","(-40--20)%閃電抗性","闪电抗性 (-40--20)%"],
+  ["-(40-30)% to Lightning Resistance","(-40--30)%閃電抗性","闪电抗性 (-40--30)%"],
+  ["-1.5 seconds to Minion Revival timer when you cast Bunkerbuster","施放掩體爆彈時-1.5秒復甦召喚物的倒數","施放堡垒粉碎者时，召唤生物复活计时器 -1.5 秒"],
+  ["-10% to amount of Damage Prevented by Deflection","-10%偏斜抵禦傷害量","偏转阻挡的伤害-10%"],
+  ["(10-20)% increased Duration","增加(10-20)%持續時間","持续时间延长 (10-20)%"],
+  ["(15-25)% increased Duration","增加(15-25)%持續時間","持续时间延长 (15-25)%"],
+  ["(200-250)% increased Duration","增加(200-250)%持續時間","持续时间延长 (200-250)%"],
+  ["(25-50)% increased Duration","增加(25-50)%持續時間","持续时间延长 (25-50)%"],
+  ["+(1-3) Charm Slot","+(1-3)護符欄位","咒符栏 +(1-3)"],
+  ["+2 metres to Dodge Roll distance if you haven't Dodge Rolled Recently","若你近期沒有使用過閃避翻滾，閃避翻滾距離+2公尺","若你近期未进行闪避翻滚，闪避翻滚距离 +2 米"],
+  ["10% increased Mana Cost of Skills","增加10%技能魔力消耗","技能魔力消耗提高 10%"],
+  ["100% reduced Spirit","減少100%精魂","该装备精魂降低 100%"],
+  ["30% slower start of Energy Shield Recharge","能量護盾開始充能速度減緩30%","能量护盾充能时间延后 30%"],
+  ["50% increased Flask Charges used","增加50%藥劑充能使用","使用的药剂充能提高 50%"],
+  ["50% reduced Spirit","減少50%精魂","该装备精魂降低 50%"],
+  ["70% reduced Spirit","減少70%精魂","该装备精魂降低 70%"],
+  ["Aggravate Bleeding on targets you Critically Hit with Attacks","你的攻擊暴擊時，加劇目標身上的流血","攻击暴击使目标身上的流血效果变为恶性"],
+  ["Always Poison on Hit with this weapon","用此武器擊中時會造成中毒","此武器击中时必定使目标中毒"],
+  ["Ambushing Hits with this Weapon inflict Corrupted Blood on Hit equal to (21-37)% of Damage dealt","以此武器造成的伏擊擊中會於擊中時施加等同於(21-37)%造成傷害的腐化之血","伏击使用此武器击中会在击中时施加等同于所造成伤害 (21-37)% 的腐化之血"],
+  ["Attacks Chain 2 additional times","攻擊會額外連鎖2次","攻击有额外 2 次连锁弹射"],
+  ["Cannot be used more than once per second","每秒最多使用一次","每秒最多使用一次"],
+  ["Current Energy Shield also grants Elemental Damage reduction","現有能量護盾也會賦予元素傷害減免","当前能量护盾也会提供元素伤害减免"],
+  ["Curse Enemies with Enfeeble on Block","格擋時，會對敵人施加衰弱詛咒","格挡时对敌人附加衰弱诅咒","格擋時，會對敵人施加衰弱衰弱詛咒"],
+  ["Damaging Attacks which do not already consume Endurance Charges consume an Endurance Charges if able to Gain 150% of damage as Chaos damage","原本不消耗耐力球的傷害性攻擊會盡可能消耗一顆耐力球，獲得等同於傷害150%的額外混沌傷害","原本不消耗耐力球的伤害性攻击会尽可能消耗一颗耐力球，获得等同于伤害150%的额外混沌伤害"],
+  ["Enemies you Curse have -(8-5)% to Chaos Resistance","你詛咒的敵人有(-8--5)%混沌抗性","被你诅咒的敌人混沌抗性 (-8--5)%"],
+  ["Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds","每10秒獲得一種隨機非傷害型神殿增益效果，持續20秒","每 10 秒获得一个随机的非伤害性神龛增益，持续 20 秒"],
+  ["Every second, inflicts Critical Weakness on enemies in your Presence for (15-20) seconds","每秒對你存在範圍內的敵人造成暴擊弱點，持續(15-20)秒","每秒对在场的敌人施加暴击弱点，持续 (15-20) 秒"],
+  ["Gain an additional Charge when you gain a Charge","當你獲得一顆能量球時，獲得一顆額外的能量球","获得一个能量球时，获得一个额外能量球"],
+  ["Gain Unholy Might for 10 seconds when your Minions Revive","當你的召喚物復甦時，獲得不潔之力，持續10秒","你的召唤生物复活时，获得不洁之力，持续 10 秒"],
+  ["Has +2 Charm Slots","擁有+2護符欄位","咒符栏 +2"],
+  ["Has 3 Sockets","有3個插槽","有 3 个插槽"],
+  ["Has 4 Augment Sockets","具有 4 個增幅插槽","具有 4 个增幅器插槽"],
+  ["Hits with this Weapon Impale 5 times","以此武器造成的擊中會穿刺5次","使用此武器击中时穿刺 5 次","以此MartialWeapon造成的擊中會穿刺5次"],
+  ["Hits with this Weapon Impale Frozen Enemies 5 times","以此武器所造成的擊中會穿刺冰凍敵人5次","使用此武器击中时会穿刺冻结的敌人 5 次"],
+  ["Incubating a new Modifier on drop","掉落時正在孵化一條新詞綴","掉落时正在孵化一条新词缀"],
+  ["Inflict Elemental Exposure on Hit, lowering Total Elemental Resistances by (50-60)%","擊中時造成元素曝曬，使元素抗性總值降低(50-60)%","击中时施加元素曝露，使总元素抗性降低 (50-60)%"],
+  ["Intimidate Enemies on Block for 8 seconds","格擋時威嚇敵人，持續8秒","格挡时威吓敌人 8 秒"],
+  ["Life that would be lost by taking Damage is instead Reserved until you take no Damage to Life for 3 seconds","將承受傷害損失的生命改為保留，直到你3秒內沒受到傷害","失去的生命被保留起来，直到你的生命在 3 秒内没有再受到伤害"],
+  ["Lightning Damage of Enemies Hitting you is Unlucky","敵人擊中你的閃電傷害相當不幸","敌人对你的击中闪电伤害不幸"],
+  ["Lightning Damage of Enemies Hitting you is Unlucky during effect","在效果期間，敵人擊中你的閃電傷害相當不幸","效果期间，敌人对你的击中闪电伤害不幸"],
+  ["Lose 1% of maximum Life on Kill","擊殺時失去1%最大生命","生命在击败敌人时失去 1%"],
+  ["Lose 1% of maximum Mana on Kill","擊殺時失去1%魔力","魔力在击败敌人时失去 1%"],
+  ["Lose 10 Life per enemy killed","每個被擊殺的敵人，失去10生命","每击败一名敌人损失 10 点生命"],
+  ["Lose 10% of your maximum Mana when you Block","當你格擋時，你損失10%最大魔力","格挡时失去魔力上限的 10%"],
+  ["Lose 2% of maximum Life on Kill","擊殺時失去2%最大生命","生命在击败敌人时失去 2%"],
+  ["Magnitudes of Curses you inflict are zero","你施加的詛咒幅度為零","你造成的诅咒强度为 0"],
+  ["Minions Revive (30-50)% slower","召喚物的復甦速度減緩(30-50)%","召唤生物的复活速度减慢 (30-50)%"],
+  ["No Physical Damage","無物理傷害","没有物理伤害"],
+  ["Parrying applies 10 Stacks of Critical Weakness","招架時施加10層暴擊弱點","招架施加 10 层暴击弱点"],
+  ["Physical Damage of Enemies Hitting you is Unlucky","敵人對你造成的物理擊中傷害視為不幸","敌人击中你时造成的物理伤害为不幸"],
+  ["Projectile Attacks Chain an additional time","投射物攻擊會額外連鎖一次","投射物攻击额外连锁一次"],
+  ["Repeatable Attacks with this Bow Repeat +2 times if no enemies are in your Presence","若你的存在範圍內沒有敵人，以此弓造成的可重複攻擊會重複+2次","若你在场时没有敌人，使用该弓造成的可重复攻击会重复 +2 次"],
+  ["Require (2-4) fewer enemies to be Surrounded","視為被包圍的敵人需求數量減少(2-4)個","被包围需要的敌人减少 (2-4) 名"],
+  ["Skill Mana Costs Converted to Life Costs","技能魔力消耗轉換為生命消耗","技能的魔力消耗转化为生命消耗"],
+  ["Skills have -(2-1) seconds to Cooldown","技能有(-2--1)秒冷卻時間","技能的冷却时间 (-2--1)"],
+  ["Spells have +0.1 seconds to Total Cast Time","+0.1秒法術總施法時間","法术的总施放时间 +0.1 秒"],
+  ["The next (2-3) Fire Spells you cast after gaining a Fire Infusion are Ancestrally Boosted","你在獲得火焰灌注後接下來的(2-3)次火焰法術會被先祖強化","获得火焰灌注后，你施放的下 (2-3) 个火焰法术会获得先祖加持"],
+  ["Trigger skills refund half of Energy spent","觸發技能返還消耗的一半能量","触发技能有 100% 的几率返还消耗能量的一半"],
+  ["When you Consume a Charge Trigger Chaotic Surge to gain 2 Chaos Surges","每當你消耗1顆能量球時，會觸發混沌波動，並獲得2混沌波動","当你消耗一个能量球时，触发混沌涌动以获得 2 次混沌涌动"],
+  ["When you Reload, triggers Gemini Surge to alternately gain (2-6) Cold Surges or (2-6) Fire Surges","當你裝填時，觸發雙靈波動，交替獲得(2-6)冰冷波動或(2-6)火焰波動","当你装填时，触发双灵涌动交替获得 (2-6) 次冰霜涌动或 (2-6) 次火焰涌动"],
+  ["Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Ignited Ground","可被元素地面強化的疾風技能視為受到點燃地面強化","可被元素地面效果加持的风系技能视作被点燃地面加持"],
+  ["Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Shocked Ground","可被元素地面強化的疾風技能視為受到感電地面強化","可被元素地面效果加持的风系技能视作被感电地面加持"],
+  ["Wind Skills which can be boosted by Elemental Ground Surfaces have (25-50)% chance to count as being boosted by Chilled Ground","可被元素地面強化的疾風技能有 (25-50)% 機率視為受到冰緩地面強化","可被元素地面效果加持的风系技能有 (25-50)% 的几率视作被冰缓地面加持"],
+  ["Wind Skills which can be boosted by Elemental Ground Surfaces have (25-50)% chance to count as being boosted by Shocked Ground","可被元素地面強化的疾風技能有 (25-50)% 機率視為受到感電地面強化","可被元素地面效果加持的风系技能有 (25-50)% 的几率视作被感电地面加持"],
+  ["You can apply an additional Curse","你可以施加1個額外的詛咒","你能施加一个额外诅咒"],
+  ["You can Socket 2 additional copies of each Lineage Support Gem, in different Skills","你可以在不同技能中，額外鑲嵌2個相同的族裔輔助寶石","你可以在不同技能中额外镶嵌 2 颗每种血脉辅助宝石的复制品"],
+  ["You cannot be Chilled for 6 seconds after being Chilled","你在被冰緩後，有6秒無法被冰緩","你被冰缓后在接下来 6 秒不能被冰缓"],
+  ["You cannot be Frozen for 6 seconds after being Frozen","你在被冰凍後，有6秒無法被冰凍","你被冻结后在接下来 6 秒不能被冻结"],
+  ["You cannot be Ignited for 6 seconds after being Ignited","你在被點燃後，有6秒無法被點燃","你被点燃后在接下来 6 秒不能被点燃"],
+  ["You cannot be Shocked for 6 seconds after being Shocked","你在被感電後，有6秒無法被感電","被感电后，你有 6 秒免疫感电"],
+  ["You count as on Low Life if you reached Low Life in the past 20 seconds","若你在過去20秒內達到貧血狀態，你視為處於貧血狀態","若你在过去 20 秒内曾达到低血，则仍被视为处于低血"],
+  ["Your base Energy Shield Recharge Delay is 10 seconds","你的基礎能量護盾充能延遲為10秒","你的基础能量护盾充能延迟为 10 秒"],
+  ["Your Minions Gain Unholy Might for 10 seconds when they Revive","當你的召喚物復甦時獲得不潔之力，持續10秒","你的召唤生物复活时，会获得不洁之力，持续 10 秒"],
+].map(([en, tw, cn, ...aliases]) => [en, { en, tw, cn, aliases }]));
+
+export function reviewedUniqueTemplate(en) {
+  return reviewedTemplates.get(en);
+}
+
+export function reviewedUniqueTemplates() {
+  return reviewedTemplates.values();
+}
+
 // PoE2DB /Mageblood, keyed by Trade2 option number. Basalt and Granite have
 // different effects despite overlapping translations in the source material.
 export const legacies = [
@@ -58,33 +154,44 @@ export function translateJewelLine(title, line, lang) {
   return rule ? line.replace(rule[0], rule[lang === 'tw' ? 1 : 2]) : null;
 }
 
-// Companion names for the affinity branches listed on the PoE2DB item page.
-// The Chinese pages still use English branch names. These are project translations.
+// Keep project labels for older snapshots and search. Each branch also has
+// client TW/CN names from the same PoE2DB card, verified against Trade2 IDs.
 const affinityRanks = { Lesser: ['次級', '次级'], Moderate: ['中階', '中阶'], Greater: ['高階', '高阶'] };
 const affinityNames = new Map(Object.entries({
-  Adjuration: ['敕令', '敕令'], Aegis: ['庇護', '庇护'], Agility: ['敏捷', '敏捷'],
-  Alacrity: ['敏銳', '敏锐'], Anemia: ['貧血', '贫血'], Anima: ['元靈', '元灵'],
-  Arcana: ['奧術', '奥术'], Arctic: ['極寒', '极寒'], Assault: ['突襲', '突袭'],
-  Bastion: ['壁壘', '壁垒'], Berserk: ['狂暴', '狂暴'], Bewitchment: ['蠱惑', '蛊惑'],
-  Boast: ['誇耀', '夸耀'], Bond: ['羈絆', '羁绊'], Charged: ['充能', '充能'],
-  Conduction: ['傳導', '传导'], Crushing: ['碾壓', '碾压'], Defiance: ['抗爭', '抗争'],
-  Dispersion: ['彌散', '弥散'], Elusion: ['閃避', '闪避'], Enhancement: ['強化', '强化'],
-  Entropy: ['熵變', '熵变'], Flow: ['流轉', '流转'], Fulmination: ['雷鳴', '雷鸣'],
-  Gelid: ['凝霜', '凝霜'], Glacial: ['冰川', '冰川'], Horde: ['群聚', '群聚'],
-  Hunger: ['飢餓', '饥饿'], Idolatry: ['偶像崇拜', '偶像崇拜'], Impact: ['衝擊', '冲击'],
-  Infernal: ['煉獄', '炼狱'], Influence: ['感召', '感召'], Initiative: ['先機', '先机'],
-  Insulation: ['隔絕', '隔绝'], Lancing: ['穿刺', '穿刺'], Leadership: ['統御', '统御'],
-  Liturgy: ['禮儀', '礼仪'], Marksman: ['神射', '神射'], Menace: ['威懾', '威慑'],
-  Molten: ['熔火', '熔火'], Monument: ['豐碑', '丰碑'], Morale: ['士氣', '士气'],
-  Order: ['秩序', '秩序'], Osteomancy: ['操骨', '操骨'], Principle: ['法則', '法则'],
-  Reaper: ['收割', '收割'], Resilience: ['堅韌', '坚韧'], Root: ['根縛', '根缚'],
-  Ruination: ['毀滅', '毁灭'], Sanguimancy: ['血術', '血术'], Satiety: ['飽足', '饱足'],
-  Scorching: ['灼熱', '灼热'], Siege: ['圍攻', '围攻'], Skulking: ['潛伏', '潜伏'],
-  Slinger: ['投擲', '投掷'], Static: ['靜電', '静电'], Subdual: ['制伏', '制伏'],
-  Thirst: ['渴求', '渴求'], Tumble: ['翻滾', '翻滚'], Vigour: ['振奮', '振奋'],
-  Virulence: ['劇毒', '剧毒'], Viscera: ['臟腑', '脏腑'], Vitae: ['生命', '生命'],
-  Wasting: ['衰耗', '衰耗'], Welling: ['湧流', '涌流'],
+  Adjuration: ['敕令', '敕令', '懇求', '号令'], Aegis: ['庇護', '庇护', '神盾', '护盾'], Agility: ['敏捷', '敏捷', '敏捷', '灵巧'],
+  Alacrity: ['敏銳', '敏锐', '迅捷', '迅捷'], Anemia: ['貧血', '贫血', '貧血', '贫血'], Anima: ['元靈', '元灵', '靈魂', '灵魄'],
+  Arcana: ['奧術', '奥术', '奧術', '秘法'], Arctic: ['極寒', '极寒', '極地', '极地'], Assault: ['突襲', '突袭', '突襲', '强袭'],
+  Bastion: ['壁壘', '壁垒', '堡壘', '堡垒'], Berserk: ['狂暴', '狂暴', '狂暴', '盛怒'], Bewitchment: ['蠱惑', '蛊惑', '巫幻', '蛊惑'],
+  Boast: ['誇耀', '夸耀', '誇耀', '夸耀'], Bond: ['羈絆', '羁绊', '羈絆', '羁绊'], Charged: ['充能', '充能', '充能', '充能'],
+  Conduction: ['傳導', '传导', '傳導', '传导'], Crushing: ['碾壓', '碾压', '粉碎', '碾压'], Defiance: ['抗爭', '抗争', '不屈', '抗争'],
+  Dispersion: ['彌散', '弥散', '消散', '弥散'], Elusion: ['閃避', '闪避', '閃避', '闪避'], Enhancement: ['強化', '强化', '強化', '强化'],
+  Entropy: ['熵變', '熵变', '熵滅', '熵增'], Flow: ['流轉', '流转', '流動', '流转'], Fulmination: ['雷鳴', '雷鸣', '雷鳴', '雷鸣'],
+  Gelid: ['凝霜', '凝霜', '冰冷', '冰寒'], Glacial: ['冰川', '冰川', '冰川', '冰川'], Horde: ['群聚', '群聚', '群體', '部族'],
+  Hunger: ['飢餓', '饥饿', '飢餓', '饥饿'], Idolatry: ['偶像崇拜', '偶像崇拜', '偶像', '偶像崇拜'], Impact: ['衝擊', '冲击', '衝擊', '冲击'],
+  Infernal: ['煉獄', '炼狱', '煉獄', '狱炎'], Influence: ['感召', '感召', '影響', '影响'], Initiative: ['先機', '先机', '先手', '先机'],
+  Insulation: ['隔絕', '隔绝', '絕緣', '隔绝'], Lancing: ['穿刺', '穿刺', '貫穿', '突刺'], Leadership: ['統御', '统御', '領導', '统御'],
+  Liturgy: ['禮儀', '礼仪', '禮儀', '圣礼'], Marksman: ['神射', '神射', '射手', '神射'], Menace: ['威懾', '威慑', '威脅', '威慑'],
+  Molten: ['熔火', '熔火', '熔火', '熔火'], Monument: ['豐碑', '丰碑', '豐碑', '丰碑'], Morale: ['士氣', '士气', '士氣', '士气'],
+  Order: ['秩序', '秩序', '秩序', '秩序'], Osteomancy: ['操骨', '操骨', '骨術', '白骨法术'], Principle: ['法則', '法则', '原則', '信条'],
+  Reaper: ['收割', '收割', '收割', '收割'], Resilience: ['堅韌', '坚韧', '韌性', '坚韧'], Root: ['根縛', '根缚', '根源', '根须'],
+  Ruination: ['毀滅', '毁灭', '毀滅', '毁灭'], Sanguimancy: ['血術', '血术', '血術', '血咒'], Satiety: ['飽足', '饱足', '飽足', '饱足'],
+  Scorching: ['灼熱', '灼热', '灼熱', '酷热'], Siege: ['圍攻', '围攻', '攻城', '攻城'], Skulking: ['潛伏', '潜伏', '潛行', '匿踪'],
+  Slinger: ['投擲', '投掷', '投擲', '投射'], Static: ['靜電', '静电', '靜電', '静电'], Subdual: ['制伏', '制伏', '制服', '压制'],
+  Thirst: ['渴求', '渴求', '渴望', '渴求'], Tumble: ['翻滾', '翻滚', '翻滾', '翻滚'], Vigour: ['振奮', '振奋', '活力', '活力'],
+  Virulence: ['劇毒', '剧毒', '劇毒', '毒力'], Viscera: ['臟腑', '脏腑', '內臟', '脏腑'], Vitae: ['生命', '生命', '生命', '生机'],
+  Wasting: ['衰耗', '衰耗', '凋零', '耗散'], Welling: ['湧流', '涌流', '湧動', '涌流'],
 }));
+
+// Generate aliases only for full options supplied by the active Trade2 mapping.
+export function affinityClientLines(line) {
+  const match = /^Grants (Lesser|Moderate|Greater) (\w+) Affinity$/.exec(line);
+  if (!match) return null;
+  const [, rank, branch] = match;
+  const names = affinityNames.get(branch);
+  if (!names) return null;
+  const [tw, cn] = rank === 'Lesser' ? ['低階', '低阶'] : affinityRanks[rank];
+  return { tw: '賦予' + tw + names[2] + '親和', cn: '赋予' + cn + names[3] + '亲和' };
+}
 
 export function translateAffinityLine(line, lang) {
   const i = lang === 'tw' ? 0 : lang === 'cn' ? 1 : -1;
@@ -104,6 +211,16 @@ export function translateAffinityLine(line, lang) {
 // PoB exports some sentences in fragments. Keep the original rows and only
 // render these translations after verifying the entire contiguous sentence.
 const uniqueSentenceTranslations = [
+  {
+    pattern: /^When you Reload, triggers Gemini Surge to alternately\ngain (\d+) Cold Surges or (\d+) Fire Surges$/,
+    tw: ['當你裝填時，觸發雙靈波動，交替', '獲得 $1 冰冷波動或 $2 火焰波動'],
+    cn: ['当你装填时，触发双灵涌动，交替', '获得 $1 次冰霜涌动或 $2 次火焰涌动'],
+  },
+  {
+    pattern: /^Life that would be lost by taking Damage is instead Reserved\nuntil you take no Damage to Life for 3 seconds$/,
+    tw: ['將承受傷害損失的生命改為保留', '直到你的生命連續 3 秒未受到傷害'],
+    cn: ['因承受伤害而损失的生命改为保留', '直到你的生命连续 3 秒未受到伤害'],
+  },
   {
     pattern: /^Spells you cast remove (\d+)% of your maximum Life from a nearby\nMinion to deal (\d+)% more Damage$/,
     tw: ['施放的法術會從附近一個召喚物扣除等同於你最大生命 $1% 的生命', '使該法術造成 $2% 更多傷害'],

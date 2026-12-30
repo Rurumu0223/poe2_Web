@@ -179,6 +179,8 @@ const supportedHosts = new Set(['poe.ninja', 'www.poe.ninja', 'pobb.in', 'poe2db
 
 const staticFiles = new Map([
   ['/', ['dist', 'index.html', 'text/html; charset=utf-8']],
+  ['/theme.css', ['dist', 'theme.css', 'text/css; charset=utf-8']],
+  ['/theme.js', ['dist', 'theme.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['dist', 'styles.css', 'text/css; charset=utf-8']],
   ['/craft-motion.css', ['dist', 'craft-motion.css', 'text/css; charset=utf-8']],
   ['/app.js', ['dist', 'app.js', 'text/javascript; charset=utf-8']],
@@ -202,7 +204,11 @@ const staticFiles = new Map([
   ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
   ['/upgrade-planner-ui.js', ['dist', 'upgrade-planner-ui.js', 'text/javascript; charset=utf-8']],
   ['/craft-planner-ui.js', ['dist', 'craft-planner-ui.js', 'text/javascript; charset=utf-8']],
+  ['/game-item-card.js', ['dist', 'game-item-card.js', 'text/javascript; charset=utf-8']],
   ['/game-item-history.js', ['dist', 'game-item-history.js', 'text/javascript; charset=utf-8']],
+  ['/game-item-overlay.html', ['dist', 'game-item-overlay.html', 'text/html; charset=utf-8']],
+  ['/game-item-overlay.js', ['dist', 'game-item-overlay.js', 'text/javascript; charset=utf-8']],
+  ['/game-item-overlay.css', ['dist', 'game-item-overlay.css', 'text/css; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -896,6 +902,14 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'DELETE' && url.pathname === '/api/game-items/history') {
       return sendJson(response, 200, await gameItemHistory.clear());
+    }
+    const gameItemHistoryGetMatch = url.pathname.match(/^\/api\/game-items\/history\/([^/]+)$/);
+    if (request.method === 'GET' && gameItemHistoryGetMatch) {
+      const id = decodeURIComponent(gameItemHistoryGetMatch[1]);
+      if (!id || id.length > 160) throw new HttpError(400, '装备历史编号无效。');
+      const record = await gameItemHistory.get(id);
+      if (!record) throw new HttpError(404, '未找到对应的装备记录。');
+      return sendJson(response, 200, record);
     }
     const gameItemHistoryMatch = url.pathname.match(/^\/api\/game-items\/history\/([^/]+)$/);
     if (request.method === 'DELETE' && gameItemHistoryMatch) {

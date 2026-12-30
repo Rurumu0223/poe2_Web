@@ -4,7 +4,10 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Child;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, SetLastError, HWND};
+use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, SetLastError, HWND, POINT};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
@@ -23,7 +26,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow,
     GetWindowThreadProcessId, PeekMessageW, HWND_MESSAGE, MSG, PM_REMOVE, WM_HOTKEY,
 };
 use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
@@ -180,8 +183,102 @@ pub struct ItemHotkey {
     owner: HWND,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlaySide {
+    Right,
+    Left,
+}
+
+impl OverlaySide {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Left => "left",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayPlacement {
+    pub x: i32,
+    pub y: i32,
+    pub side: OverlaySide,
+}
+
+pub fn cursor_position() -> Option<ScreenPoint> {
+    let mut point = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut point) } == 0 {
+        return None;
+    }
+    Some(ScreenPoint {
+        x: point.x,
+        y: point.y,
+    })
+}
+
+pub fn monitor_work_area(point: ScreenPoint) -> Option<WorkArea> {
+    let monitor =
+        unsafe { MonitorFromPoint(POINT { x: point.x, y: point.y }, MONITOR_DEFAULTTOPRIMARY) };
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    Some(WorkArea {
+        left: info.rcWork.left,
+        top: info.rcWork.top,
+        right: info.rcWork.right,
+        bottom: info.rcWork.bottom,
+    })
+}
+
+pub fn place_overlay(
+    cursor: ScreenPoint,
+    width: i32,
+    height: i32,
+    work: WorkArea,
+    margin: i32,
+) -> OverlayPlacement {
+    let offset_x = 22;
+    let offset_y = 28;
+    let min_x = work.left + margin;
+    let max_x = (work.right - margin - width).max(min_x);
+    let min_y = work.top + margin;
+    let max_y = (work.bottom - margin - height).max(min_y);
+
+    let fits_right = cursor.x + offset_x + width <= work.right - margin;
+    let (raw_x, side) = if fits_right {
+        (cursor.x + offset_x, OverlaySide::Right)
+    } else {
+        (cursor.x - offset_x - width, OverlaySide::Left)
+    };
+    let x = raw_x.clamp(min_x, max_x);
+    let y = (cursor.y - offset_y).clamp(min_y, max_y);
+    OverlayPlacement { x, y, side }
+}
+
 pub struct CopyRequest {
     pub before: u32,
+    pub cursor: Option<ScreenPoint>,
     started: i64,
     game: u32,
     previous: Option<String>,
@@ -411,6 +508,7 @@ impl ItemHotkey {
                 GetAsyncKeyState(VK_CONTROL as i32) < 0,
                 GetAsyncKeyState(VK_MENU as i32) < 0,
             );
+            let cursor = cursor_position();
             let started = history_ticks();
             if SendInput(tap.len() as u32, tap.as_ptr(), size_of::<INPUT>() as i32)
                 != tap.len() as u32
@@ -419,6 +517,7 @@ impl ItemHotkey {
             }
             Some(CopyRequest {
                 before,
+                cursor,
                 started,
                 game,
                 previous,
@@ -569,6 +668,7 @@ mod item_hotkey_tests {
     fn cleanup_only_for_new_unchanged_game_copy() {
         let request = CopyRequest {
             before: 10,
+            cursor: None,
             started: 0,
             game: 123,
             previous: None,
@@ -578,6 +678,67 @@ mod item_hotkey_tests {
         assert!(!same_copy(&request, 10, 10, 123));
         assert!(!same_copy(&request, 11, 12, 123));
         assert!(!same_copy(&request, 11, 11, 124));
+    }
+    #[test]
+    fn overlay_placement_avoids_edges_and_negative_monitor_bounds() {
+        let primary = WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert_eq!(
+            place_overlay(ScreenPoint { x: 400, y: 300 }, 416, 560, primary, 12),
+            OverlayPlacement {
+                x: 422,
+                y: 272,
+                side: OverlaySide::Right,
+            }
+        );
+        assert_eq!(
+            place_overlay(ScreenPoint { x: 1700, y: 900 }, 416, 560, primary, 12),
+            OverlayPlacement {
+                x: 1262,
+                y: 468,
+                side: OverlaySide::Left,
+            }
+        );
+        assert_eq!(
+            place_overlay(ScreenPoint { x: 50, y: 10 }, 416, 560, primary, 12),
+            OverlayPlacement {
+                x: 72,
+                y: 12,
+                side: OverlaySide::Right,
+            }
+        );
+        let secondary = WorkArea {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1040,
+        };
+        assert_eq!(
+            place_overlay(ScreenPoint { x: -200, y: 200 }, 416, 560, secondary, 12),
+            OverlayPlacement {
+                x: -638,
+                y: 172,
+                side: OverlaySide::Left,
+            }
+        );
+        let narrow = WorkArea {
+            left: 0,
+            top: 0,
+            right: 360,
+            bottom: 400,
+        };
+        assert_eq!(
+            place_overlay(ScreenPoint { x: 180, y: 200 }, 416, 560, narrow, 12),
+            OverlayPlacement {
+                x: 12,
+                y: 12,
+                side: OverlaySide::Left,
+            }
+        );
     }
     #[test]
     fn only_plain_formats_and_game_executables() {

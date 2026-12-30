@@ -210,21 +210,27 @@ test('time-lost jewel opposite-signed prefix and suffix merge into exact net int
   assert.ok(unmergedDuplicate.unresolvedFilters.some(f => f.blocking));
 });
 
-test('applyRelax respects bound direction, fixed rolls, single-side signed stats and granted skills', async () => {
+async function withTradeModal(check) {
   class El extends EventTarget {
     constructor(tag, cls = '', label = '') {
       super();
       Object.assign(this, {
         tag, className: cls, textContent: label, options: [], children: [],
-        open: false, hidden: true, value: '', disabled: false, dataset: {},
+        open: false, hidden: true, value: '', disabled: false, dataset: {}, validity: {},
         style: { setProperty() {} },
-        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+        classList: { add() {}, remove() {}, toggle: (name, on) => {
+          if (name === 'is-active') this.active = on;
+        }, contains() { return false; } },
       });
     }
     replaceChildren(...children) { this.children = children; }
     append(...nodes) { this.children.push(...nodes); }
     prepend(...nodes) { this.children.unshift(...nodes); }
-    querySelectorAll() { return []; }
+    querySelectorAll(selector) {
+      if (!/^\.[\w-]+$/.test(selector)) return [];
+      return this.children.flatMap(el => el instanceof El
+        ? [...(el.className.split(' ').includes(selector.slice(1)) ? [el] : []), ...el.querySelectorAll(selector)] : []);
+    }
     querySelector() { return new El('div'); }
     closest() { return new El('section'); }
     setAttribute() {} removeAttribute() {} focus() {} blur() {} select() {} remove() {}
@@ -247,6 +253,7 @@ test('applyRelax respects bound direction, fixed rolls, single-side signed stats
       if (path.startsWith('/api/trade/meta')) return getTradeMeta(ctx);
       const body = JSON.parse(opts.body);
       if (path === '/api/trade/draft') return buildTradeDraftFromItem(body.item, { ...body, ctx, league: 'Standard' });
+      if (path === '/api/trade/evaluate') return evaluateTradeStats(body, ctx);
       if (path === '/api/trade/link') {
         const link = compileTradeLink(body, ctx);
         logs.push({ body, link });
@@ -261,6 +268,72 @@ test('applyRelax respects bound direction, fixed rolls, single-side signed stats
       onNotice() {},
       makeInlineCopyButton: () => new El('button'),
     });
+    await check({ panel, logs, $, delay });
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.localStorage = origLs;
+  }
+}
+
+test('live damage tiers keep the clicked tier at overlapping minima and infer only on manual edits', () =>
+  withTradeModal(async ({ panel, logs, $, delay }) => {
+    const ring = parseGameItemClipboard([
+      'Rarity: Rare', 'Storm Loop', 'Iron Ring', '--------', 'Item Level: 82', '--------',
+      '{ Prefix Modifier (Tier: 2) }', 'Adds 12(10-15) to 24(18-26) Physical Damage to Attacks',
+    ].join('\n'), ctx).item;
+    await panel.openForItem(ring);
+    const all = name => $('trade-stats-list').querySelectorAll('.' + name);
+    const badge = () => all('trade-live-tier-pill')[0]?.textContent;
+    const active = () => all('trade-tier-chip').filter(c => c.active).map(c => Number(c.dataset.tier));
+    const enter = value => {
+      const input = all('trade-num-input')[0];
+      input.value = String(value);
+      input.dispatchEvent(new Event('input'));
+    };
+    assert.equal(badge(), 'T1 / T2');
+    assert.match(all('trade-stat-sub')[0].textContent, /原装备 T2/);
+    assert.match(all('trade-ladder-hint')[0].textContent, /17–20.5/);
+    assert.deepEqual(active(), [1, 2]);
+    enter(21);
+    assert.equal(badge(), 'T1');
+    assert.deepEqual(active(), [1]);
+    enter(16);
+    assert.equal(badge(), 'T2');
+    enter('');
+    assert.deepEqual(active(), []);
+    enter(26);
+    assert.deepEqual(active(), []);
+    assert.equal(badge(), undefined);
+    assert.equal(all('trade-fix-cap-btn').length, 1);
+    for (const [i, chip] of all('trade-tier-chip').entries()) {
+      chip.click();
+      assert.equal(badge(), 'T' + (i + 1));
+      assert.deepEqual(active(), [i + 1]);
+    }
+    all('trade-tier-chip')[0].click();
+    assert.equal(all('trade-num-input')[0].value, '17');
+    assert.equal(badge(), 'T1');
+    assert.deepEqual(active(), [1]);
+    assert.match(all('trade-ladder-hint')[0].textContent, /^T1 区间 .*iLvl 75.*也可能搜到 T2/);
+    await delay(230);
+    assert.deepEqual(logs.at(-1).link.queryPayload.query.stats[0].filters,
+      [{ id: 'explicit.stat_3032590688', value: { min: 17 } }]);
+    await panel.openFromSpec(logs.at(-1).body);
+    assert.equal(badge(), 'T1');
+    assert.deepEqual(active(), [1]);
+    assert.match(all('trade-stat-sub')[0].textContent, /原装备 T2/);
+    enter(17);
+    assert.equal(badge(), 'T1 / T2');
+    assert.deepEqual(active(), [1, 2]);
+    enter(20.5);
+    assert.deepEqual(active(), [1, 2]);
+    await delay(230);
+    assert.deepEqual(logs.at(-1).link.queryPayload.query.stats[0].filters,
+      [{ id: 'explicit.stat_3032590688', value: { min: 20.5 } }]);
+  }));
+
+test('applyRelax respects bound direction, fixed rolls, single-side signed stats and granted skills', () =>
+  withTradeModal(async ({ panel, logs, $, delay }) => {
     const small = 'explicit.stat_1060572482';
     const large = 'explicit.stat_3891355829|2';
     const jewel = parseGameItemClipboard([
@@ -368,11 +441,7 @@ test('applyRelax respects bound direction, fixed rolls, single-side signed stats
     const skillRow80 = logs.at(-1).body.stats.find(r => r.domain === 'skill');
     assert.ok(skillRow80);
     assert.equal(skillRow80.min, 17);
-  } finally {
-    globalThis.document = origDoc;
-    globalThis.localStorage = origLs;
-  }
-});
+  }));
 
 test('dual-side manual intervals intersect pool ranges and block unattainable sides', () => {
   const small = 'explicit.stat_1060572482';

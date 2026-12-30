@@ -1,5 +1,5 @@
 import { affinityCatalog } from './encyclopedia-effects.mjs';
-import { legacies, translateLegacyLine } from './unique-l10n.mjs';
+import { affinityClientLines, legacies, translateLegacyLine } from './unique-l10n.mjs';
 import passiveOptions from './scripts/unique-passive-options.json' with { type: 'json' };
 import { foldSearchText } from './search-fold.mjs';
 
@@ -91,7 +91,8 @@ export function uniqueEffectCatalog(stats) {
     }, ['宝石之遗', '魔法遗产', alias]);
   }
   for (const { id, names, tags, rewards } of affinityCatalog()) {
-    add(id.slice('affinity:'.length), 'Grants ' + names.en, { names, tags, rewards });
+    const en = 'Grants ' + names.en;
+    add(id.slice('affinity:'.length), en, { names, tags, rewards }, Object.values(affinityClientLines(en) ?? {}));
   }
   // Keep the reviewed node ID with the name. A renumbered tree must not
   // silently attach the previous node's text to another passive.

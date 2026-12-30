@@ -154,7 +154,7 @@ export async function gemEffects(ctx, entry, patch) {
 
 export function parseAffinityCards(html, lang = 'en') {
   const cards = {};
-  const rows = /<div class="flex-grow-1 ms-2">([^<]+)<div><span class="text-secondary">[^<]*<\/span> ([^<]+)<\/div>([\s\S]*?)<\/div><\/div><\/div>/g;
+  const rows = /<div class="flex-grow-1 ms-2">(?:<span\b[^>]*>)?([^<]+)(?:<\/span>)?<div><span class="text-secondary">[^<]*<\/span> ([^<]+)<\/div>([\s\S]*?)<\/div><\/div><\/div>/g;
   for (const [, name, tag, body] of html.matchAll(rows)) {
     if (lang === 'en' && !/ Affinity$/.test(name)) continue;
     if (lang !== 'en' && !/(?:親和|亲和)$/.test(name)) continue;

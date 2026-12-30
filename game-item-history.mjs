@@ -34,6 +34,26 @@ export function createGameItemHistory({ filePath, limit = 100, reparse = null, m
     await rename(temporary, filePath);
   }
 
+  async function refreshRecord(record, version) {
+    if (typeof reparse !== 'function' || typeof record.rawText !== 'string' || !record.rawText) return false;
+    if (Number(record.parserVersion) > GAME_ITEM_PARSER_VERSION) return false;
+    if (Number(record.parserVersion) === GAME_ITEM_PARSER_VERSION
+      && (!version || version === record.item?.importInfo?.mappingVersion)) return false;
+    try {
+      const parsed = await reparse(record.rawText, record.source);
+      record.item = { ...parsed.item, id: record.item?.id ?? parsed.item.id };
+      record.warnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
+      record.parserVersion = Number(parsed.parserVersion) || GAME_ITEM_PARSER_VERSION;
+      return true;
+    } catch {
+      // Keep the last saved parse if a historical clipboard cannot be parsed by this version.
+      const warning = '重新解析失败，暂时保留上次识别结果。';
+      record.warnings ??= [];
+      if (!record.warnings.includes(warning)) { record.warnings.push(warning); return true; }
+      return false;
+    }
+  }
+
   return {
     list() {
       return serialize(async () => {
@@ -42,24 +62,19 @@ export function createGameItemHistory({ filePath, limit = 100, reparse = null, m
         let changed = false;
         const version = mappingVersion?.();
         for (const record of current.items) {
-          if (typeof record.rawText !== 'string' || !record.rawText || Number(record.parserVersion) > GAME_ITEM_PARSER_VERSION) continue;
-          if (Number(record.parserVersion) === GAME_ITEM_PARSER_VERSION
-            && (!version || version === record.item?.importInfo?.mappingVersion)) continue;
-          try {
-            const parsed = await reparse(record.rawText, record.source);
-            record.item = { ...parsed.item, id: record.item?.id ?? parsed.item.id };
-            record.warnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
-            record.parserVersion = Number(parsed.parserVersion) || GAME_ITEM_PARSER_VERSION;
-            changed = true;
-          } catch {
-            // Keep the last saved parse if a historical clipboard cannot be parsed by this version.
-            const warning = '重新解析失败，暂时保留上次识别结果。';
-            record.warnings ??= [];
-            if (!record.warnings.includes(warning)) { record.warnings.push(warning); changed = true; }
-          }
+          if (await refreshRecord(record, version)) changed = true;
         }
         if (changed) await write(current);
         return current.items;
+      });
+    },
+    get(id) {
+      return serialize(async () => {
+        const current = await read();
+        const record = current.items.find(row => row.id === id) ?? null;
+        if (!record) return null;
+        if (await refreshRecord(record, mappingVersion?.())) await write(current);
+        return record;
       });
     },
     add(record) {
