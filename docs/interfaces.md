@@ -12,7 +12,7 @@
 
 | 方法与路径 | 主要输入 | 输出或副作用 |
 | --- | --- | --- |
-| `GET /api/status` | 无 | 服务及引擎状态、槽和可用历史信息 |
+| `GET /api/status` | 无 | 服务及引擎状态、槽和可用历史信息。即使未装 PoB 也返回本体版本、`desktop` 及 `nativeCapture` |
 | `GET /api/build` | `slot` | 重读引擎并构建运行时配装和两套词条台账 |
 | `POST /api/import` | `source, role, label, fileName` | 导入当前或参照槽，记录历史并返回配装 |
 | `GET /api/history` | 无 | 配装记录、当前与参照选择 |
@@ -39,9 +39,9 @@
 | `POST /api/pob/update` | 首装 `installParent` | 选择现有目录后安装，已有工具时更新，202 |
 | `GET /api/l10n/status` | 无 | 当前汉化词库信息 |
 | `POST /api/l10n/update` | `mode, slug` | 兼容入口，`slug` 模式单类刷新，否则等待整包任务结束 |
-| `GET /api/updates/check` | 无 | 本体、数据包、资源包及依赖状态 |
-| `GET /api/updates/progress` | 可选 `target` | 单个 `job` 或全部 `jobs` |
-| `POST /api/updates/start` | `target` 取 `app / l10n / assets` | 发起任务，202。词库 `mode` 可取 `release / local / upstream` |
+| `GET /api/updates/check` | 无 | 本体、数据包、资源包及依赖状态，桌面版另有 `packages.desktop` |
+| `GET /api/updates/progress` | 可选 `target` | 单个 `job` 或全部 `jobs`。查询 `desktop` 时另返 `desktop`、`nativeCapture` 及 `appVersion` 供重启复验 |
+| `POST /api/updates/start` | `target` 取 `app / desktop / l10n / assets` | 发起任务，202。桌面安装需同源 JSON 和已核实的 Windows 安装版，只升级到当前本体版本。词库 `mode` 可取 `release / local / upstream` |
 | `POST /api/shutdown` | 宿主专用 | 请求本地服务退出 |
 
 ## 游戏装备历史

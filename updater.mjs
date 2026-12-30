@@ -25,6 +25,7 @@ import { verifyReleaseManifest } from './release-signatures.mjs';
 import { auditL10nFiles, assertDataAudit } from './data-audit.mjs';
 import { fetchWithGithubFallback, githubMirrorBaseUrl } from './update-sources.mjs';
 import { cmpSemver } from './semver.mjs';
+import { desktopUpdateInfo, installDesktop } from './desktop-update.mjs';
 
 const run = promisify(execFile);
 const activeJobs = new Map();
@@ -397,7 +398,7 @@ export async function checkAllUpdates(ctx) {
     checkedAt: new Date().toISOString(),
     repo: updateRepo(),
     updateSource: githubMirrorBaseUrl(),
-    packages: { app, l10n, assets },
+    packages: { app, l10n, assets, ...(ctx.desktop ? { desktop: desktopUpdateInfo(ctx.desktop, app) } : {}) },
   };
 }
 
@@ -839,7 +840,7 @@ export function listUpdateJobs() {
 }
 
 export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release' } = {}) {
-  if (!['app', 'l10n', 'assets'].includes(target)) {
+  if (!['app', 'desktop', 'l10n', 'assets'].includes(target)) {
     throw new Error(`不支持的更新目标：${target}`);
   }
   const existing = activeJobs.get(target);
@@ -852,6 +853,24 @@ export function startUpdateJob(target, ctx, { onAppUpdated, l10nMode = 'release'
   (async () => {
     try {
       const { rootDir, baseRoot = rootDir, dataDir = rootDir, installRoot } = ctx;
+
+      if (target === 'desktop') {
+        if (ctx.desktop?.mode !== 'installed') throw new Error('请在 Windows 安装版内更新桌面程序。');
+        const localApp = getLocalPackageVersions(ctx).app;
+        return await installDesktop({
+          baseRoot, dataDir, localApp, releasePublicKey: ctx.releasePublicKey,
+          async getRelease(version, name, onProgress) {
+            // Follow the already installed app, even if Latest changes during the restart.
+            const base = normalizeBaseUrl(process.env.POE2_APP_UPDATE_URL?.trim()
+              || 'https://github.com/' + updateRepo() + '/releases/download/v' + version + '/');
+            const res = await fetchWithGithubFallback(smartFetch, new URL(name, base).href, {
+              timeoutMs: onProgress ? 180_000 : 15_000, retries: 1, onProgress,
+            });
+            if (!res?.ok) throw new Error('获取桌面更新失败（HTTP ' + (res?.status || 'ERR') + '）。');
+            return res.body;
+          },
+        }, job);
+      }
 
       if (target === 'l10n') {
         const result = await updateL10nFiles({ rootDir, baseRoot, dataDir, installRoot, engineDir: ctx.engineDir, releasePublicKey: ctx.releasePublicKey }, l10nMode, job);

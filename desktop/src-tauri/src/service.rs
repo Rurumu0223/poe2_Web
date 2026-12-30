@@ -267,6 +267,7 @@ impl Service {
             .env("POE2_WEB_DATA_DIR", &paths.data)
             .env("POE2_SHUTDOWN_TOKEN", &token)
             .env("POE2_NATIVE_CAPTURE", "1")
+            .env("POE2_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(append_log()?)

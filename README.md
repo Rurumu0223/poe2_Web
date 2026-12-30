@@ -52,7 +52,9 @@ SmartScreen 还会评估下载信誉，安全软件也有独立的检测规则�
 
 构建全量安装包时给 `desktop/build.ps1 -Action Build` 加上 `-OfflinePobDirectory 'C:\POE2\pob4agents2'`，其中工具和引擎须已初始化。全量包首次打开后，在环境配置中选择目录，内置的 pob4agents2 和 PoB2 引擎会安装到该位置。
 
-客户端的一键更新按程序本体、汉化、静态资源、PoB 工具与引擎的顺序执行。本体版本是数据包的兼容性前置条件，安装前仍会校验签名和 SHA-256。国内网络默认先通过 `gh-proxy.com` 请求 GitHub，再尝试官方地址。该地址是公共代理服务，项目没有自建镜像主机；可用 `POE2_GITHUB_MIRROR_BASE_URL` 指定兼容的 GitHub 代理前缀，PoB2 CLI 可通过 `POE2_POB2_GITHUB_MIRROR_URL` 指定代理主机。转发到公共代理的请求不会携带 GitHub 授权头。
+客户端的一键更新按程序本体、Windows 桌面程序、汉化、静态资源、PoB 工具与引擎的顺序执行。旧版请在「版本更新」勾选本体并点「一键更新所选组件」，保持页面开启。安装版会在原目录升级并重启托盘。便携版请下载新版便携包。详见[桌面升级说明](docs/modules/desktop-updates.md)。
+
+本体版本是数据包的兼容性前置条件，安装前仍会校验签名和 SHA-256。国内网络默认先通过 `gh-proxy.com` 请求 GitHub，再尝试官方地址。该地址是公共代理服务，项目没有自建镜像主机。可用 `POE2_GITHUB_MIRROR_BASE_URL` 指定兼容的 GitHub 代理前缀，PoB2 CLI 可通过 `POE2_POB2_GITHUB_MIRROR_URL` 指定代理主机。转发到公共代理的请求不会携带 GitHub 授权头。
 
 ## 代码入口
 

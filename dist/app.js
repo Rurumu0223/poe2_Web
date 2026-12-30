@@ -2728,6 +2728,15 @@ let unifiedUpdateStarting = false;
 
 function renderUpdateRow(pkg) {
   const t = pkg.target;
+  const desktop = t === 'app' && latestUpdateCheck?.packages?.desktop;
+  if (t === 'app') {
+    const detail = $('upd-desktop');
+    detail.hidden = !desktop;
+    if (desktop) detail.textContent = `Windows 桌面程序 ${desktop.localVersion ? 'v' + desktop.localVersion : '版本未知'} · ${desktop.message}`;
+    if (desktop?.state === 'outdated' && pkg.state === 'clear') {
+      pkg = { ...pkg, state: 'outdated', message: '本体已更新，桌面程序待升级。' };
+    }
+  }
   const row = document.querySelector(`.update-item[data-target="${t}"]`);
   if (row) row.dataset.state = pkg.state || 'unknown';
 
@@ -2757,17 +2766,19 @@ function renderUpdateRow(pkg) {
   if (pkg.releaseUrl) $(`upd-link-${t}`).href = pkg.releaseUrl;
 
   const btn = $(`upd-btn-${t}`);
-  const running = updatePollTimers.has(t);
+  const running = updatePollTimers.has(t) || (t === 'app' && readUnifiedUpdateQueue()?.current === 'desktop');
   if (!running) {
     btn.disabled = !pkg.canAutoUpdate;
-    if (t === 'app') btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '重新安装本体';
+    if (t === 'app') btn.textContent = desktop?.state === 'outdated' ? '更新并重启桌面程序' : pkg.state === 'outdated' ? '更新并自动加载' : '重新安装本体';
     else if (t === 'l10n') btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '同步/更新词库';
     else btn.textContent = pkg.state === 'outdated' ? '更新并自动加载' : '更新资源包';
-    btn.title = pkg.canAutoUpdate ? '验签和文件校验通过后自动热加载新版本' : (pkg.securityError || '远端签名发布包暂不可用');
+    btn.title = desktop?.canAutoUpdate ? '核验安装包后自动覆盖安装并重启桌面程序'
+      : pkg.canAutoUpdate ? '验签和文件校验通过后自动加载新版本' : (pkg.securityError || '远端签名发布包暂不可用');
   }
 }
 
 function renderUpdateProgress(target, job) {
+  if (target === 'desktop') target = 'app';
   const box = $(`upd-prog-${target}`);
   const bar = $(`upd-bar-${target}`);
   const msg = $(`upd-msg-${target}`);
@@ -3119,7 +3130,7 @@ async function runRemoteUpdatesCheck({ silent = false } = {}) {
     for (const key of ['app', 'l10n', 'assets']) {
       if (pkgs[key]) renderUpdateRow(pkgs[key]);
     }
-    const list = [pkgs.app, pkgs.l10n, pkgs.assets].filter(Boolean);
+    const list = [pkgs.app, pkgs.desktop, pkgs.l10n, pkgs.assets].filter(p => p && p.state !== 'manual');
     const hasOutdated = list.some(p => p.state === 'outdated' || p.state === 'blocked')
       || hasAvailableUpdates(null, latestPobUpdateCheck);
     const allClear = list.length > 0 && list.every(p => p.state === 'clear')
@@ -3176,6 +3187,67 @@ function compareVersion(left, right) {
   return 0;
 }
 
+// Older app releases persisted only "app". Insert the desktop step once the
+// signed web update is running, before any pending data or engine downloads.
+function queueDesktopAfterApp(queue, status) {
+  if (status?.desktop?.mode !== 'installed' || !status.desktop.version
+    || compareVersion(status.appVersion, status.desktop.version) <= 0) return;
+  queue.appVersion = status.appVersion;
+  if (!queue.remaining.includes('desktop')) queue.remaining.unshift('desktop');
+}
+
+async function updateDesktopInQueue(queue, resume = false) {
+  const btn = $('upd-btn-app');
+  btn.disabled = true;
+  btn.textContent = '正在更新桌面程序…';
+  const deadline = Date.now() + 8 * 60_000;
+  let lastSeen = Date.now();
+  try {
+    if (!resume) {
+      const { job } = await api('/api/updates/start', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: 'desktop' }),
+      });
+      renderUpdateProgress('desktop', job);
+    }
+    while (Date.now() < deadline) {
+      let state;
+      try {
+        const response = await fetch('/api/updates/progress?target=desktop', {
+          cache: 'no-store', signal: AbortSignal.timeout(4000),
+        });
+        if (response.ok) state = await response.json();
+      } catch { /* NSIS is restarting the tray and its local service. */ }
+      if (state) {
+        lastSeen = Date.now();
+        if (state.job?.status === 'error') throw new Error(state.job.error || state.job.message);
+        if (state.job) renderUpdateProgress('desktop', state.job);
+        else {
+          if (state.desktop?.mode !== 'installed' || !state.desktop.version || !state.appVersion
+            || compareVersion(state.desktop.version, queue.appVersion) < 0 || compareVersion(state.appVersion, queue.appVersion) < 0) {
+            throw new Error('重启后桌面程序或本体未达到目标版本，请重新检查更新。');
+          }
+          if (!state.nativeCapture) throw new Error('桌面程序已更新，装备自动读取尚未接通，请从托盘重启服务。');
+          queue.current = null;
+          queue.desktopVersion = state.desktop.version;
+          writeUnifiedUpdateQueue(queue);
+          location.reload();
+          return;
+        }
+      } else if (Date.now() - lastSeen > 120_000) break;
+      await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    throw new Error('等待桌面程序重启超时，请检查安装窗口，或从托盘重新打开查看器。');
+  } catch (error) {
+    writeUnifiedUpdateQueue(null);
+    btn.disabled = false;
+    btn.textContent = '重试桌面更新';
+    $('unified-update-start').disabled = false;
+    renderUpdateProgress('desktop', { status: 'error', message: error.message });
+    setSetupFeedback(error.message);
+  }
+}
+
 async function continueUnifiedUpdateQueue() {
   if (unifiedUpdateStarting) return;
   const queue = readUnifiedUpdateQueue();
@@ -3184,7 +3256,8 @@ async function continueUnifiedUpdateQueue() {
   if (!queue.remaining.length) {
     writeUnifiedUpdateQueue(null);
     const deferred = queue.deferred?.length ? ` 未更新：${queue.deferred.join(' ')}` : '';
-    setSetupFeedback(`所选组件已完成更新。${deferred}`);
+    const desktop = queue.desktopVersion ? `桌面程序 v${queue.desktopVersion} 已重启，装备自动读取已接通。` : '';
+    setSetupFeedback(`所选组件已完成更新。${desktop}${deferred}`);
     await Promise.all([loadSetupOverview({ clearFeedback: false }), loadPobVersions(), loadTradeDataStatus(), checkRemoteUpdatesUI({ silent: true })]);
     return;
   }
@@ -3195,9 +3268,10 @@ async function continueUnifiedUpdateQueue() {
   writeUnifiedUpdateQueue(queue);
   unifiedUpdateStarting = true;
   $('unified-update-start').disabled = true;
-  setSetupFeedback(`正在按依赖顺序更新 ${({ app: '程序本体', l10n: '汉化词库', assets: '静态资源', pob: 'pob4agents2 与 PoB2' })[target]}…`);
+  setSetupFeedback(`正在按依赖顺序更新 ${({ app: '程序本体', desktop: 'Windows 桌面程序，安装后托盘将自动重启', l10n: '汉化词库', assets: '静态资源', pob: 'pob4agents2 与 PoB2' })[target]}…`);
   try {
-    if (target === 'pob') await updatePob({ startOnly: true });
+    if (target === 'desktop') await updateDesktopInQueue(queue);
+    else if (target === 'pob') await updatePob({ startOnly: true });
     else await startPackageUpdate(target, 'release', { unified: true });
   } finally {
     unifiedUpdateStarting = false;
@@ -3207,7 +3281,7 @@ async function continueUnifiedUpdateQueue() {
   }
 }
 
-async function startUnifiedUpdate() {
+async function startUnifiedUpdate({ appOnly = false } = {}) {
   if (unifiedUpdateStarting || readUnifiedUpdateQueue()) return;
   if (updatePollTimers.size || pobUpdatePolling || pobUpdateStarting || setupBusy) {
     setSetupFeedback('请等待当前更新任务完成，再启动统一更新。');
@@ -3220,7 +3294,7 @@ async function startUnifiedUpdate() {
   try {
     const checked = await checkRemoteUpdatesUI({ silent: true });
     if (!checked) throw new Error('无法获取远端更新清单，请检查网络后重试。');
-    const selected = target => $(`update-select-${target}`).checked;
+    const selected = target => appOnly ? target === 'app' : $(`update-select-${target}`).checked;
     const packages = checked.packages ?? {};
     const app = packages.app;
     const appSelected = selected('app');
@@ -3231,6 +3305,8 @@ async function startUnifiedUpdate() {
     const blocked = [];
 
     if (shouldQueueApp) queue.push('app');
+    else if (appSelected && packages.desktop?.canAutoUpdate) queue.push('desktop');
+    else if (appOnly && app?.canAutoUpdate) queue.push('app');
     for (const target of ['l10n', 'assets']) {
       if (!selected(target)) continue;
       const pkg = packages[target];
@@ -3285,6 +3361,7 @@ async function resumeUnifiedUpdateQueue() {
     if (reachedTarget) {
       queue.current = null;
       queue.awaitingAppRestart = false;
+      queueDesktopAfterApp(queue, overview.status);
       writeUnifiedUpdateQueue(queue);
       setSetupFeedback('程序本体已更新，继续安装其余所选组件…');
     } else if (queue.awaitingAppRestart) {
@@ -3295,6 +3372,9 @@ async function resumeUnifiedUpdateQueue() {
       await startPackageUpdate('app', 'release', { unified: true });
       return;
     }
+  } else if (queue.current === 'desktop') {
+    await updateDesktopInQueue(queue, true);
+    return;
   } else if (queue.current) {
     if (queue.current === 'pob') await updatePob({ startOnly: true });
     else await startPackageUpdate(queue.current, 'release', { unified: true });
@@ -3392,6 +3472,8 @@ function renderSetupOverview(data) {
 
   $('setup-env-kv').replaceChildren(
     kvRow('运行模式', data.hostMode === 'desktop' ? 'Windows 桌面托盘壳' : '独立本地服务'),
+    ...(data.status?.desktop ? [kvRow('桌面程序版本', data.status.desktop.version || '未确认'),
+      kvRow('游戏装备自动读取', data.status.nativeCapture ? '已接通' : '未接通')] : []),
     kvRow('服务地址', data.origin || location.origin),
     kvRow('网络代理（自动接管）', data.proxy ? `${data.proxy}（已启用）` : '直连（未检测到系统代理）'),
     kvRow('本地数据目录', data.dataDir || '—'),
@@ -3549,7 +3631,7 @@ $('trade-data-check').addEventListener('click', () => loadTradeDataStatus(true))
 $('trade-data-rebuild').addEventListener('click', () => startPackageUpdate('l10n', 'local'));
 $('trade-data-sync').addEventListener('click', () => startPackageUpdate('l10n', 'upstream'));
 for (const target of ['app', 'l10n', 'assets']) {
-  $(`upd-btn-${target}`).addEventListener('click', () => startPackageUpdate(target));
+  $(`upd-btn-${target}`).addEventListener('click', () => target === 'app' ? startUnifiedUpdate({ appOnly: true }) : startPackageUpdate(target));
 }
 $('setup-pick-dir').addEventListener('click', async () => {
   if (setupBusy) return;

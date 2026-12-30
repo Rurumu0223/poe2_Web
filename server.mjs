@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getIcon } from './art.mjs';
+import { cleanDesktopDownloads, inspectDesktop } from './desktop-update.mjs';
 import { createCraftWorkspace } from './craft-planner.mjs';
 import { readCraftPriceSnapshot, refreshCraftPriceSnapshot } from './craft-prices.mjs';
 import { CRAFT_OPERATIONS } from './craft-rules.mjs';
@@ -144,6 +145,12 @@ const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
 const nativeCaptureEnabled = isDesktopHost && process.env.POE2_NATIVE_CAPTURE === '1';
+const desktopHost = isDesktopHost && !delegatedToOverlay ? inspectDesktop(baseRoot) : Promise.resolve(null);
+desktopHost.then(desktop => {
+  if (desktop?.mode === 'installed') {
+    setTimeout(() => cleanDesktopDownloads(dataRoot, desktop.version).catch(() => {}), 15_000).unref();
+  }
+});
 const gameItemHistory = createGameItemHistory({
   filePath: join(dataRoot, '.game-item-history.json'),
   reparse: text => parseGameItemClipboard(text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir }),
@@ -151,7 +158,7 @@ const gameItemHistory = createGameItemHistory({
 const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
   .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
-    'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js')
+    'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -310,7 +317,9 @@ function powershellString(value) {
 }
 
 async function status() {
-  const base = { service: 'pob2-guide', engine: false, slots: [] };
+  const base = { service: 'pob2-guide', engine: false, slots: [], serverStamp,
+    appVersion: readVerFrom(root)?.version, runningOverlay: runningFromOverlay,
+    desktop: await desktopHost, nativeCapture: nativeCaptureEnabled };
   try {
     await access(exe);
   } catch {
@@ -334,8 +343,7 @@ async function status() {
   const history = await listHistory(runtime).catch(() => ({ activeCurrentId: null, activeReferenceId: null, entries: [] }));
   const packages = getLocalPackageVersions({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot });
   return {
-    ...base, installed: true, engine, version, setupMessage, serverStamp, history,
-    appVersion: packages.app.version, runningOverlay: runningFromOverlay,
+    ...base, installed: true, engine, version, setupMessage, history, appVersion: packages.app.version,
     exe, configuredDir: configuredRoot || null, runtimeDir: runtime,
     slots: slots.filter(slot => slot.id !== referenceSlot && slot.id !== analysisCurrentSlot && slot.id !== analysisReferenceSlot),
     reference: slots.find(slot => slot.id === referenceSlot),
@@ -962,6 +970,7 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, getL10nStatus(baseRoot, installRoot, dataRoot));
     }
     if (request.method === 'POST' && url.pathname === '/api/l10n/update') {
+      if (['running', 'reloading'].includes(getUpdateJob('desktop')?.status)) throw new HttpError(409, '桌面程序更新中，请稍后重试。');
       if (pobUpdater.getJob()?.status === 'running') throw new HttpError(409, '请等待 PoB2 更新完成后再更新词库。');
       if (request.headers.origin && request.headers.origin !== origin) {
         throw new HttpError(403, '更新请求必须来自本机页面。');
@@ -986,10 +995,14 @@ const server = createServer(async (request, response) => {
       }
     }
     if (request.method === 'GET' && url.pathname === '/api/updates/check') {
-      return sendJson(response, 200, await checkAllUpdates({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot }));
+      return sendJson(response, 200, await checkAllUpdates({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot, desktop: await desktopHost }));
     }
     if (request.method === 'GET' && url.pathname === '/api/updates/progress') {
       const target = url.searchParams.get('target')?.trim();
+      if (target === 'desktop') {
+        return sendJson(response, 200, { job: getUpdateJob(target), desktop: await desktopHost,
+          nativeCapture: nativeCaptureEnabled, appVersion: readVerFrom(root)?.version });
+      }
       if (target) {
         return sendJson(response, 200, { job: getUpdateJob(target) });
       }
@@ -1003,15 +1016,23 @@ const server = createServer(async (request, response) => {
       const input = await readRequest(request);
       const target = String(input?.target ?? '').trim().toLowerCase();
       const l10nMode = input?.mode ?? 'release';
-      if (!['app', 'l10n', 'assets'].includes(target)) {
-        throw new HttpError(400, '更新目标必须是 app、l10n 或 assets。');
+      if (!['app', 'desktop', 'l10n', 'assets'].includes(target)) {
+        throw new HttpError(400, '更新目标必须是 app、desktop、l10n 或 assets。');
+      }
+      const desktop = await desktopHost;
+      if (target === 'desktop' && (request.headers.origin !== origin || desktop?.mode !== 'installed')) {
+        throw new HttpError(403, '桌面更新仅支持从本机已核实的 Windows 安装版发起。');
+      }
+      if (Object.values(listUpdateJobs()).some(job => job.target !== target
+        && (job.target === 'desktop' || target === 'desktop') && ['running', 'applying', 'reloading'].includes(job.status))) {
+        throw new HttpError(409, '桌面程序与其他组件不能同时更新，请等待当前任务结束。');
       }
       if (target === 'l10n' && !['release', 'local', 'upstream'].includes(l10nMode)) {
         throw new HttpError(400, '词库更新方式必须为 release、local 或 upstream。');
       }
       const job = startUpdateJob(
         target,
-        target === 'l10n' ? await tradeDataContext() : { rootDir: root, baseRoot, dataDir: dataRoot, installRoot },
+        target === 'l10n' ? await tradeDataContext() : { rootDir: root, baseRoot, dataDir: dataRoot, installRoot, desktop },
         { l10nMode, onAppUpdated: ({ overlayDir, version }) => triggerAppReload(overlayDir, version) },
       );
       return sendJson(response, 202, { job });
