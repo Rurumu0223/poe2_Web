@@ -7,6 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { assessCampaignRewards, campaignRewardNodeIds } from '../dist/campaign-rewards.js';
 import { getTree } from '../tree.mjs';
+import { foldSearchText } from '../search-fold.mjs';
 import { collectTreeNodes, nodeDetails, passivePointCounts } from '../dist/passive-data.js';
 import { encyclopediaEntry, searchEncyclopedia } from '../encyclopedia.mjs';
 
@@ -144,6 +145,7 @@ test('PoB quest rewards keep the official layout, pictures and stats for both we
 });
 
 test('encyclopedia resolves mixed-script names, gem categories, class overrides and pagination without an engine', async () => {
+  assert.equal(foldSearchText('心靈昇華 路線'), '心灵升华 路线');
   const ctx = { baseRoot };
   const cn = await searchEncyclopedia(ctx, { query: '闪电', type: 'passive' });
   const mixed = await searchEncyclopedia(ctx, { query: '闪電', type: 'passive' });
@@ -156,6 +158,10 @@ test('encyclopedia resolves mixed-script names, gem categories, class overrides 
   const support = await searchEncyclopedia(ctx, { query: '永久咒术', type: 'support' });
   assert.equal(support.items[0].names.en, 'Abiding Hex');
   const fireball = await searchEncyclopedia(ctx, { query: 'Fireball', type: 'skill' });
+  const granted = await searchEncyclopedia(ctx, { query: '女王冲锋', type: 'skill' });
+  assert.equal(granted.items[0].kind, '升华授予技能');
+  assert.equal(granted.items[0].names.tw, '女王進軍');
+  assert.equal(granted.items[0].gemSlug, 'Queens_Procession');
   assert.equal(fireball.items[0].names.cn, '火球');
   const englishCase = await searchEncyclopedia(ctx, { query: 'fIrEbAlL', type: 'skill' });
   assert.equal(englishCase.items[0].id, fireball.items[0].id);

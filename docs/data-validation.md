@@ -26,7 +26,7 @@ node scripts/audit-data.mjs --prepare --report ../releases/data-audit.json
 
 第一条验收现有数据，第二条使用本机引擎生成并验收待发布索引。可通过 `POB2_ENGINE_DIR` 指定引擎，通过 `--directory` 和 `--assets` 指定待验收数据与资源目录。
 
-桌面打包和签名包构建自动执行准备与验收。签名包构建和发布自动执行测试。发布再次验收实际待上传的词库，检查词库关联与资源包天赋树一致。完整报告输出在仓库旁的 `releases` 目录。发布仍需要本机私钥和 GitHub 授权。
+桌面打包和签名包构建自动执行准备与验收。签名包构建和发布默认沿用模块专项回归，显式传入 `--full-tests` 时才运行全量测试。发布再次验收实际待上传的词库，检查词库关联与资源包天赋树一致。完整报告输出在仓库旁的 `releases` 目录。发布仍需要本机私钥和 GitHub 授权。
 
 发布前实时核验词缀、宝石、天赋和暗金索引实际引用的官方 ID。ID 删除、域变化及定义变化进入复核，大小写和空白差异归一化处理。实时报告输出为 `publish-official-trade-audit.json`。官方接口暂不可用时，发布流程在上传之前结束，重试即可继续核验。
 
@@ -44,7 +44,7 @@ node scripts/audit-data.mjs --prepare --report ../releases/data-audit.json
 
 清单的 `dataRevision` 随基准修订递增，游戏补丁号可以相同。客户端检测缓存内的关联文件变化，采用新的发布修订，整代切换后清理旧单类刷新覆盖。签名发布包经过验证后直接使用，本机引擎版本差异保存在来源记录中。
 
-只构建或发布词库时使用以下入口。构建仍会运行数据验收和测试，发布仍需本机私钥和 GitHub 授权。
+只构建或发布词库时使用以下入口。构建仍会运行数据验收，发布仍需本机私钥和 GitHub 授权。
 
 ```powershell
 node scripts/build-releases.mjs --only l10n

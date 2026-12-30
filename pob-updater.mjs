@@ -268,26 +268,35 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
           const before = await check(ctx.engineDir, cli, { remote: true });
           current.result = { before };
           current.installing = !before.tool.localVersion;
-          if (!before.tool.remoteVersion || !before.engine.remoteVersion ||
-              compareL10nPatches(before.tool.remoteVersion, before.tool.remoteVersion) == null ||
-              comparePobEngineVersions(before.engine.remoteVersion, before.engine.remoteVersion) == null) {
-            throw new Error('未获取到有效的工具或引擎远端版本，请稍后重试。');
+          const toolKnown = /^\d+\.\d+\.\d+$/.test(before.tool.remoteVersion);
+          const engineKnown = /^\d+\.\d+\.\d+[a-z]?$/i.test(before.engine.remoteVersion);
+          if (before.engine.ref && (!engineKnown || before.engine.ref.replace(/^v/, '') !== before.engine.remoteVersion)) {
+            throw new Error('PoB2 官方引擎版本引用与检测目标不一致，请重新检测。');
+          }
+          const toolComparisonBefore = compareL10nPatches(before.tool.localVersion, before.tool.remoteVersion);
+          const engineComparisonBefore = comparePobEngineVersions(before.engine.localVersion, before.engine.remoteVersion);
+          const updateTool = toolKnown && (toolComparisonBefore == null || toolComparisonBefore < 0);
+          const updateEngineNow = engineKnown && (engineComparisonBefore == null || engineComparisonBefore < 0);
+          // A working installation can update one component while the other
+          // channel is unavailable. Never bootstrap with an unverified target.
+          if (!engineKnown && (!before.engine.localVersion || !updateTool)) {
+            throw new Error('暂未确认 PoB2 引擎正式版本，已保留本机环境。请稍后重新检测。');
+          }
+          if (!toolKnown && (!before.tool.localVersion || !updateEngineNow)) {
+            throw new Error('暂未确认 pob4agents2 工具版本，已保留本机环境。请稍后重新检测。');
           }
           if (before.tool.localVersion) checkpoint = await checkpointBuilds(ctx.runtime, cli);
-          const toolComparisonBefore = compareL10nPatches(before.tool.localVersion, before.tool.remoteVersion);
-          if (!before.tool.localVersion || toolComparisonBefore == null || toolComparisonBefore < 0) {
+          if (updateTool) {
             await installTool({ version: before.tool.remoteVersion, exeDir: ctx.exeDir, cli, job: current });
             changed = true;
             await activateTool(ctx);
           }
-          const engineComparisonBefore = comparePobEngineVersions(before.engine.localVersion, before.engine.remoteVersion);
-          if (!before.engine.localVersion || engineComparisonBefore == null || engineComparisonBefore < 0) {
+          if (updateEngineNow) {
             Object.assign(current, { phase: 'engine', percent: 55, receivedBytes: 0, totalBytes: null,
               message: `正在拉取 PoB2 引擎 ${before.engine.remoteVersion}，下载和校验可能需要几分钟…` });
             // Older tools incorrectly report up_to_date with mismatched versions.
             const engineArgs = [before.engine.localVersion ? 'update' : 'bootstrap', '--force'];
             if (before.engine.ref) {
-              if (!/^(?:master|v?\d+\.\d+\.\d+[a-z]?)$/i.test(before.engine.ref)) throw new Error('PoB2 官方引擎版本引用无效。');
               engineArgs.push('--source', 'github', '--engine-ref', before.engine.ref);
             }
             await updateEngine(cli, engineArgs);
@@ -312,8 +321,9 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
           Object.assign(current, { phase: 'verify', percent: 92, message: '正在复验已安装版本与配装状态…' });
           const after = await readPobVersions(ctx.engineDir, cli);
           current.result.after = after;
-          const toolComparison = compareL10nPatches(after.tool, before.tool.remoteVersion);
-          const engineComparison = comparePobEngineVersions(after.engine, before.engine.remoteVersion);
+          const toolComparison = compareL10nPatches(after.tool, toolKnown ? before.tool.remoteVersion : before.tool.localVersion);
+          const engineComparison = comparePobEngineVersions(after.engine, engineKnown ? before.engine.remoteVersion : before.engine.localVersion);
+          if (!engineKnown || !toolKnown) current.result.skipped = !engineKnown ? 'PoB2 引擎' : 'pob4agents2 工具';
           if (toolComparison == null || toolComparison < 0) throw new Error(`更新后 pob4agents2 版本仍低于目标版本（本机 ${after.tool || '未检测到'}，目标 ${before.tool.remoteVersion}）。`);
           if (engineComparison == null || engineComparison < 0) throw new Error(`更新后 PoB2 引擎版本仍低于目标版本（本机 ${after.engine || '未检测到'}，目标 ${before.engine.remoteVersion}）。GitHub 通道也未能达到目标版本，请检查引擎目录写入权限与网络后重试。`);
           await cli(['status'], { timeout: 60000 });
@@ -336,7 +346,8 @@ export function createPobUpdater({ exclusive, context, cli, invalidate, activate
           else {
             const after = current.result.after;
             Object.assign(current, { status: 'done', phase: 'done', percent: 100,
-              message: `已就绪 · pob4agents2 ${after.tool} · PoB2 引擎 ${after.engine}` });
+              message: `已就绪 · pob4agents2 ${after.tool} · PoB2 引擎 ${after.engine}`
+                + (current.result.skipped ? ` · ${current.result.skipped}远端版本待确认，本次保留原版` : '') });
           }
         }
       }).catch(error => {

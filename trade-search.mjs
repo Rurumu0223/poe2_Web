@@ -9,7 +9,7 @@ import { foldSearchText } from './search-fold.mjs';
 import { jewelTemplateLabels, lookupStatTierLadder, parseBaseImplicits, resolveSlugsForTradeTarget } from './mod-affixes.mjs';
 import { isEffectiveAffix } from './item-effects.mjs';
 import { l10nFileCandidates, MODS_FILE, TRADE_MAPPING_FILE } from './l10n-store.mjs';
-import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
+import { affixLinkKey, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, isAscendancySkill, readTradeAffixInputs, tradePartRolls, tradeRolls, tradeSkeleton as normalizeSkeleton, hashData, PASSIVE_TREE_VERSIONS } from './trade-affix-links.mjs';
 import {
   getMaxAffixPerSideFromRules,
   getRealmAdapter,
@@ -88,6 +88,7 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
         return {
           name: enName,
           gemId: verified?.gemId ?? null,
+          gameId: verified?.gameId ?? null,
           slug: verified?.poe2dbSlug || slug,
           tradeCategory: verified?.tradeCategory ?? null,
           tradeOptionIds: verified?.tradeOptionIds ?? null,
@@ -112,6 +113,7 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
       const canonicalName = matched?.name || meta.name;
       const entry = {
         gemId,
+        gameId: meta.gameId ?? null,
         name: canonicalName,
         slug: meta.poe2dbSlug || matched?.slug || null,
         poe2dbSlug: meta.poe2dbSlug || matched?.slug || null,
@@ -129,7 +131,8 @@ function loadGemCatalog({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     }
     for (const [id, entries] of aliases) if (entries.length === 1 && !byGemId.has(id)) byGemId.set(id, entries[0]);
   }
-  const result = { entries, byName, byGemId };
+  // Keep non-tradeable identities for old snapshots and manual validation.
+  const result = { entries: entries.filter(gem => !isAscendancySkill(gem)), byName, byGemId };
   gemsCatalogCache.set(key, result);
   return result;
 }
@@ -1711,6 +1714,7 @@ export function buildTradeDraftFromGem(gem, {
     .map(c => catalog.byName.get(c.toLowerCase()) || catalog.byName.get(foldAccentKey(c)))
     .find(Boolean) || null;
   const hit = byIdHit || byNameHit || null;
+  if (isAscendancySkill(gem, hit)) throw new Error('升华授予的自带技能不可在市集交易，无法生成宝石筛选草稿。');
   // Preserve official Trade2/PoE2DB canonical spelling (e.g. accented "Oisín's Oath") and never overwrite a valid tradeable name with an ASCII engine alias.
   const gemName = (byNameHit && (!byIdHit || foldAccentKey(byNameHit.name) === foldAccentKey(byIdHit.name)))
     ? byNameHit.name
@@ -2985,7 +2989,9 @@ export function compileTradeLink(spec, ctx = {}) {
       const gemHit = catalog.byName.get(String(spec.gemName).trim().toLowerCase())
         || catalog.byName.get(foldAccentKey(spec.gemName))
         || null;
-      if (gemHit?.tradeCategory && gemHit.tradeCategory !== spec.category) {
+      if (isAscendancySkill(gemHit)) {
+        groupError('技能宝石分类', `「${spec.gemName}」由升华天赋授予，无法作为宝石交易。`);
+      } else if (gemHit?.tradeCategory && gemHit.tradeCategory !== spec.category) {
         groupError('技能宝石分类', `宝石「${spec.gemName}」属于 ${gemHit.tradeCategory}，与当前所选分类 ${spec.category} 不一致，请清空宝石名称或切换回对应子类。`);
       }
     }

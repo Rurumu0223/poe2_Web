@@ -6,6 +6,30 @@ import { fetchWithGithubFallback } from './update-sources.mjs';
 
 const TOOL_RELEASES = 'https://github.com/Path-of-Agents/pob4agents/releases';
 const ENGINE_RELEASES = 'https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases';
+const ENGINE_RAW = 'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2';
+const stableVersion = value => typeof value === 'string' ? value.match(/^v?(\d+\.\d+\.\d+[a-z]?)$/i)?.[1] ?? null : null;
+const manifestVersion = xml => xml.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1] || null;
+
+// A branch manifest can be bumped before a release exists. The release page
+// survives API rate limits. Treat other signals only as hints for a tag lookup.
+async function fallbackRelease(fetchRemote, cliVersion) {
+  const read = url => fetchWithGithubFallback(fetchRemote, url, { timeoutMs: 4000, retries: 0 })
+    .then(result => result.ok ? result.body.toString() : '').catch(() => '');
+  // Asset mirrors can return their own homepage with HTTP 200 for HTML URLs.
+  const page = await fetchRemote(ENGINE_RELEASES + '/latest', { timeoutMs: 4500, retries: 0 })
+    .then(result => result.ok ? result.body.toString() : '').catch(() => '');
+  const tag = page.match(/<meta\s+property=["']og:url["']\s+content=["'](?:https:\/\/github\.com)?\/PathOfBuildingCommunity\/PathOfBuilding-PoE2\/releases\/tag\/([^"']+)["']/i)?.[1];
+  if (stableVersion(tag)) return { tag_name: tag, html_url: ENGINE_RELEASES + '/tag/' + tag };
+  const branch = stableVersion(manifestVersion(await read(ENGINE_RAW + '/master/manifest.xml')));
+  const candidates = [...new Set([branch, stableVersion(cliVersion)].filter(Boolean))];
+  const verified = await Promise.all(candidates.map(async version => {
+    const ref = 'v' + version;
+    const xml = await read(ENGINE_RAW + '/refs/tags/' + ref + '/manifest.xml');
+    if (stableVersion(manifestVersion(xml)) !== version) return null;
+    return { tag_name: ref, html_url: ENGINE_RELEASES + '/tag/' + ref };
+  }));
+  return verified.find(Boolean) ?? null;
+}
 
 export async function readPobVersions(engineDir, cli) {
   const [version, manifest] = await Promise.all([
@@ -14,7 +38,7 @@ export async function readPobVersions(engineDir, cli) {
   ]);
   return {
     tool: version?.match(/\bpob2\s+v?(\d+\.\d+\.\d+)/i)?.[1] || null,
-    engine: manifest.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1] || null,
+    engine: manifestVersion(manifest),
     version,
   };
 }
@@ -53,25 +77,12 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
       fetchWithGithubFallback(fetchRemote, 'https://raw.githubusercontent.com/Path-of-Agents/pob4agents/main/bucket/pob2.json',
         { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? JSON.parse(result.body) : null).catch(() => null),
     ]);
-    if (!engineRelease?.tag_name) {
-      const manifest = await fetchWithGithubFallback(fetchRemote, 'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/master/manifest.xml',
-        { timeoutMs: 8000, retries: 0 }).then(result => result.ok ? result.body.toString() : '').catch(() => '');
-      const version = manifest.match(/<Version\b[^>]*\bnumber=["']([^"']+)["']/)?.[1];
-      const stableVersion = version?.match(/^v?(\d+\.\d+\.\d+[a-z]?)$/i)?.[1] || null;
-      if (stableVersion) {
-        const releaseRef = `v${stableVersion}`;
-        engineRelease = { tag_name: releaseRef, html_url: ENGINE_RELEASES, ref: releaseRef };
-      }
+    if (!stableVersion(engineRelease?.tag_name) || engineRelease.draft || engineRelease.prerelease) {
+      engineRelease = await fallbackRelease(fetchRemote, engineUpdate?.remotePobVersion);
     }
   }
   const toolRemoteVersion = toolChannel?.version || toolUpdate?.cli?.latest || null;
-  const officialVersion = engineRelease?.tag_name?.match(/^v?(\d+\.\d+\.\d+[a-z]?)$/i)?.[1] || null;
-  const cliEngineVersion = /^\d+\.\d+\.\d+[a-z]?$/i.test(engineUpdate?.remotePobVersion || '')
-    ? engineUpdate.remotePobVersion : null;
-  const engineRemoteVersion = officialVersion || cliEngineVersion;
-  const engineRef = officialVersion
-    ? engineRelease.ref || engineRelease.tag_name
-    : cliEngineVersion ? `v${cliEngineVersion}` : null;
+  const engineRemoteVersion = stableVersion(engineRelease?.tag_name);
   const toolLocalVersion = local.tool || toolUpdate?.cli?.current || null;
   const engineLocalVersion = local.engine || engineUpdate?.localPobVersion || null;
   return {
@@ -82,9 +93,9 @@ export async function checkPobVersions(engineDir, cli, { remote = false, fetchRe
     engine: { localVersion: engineLocalVersion, remoteVersion: engineRemoteVersion,
       state: versionStatus(engineLocalVersion, engineRemoteVersion, comparePobEngineVersions),
       releaseUrl: engineRelease?.html_url || ENGINE_RELEASES,
-      ref: engineRemoteVersion ? engineRef : null,
+      ref: engineRelease?.tag_name ?? null,
       dataVersion: engineUpdate?.dataVersion || null,
-      source: officialVersion ? 'official' : engineRemoteVersion ? 'pob4agents2' : null },
+      source: engineRemoteVersion ? 'official' : null },
     version: local.version,
     cliUpdate: toolUpdate,
     engineUpdate,

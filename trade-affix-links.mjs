@@ -189,8 +189,22 @@ export function parseEngineGems(engineDir) {
   return out;
 }
 
+// PoB gem IDs may omit "Ascendancy" even when the game's item ID retains it.
+export function isAscendancySkill(gem, link) {
+  return Boolean(gem?.fromNode || [gem?.gemId, gem?.gameId, link?.gameId]
+    .some(id => /(?:^|\/)SkillGemAscendancy/i.test(id ?? '')));
+}
+
 export function buildGemLinks({ engineDir, engineGems = parseEngineGems(engineDir), mods, market, reviewed }) {
   if (!engineGems.length) return { gems: {}, coverage: { total: 0, linkedPoE2DB: 0, linkedTradeOption: 0 } };
+  // Fill a reviewed tree-granted skill only while the installed catalog lacks
+  // its identity. A newer engine stays authoritative for either identifier.
+  for (const [gemId, row] of Object.entries(reviewed?.gems ?? {})) {
+    if (!row.nodeGrant || mods?.gems?.[row.sourceName]?.s !== row.sourceSlug
+      || engineGems.some(g => g.gemId === gemId || g.gameId === row.nodeGrant.gameId)) continue;
+    engineGems = [...engineGems, { gemId, name: row.sourceName, gameId: row.nodeGrant.gameId,
+      variantId: row.nodeGrant.variantId, tradeCategory: 'gem.activegem' }];
+  }
 
   const dbByKey = new Map();
   for (const [enName, meta] of Object.entries(mods?.gems ?? {})) {
@@ -440,6 +454,8 @@ export function decodeReviewedMappings(bytes) {
     for (const [id, entry] of Object.entries(data[kind] ?? {})) {
       if (!entry?.reason?.trim() || !entry.evidence?.length || entry.evidence.some(value => typeof value !== 'string' || !value.trim())) throw new Error(`已核验 ${kind}/${id} 缺少证据。`);
       if (kind === 'gems' && (!id.startsWith('Metadata/Items/Gems/') || !entry.sourceName || !entry.name)) throw new Error(`宝石身份 ${id} 无效。`);
+      if (kind === 'gems' && entry.nodeGrant && (!isAscendancySkill(null, entry.nodeGrant)
+        || !entry.nodeGrant.variantId || !entry.sourceSlug)) throw new Error(`升华技能身份 ${id} 无效。`);
       if (kind === 'passives' && (!/^\d+$/.test(id) || !entry.name || !Array.isArray(entry.stats) || !Array.isArray(entry.tradeOptionIds))) throw new Error(`天赋身份 ${id} 无效。`);
       if (kind === 'uniques' && (!/^[0-9a-f]{64}$/.test(entry.sourceHash) || !Array.isArray(entry.imp) || !Array.isArray(entry.exp)
         || [...entry.imp, ...entry.exp].some(mod => !mod.en || (mod.statId != null && typeof mod.statId !== 'string')))) throw new Error(`暗金身份 ${id} 无效。`);

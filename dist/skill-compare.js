@@ -99,7 +99,7 @@ function originOf(data, group, gem) {
   const slotLabel = {
     'Weapon 1': '主手', 'Weapon 2': '副手', 'Weapon 1 Swap': '主手', 'Weapon 2 Swap': '副手',
   }[group.slot] ?? slot?.labelZh;
-  if (gem.fromItem || group.slot) {
+  if (!gem.fromNode && (gem.fromItem || group.slot)) {
     const name = item?.nameZh ?? group.sourceName;
     return [slotLabel, name].filter(Boolean).join(' · ') || '装备授予';
   }

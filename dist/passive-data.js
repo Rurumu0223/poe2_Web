@@ -18,19 +18,20 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
   const startName = id === tree?.classStart ? (lang === 'en' ? tree?.className : tree?.classNameZh || tree?.className)
     : id === tree?.ascendancyStart ? (lang === 'en' ? tree?.ascendClassName : tree?.ascendClassNameZh || tree?.ascendClassName) : null;
   const stats = override?.stats ?? named?.stats ?? graphNode?.stats ?? override?.statsZh ?? [];
-  const translatedByLang = override?.statsByLang?.[lang] ?? named?.statsByLang?.[lang] ?? graphNode?.statsByLang?.[lang];
+  const translatedByLang = override?.statsByLang?.[lang]
+    ?? (override?.stats ? override.statsZh ?? override.stats : named?.statsByLang?.[lang] ?? graphNode?.statsByLang?.[lang]);
   const translated = lang === 'en'
     ? stats
     : (translatedByLang?.length ? translatedByLang : (override?.statsZh ?? named?.statsZh ?? []));
   const pickNodeName = () => {
     if (startName) return startName;
     if (lang === 'en') return override?.name || named?.name || graphNode?.name || startName;
-    return override?.names?.[lang] || named?.names?.[lang] || graphNode?.names?.[lang]
-      || startName || override?.nameZh || override?.name || named?.nameZh || graphNode?.name || named?.name;
+    return override?.names?.[lang] || override?.nameZh || override?.name || named?.names?.[lang] || graphNode?.names?.[lang]
+      || named?.nameZh || graphNode?.name || named?.name;
   };
   const isRenamedOverride = Boolean(
-    override?.name && graphNode?.name
-    && override.name.trim().toLowerCase() !== graphNode.name.trim().toLowerCase(),
+    override?.conqueredSocket || (override?.name && graphNode?.name
+    && override.name.trim().toLowerCase() !== graphNode.name.trim().toLowerCase()),
   );
   return {
     id,
@@ -44,6 +45,8 @@ export function nodeDetails(tree, graphNode, id = graphNode?.id, lang = 'tw') {
     isQuestReward: Boolean(graphNode?.isQuestReward),
     ascendancy: Boolean(graphNode?.ascendancy || tree?.ascendancyNotables?.some(node => node.nodeId === id)),
     isRenamedOverride,
+    jewelNodeId: Number(override?.conqueredSocket ?? override?.jewelNodeId) || null,
+    originalName: override?.conqueredSocket ? (graphNode?.names?.[lang] || override.originalName || graphNode?.name) : null,
     dbUrls: isRenamedOverride ? (override?.dbUrls ?? null) : (override?.dbUrls ?? named?.dbUrls ?? graphNode?.dbUrls ?? null),
     poe2dbSlug: isRenamedOverride ? (override?.poe2dbSlug ?? null) : (override?.poe2dbSlug ?? named?.poe2dbSlug ?? graphNode?.poe2dbSlug ?? null),
     tradeOptionIds: isRenamedOverride ? (override?.tradeOptionIds ?? null) : (override?.tradeOptionIds ?? named?.tradeOptionIds ?? graphNode?.tradeOptionIds ?? null),

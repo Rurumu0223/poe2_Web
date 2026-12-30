@@ -248,6 +248,20 @@ function makeSampleBuild({ withPobSources = false, weapon2SwapSpellDmg = 140 } =
   };
 }
 
+test('pob4agents2 conqueredSocket attributes a replaced node once to the correct jewel', () => {
+  const build = makeSampleBuild({ withPobSources: false });
+  const override = build.tree.overrides[201];
+  delete override.jewelNodeId;
+  override.conqueredSocket = 9001;
+  override.why = 'conquered';
+  const ledger = buildModifierLedger(build, { weaponSet: 1 });
+  const sources = ledger.rows.find(r => r.statKey === 'Int').groups.tree.sources;
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].jewelRef.nodeId, 9001);
+  assert.equal(sources[0].tradeOptionIds, null);
+  assert.equal(ledger.rows.find(r => r.statKey === 'Str').groups.tree.count, 0);
+});
+
 test('modifier ledger covers all 15 panel stats and sums 300% + 200% + 50% = 550% Spell Damage without PoB2 breakdown', () => {
   const build = makeSampleBuild({ withPobSources: false });
   const ledger = buildModifierLedger(build, { weaponSet: 1 });

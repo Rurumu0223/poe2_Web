@@ -67,6 +67,17 @@ const sampleAdvancedTraditional = `物品種類: 長杖
 --------
 破裂之物`;
 
+test('split socket headers preserve all sockets and count only S towards rune capacity', () => {
+  for (const headers of ['Sockets: S\nSockets: S\nSockets: J', '插槽: J\n插槽: S\n插槽: S']) {
+    const { item } = parseGameItemClipboard(sampleAdvancedTraditional.replace('插槽: S S', headers), ctx);
+    assert.equal(item.sockets, headers.startsWith('Sockets') ? 'Sockets: S S J' : 'Sockets: J S S');
+    assert.equal(item.affixData.sockets, item.sockets);
+    assert.equal(item.runes.length, 2);
+  }
+  const { item } = parseGameItemClipboard(sampleAdvancedTraditional.replace('插槽: S S', '插槽: S\n插槽: J'), ctx);
+  assert.equal(item.runes.length, 0);
+});
+
 test('game clipboard import resolves base, implicit, actual rolls and craft affix sides', () => {
   const result = parseGameItemClipboard(sampleEnglish, ctx);
   const { item } = result;

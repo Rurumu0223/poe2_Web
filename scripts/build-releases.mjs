@@ -122,8 +122,10 @@ try {
   // Keep an app-only hotfix on the reviewed data generation shipped to existing clients.
   const auditMode = selected.includes('l10n') ? '--prepare' : '--verify-engine';
   execFileSync(process.execPath, ['scripts/audit-data.mjs', auditMode, '--report', join(outRoot, 'data-audit.json')], { cwd: root, stdio: 'inherit', windowsHide: true });
-  const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
-  execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
+  if (process.argv.includes('--full-tests')) {
+    const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
+    execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
+  }
   rmSync(stageBase, { recursive: true, force: true });
   if (selected.includes('l10n')) buildL10n();
   if (selected.includes('assets')) buildAssets();

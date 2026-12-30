@@ -963,7 +963,15 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     const lang = getLang?.() ?? 'tw';
     const main = nodeDetails(trees[side], node, node.id, lang);
     const other = routeView === 'all' && left && right ? nodeDetails(trees[1], node, node.id, lang) : null;
-    const changes = other && (String(main.stats) !== String(other.stats) || main.weaponMode !== other.weaponMode);
+    const changes = other && (String(main.stats) !== String(other.stats) || main.weaponMode !== other.weaponMode
+      || main.rawName !== other.rawName || main.jewelNodeId !== other.jewelNodeId);
+    const jewelOrigin = (details, index) => {
+      if (!details.originalName) return '';
+      const item = jewelSockets.get(details.jewelNodeId)?.[index]?.item;
+      const label = lang === 'en' ? 'Timeless Jewel' : lang === 'tw' ? '永恆珠寶' : '永恒珠宝';
+      const source = item ? item.names?.[lang] || jewelName(item) : label;
+      return ' · ' + source + ' · ' + details.originalName + ' → ' + details.name;
+    };
     const scopeName = details => details.isQuestReward ? (lang === 'en' ? 'Quest reward' : lang === 'tw' ? '劇情獎勵' : '剧情奖励')
       : details.ascendancy ? '升华' : ['共用天赋', '武器组 1', '武器组 2'][details.weaponMode];
     const displayStats = details => lang === 'en' ? details.stats : (details.translated.length ? details.translated : details.stats);
@@ -982,12 +990,13 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       titleEn: main.rawName,
       copyEnText: main.rawName,
       subtitle: (left && right ? '双方均已分配' : left ? '当前配装已分配' : right ? '参照配装已分配' : '可查看节点')
-        + (left || right || main.isQuestReward ? ' · ' + scopeName(main) : ''),
+        + (left || right || main.isQuestReward ? ' · ' + scopeName(main) : '')
+        + (changes ? '' : jewelOrigin(main, side)),
       dbUrls: main.dbUrls,
       tradePassive,
       tradeSide: side === 0 ? 'current' : 'reference',
-      mods: changes ? ['当前 · ' + scopeName(main) + ' · ' + displayStats(main).join(' / '),
-        '参照 · ' + scopeName(other) + ' · ' + displayStats(other).join(' / ')]
+      mods: changes ? ['当前 · ' + scopeName(main) + jewelOrigin(main, side) + ' · ' + displayStats(main).join(' / '),
+        '参照 · ' + scopeName(other) + jewelOrigin(other, 1) + ' · ' + displayStats(other).join(' / ')]
         : displayStats(main),
       modsEn: changes ? undefined : main.stats,
     }, event.clientX, event.clientY);

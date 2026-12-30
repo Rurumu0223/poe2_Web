@@ -17,6 +17,12 @@ const poe2dbOrigins = {
   cn: 'https://poe2db.tw/cn/',
   en: 'https://poe2db.tw/us/',
 };
+export function itemSockets(properties) {
+  const parts = properties.filter(line => /^Sockets:/i.test(line))
+    .map(line => line.slice(line.indexOf(':') + 1).trim()).filter(Boolean);
+  return parts.length ? 'Sockets: ' + parts.join(' ') : null;
+}
+
 const propertyPattern = /^(?:Quality:|Item Level:|LevelReq:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Sockets:|Rune:|Requirements?:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Radius:|Limited to:|Charm Slots:)/i;
 const metaSkipPattern = /^(?:Unique ID:|Rarity:|Item Level:|Quality:|LevelReq:|Sockets:|Rune:|Implicits:|ExplicitMods:|Locked:|Variant:|Selected Variant:|Armou?r:|Evasion:|Energy Shield:|Runic Ward:|Spirit:|Radius:|Limited to:|Charm Slots:|Physical Damage:|Critical Strike Chance:|Attacks per Second:|Block Chance:|Requirements?:)/i;
 const statusLines = new Set(['corrupted', 'twice corrupted', 'mirrored', 'split', 'unidentified', 'sanctified', '已腐化', '已复制', '已複製']);
@@ -1717,7 +1723,7 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
       dbUrls,
       baseDbUrls,
       itemLevel: parsed.itemLevel,
-      sockets: parsed.properties.find(line => /^Sockets:/i.test(line)) ?? null,
+      sockets: itemSockets(parsed.properties),
       runes: parsed.runes,
       sanctified: parsed.sanctified,
       corrupted: Boolean(item.corrupted || /^(?:Twice )?Corrupted\s*$|^已腐化\s*$/im.test(item.raw ?? '')),

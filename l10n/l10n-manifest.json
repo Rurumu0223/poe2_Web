@@ -2,26 +2,26 @@
   "schema": 1,
   "kind": "l10n",
   "patch": "1.0.1",
-  "updatedAt": "2026-12-25T17:38:11.698Z",
+  "updatedAt": "2026-12-30T09:18:39.256Z",
   "slugCount": 81,
   "gemCount": 1358,
   "passiveCount": 1622,
   "file": "poe2db-mods.json.gz",
-  "size": 1861986,
-  "sha256": "683c65adeb5a2d1a1e40e4d402a4a8b6e91251b03f5eeefcced8973cd5520eae",
-  "dataRevision": 16,
+  "size": 1883865,
+  "sha256": "f4cbced239dedf78713a88de09a82e851312663890f9bdc5e2656cf63344dcae",
+  "dataRevision": 17,
   "companions": {
     "trade2-mapping.json.gz": {
       "size": 337873,
       "sha256": "99ada34622774fe89ee6ccc67541731df62a5265350c842908cf5d208bf58cdc"
     },
     "trade-affix-links.json.gz": {
-      "size": 247055,
-      "sha256": "a5e9523ce2f4b956168158881286e203c77628048f014b7066e405ea5a34797d"
+      "size": 247118,
+      "sha256": "84fd9cb6a51aa830d6589bbb7ae5238355c654e5813539f357d47552bf89818e"
     },
     "reviewed-mappings.json": {
-      "size": 2555545,
-      "sha256": "fafd0ec85698e70e1abf2e613a5e7d03ffc93a6b233f740a2885d8cebf310c33"
+      "size": 2556242,
+      "sha256": "3eb462ccb124f98795ca6798c2f50fd3bcfb711c70cddfaf0b05ea9c478f1e84"
     },
     "trade-rules.json": {
       "size": 11626,
@@ -39,12 +39,12 @@
   },
   "audit": {
     "schema": 1,
-    "checkedAt": "2026-12-26T16:43:54.712Z",
+    "checkedAt": "2026-12-30T09:23:08.197Z",
     "checked": {
-      "records": 24457,
+      "records": 24459,
       "links": 2020,
       "parts": 2290,
-      "gems": 1245,
+      "gems": 1246,
       "passives": 2645,
       "bases": 1048,
       "uniqueMods": 2815,
@@ -60,11 +60,11 @@
       }
     },
     "coverage": {
-      "total": 11442,
-      "linked": 9728,
-      "missing": 1714,
-      "localizedById": 9728,
-      "ratio": 0.8502010138087747,
+      "total": 11444,
+      "linked": 9729,
+      "missing": 1715,
+      "localizedById": 9729,
+      "ratio": 0.850139811254806,
       "ambiguous": 0
     },
     "warnings": 67,

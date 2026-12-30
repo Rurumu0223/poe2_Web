@@ -1,9 +1,9 @@
 {
   "patch": "1.0.1",
-  "revision": 11,
+  "revision": 12,
   "engine": "0.28.0",
   "inputSha256": {
-    "poe2db-mods.json.gz": "683c65adeb5a2d1a1e40e4d402a4a8b6e91251b03f5eeefcced8973cd5520eae",
+    "poe2db-mods.json.gz": "f4cbced239dedf78713a88de09a82e851312663890f9bdc5e2656cf63344dcae",
     "Data/Essence.lua": "2b7042ffe24cf53f35033355e50ffedd336389f0efa4f37861d85c3517402412",
     "Data/CurrencyNames.lua": "3523c373d328ae103527dd9c23714bc44fdd1d331f504e0bca45594507fc7246",
     "Data/ModItem.lua": "e460199241b2f05f31b91ca889bb9a929a69a81f0dbfd66ce121dabbf16a62fe",

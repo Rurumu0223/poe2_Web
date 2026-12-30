@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 16,
-  "reviewedAt": "2026-12-26T16:42:44.068Z",
+  "revision": 17,
+  "reviewedAt": "2026-12-30T09:18:39.256Z",
   "affixes": {
     "3aa4d60d739e9690441cf71de6994dc8": {
       "pool": "normal",
@@ -71016,6 +71016,20 @@
     }
   },
   "gems": {
+    "Metadata/Items/Gems/SkillGemQueensProcessionReservation": {
+      "sourceName": "Queen's Procession",
+      "name": "Queen's Procession",
+      "sourceSlug": "Queens_Procession",
+      "nodeGrant": {
+        "gameId": "Metadata/Items/Gem/SkillGemAscendancyQueensProcession",
+        "variantId": "QueensProcessionReservation"
+      },
+      "reason": "1.0 天赋树已含女王冲锋，PoB2 0.28.0 未列出对应技能。按游戏编号识别为升华授予技能。",
+      "evidence": [
+        "https://poe2db.tw/us/Queens_Procession",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/60e8e7c4b761f12421c6b883e17cf6fa7a94ab65/src/Data/Gems.lua"
+      ]
+    },
     "Metadata/Items/Gems/SkillGemCloakOfDarkness": {
       "sourceName": "Cloak of Darkness",
       "name": "Cloak of Darkness",

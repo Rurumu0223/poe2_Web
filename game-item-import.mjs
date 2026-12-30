@@ -3,6 +3,7 @@ import {
   enrichItemAffixes,
   enumerateClassAffixes,
   fillLocalizedTemplate,
+  itemSockets,
   listSocketableEntries,
   translateClipboardSpecialLine,
   translateTradeStatReverse,
@@ -11,7 +12,7 @@ import { listTradeUniques, queryTradeBases } from './trade-search.mjs';
 import { craftCatalog } from './craft-catalog.mjs';
 import { foldSearchText } from './search-fold.mjs';
 
-export const GAME_ITEM_PARSER_VERSION = 7;
+export const GAME_ITEM_PARSER_VERSION = 8;
 
 // Import-only non-unique jewel bases backed by poe2db-mods pools.
 // Kept separate from craftable bases-index.json.gz so crafting rules stay unchanged.
@@ -691,7 +692,7 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
   const modEntries = collectAdvancedMods(postLevelLines);
   const l10nCtx = { rootDir: ctx.baseRoot, dataDir: ctx.dataDir ?? ctx.baseRoot, installRoot: ctx.installRoot };
   const socketPools = base.slug ? listSocketableEntries(l10nCtx, base.slug) : { socketable: [], bonded: [] };
-  const sockets = properties.find(line => /^Sockets:/i.test(line)) ?? null;
+  const sockets = itemSockets(properties);
   const socketCount = sockets ? (sockets.replace(/^Sockets:\s*/i, '').match(/\bS\b/gi) ?? []).length : 0;
   const existingRuneProps = properties.filter(line => /^Rune:/i.test(line)).map(line => line.replace(/^Rune:\s*/i, '').trim()).filter(Boolean);
 

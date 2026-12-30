@@ -16,6 +16,15 @@ test('the menu indicator includes PoB2 and first-install availability', () => {
   assert.equal(hasAvailableUpdates(null, { tool: { state: 'clear', localVersion: '0.2.0', remoteVersion: '0.2.0' } }), false);
 });
 
+test('an unconfirmed engine cannot trigger first install or hide a safe tool-only upgrade', () => {
+  const engine = { state: 'unknown', remoteVersion: null, localVersion: null };
+  const tool = { state: 'unknown', remoteVersion: '0.3.1', localVersion: null };
+  assert.equal(hasAvailableUpdates(null, { tool, engine }), false);
+  engine.localVersion = '0.28.0';
+  assert.equal(hasAvailableUpdates(null, { tool: { ...tool, state: 'outdated', localVersion: '0.3.0' }, engine }), true);
+  assert.equal(hasAvailableUpdates(null, { tool: { ...tool, state: 'clear', localVersion: '0.3.1' }, engine }), false);
+});
+
 test('application progress only shows transferred bytes while downloading', async () => {
   const source = await readFile(new URL('../dist/app.js', import.meta.url), 'utf8');
   const message = {};

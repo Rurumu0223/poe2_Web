@@ -11,7 +11,7 @@ import { setupUpgradePlanner } from './upgrade-planner-ui.js';
 import { isPoeNinjaUrl, poeNinjaCharacter } from './poe-ninja-character.js';
 import { renderCampaignRewardsPanel } from './campaign-rewards-panel.js';
 import { setupEncyclopedia } from './encyclopedia.js';
-import { hasAvailableUpdates } from './update-indicator.js';
+import { hasAvailableUpdates, hasPobUpdate } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
 import { setupGameItemHistory } from './game-item-history.js';
 
@@ -1526,7 +1526,7 @@ function renderSkillCards(data, container, { tiled = false } = {}) {
         tradeSide: data === reference ? 'reference' : 'current',
         properties: ['等级 ' + display(gem.level), '品质 ' + display(gem.quality) + '%',
           gem.reqLevel ? '需求等级 ' + gem.reqLevel : '', gem.enabled === false ? '已关闭' : '',
-          gem.fromItem ? '由装备授予' : '', copies ? 'PoB2 记录数 ' + copies : ''].filter(Boolean),
+          gem.fromNode ? '由天赋授予' : gem.fromItem ? '由装备授予' : '', copies ? 'PoB2 记录数 ' + copies : ''].filter(Boolean),
         mods: supportMods.length ? supportMods : (gem.supportDescription ? [gem.supportDescription] : []),
         modsEn: supportModsEn.length ? supportModsEn : undefined,
       });
@@ -2901,7 +2901,8 @@ function renderPobVersions(versions) {
   $('setup-pob-versions').replaceChildren(...[['tool', 'pob4agents2'], ['engine', 'PoB2 引擎']].map(([key, label]) => {
     const item = versions[key] || {};
     const state = !item.localVersion && item.remoteVersion ? '待安装' : labels[item.state] || labels.unknown;
-    return kvRow(`${label} 版本检测`, `本机 ${item.localVersion || '未检测到'} · 远端 ${item.remoteVersion || '未获取'} · ${state}`);
+    const target = key === 'engine' ? '正式版' : '远端';
+    return kvRow(`${label} 版本检测`, `本机 ${item.localVersion || '未检测到'} · ${target} ${item.remoteVersion || '未获取'} · ${state}`);
   }));
 }
 
@@ -3112,10 +3113,8 @@ async function runRemoteUpdatesCheck({ silent = false } = {}) {
       api('/api/pob/versions?remote=1').catch(() => null),
     ]);
     latestUpdateCheck = data;
-    if (pobVersions) {
-      latestPobUpdateCheck = pobVersions;
-      renderPobVersions(pobVersions);
-    }
+    latestPobUpdateCheck = pobVersions;
+    renderPobVersions(pobVersions ?? {});
     const pkgs = data.packages ?? {};
     for (const key of ['app', 'l10n', 'assets']) {
       if (pkgs[key]) renderUpdateRow(pkgs[key]);
@@ -3123,10 +3122,11 @@ async function runRemoteUpdatesCheck({ silent = false } = {}) {
     const list = [pkgs.app, pkgs.l10n, pkgs.assets].filter(Boolean);
     const hasOutdated = list.some(p => p.state === 'outdated' || p.state === 'blocked')
       || hasAvailableUpdates(null, latestPobUpdateCheck);
-    const allClear = list.length > 0 && list.every(p => p.state === 'clear');
+    const allClear = list.length > 0 && list.every(p => p.state === 'clear')
+      && ['tool', 'engine'].every(key => ['clear', 'newer'].includes(pobVersions?.[key]?.state));
     if (hasOutdated) setBadge('setup-updates-badge', '发现可更新组件', 'is-warn');
-    else if (allClear) setBadge('setup-updates-badge', '全部 Clear · 已最新', 'is-ok');
-    else setBadge('setup-updates-badge', '已核验本地版本', '');
+    else if (allClear) setBadge('setup-updates-badge', '已是最新版本', 'is-ok');
+    else setBadge('setup-updates-badge', '部分组件版本待确认', '');
     updateNavigationBadge();
     return { ...data, pob2: pobVersions };
   } catch (error) {
@@ -3244,11 +3244,13 @@ async function startUnifiedUpdate() {
 
     if (selected('pob')) {
       const localPob = (setupData ?? await loadSetupOverview())?.pob ?? {};
-      if (!localPob.installed || !localPob.engine) queue.push('pob');
+      if (!localPob.installed && localPob.offlineInstall) queue.push('pob');
       else {
-        const pobVersions = checked.pob2 ?? await api('/api/pob/versions?remote=1');
-        if (['tool', 'engine'].some(key => pobVersions[key]?.state === 'outdated'
-          || (!pobVersions[key]?.localVersion && pobVersions[key]?.remoteVersion))) queue.push('pob');
+        const pobVersions = checked.pob2;
+        if (hasPobUpdate(pobVersions)) queue.push('pob');
+        else if (!pobVersions?.engine?.remoteVersion || !pobVersions?.tool?.remoteVersion) {
+          blocked.push('工具或引擎的正式版本暂未确认，请稍后重新检测。');
+        }
       }
     }
 

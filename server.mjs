@@ -426,7 +426,7 @@ async function build(slot) {
     cli(['summary', ...target, '--fields', 'build,coreStats,defence,weaponSetState,gamePatch,pob2Version,warnings']),
     cli(['items', ...target, '--include-raw', '--full']),
     cli(['skills', ...target, '--full']),
-    cli(['tree', 'inspect', ...target]).catch(() => null),
+    cli(['tree', 'inspect', ...target, '--full']).catch(() => null),
     cli(['status', '--no-start']).catch(() => null),
     cli(['config', ...target, '--full', '--fields', 'inputs']).catch(() => null),
   ]);

@@ -1167,8 +1167,8 @@ export function buildModifierLedger(buildData, { side = 'current', weaponSet = n
       const detailsTw = nodeDetails(tree, graphNode, nodeId, 'tw');
       const detailsCn = nodeDetails(tree, graphNode, nodeId, 'cn');
       const detailsEn = nodeDetails(tree, graphNode, nodeId, 'en');
-      const jewelRef = override?.jewelNodeId
-        ? jewelByNodeId.get(Number(override.jewelNodeId)) ?? null
+      const jewelRef = detailsEn.jewelNodeId
+        ? jewelByNodeId.get(detailsEn.jewelNodeId) ?? null
         : null;
 
       for (let i = 0; i < detailsEn.stats.length; i++) {

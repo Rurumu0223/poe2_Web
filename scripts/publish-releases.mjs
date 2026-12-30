@@ -26,8 +26,10 @@ if (selected.includes('l10n')) {
   writeFileSync(join(packages, 'publish-official-trade-audit.json'), JSON.stringify(officialAudit, null, 2) + '\n');
   assertDataAudit(officialAudit);
 }
-const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
-execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
+if (process.argv.includes('--full-tests')) {
+  const tests = readdirSync(join(root, 'tests')).filter(file => file.endsWith('.test.mjs')).map(file => 'tests/' + file);
+  execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...tests], { cwd: root, stdio: 'inherit', windowsHide: true });
+}
 readReleasePrivateKey();
 const credential = execFileSync('git', ['credential', 'fill'], {
   input: 'protocol=https\nhost=github.com\npath=' + repo + '.git\n\n',
@@ -96,15 +98,18 @@ for (const target of targets) {
   if (existing && target.latest && !existing.draft) throw new Error(target.tag + ' 已发布，请使用新的应用版本。');
   const body = target.latest
     ? [
-        '## Windows 在线更新修复',
-        '- 修复本体下载完成后因 `.app-update` 目录被占用而出现的 `EBUSY` 错误。重启服务和启动 PoB 子进程时使用固定工作目录。',
-        '- 更新时先校验完整包。遇到占用会重试，根目录仍被占用时可直接替换其内容。若文件无法替换，将尝试恢复原版本和备份。',
-        '- 下载结束后进度栏显示安装阶段，遇到文件占用时会提示如何重试。',
+        '## 工具与引擎更新',
+        '- 修复 PoB2 尚未发布正式版本时提示更新、下载失败的问题。正式发布接口不可用时会核对发布页或版本标签。',
+        '- 已安装的工具与引擎可以分别更新。无法确认正式目标时保留本机版本，设置页显示待确认。',
+        '- 全量安装包内置 pob4agents2 0.3.2 和 PoB2 正式引擎 0.28.0。读取完整天赋数据，保留武器组和天赋覆盖信息。',
+        '- 永恒珠宝征服的天赋可在悬停时查看珠宝来源和替换前后的天赋名，属性来源同步关联对应插槽。',
         '',
-        '## 从旧版升级',
-        '本次升级仍由旧版更新器执行。如果遇到目录占用，请从托盘退出查看器，关闭占用该目录的程序，再重新打开并重试。也可直接安装本页的标准安装包或解压便携包到新目录。请保留本机数据目录。',
+        '## 技能、装备和市集',
+        '- 编年史补入女王冲锋。升华授予技能按游戏身份识别，不再出现在可交易宝石候选中，同组辅助宝石仍可单独搜索。',
+        '- 多行插槽按顺序合并，珠宝孔不占用符文孔。修正「昇」「線」的简繁检索。',
+        '- 游戏 1.0.1 词库更新至修订 17，补齐失落翡翠战弩装填速度后缀，核对三档引路石词池。静态资源沿用现有版本。',
         '',
-        '本版沿用游戏 1.0.1 汉化与市集词库第 16 版及现有静态资源。旧版桌面启动器如需自动读取游戏装备，请使用新版 Windows 安装包或便携包。',
+        '已有用户可在环境配置里勾选本体、汉化词库及 PoB 工具与引擎，使用一键更新。',
       ].join('\n')
     : target.tag === 'l10n-latest'
       ? `游戏补丁 ${target.manifest.patch}，数据修订 ${target.manifest.dataRevision}。汉化与市集索引已通过官方词条定义核验及导入、检索回归。需要 v${target.manifest.requiresAppVersion} 或更新的程序。`

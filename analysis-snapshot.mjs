@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isEffectiveAffix } from './item-effects.mjs';
+import { isAscendancySkill } from './trade-affix-links.mjs';
 
 export const BUILD_SNAPSHOT_SCHEMA_VERSION = 'poe2-build-snapshot/1.0';
 export const ANALYSIS_BUNDLE_SCHEMA_VERSION = 'poe2-analysis-bundle/1.0';
@@ -256,11 +257,10 @@ function normalizeSkills(skills, weaponSetState, lang = 'all') {
       supportBindings: group.supportBindings ?? null,
       gems: (group.gems ?? []).map((gem, gemIdx) => {
         const isGroupGrantedActive = Boolean(group.source && !gem.support && gemIdx === 0);
-        const isAscendancyGem = /SkillGemAscendancy/i.test(gem.gemId ?? '');
         const isInnateSkill = /SkillGem(?:PlayerDefault|Innate)/i.test(gem.gemId ?? '');
         const isMissingGemId = !gem.gemId && Boolean(gem.skillId);
-        const fromItem = Boolean(gem.fromItem || isGroupGrantedActive);
-        const fromNode = Boolean(gem.fromNode || isAscendancyGem);
+        const fromNode = isAscendancySkill(gem);
+        const fromItem = !fromNode && Boolean(gem.fromItem || isGroupGrantedActive);
         const tradeable = Boolean(!fromItem && !fromNode && !isInnateSkill && !isMissingGemId && (gem.nameSpec || gem.name || gem.names?.en));
         return {
           gemId: gem.gemId ?? null,
@@ -322,13 +322,13 @@ function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all', fallbackVersio
     if (ov) overrideCount += 1;
     const effectiveName = ov?.name ?? raw?.name ?? null;
     const effectiveNames = ov
-      ? cleanLangMap({ en: ov.name, tw: ov.nameZh ?? ov.name, cn: ov.nameZh ?? ov.name }, effectiveName, lang)
+      ? cleanLangMap(ov.names ?? { en: ov.name, tw: ov.nameZh ?? ov.name, cn: ov.nameZh ?? ov.name }, effectiveName, lang)
       : cleanLangMap(raw?.names, raw?.name, lang);
-    const effectiveStats = Array.isArray(ov?.stats) && ov.stats.length
+    const effectiveStats = Array.isArray(ov?.stats) && (ov.stats.length || ov.conqueredSocket)
       ? ov.stats
       : (Array.isArray(raw?.stats) ? raw.stats : []);
     const effectiveStatsByLang = ov
-      ? pickLangMap({
+      ? pickLangMap(ov.statsByLang ?? {
         en: ov.stats ?? effectiveStats,
         tw: ov.statsZh ?? ov.stats ?? effectiveStats,
         cn: ov.statsZh ?? ov.stats ?? effectiveStats,
@@ -337,8 +337,8 @@ function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all', fallbackVersio
     const isJewelSocket = Boolean(raw?.isJewelSocket || jewelsByNodeId.has(id) || /Jewel Socket/i.test(effectiveName ?? ''));
     const isKeystone = Boolean(raw?.isKeystone || (effectiveName && keystoneNames.has(effectiveName)));
     const isRenamedOverride = Boolean(
-      ov?.name && raw?.name
-      && String(ov.name).trim().toLowerCase() !== String(raw.name).trim().toLowerCase(),
+      ov?.conqueredSocket || (ov?.name && raw?.name
+      && String(ov.name).trim().toLowerCase() !== String(raw.name).trim().toLowerCase()),
     );
 
     const summary = {
@@ -355,6 +355,7 @@ function normalizePassiveTree(tree, jewelsByNodeId, lang = 'all', fallbackVersio
       isJewelSocket,
       tradeOptionIds: isRenamedOverride ? null : (Array.isArray(raw?.tradeOptionIds) ? raw.tradeOptionIds : null),
       overrideReason: ov?.why ?? null,
+      ...(ov?.conqueredSocket ? { jewelNodeId: Number(ov.conqueredSocket), originalName: ov.originalName ?? raw?.name } : {}),
       ...(isRenamedOverride ? { overrideRenamed: true } : {}),
       stats: effectiveStats,
       statsByLang: effectiveStatsByLang,
@@ -819,6 +820,12 @@ function hydrateSingleSnapshot(snapshot, { affixLinks = null, gemsById = null, g
       const hit = (gem.gemId && gemsById?.get(gem.gemId))
         || (gem.name && gemsByName?.get(String(gem.name).toLowerCase()))
         || null;
+      if (isAscendancySkill(gem, hit)) {
+        gem.fromNode = true;
+        gem.fromItem = false;
+        gem.tradeable = false;
+        gem.tradeCategory = null;
+      }
       if (hit) {
         if (hit.poe2dbSlug || hit.slug) gem.poe2dbSlug = hit.poe2dbSlug || hit.slug;
         gem.tradeCategory = gem.tradeable

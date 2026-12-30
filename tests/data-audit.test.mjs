@@ -113,6 +113,21 @@ test('jewel, radius, charm and cooldown rolls keep their scoped Trade2 IDs throu
   }
 });
 
+test('jewel additions retain side, rolls, translations and the official trade identity', () => {
+  const { classes } = JSON.parse(gunzipSync(readFileSync(join(root, 'l10n', 'poe2db-mods.json.gz'))));
+  const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
+  for (const [slug, family, stat, range] of [
+    ['Time-Lost_Emerald', 'CrossbowReloadSpeed', '3856744003', [5, 7]],
+    ['Sapphire', 'StunThresholdfromEnergyShield', '3102607795', [8, 12]],
+  ]) {
+    const row = classes[slug].normal.find(x => x.f.includes(family));
+    assert.ok(row.cn && row.tw && row.g === 2);
+    const part = links.links[affixLinkKey('normal', row)].parts[0];
+    assert.equal(part.id, 'explicit.stat_' + stat);
+    assert.deepEqual(part.ranges, [range]);
+  }
+});
+
 test('stable gem identities follow renamed official options and reused passive IDs stay distinct', () => {
   const links = decodeDataFile(TRADE_LINKS_FILE, files.get(TRADE_LINKS_FILE));
   const { gemsById } = getSnapshotHydrationContext({ baseRoot: root });
@@ -335,18 +350,22 @@ test('reviewed shared templates fill repeated missing essence translations witho
   );
 });
 
-test('1.0.1 special modifier pools retain reviewed locales and only expose two documented unresolved labels', () => {
+test('1.0.1 special modifier pools retain reviewed locales and the remaining unresolved label', () => {
   const reviewed = decodeReviewedMappings(files.get(REVIEWED_MAPPINGS_FILE));
   const mods = applyReviewedTranslations(decodeDataFile(MODS_FILE, files.get(MODS_FILE)), reviewed);
   const missing = new Map();
   for (const pools of Object.values(mods.classes)) for (const [pool, records] of Object.entries(pools)) {
     for (const row of records) if (!row.cn || !row.tw) missing.set(JSON.stringify([pool, row.en]), [pool, row.en]);
   }
-  assert.deepEqual([...missing.values()].sort(([a], [b]) => a.localeCompare(b)), [
-    ['desecrated', 'map map item drop chance +% final from map [20]\nmap pack size +% final from map [22]'],
-    ['desecrated', 'map map item drop chance +% final from map [25]\nmap number of rare packs +% [50]'],
+  for (const [tier, count] of [['low', 31], ['mid', 31], ['top', 32]]) {
+    const { normal, desecrated } = mods.classes['Waystones_' + tier + '_tier'];
+    assert.equal(normal.length, count);
+    assert.equal(desecrated.length, 17);
+    assert.ok([...normal, ...desecrated].every(row => row.cn && row.tw && !row.en.startsWith('map map item drop chance')));
+  }
+  assert.deepEqual([...missing.values()], [
     ['socketable', 'companions gain onslaught when you parry [1]'],
-  ].sort(([a], [b]) => a.localeCompare(b)));
+  ]);
   const soul = Object.values(mods.classes).flatMap(pools => pools.soul ?? []);
   assert.ok(soul.every(row => row.cn && row.tw), 'all 84 soul-pool rows use verified templates');
   const bases = decodeDataFile('bases-index.json.gz', files.get('bases-index.json.gz'));

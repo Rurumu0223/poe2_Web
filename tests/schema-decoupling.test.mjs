@@ -19,6 +19,7 @@ import { buildTradeDraftFromGem, buildTradeDraftFromPassive, compileTradeBatch, 
 import { importTradeWishlistBatch, refreshTradeWishlistAll } from '../trade-wishlist.mjs';
 import { buildTradeAffixLinks, getVerifiedFourDomainLinks, getVerifiedTradeAffixLinks, inspectTradeEngine, readTradeAffixInputs } from '../trade-affix-links.mjs';
 import { getTradeDataStatus, startUpdateJob } from '../updater.mjs';
+import { getSkillSources } from '../skill-sources.mjs';
 
 const baseRoot = fileURLToPath(new URL('..', import.meta.url));
 const dataDir = join(baseRoot, 'tests', 'isolated-data');
@@ -33,6 +34,36 @@ function collectMjsFiles(dir) {
   }
   return out;
 }
+
+test('node-granted skills keep their origin across PoB aliases, snapshot hydration and trade', async () => {
+  const gems = getVerifiedFourDomainLinks(ctx).gems;
+  const grants = Object.entries(gems).filter(([, row]) => row.gameId?.includes('SkillGemAscendancy'));
+  assert.ok(grants.length >= 58);
+  for (const [gemId, meta] of grants) {
+    assert.throws(() => buildTradeDraftFromGem({ gemId, name: meta.name }, { ctx }), /不可在市集交易/);
+  }
+  for (const [id, name] of [['SkillGemTimeFreeze', 'Time Freeze'], ['SkillGemQueensProcessionReservation', "Queen's Procession"]]) {
+    const gemId = 'Metadata/Items/Gems/' + id;
+    const skills = await getSkillSources(dataDir, 'guide', { groups: [{ index: 1, source: true, gems: [
+      { gemId, name }, { gemId: 'Metadata/Items/Gems/SkillGemCooldownRecoverySupportTwo', name: 'Cooldown Recovery II', support: true },
+    ] }] }, async () => ({ items: [] }), { rootDir: baseRoot, dataDir });
+    const [main, support] = skills.groups[0].gems;
+    assert.equal(main.fromNode, true);
+    assert.equal(main.fromItem, false);
+    assert.equal(support.fromNode, undefined);
+    const snap = normalizeBuildSnapshot({ summary: { build: {} }, skills }, { role: 'current' });
+    const [primary, linked] = snap.skills.groups[0].gems;
+    assert.equal(linked.tradeable, true);
+    Object.assign(primary, { fromNode: false, fromItem: true, tradeable: true });
+    hydrateSnapshotTradeIds(snap, getSnapshotHydrationContext(ctx));
+    assert.equal(primary.fromNode, true);
+    assert.equal(primary.fromItem, false);
+    assert.equal(primary.tradeable, false);
+    assert.equal(primary.tradeCategory, null);
+    assert.ok(!searchTradeGems(ctx, { query: name }).items.some(gem => gem.name === name));
+    assert.equal(compileTradeLink({ category: 'gem.activegem', gemName: name, isGem: true, stats: [] }, ctx).ready, false);
+  }
+});
 
 test('agents/ protocol & adapters remain strictly decoupled from PoE2 business modules', () => {
   const forbidden = /\b(?:server|mod-affixes|trade-search|trade-wishlist|trade-rules|trade-affix-links|analysis-snapshot|analysis-workspace|tree|l10n|stat-sources|skill-sources)\.mjs\b/;

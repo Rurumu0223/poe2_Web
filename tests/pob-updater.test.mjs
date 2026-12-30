@@ -508,6 +508,41 @@ test('engine updates retry GitHub after a structured network failure from the de
   assert.ok(commands.some(args => args[0] === 'update' && args.includes('--source') && args.includes('github')));
 });
 
+test('a missing stable target preserves the installed engine during a tool update and blocks unsafe installs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poe2-pob-partial-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'PoE2'));
+  await writeFile(join(dir, 'PoE2', 'manifest.xml'), '<Version number="0.28.0"/>');
+  let tool = '0.3.0';
+  const engine = { localVersion: '0.28.0', remoteVersion: null, ref: null };
+  const commands = [];
+  const updater = createPobUpdater({
+    exclusive: action => action(), context: async () => ({ engineDir: dir, runtime: dir }),
+    check: async () => ({ tool: { localVersion: tool, remoteVersion: '0.3.1' }, engine }),
+    cli: async ([cmd]) => { commands.push(cmd); return cmd === '--version' ? 'pob2 ' + tool : { slots: {} }; },
+    installTool: async () => { tool = '0.3.1'; }, invalidate() {},
+  });
+  const run = async () => {
+    const job = updater.start();
+    for (let n = 0; n < 300 && job.status === 'running'; n++) await delay(5);
+    return job;
+  };
+  const result = await run();
+  assert.equal(result.status, 'done', result.error);
+  assert.deepEqual([result.result.after.tool, result.result.after.engine], ['0.3.1', '0.28.0']);
+  assert.match(result.message, /保留原版/);
+  assert.ok(commands.every(cmd => ['--version', 'status'].includes(cmd)));
+  commands.length = 0;
+  engine.localVersion = null;
+  tool = null;
+  assert.match((await run()).error, /正式版本/);
+  engine.remoteVersion = '0.28.1';
+  engine.ref = 'master';
+  assert.match((await run()).error, /引用/);
+  assert.equal(tool, null);
+  assert.deepEqual(commands, []);
+});
+
 test('official engine updates pin the detected release instead of reinstalling the tool channel development build', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'poe2-pob-engine-pinned-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

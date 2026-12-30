@@ -10,7 +10,7 @@ import { craftPoolSource, listBasesForSlug, tagI18n } from './mod-affixes.mjs';
 import { gemEffects, engineEffects, commandNames } from './encyclopedia-effects.mjs';
 import { getUniqueEffectDirectory } from './trade-search.mjs';
 import { getPassiveCatalog } from './tree.mjs';
-import { parseEngineGems } from './trade-affix-links.mjs';
+import { isAscendancySkill, parseEngineGems } from './trade-affix-links.mjs';
 import { loadTradeRules } from './trade-rules.mjs';
 import { foldSearchText } from './search-fold.mjs';
 
@@ -835,7 +835,7 @@ async function buildCatalog(ctx, version, modsFile, linksFile) {
     if (command) Object.assign(translated, { names: command, slug: null, dbUrls: null });
     entries.push({ id: `gem:${gem.id}`, gemId: gem.id, gameId: gem.gameId, variantId: gem.variantId, gemSlug: translated.slug,
       type: gem.tradeCategory === 'gem.supportgem' ? 'support' : 'skill', names: translated.names,
-      dbUrls: translated.dbUrls, kind: gem.tradeCategory === 'gem.supportgem' ? '辅助宝石' : '技能宝石' });
+      dbUrls: translated.dbUrls, kind: isAscendancySkill(gem) ? '升华授予技能' : gem.tradeCategory === 'gem.supportgem' ? '辅助宝石' : '技能宝石' });
   }
   const craftRoot = ctx.baseRoot ?? ctx.rootDir;
   const rules = loadTradeRules({ baseRoot: craftRoot, dataDir: ctx.dataDir });

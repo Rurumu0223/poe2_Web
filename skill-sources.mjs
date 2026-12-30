@@ -1,6 +1,6 @@
 import { connectEngine } from './engine-rpc.mjs';
 import { translateGemName, translateSupportStat } from './l10n.mjs';
-import { getVerifiedFourDomainLinks } from './trade-affix-links.mjs';
+import { getVerifiedFourDomainLinks, isAscendancySkill } from './trade-affix-links.mjs';
 
 const supportCache = new Map();
 
@@ -80,11 +80,11 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
           .find(Boolean);
         const support = supportById.get(gem.gemId);
         const isGroupGrantedActive = Boolean(group.source && !gem.support && gemIdx === 0);
-        const fromItem = Boolean(gem.fromItem || isGroupGrantedActive);
-        const fromNode = Boolean(gem.fromNode || /SkillGemAscendancy/i.test(gem.gemId ?? ''));
+        const verified = gem.gemId ? verifiedGems?.[gem.gemId] : null;
+        const fromNode = isAscendancySkill(gem, verified);
+        const fromItem = !fromNode && Boolean(gem.fromItem || isGroupGrantedActive);
         const isInnate = /SkillGem(?:PlayerDefault|Innate)/i.test(gem.gemId ?? '') || (!gem.gemId && Boolean(gem.skillId));
         const tradeable = Boolean(!fromItem && !fromNode && !isInnate);
-        const verified = gem.gemId ? verifiedGems?.[gem.gemId] : null;
         const localized = translateGemName(rootDir, engineDir, installRoot, gem.name || gem.nameSpec, gem.nameZh, support?.tier, dataDir, {
           verifiedSlug: verified?.poe2dbSlug ?? null,
         });
@@ -96,7 +96,7 @@ export async function getSkillSources(runtime, slot, skills, cli, { rootDir, dat
           ...gem,
           ...match,
           ...(fromItem ? { fromItem: true } : {}),
-          ...(fromNode ? { fromNode: true } : {}),
+          ...(fromNode ? { fromNode: true, fromItem: false } : {}),
           names: localized.names,
           poe2dbSlug: verified?.poe2dbSlug || localized.slug || undefined,
           dbUrls: localized.dbUrls,

@@ -382,7 +382,7 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, t
     const rawName = entry.name || entry.nameZh;
     const rawStats = entry.stats ?? [];
     const nodeId = idOverride ?? entry.id ?? entry.nodeId ?? null;
-    const rawVerified = nodeId != null ? verifiedPassives?.[String(nodeId)] : null;
+    const rawVerified = nodeId != null && !entry.conqueredSocket ? verifiedPassives?.[String(nodeId)] : null;
     const isRenamedOverride = Boolean(
       rawVerified?.name && entry.name
       && String(entry.name).trim().toLowerCase() !== String(rawVerified.name).trim().toLowerCase(),
@@ -400,6 +400,7 @@ function enrichTreeMetadata(tree, engineDir, installRoot, { baseRoot, dataDir, t
     const slug = verified?.poe2dbSlug || l10n.poe2dbSlug || undefined;
     return {
       ...entry,
+      ...(entry.conqueredSocket ? { jewelNodeId: Number(entry.conqueredSocket) } : {}),
       treeVersion,
       tradeOptionIds: verified?.tradeOptionIds ?? null,
       ...(isRenamedOverride ? { poe2dbId: null, poe2dbSlug: null, dbUrls: null } : {}),
