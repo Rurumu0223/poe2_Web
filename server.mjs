@@ -43,6 +43,7 @@ import { assessCampaignRewards, campaignConfigHints, validCampaignCheck } from '
 import { cmpSemver } from './semver.mjs';
 import { createGameItemHistory } from './game-item-history.mjs';
 import { gameItemMappingVersion, parseGameItemClipboard } from './game-item-import.mjs';
+import { createCreditsStore } from './credits.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -164,10 +165,16 @@ const gameItemHistory = createGameItemHistory({
   mappingVersion: () => gameItemMappingVersion({ baseRoot, dataDir: dataRoot }),
   reparse: (text, source) => parseGameItemClipboard(text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir, manual: source === 'manual' }),
 });
+const creditsStore = createCreditsStore({
+  baseRoot: root,
+  dataDir: dataRoot,
+  fetchRemote: smartFetch,
+});
 const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
   .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
-    'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs')
+    'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs',
+    'credits.mjs', 'dist/credits-panel.js')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -209,6 +216,7 @@ const staticFiles = new Map([
   ['/game-item-overlay.html', ['dist', 'game-item-overlay.html', 'text/html; charset=utf-8']],
   ['/game-item-overlay.js', ['dist', 'game-item-overlay.js', 'text/javascript; charset=utf-8']],
   ['/game-item-overlay.css', ['dist', 'game-item-overlay.css', 'text/css; charset=utf-8']],
+  ['/credits-panel.js', ['dist', 'credits-panel.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();
@@ -956,6 +964,9 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && url.pathname === '/api/setup') {
       return sendJson(response, 200, await setupOverview());
+    }
+    if (request.method === 'GET' && url.pathname === '/api/credits') {
+      return sendJson(response, 200, await creditsStore.getCredits({ refresh: url.searchParams.get('refresh') === '1' }));
     }
     if (request.method === 'POST' && url.pathname === '/api/setup/pick-folder') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {

@@ -192,9 +192,9 @@ test('an imported Pale Sovereign keeps the selected branches and never treats ra
   assert.equal(enriched.names.cn, '苍白王谕');
   assert.deepEqual(enriched.affixData.groups.others.map(mod => mod.linesByLang.en[0]), lines);
   const mods = enriched.affixData.groups.others;
-  assert.equal(mods[0].linesByLang.cn[0], '赋予次级熔火亲和词缀');
-  assert.equal(mods[1].linesByLang.tw[0], '賦予中階熔火親和詞綴');
-  assert.equal(mods[2].linesByLang.cn[0], '赋予高阶熔火亲和词缀');
+  assert.equal(mods[0].linesByLang.cn[0], '赋予低阶熔火亲和');
+  assert.equal(mods[1].linesByLang.tw[0], '賦予中階熔火親和');
+  assert.equal(mods[2].linesByLang.cn[0], '赋予高阶熔火亲和');
   assert.match(mods[3].linesByLang.cn[0], /1 个随机次级/);
   assert.match(mods[4].linesByLang.tw[0], /1 個隨機中階/);
   assert.match(mods[5].linesByLang.tw[0], /\(0-1\) 個隨機高階/);
@@ -202,7 +202,7 @@ test('an imported Pale Sovereign keeps the selected branches and never treats ra
   const single = uniqueItem(item.title, item.baseName, item.type, [lines[0]]);
   const jewel = enrichItemAffixes({ rootDir }, single);
   assert.deepEqual(jewelModsByLang(jewel, 'tw'), {
-    stats: [lines[0]], translated: ['賦予次級熔火親和詞綴'],
+    stats: [lines[0]], translated: ['賦予低階熔火親和'],
   });
 
   const draft = buildTradeDraftFromItem({ ...item, ...enriched }, { ctx, league: 'Standard' });

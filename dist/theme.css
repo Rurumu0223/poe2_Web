@@ -9,10 +9,7 @@
  * dist/theme.js). All layout rules, transitions, and @keyframes stay intact.
  * ========================================================================== */
 
-:root,
-:root[data-theme="emerald-obsidian"] {
-  color-scheme: dark;
-
+:root {
   /* Typography & Layout */
   --font-sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -29,6 +26,23 @@
   --radius-lg: 12px;
   --radius-xl: 14px;
   --radius-pill: 999px;
+
+  /* Theme Switcher Swatches */
+  --swatch-emerald: #8cd7ba;
+  --swatch-slate: #6dc3f2;
+  --swatch-parchment: #d9cbb0;
+
+  /* Base Typography */
+  font-family: var(--font-sans);
+  font-size: 16px;
+}
+
+/* ==========================================================================
+ * Theme 1: Emerald Obsidian (Default Dark)
+ * ========================================================================== */
+:root,
+:root[data-theme="emerald-obsidian"] {
+  color-scheme: dark;
 
   /* Core Neutral Surfaces (darkest -> elevated) */
   --surface-0: #0a0f12;
@@ -188,8 +202,338 @@
   --tree-node-ring: #84909390;
   --tree-backdrop-fill: #1e292b;
   --tree-backdrop-stroke: #3f4c46;
+}
 
-  /* Base Typography */
-  font-family: var(--font-sans);
-  font-size: 16px;
+/* ==========================================================================
+ * Theme 2: Precision Slate (Minimal Cool Dark)
+ * ========================================================================== */
+:root[data-theme="precision-slate"] {
+  color-scheme: dark;
+
+  /* Core Neutral Surfaces (darkest -> elevated) */
+  --surface-0: #07090c;
+  --surface-1: #0a0d11;
+  --bg: #0b0d10;
+  --surface-bg: var(--bg);
+  --surface-glow: #1a2433;
+  --surface-2: #12151a;
+  --panel: #181c23;
+  --surface-3: var(--panel);
+  --surface-4: #1f252f;
+  --surface-5: #29313e;
+  --surface-overlay-top: #10151d;
+  --surface-overlay: #090c10;
+  --surface-header-scrolled: #0d1015;
+
+  /* Shadow, Scrim & Sheen Bases */
+  --shadow-base: #000000;
+  --sheen-base: #e8f1ff;
+  --backdrop: rgba(4, 6, 10, 0.74);
+  --backdrop-soft: rgba(4, 6, 10, 0.48);
+  --backdrop-strong: rgba(4, 6, 10, 0.84);
+
+  /* Borders */
+  --border-subtle: #1d232e;
+  --border: #2b3240;
+  --border-strong: #3c4658;
+  --border-focus: #5a7d9c;
+  --border-accent: #426585;
+
+  /* Text / Ink */
+  --text-strong: #f2f5fa;
+  --text: #e3e8f0;
+  --ink: var(--text);
+  --text-soft: #c0cad9;
+  --muted: #8b95a5;
+  --text-dim: #667082;
+  --text-on-accent: #08131a;
+
+  /* Brand Accent / Primary (Ice Sky Blue) */
+  --accent-bg: #112230;
+  --accent-surface: #183145;
+  --accent-surface-hover: #21425c;
+  --accent-border: #3a759e;
+  --accent-border-strong: #58a2d4;
+  --accent: #6dc3f2;
+  --accent-bright: #a8defa;
+  --accent-glow: rgba(109, 195, 242, 0.34);
+
+  /* Ok / Positive (Mint Teal) */
+  --ok-bg: #102a24;
+  --ok-surface: #173d34;
+  --ok-border: #2f7a66;
+  --ok: #58d6b2;
+  --ok-bright: #8ee8ce;
+
+  /* Gold / Rare / Fractured / Warn */
+  --gold-bg: #241d12;
+  --gold-surface: #362b17;
+  --gold-border: #7c6230;
+  --gold-border-strong: #b89143;
+  --gold: #dfc78a;
+  --gold-bright: #ffe6a3;
+  --gold-glow: rgba(255, 216, 117, 0.34);
+
+  --fractured-border: #d4a648;
+  --fractured: #ffd875;
+  --fractured-bright: #ffe9ab;
+
+  /* Unique / Ember */
+  --unique-bg: #2b1a10;
+  --unique-surface: #3d2415;
+  --unique-border: #a35a2a;
+  --unique: #eb8e54;
+  --unique-bright: #f7c292;
+  --unique-glow: rgba(235, 142, 84, 0.32);
+
+  /* Danger / Error / Corrupted / Fire */
+  --danger-bg: #29161b;
+  --danger-surface: #3c1e25;
+  --danger-border: #8a3f4e;
+  --danger-border-strong: #c2576c;
+  --danger: #f58f9d;
+  --danger-bright: #ffd1d8;
+  --danger-glow: rgba(245, 143, 157, 0.4);
+
+  /* Magic / Info / Cold / Mana */
+  --magic-bg: #122035;
+  --magic-surface: #1b2f4d;
+  --magic-border: #3d6399;
+  --magic-border-strong: #5c8ce0;
+  --magic: #8ab8f8;
+  --magic-bright: #c5dfff;
+  --magic-glow: rgba(138, 184, 248, 0.38);
+
+  /* Suffix / Crafted / Alloy / Chaos */
+  --suffix-bg: #201a32;
+  --suffix-surface: #2d2447;
+  --suffix-border: #68509e;
+  --suffix: #b7a3f5;
+  --suffix-bright: #dad0fc;
+  --suffix-glow: rgba(183, 163, 245, 0.34);
+
+  /* Desecrated / Abyssal */
+  --desecrated-bg: #0e2920;
+  --desecrated-surface: #14402f;
+  --desecrated-border: #2c966b;
+  --desecrated: #3ee09e;
+  --desecrated-bright: #b6fae0;
+  --desecrated-glow: rgba(62, 224, 158, 0.42);
+
+  /* Craft Motion FX Theme Palettes */
+  --fx-fracture-accent: #ffd875;
+  --fx-fracture-border: #eab952;
+  --fx-fracture-glow: rgba(255, 216, 117, 0.46);
+  --fx-fracture-bg: rgba(108, 79, 24, 0.52);
+
+  --fx-burn-accent: #ff6e5a;
+  --fx-burn-border: #e85648;
+  --fx-burn-glow: rgba(255, 102, 86, 0.5);
+  --fx-burn-bg: rgba(108, 30, 28, 0.56);
+
+  --fx-desecrate-accent: #3ee09e;
+  --fx-desecrate-border: #2bbd82;
+  --fx-desecrate-glow: rgba(62, 224, 158, 0.46);
+  --fx-desecrate-bg: rgba(16, 80, 56, 0.54);
+
+  --fx-add-accent: #cfe9fa;
+  --fx-add-border: #6dc3f2;
+  --fx-add-glow: rgba(109, 195, 242, 0.38);
+  --fx-add-bg: rgba(24, 52, 74, 0.48);
+
+  --fx-reroll-accent: #8ab8f8;
+  --fx-reroll-border: #5a96e8;
+  --fx-reroll-glow: rgba(138, 184, 248, 0.44);
+  --fx-reroll-bg: rgba(22, 48, 86, 0.52);
+
+  /* Passive Tree Canvas Palette */
+  --tree-cur-0: #e8c068;
+  --tree-cur-1: #f26c82;
+  --tree-cur-2: #58d6b2;
+  --tree-ref-0: #fff0b8;
+  --tree-ref-1: #ffc7d4;
+  --tree-ref-2: #bef7e6;
+  --tree-cur-hi-0: #ffe38f;
+  --tree-cur-hi-1: #ff99aa;
+  --tree-cur-hi-2: #8ef5d8;
+  --tree-ref-hi-0: #fff9e0;
+  --tree-ref-hi-1: #ffe8ee;
+  --tree-ref-hi-2: #e3fff7;
+  --tree-jewel-unique: #eb8e54;
+  --tree-jewel-rare: #ebd18d;
+  --tree-jewel-magic: #9db7fc;
+  --tree-jewel-other: #8b9bb0;
+  --tree-edge-idle: #475266;
+  --tree-node-idle: #596780;
+  --tree-node-fill: #0f131a;
+  --tree-node-ring: #7c8ba390;
+  --tree-backdrop-fill: #181e28;
+  --tree-backdrop-stroke: #343e52;
+}
+
+/* ==========================================================================
+ * Theme 3: Parchment Light (Warm Daylight Editorial)
+ * ========================================================================== */
+:root[data-theme="parchment-light"] {
+  color-scheme: light;
+
+  /* Core Neutral Surfaces (recessed -> crisp white paper) */
+  --surface-0: #e8e0cf;
+  --surface-1: #efe9dc;
+  --bg: #f3efe6;
+  --surface-bg: var(--bg);
+  --surface-glow: #e4dbc8;
+  --surface-2: #f8f4ec;
+  --panel: #fffdf8;
+  --surface-3: var(--panel);
+  --surface-4: #f2ece0;
+  --surface-5: #e6decd;
+  --surface-overlay-top: #f7f3ea;
+  --surface-overlay: #fffdf8;
+  --surface-header-scrolled: #f5f0e4;
+
+  /* Shadow, Scrim & Sheen Bases */
+  --shadow-base: #1f1a12;
+  --sheen-base: #ffffff;
+  --backdrop: rgba(31, 26, 18, 0.42);
+  --backdrop-soft: rgba(31, 26, 18, 0.24);
+  --backdrop-strong: rgba(31, 26, 18, 0.56);
+
+  /* Borders */
+  --border-subtle: #e2dac9;
+  --border: #cfc5b0;
+  --border-strong: #b4a78e;
+  --border-focus: #3b7d67;
+  --border-accent: #528f7b;
+
+  /* Text / Ink */
+  --text-strong: #1e1b17;
+  --text: #2e2923;
+  --ink: var(--text);
+  --text-soft: #433d35;
+  --muted: #6f6659;
+  --text-dim: #8a8072;
+  --text-on-accent: #f7fcf9;
+
+  /* Brand Accent / Primary (Deep Forest Emerald) */
+  --accent-bg: #e7f3ee;
+  --accent-surface: #d4ebe2;
+  --accent-surface-hover: #c1e2d5;
+  --accent-border: #6ba591;
+  --accent-border-strong: #2d7a61;
+  --accent: #1d5d4a;
+  --accent-bright: #144435;
+  --accent-glow: rgba(29, 93, 74, 0.24);
+
+  /* Ok / Positive (Botanical Green) */
+  --ok-bg: #e6f4ec;
+  --ok-surface: #d2ebd9;
+  --ok-border: #67ad87;
+  --ok: #1a6b44;
+  --ok-bright: #145536;
+
+  /* Gold / Rare / Fractured / Warn */
+  --gold-bg: #f8f1df;
+  --gold-surface: #f0e2c0;
+  --gold-border: #c49841;
+  --gold-border-strong: #9e731f;
+  --gold: #875807;
+  --gold-bright: #6b4300;
+  --gold-glow: rgba(180, 128, 28, 0.25);
+
+  --fractured-border: #b9811b;
+  --fractured: #8c5a00;
+  --fractured-bright: #694200;
+
+  /* Unique / Ember */
+  --unique-bg: #faece4;
+  --unique-surface: #f3d9ca;
+  --unique-border: #c97748;
+  --unique: #9c3f0e;
+  --unique-bright: #7a2f08;
+  --unique-glow: rgba(156, 63, 14, 0.22);
+
+  /* Danger / Error / Corrupted / Fire */
+  --danger-bg: #fbe9ea;
+  --danger-surface: #f5d3d5;
+  --danger-border: #cc7276;
+  --danger-border-strong: #ad4449;
+  --danger: #9e2428;
+  --danger-bright: #7a171a;
+  --danger-glow: rgba(158, 36, 40, 0.25);
+
+  /* Magic / Info / Cold / Mana */
+  --magic-bg: #e8f0fa;
+  --magic-surface: #d4e3f5;
+  --magic-border: #6d94cb;
+  --magic-border-strong: #3e6eb5;
+  --magic: #1f4f96;
+  --magic-bright: #153a73;
+  --magic-glow: rgba(31, 79, 150, 0.22);
+
+  /* Suffix / Crafted / Alloy / Chaos */
+  --suffix-bg: #f0eaf8;
+  --suffix-surface: #e1d4f2;
+  --suffix-border: #9972c7;
+  --suffix: #5c308c;
+  --suffix-bright: #421d6b;
+  --suffix-glow: rgba(92, 48, 140, 0.22);
+
+  /* Desecrated / Abyssal */
+  --desecrated-bg: #e4f5eb;
+  --desecrated-surface: #cdebd9;
+  --desecrated-border: #4ba373;
+  --desecrated: #136b3b;
+  --desecrated-bright: #0d4f2b;
+  --desecrated-glow: rgba(19, 107, 59, 0.26);
+
+  /* Craft Motion FX Theme Palettes (tuned for light paper) */
+  --fx-fracture-accent: #8c5a00;
+  --fx-fracture-border: #b9811b;
+  --fx-fracture-glow: rgba(185, 129, 27, 0.34);
+  --fx-fracture-bg: rgba(240, 218, 166, 0.72);
+
+  --fx-burn-accent: #b52d1b;
+  --fx-burn-border: #cc4e3b;
+  --fx-burn-glow: rgba(204, 78, 59, 0.32);
+  --fx-burn-bg: rgba(248, 210, 204, 0.78);
+
+  --fx-desecrate-accent: #136b3b;
+  --fx-desecrate-border: #2c8f59;
+  --fx-desecrate-glow: rgba(44, 143, 89, 0.34);
+  --fx-desecrate-bg: rgba(206, 238, 220, 0.78);
+
+  --fx-add-accent: #1d5d4a;
+  --fx-add-border: #468e77;
+  --fx-add-glow: rgba(70, 142, 119, 0.28);
+  --fx-add-bg: rgba(214, 237, 228, 0.76);
+
+  --fx-reroll-accent: #1f4f96;
+  --fx-reroll-border: #4b7ec2;
+  --fx-reroll-glow: rgba(75, 126, 194, 0.3);
+  --fx-reroll-bg: rgba(212, 228, 248, 0.78);
+
+  /* Passive Tree Canvas Palette (high-contrast daylight map) */
+  --tree-cur-0: #b07409;
+  --tree-cur-1: #c22e42;
+  --tree-cur-2: #167a4d;
+  --tree-ref-0: #d49019;
+  --tree-ref-1: #db5668;
+  --tree-ref-2: #2e9966;
+  --tree-cur-hi-0: #8a5600;
+  --tree-cur-hi-1: #991a2b;
+  --tree-cur-hi-2: #0d5936;
+  --tree-ref-hi-0: #b87809;
+  --tree-ref-hi-1: #b83a4c;
+  --tree-ref-hi-2: #1e7a4f;
+  --tree-jewel-unique: #b84a12;
+  --tree-jewel-rare: #996d0f;
+  --tree-jewel-magic: #2e59a8;
+  --tree-jewel-other: #5e6670;
+  --tree-edge-idle: #9e9482;
+  --tree-node-idle: #857b6a;
+  --tree-node-fill: #faf6ed;
+  --tree-node-ring: #6f665990;
+  --tree-backdrop-fill: #e8e0cf;
+  --tree-backdrop-stroke: #c4b89f;
 }

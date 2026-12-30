@@ -8,6 +8,18 @@ export const THEMES = Object.freeze([
     colorScheme: 'dark',
     themeColor: '#101417',
   }),
+  Object.freeze({
+    id: 'precision-slate',
+    names: Object.freeze({ tw: '極簡石板', cn: '极简石板', en: 'Precision Slate' }),
+    colorScheme: 'dark',
+    themeColor: '#0b0d10',
+  }),
+  Object.freeze({
+    id: 'parchment-light',
+    names: Object.freeze({ tw: '羊皮紙淺色', cn: '羊皮纸浅色', en: 'Parchment Light' }),
+    colorScheme: 'light',
+    themeColor: '#f3efe6',
+  }),
 ]);
 
 const themeById = new Map(THEMES.map(theme => [theme.id, theme]));

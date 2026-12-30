@@ -26,7 +26,7 @@ const speed = stat('movement speed', '#% increased Movement Speed');
 test("all PoE2DB affinity Trade2 rows have localized names", () => {
   const { items } = searchTradeStats(ctx, { query: '熔火亲和' });
   assert.equal(items.filter(row => ['Grants Lesser Molten Affinity', 'Grants Moderate Molten Affinity', 'Grants Greater Molten Affinity'].includes(row.texts.en)).length, 3);
-  assert.ok(items.some(row => row.texts.cn === '赋予高阶熔火亲和词缀' && row.texts.tw === '賦予高階熔火親和詞綴'));
+  assert.ok(items.some(row => row.texts.cn === '赋予高阶熔火亲和' && row.texts.tw === '賦予高階熔火親和'));
 });
 
 test('weighted previews, raw query and URL share precise mixed groups', () => {

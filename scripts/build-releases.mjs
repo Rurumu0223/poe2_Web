@@ -75,7 +75,7 @@ function buildApp() {
   mkdirSync(output, { recursive: true });
   const staged = join(stageBase, 'app-pkg', 'poe2_Web');
   mkdirSync(staged, { recursive: true });
-  for (const file of ['.gitignore', 'README.md', 'start.cmd', ...readdirSync(root).filter(name => name.endsWith('.mjs')).sort()]) {
+  for (const file of ['.gitignore', 'README.md', 'start.cmd', 'credits.json', ...readdirSync(root).filter(name => name.endsWith('.mjs')).sort()]) {
     copyFileSync(join(root, file), join(staged, file));
   }
   for (const dir of ['dist', 'agents', 'docs', 'scripts', 'licenses']) {

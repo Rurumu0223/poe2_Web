@@ -47,6 +47,10 @@ test('v10 Pale Sovereign history reparses eight apparent groups into exactly thr
   assert.equal(item.affixData.groups.others[0].clipboard.lines[0], '賦予低階閃避親和(...) — 無法變動的值');
   const draft = buildTradeDraftFromItem(item, { ctx });
   assert.deepEqual(draft.stats.map(r => r.statId), ['explicit.stat_1867001943|10', 'explicit.stat_3850797892|22', 'explicit.stat_2541588780|17']);
+  for (const lang of ['tw', 'cn', 'en']) {
+    assert.deepEqual(draft.stats.map(r => r.textByLang[lang]), item.affixData.groups.others.map(m => m.linesByLang[lang][0]));
+  }
+  assert.equal(draft.stats[2].officialTextByLang.en, 'Grants Greater Defiance Affinity');
   assert.ok(draft.stats.every(r => r.matchStatus === 'matched'));
   const unknown = parseGameItemClipboard(paleCopy.replace('低階閃避', '低階未收錄'), ctx);
   assert.match(unknown.warnings.join(), /1 组词缀/);

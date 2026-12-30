@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "title": "致谢名单",
+  "description": "感谢 Path of Building Community (PoE2)、pob4agents2 与流放编年史 (poe2db.tw) 提供计算引擎、数据接口与资料参考。本名单随 Git 仓库 credits.json 自动同步，无需重新发版。",
+  "links": [
+    {
+      "label": "Path of Building (PoE2)",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2"
+    },
+    {
+      "label": "pob4agents2",
+      "url": "https://github.com/Path-of-Agents/pob4agents"
+    },
+    {
+      "label": "流放编年史 · poe2db.tw",
+      "url": "https://poe2db.tw/cn/"
+    }
+  ],
+  "groups": [
+    {
+      "id": "supporters",
+      "title": "支持者名单",
+      "layout": "cards",
+      "columns": 3,
+      "collapsible": false,
+      "defaultOpen": true,
+      "members": [
+        {
+          "name": "无常",
+          "qq": "2562887084"
+        }
+      ]
+    }
+  ]
+}

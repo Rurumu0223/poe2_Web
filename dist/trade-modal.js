@@ -847,6 +847,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   function formatStatText(row) {
     const l = lang();
     const effect = row.tierLadder?.uniqueEffect;
+    if (effect?.displayTexts?.[l]) return effect.displayTexts[l];
     if (effect && effect.names.en === row.officialTextByLang?.en) return effect.names[l];
     return row.textByLang?.[l]
       || row.officialTextByLang?.[l]

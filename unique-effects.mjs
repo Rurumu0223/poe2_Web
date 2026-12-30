@@ -15,11 +15,11 @@ const owners = [
   {
     names: names('苍白王谕', '蒼白君主的號令', "Pale Sovereign's Demand"), slug: 'Pale_Sovereigns_Demand',
     aliases: ['苍白君主号令', '苍白君主的号令', '蒼白君主號令', '蒼白王諭'],
-    note: names('次级、中阶各 1 条，高阶 0–1 条。按带有对应词缀标签的装备件数获得奖励，同一件装备的同一标签只计一次。',
-      '次級、中階各 1 條，高階 0–1 條。按帶有對應詞綴標籤的裝備件數獲得獎勵，同一件裝備的同一標籤只計一次。',
+    note: names('低阶、中阶各 1 条，高阶 0–1 条。按带有对应词缀标签的装备件数获得奖励，同一件装备的同一标签只计一次。',
+      '低階、中階各 1 條，高階 0–1 條。按帶有對應詞綴標籤的裝備件數獲得獎勵，同一件裝備的同一標籤只計一次。',
       'One Lesser, one Moderate and up to one Greater Affinity. Rewards scale with items bearing the matching modifier tag. Each item counts once per tag.'),
     groups: [
-      { family: '1867001943', labels: names('次级亲和', '次級親和', 'Lesser Affinity'), max: 1 },
+      { family: '1867001943', labels: names('低阶亲和', '低階親和', 'Lesser Affinity'), max: 1 },
       { family: '3850797892', labels: names('中阶亲和', '中階親和', 'Moderate Affinity'), max: 1 },
       { family: '2541588780', labels: names('高阶亲和', '高階親和', 'Greater Affinity'), max: 1 },
     ],
@@ -92,7 +92,12 @@ export function uniqueEffectCatalog(stats) {
   }
   for (const { id, names, tags, rewards } of affinityCatalog()) {
     const en = 'Grants ' + names.en;
-    add(id.slice('affinity:'.length), en, { names, tags, rewards }, Object.values(affinityClientLines(en) ?? {}));
+    const client = affinityClientLines(en);
+    const displayTexts = client && { ...client, en };
+    const titles = client ? { en: names.en, tw: client.tw.slice(2), cn: client.cn.slice(2) } : names;
+    add(id.slice('affinity:'.length), en, { names: titles, tags, rewards, displayTexts },
+      [names.tw, names.cn, '賦予' + names.tw, '赋予' + names.cn, ...Object.values(client ?? {}),
+        ...(en.startsWith('Grants Lesser ') ? ['次级亲和', '次級親和'] : [])]);
   }
   // Keep the reviewed node ID with the name. A renumbered tree must not
   // silently attach the previous node's text to another passive.

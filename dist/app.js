@@ -14,11 +14,56 @@ import { setupEncyclopedia } from './encyclopedia.js';
 import { hasAvailableUpdates, hasPobUpdate } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
 import { setupGameItemHistory } from './game-item-history.js';
-import { initTheme } from './theme.js';
+import { renderCreditsCard } from './credits-panel.js';
+import { applyTheme, getActiveThemeId, initTheme, onThemeChange } from './theme.js';
 
 initTheme();
 
 const $ = id => document.getElementById(id);
+
+function syncThemeSwitch(themeId = getActiveThemeId()) {
+  const sw = $('theme-switch');
+  if (!sw) return;
+  for (const btn of sw.querySelectorAll('[data-theme]')) {
+    const active = btn.dataset.theme === themeId;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+{
+  const sw = $('theme-switch');
+  if (sw) {
+    for (const btn of sw.querySelectorAll('[data-theme]')) {
+      btn.addEventListener('click', () => applyTheme(btn.dataset.theme));
+    }
+    syncThemeSwitch();
+    onThemeChange(theme => syncThemeSwitch(theme.id));
+  }
+}
+
+function triggerEntrance(el, cls = 'is-page-entering') {
+  if (!el || el.hidden || typeof el.classList?.add !== 'function') return;
+  el.classList.remove(cls);
+  // Restart animation cleanly when switching tabs/pages.
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+const STAT_TONE = Object.freeze({
+  CombinedDPS: 'dps',
+  TotalEHP: 'ehp',
+  Life: 'life',
+  EnergyShield: 'es',
+  Mana: 'mana',
+  Spirit: 'spirit',
+  Armour: 'defence',
+  EffectiveBlockChance: 'defence',
+  FireResist: 'fire',
+  ColdResist: 'cold',
+  LightningResist: 'lightning',
+  ChaosResist: 'chaos',
+});
 const craftingEnabled = $('nav-crafting')?.hidden === false;
 const make = (tag, className, content) => {
   const node = document.createElement(tag);
@@ -1365,8 +1410,8 @@ function renderComparisonStats() {
   const table = make('table', 'comparison-stats');
   table.setAttribute('aria-label', '当前和参照配装的角色属性');
   const headings = table.createTHead().insertRow();
-  for (const label of ['属性', '当前', '参照', '差值']) {
-    const header = make('th', '', label);
+  for (const [label, cls] of [['属性', 'col-stat'], ['当前', 'col-current'], ['参照', 'col-reference'], ['差值', 'col-delta']]) {
+    const header = make('th', cls, label);
     header.scope = 'col';
     headings.append(header);
   }
@@ -1384,13 +1429,21 @@ function renderComparisonStats() {
       const current = currentStats[key];
       const other = referenceStats[key];
       const row = body.insertRow();
+      row.dataset.statKey = key;
+      if (STAT_TONE[key]) row.dataset.statTone = STAT_TONE[key];
+      if (key === 'CombinedDPS') row.classList.add('is-dps-row');
       const name = make('th', '', key === 'CombinedDPS' ? '技能每秒伤害' : label);
       name.scope = 'row';
       const canCompare = Number.isFinite(current) && Number.isFinite(other) &&
         (key !== 'CombinedDPS' || (sameSkill && !limited));
       const delta = canCompare ? current - other : null;
-      const difference = make('td', delta > 0 ? 'stat-higher' : delta < 0 ? 'stat-lower' : 'stat-neutral',
-        canCompare ? signedNumber.format(delta) + (percent ? ' 点' : '') : '—');
+      const diffText = canCompare ? signedNumber.format(delta) + (percent ? ' 点' : '') : '—';
+      const difference = make('td', delta > 0 ? 'stat-higher' : delta < 0 ? 'stat-lower' : 'stat-neutral');
+      if (canCompare && delta !== 0) {
+        difference.append(make('span', 'stat-delta-pill', diffText));
+      } else {
+        difference.textContent = diffText;
+      }
       if (percent && canCompare) difference.title = '百分点';
       const currentCell = make('td');
       const referenceCell = make('td');
@@ -1430,10 +1483,12 @@ function renderStats() {
       group.append(row);
     }
     for (const [label, key, percent] of rows) {
-      const row = make('div', 'stat-row');
+      const row = make('div', key === 'CombinedDPS' ? 'stat-row is-dps-hero' : 'stat-row');
+      row.dataset.statKey = key;
+      if (STAT_TONE[key]) row.dataset.statTone = STAT_TONE[key];
       const numeric = make('strong');
       numeric.append(statButton(build, label, key, percent));
-      row.append(make('span', '', label), numeric);
+      row.append(make('span', 'stat-label', label), numeric);
       group.append(row);
     }
     return group;
@@ -1886,6 +1941,10 @@ function showStatsMode(mode) {
   }
   if (statsMode === 'modifiers') renderModifierPanel();
   if (statsMode === 'campaign') renderCampaignRewards();
+  triggerEntrance(
+    statsMode === 'attributes' ? $('stats') : statsMode === 'modifiers' ? $('modifier-panel') : $('campaign-panel'),
+    'is-tab-entering',
+  );
 }
 
 function renderTree(force = false) {
@@ -3399,22 +3458,68 @@ function showPage(page) {
   gameItemHistory.setVisible(page === 'game-items');
   $('crafting-page').hidden = page !== 'crafting';
   craftPlanner?.setVisible(page === 'crafting');
-  document.querySelector('.overview').hidden = !isBuild || upgradePlannerOpen;
+  const overviewEl = document.querySelector('.overview');
+  overviewEl.hidden = !isBuild || upgradePlannerOpen;
   $('empty').hidden = !isBuild || Boolean(build) || upgradePlannerOpen;
   $('viewer').hidden = !isBuild || !build || upgradePlannerOpen;
   window.scrollTo(0, 0);
-  if (isBuild || page === 'encyclopedia' || page === 'crafting' || page === 'game-items') return;
+  if (isBuild) {
+    if (!overviewEl.hidden) triggerEntrance(overviewEl, 'is-page-entering');
+    triggerEntrance(build ? $('viewer') : $('empty'), 'is-page-entering');
+    return;
+  }
+  if (page === 'encyclopedia') {
+    triggerEntrance($('encyclopedia-page'), 'is-page-entering');
+    return;
+  }
+  if (page === 'game-items') {
+    triggerEntrance($('game-items-page'), 'is-page-entering');
+    return;
+  }
+  if (page === 'crafting') {
+    triggerEntrance($('crafting-page'), 'is-page-entering');
+    return;
+  }
 
   $('setup-heading').textContent = page === 'updates' ? '版本更新' : '环境配置';
   for (const section of $('setup-page').querySelectorAll('[data-show-on-page]')) {
     section.hidden = section.dataset.showOnPage !== page;
   }
+  triggerEntrance($('setup-page'), 'is-page-entering');
   loadSetupOverview({ clearFeedback: false });
   if (page === 'updates') {
     loadTradeDataStatus();
     if (!$('setup-check-updates').disabled) checkRemoteUpdatesUI({ silent: true });
   } else {
     loadPobVersions();
+    loadCredits({ refresh: false });
+  }
+}
+
+async function loadCredits({ refresh = false } = {}) {
+  const body = $('setup-credits-body');
+  const badge = $('setup-credits-badge');
+  const btn = $('setup-credits-refresh');
+  if (!body) return;
+  if (btn) btn.disabled = true;
+  if (refresh && badge) {
+    badge.textContent = '同步中';
+    badge.className = 'setup-badge';
+  }
+  try {
+    const data = await api(refresh ? '/api/credits?refresh=1' : '/api/credits');
+    renderCreditsCard(body, data, { badgeEl: badge });
+  } catch (error) {
+    if (badge) {
+      badge.textContent = '加载失败';
+      badge.className = 'setup-badge is-err';
+      badge.title = error?.message || '';
+    }
+    if (!body.childNodes.length) {
+      body.replaceChildren(make('div', 'credits-empty-hint', `暂时无法读取致谢名单：${error?.message || '未知错误'}`));
+    }
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -3617,9 +3722,10 @@ $('open-upgrade-planner')?.addEventListener('click', () => {
 });
 $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('正在重新检测本机环境…');
-  const [overview] = await Promise.all([loadSetupOverview({ clearFeedback: false }), loadPobVersions()]);
+  const [overview] = await Promise.all([loadSetupOverview({ clearFeedback: false }), loadPobVersions(), loadCredits({ refresh: true })]);
   if (overview) setSetupFeedback('检测完成。');
 });
+$('setup-credits-refresh')?.addEventListener('click', () => loadCredits({ refresh: true }));
 $('setup-check-updates').addEventListener('click', () => checkRemoteUpdatesUI({ silent: false }));
 $('unified-update-start').addEventListener('click', () => startUnifiedUpdate());
 $('setup-check-pob').addEventListener('click', () => loadPobVersions());

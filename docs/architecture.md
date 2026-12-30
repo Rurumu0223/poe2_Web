@@ -102,3 +102,11 @@ flowchart TD
 - 主题 Token 配置见 [`dist/theme.css`](../dist/theme.css)，默认主题为 `emerald-obsidian`（翡翠黑曜），包含表面、边框、文字（含 `--ink` 别名）、状态、稀有度、词缀来源、制作动效 `--fx-*` 以及天赋盘 Canvas `--tree-*` 变量。
 - 主题注册、持久化（`localStorage` 键 `poe2_theme`）、跨标签页/悬浮窗同步与 Canvas 读取见 [`dist/theme.js`](../dist/theme.js)。
 - 零硬编码色值、变量完整性、HTML 加载顺序与关键帧保留由 [`tests/theme-tokens.test.mjs`](../tests/theme-tokens.test.mjs) 守护。
+
+## 致谢名单配置
+
+「环境配置」页底部的致谢名单与代码解耦，维护在仓库根目录的独立清单文件中：
+
+- 名单源数据见 [`credits.json`](../credits.json)，支持上游链接、卡片网格分组（`cards`）与可折叠手滑滚动分组（`scroll`），成员通过 `qq` 自动解析头像或显式传入 `avatar`。
+- 服务端拉取、国内镜像回退与缓存策略见 [`credits.mjs`](../credits.mjs)，暴露为 `GET /api/credits`。
+- 前端卡片渲染与头像首字兜底见 [`dist/credits-panel.js`](../dist/credits-panel.js)，相关回归测试见 [`tests/credits.test.mjs`](../tests/credits.test.mjs)。

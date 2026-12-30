@@ -12,6 +12,7 @@ import { buildTradeDraftFromItem, compileTradeLink, evaluateTradeStats, getTrade
   searchTradeStats, searchTradeUniques } from '../trade-search.mjs';
 import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 import { uniqueEffectCatalog } from '../unique-effects.mjs';
+import { affinityClientLines } from '../unique-l10n.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
 const pale = "Pale Sovereign's Demand";
@@ -42,6 +43,12 @@ test('every reviewed option is reachable in its own group and compiles to a dist
           assert.ok(!ids.has(item.id));
           ids.add(item.id);
           assert.equal(item.tierLadder.uniqueEffect.group.id, group.id);
+          if (name === pale) {
+            const client = affinityClientLines(item.texts.en);
+            assert.ok(client);
+            assert.deepEqual(item.texts, { ...client, en: item.texts.en });
+            assert.deepEqual(item.tierLadder.uniqueEffect.displayTexts, item.texts);
+          }
           assert.ok(item.slotInfo.available && !item.slotInfo.foreignUnique);
           const compiled = compileTradeLink(spec(name, [item.id]), ctx);
           assert.equal(compiled.ready, true);
@@ -71,6 +78,11 @@ test('aliases and multilingual effect text find the reviewed variants in trade a
   const branch = search(pale, '次級 Molten 火焰抗性上限').items[0];
   assert.equal(branch.id, lesser);
   assert.equal(search(pale, '中階渴望親和').items[0].id, 'explicit.stat_3850797892|22');
+  for (const query of ['高階抗爭親和詞綴', '高階不屈親和']) {
+    const hit = search(pale, query).items[0];
+    assert.equal(hit.id, 'explicit.stat_2541588780|17');
+    assert.equal(hit.texts.tw, '賦予高階不屈親和');
+  }
   assert.equal((await searchEncyclopedia(ctx, { type: 'unique', query: '高階不屈親和' })).items[0].tradeId, 'explicit.stat_2541588780|17');
   assert.equal(branch.tierLadder.uniqueEffect.rewards[2].cn, '+1% 火焰抗性上限');
   const directory = await searchEncyclopedia(ctx, { type: 'unique' });

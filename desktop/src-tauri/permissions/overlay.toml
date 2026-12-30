@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "overlay-visibility"
+description = "Allow the item overlay to confirm rendering or dismiss its own current capture."
+commands.allow = ["overlay_visibility"]

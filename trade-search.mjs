@@ -695,12 +695,12 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
     // Only add display names for actual Trade2 options. Preserve source text
     // and the full option ID for matching, tier lookup and query compilation.
     const effect = uniqueEffects.verified.get(raw.id);
-    let displayTexts = effect && !effect.rewards && effect.names.en === raw.en ? effect.names
+    let displayTexts = effect?.displayTexts ?? (effect && !effect.rewards && effect.names.en === raw.en ? effect.names
       : raw.id.includes('|') && raw.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(raw.en)
       ? Object.fromEntries(Object.entries(texts).map(([lang, text]) => [
           lang, /(?:Lesser|Moderate|Greater) .+ Affinity\b/.test(text) ? translateAffinityLine(raw.en, lang) ?? text : text,
         ]))
-      : texts;
+      : texts);
     if (/^(?:explicit\.stat_448592698|(?:enchant|explicit|crafted|fractured)\.stat_2954116742)\|/.test(raw.id)) {
       for (const lang of ['tw', 'cn']) {
         if (!/[a-z]{3}/i.test(texts[lang])) continue;
@@ -1190,13 +1190,13 @@ function buildRowTierLadder(row, target, ctx = {}) {
     const uRec = target.uniqueName ? uIdx.byNameLower.get(String(target.uniqueName).toLowerCase()) : null;
     const effect = uIdx.effects?.verified.get(row.statId);
     if (effect && uRec?.name === effect.owner.en) {
-      const { group, description, rewards, tags, names, inlineDescription } = effect;
+      const { group, description, rewards, tags, names, inlineDescription, displayTexts } = effect;
       return {
         poolChecked: true, available: true, isUniqueRoll: true, fixed: false,
         slugs: [], affixType: 'unique', pool: 'unique', isRangeMod: false,
         minRoll: null, maxRoll: null, hybridMax: null, combinedMaxRoll: null, rangeText: null,
         tierCount: 0, tiers: [], exclusiveOwners, foreignUnique: false, foreignOwners: [],
-        uniqueEffect: { group, description, rewards, tags, names, inlineDescription },
+        uniqueEffect: { group, description, rewards, tags, names, inlineDescription, displayTexts },
       };
     }
     const matchedMod = findMatchingModOnUnique(uRec, row);

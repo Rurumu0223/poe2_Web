@@ -6,6 +6,8 @@ const LANG_KEY = 'poe2_item_lang';
 const OVERLAY_COPY = Object.freeze({
   tw: {
     live: '即時辨識',
+    drag: '按住頂欄拖動',
+    blocked: '目前的剪貼簿內容無法安全暫存，已保留原內容。請稍後重試或在遊戲中手動複製裝備。',
     updated: '已更新',
     loading: '正在讀取裝備快照…',
     close: '關閉',
@@ -26,6 +28,8 @@ const OVERLAY_COPY = Object.freeze({
   },
   cn: {
     live: '实时识别',
+    drag: '按住顶栏拖动',
+    blocked: '当前剪贴板内容无法安全暂存，已保留原内容。请稍后重试或在游戏中手动复制装备。',
     updated: '已更新',
     loading: '正在读取装备快照…',
     close: '关闭',
@@ -46,6 +50,8 @@ const OVERLAY_COPY = Object.freeze({
   },
   en: {
     live: 'Captured',
+    drag: 'Drag the title bar to move',
+    blocked: 'Cannot safely back up the clipboard. Its contents were preserved. Retry or copy the item manually in game.',
     updated: 'Updated',
     loading: 'Loading item snapshot…',
     close: 'Close',
@@ -271,8 +277,13 @@ export function setupGameItemOverlay({
 
   function requestClose() {
     if (closing) return;
+    ++loadSeq;
     closing = true;
     hidePopover(true);
+    if (closeDelayMs === 0) {
+      onClose?.();
+      return;
+    }
     shellEl?.classList?.add('is-closing');
     if (closeTimer) clearTimeout(closeTimer);
     closeTimer = setTimeout(() => {
@@ -301,11 +312,15 @@ export function setupGameItemOverlay({
 
     // Top bar
     const bar = make('header', 'item-overlay-bar');
+    bar.setAttribute('data-tauri-drag-region', 'deep');
+    bar.title = t.drag;
     const badge = make('span', `item-overlay-badge${errorMessage ? ' is-error' : ''}${isSwap ? ' is-pulse' : ''}`);
     const dot = make('span', 'item-overlay-dot');
     badge.append(dot, make('span', '', errorMessage ? t.close : (isSwap ? t.updated : t.live)));
 
     const barRight = make('div', 'item-overlay-bar-right');
+    barRight.setAttribute('data-tauri-drag-region', 'false');
+    barRight.title = '';
     const langGroup = make('div', 'item-overlay-lang');
     for (const code of ['tw', 'cn', 'en']) {
       const btn = make('button', `item-overlay-lang-btn${lang === code ? ' is-active' : ''}`, t.langLabels[code]);
@@ -369,11 +384,14 @@ export function setupGameItemOverlay({
       const copyBtn = make('button', `item-overlay-btn${activeCopyFeedback === 'ok' ? ' is-copied' : ''}`, copyRawLabel);
       copyBtn.type = 'button';
       copyBtn.addEventListener('click', async () => {
+        const seq = loadSeq;
         const ok = await copyText(currentRecord?.rawText || currentRecord?.item?.raw || '');
+        if (seq !== loadSeq) return;
         if (copyTimer) clearTimeout(copyTimer);
         activeCopyFeedback = ok ? 'ok' : 'fail';
         render({ animate: false });
         copyTimer = setTimeout(() => {
+          if (seq !== loadSeq) return;
           activeCopyFeedback = '';
           render({ animate: false });
         }, 1400);
@@ -443,7 +461,7 @@ export function setupGameItemOverlay({
     if (!id) {
       currentRecord = null;
       loading = false;
-      errorMessage = ui().missingId;
+      errorMessage = recordId === null ? ui().blocked : ui().missingId;
       rawExpanded = false;
       render({ animate: true });
       return null;
@@ -502,6 +520,41 @@ export function setupGameItemOverlay({
   };
 }
 
+export function bindOverlayHost(host, controller) {
+  let lastSequence = -1;
+  let active = false;
+  const signal = async (seq, visible) => {
+    try {
+      if (!host.__TAURI_INTERNALS__?.invoke) throw new Error('No desktop host');
+      await host.__TAURI_INTERNALS__.invoke('overlay_visibility', { seq, visible });
+    } catch {
+      // Older hosts show their window directly and only support window.close().
+      if (!visible && seq === lastSequence) host.close?.();
+    }
+  };
+  host.__poe2OverlayLoad = async (recordId, side, seq) => {
+    if (!Number.isSafeInteger(seq) || seq <= lastSequence) return;
+    lastSequence = seq;
+    active = true;
+    try {
+      await controller.loadRecord(recordId, { side });
+    } catch {
+      if (seq === lastSequence) return close();
+      return;
+    }
+    if (active && seq === lastSequence) await signal(seq, true);
+  };
+  host.__poe2OverlayClear = () => {
+    active = false;
+    controller.clear();
+  };
+  function close() {
+    active = false;
+    return signal(lastSequence, false);
+  }
+  return close;
+}
+
 if (typeof document !== 'undefined') {
   initTheme();
   const root = document.getElementById('overlay-root');
@@ -517,15 +570,11 @@ if (typeof document !== 'undefined') {
       root,
       popover,
       initialLang: params.get('lang') || savedLang,
+      closeDelayMs: 0,
+      onClose: () => closeOverlay(),
     });
-    let lastSequence = -1;
-    window.__poe2OverlayLoad = (recordId, side, seq) => {
-      if (seq < lastSequence) return;
-      lastSequence = seq;
-      return controller.loadRecord(recordId, { side });
-    };
-    window.__poe2OverlayClear = () => controller.clear();
-    const initial = [params.get('recordId') || '', params.get('side') || 'right', Number(params.get('seq')) || 0];
+    const closeOverlay = bindOverlayHost(window, controller);
+    const initial = [params.has('clipboardBlocked') ? null : params.get('recordId') || '', params.get('side') || 'right', Number(params.get('seq')) || 0];
     const pending = window.__poe2PendingOverlay;
     delete window.__poe2PendingOverlay;
     window.__poe2OverlayLoad(...(pending?.[2] > initial[2] ? pending : initial));

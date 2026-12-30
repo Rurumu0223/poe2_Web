@@ -10,7 +10,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner,
     GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::JobObjects::{
@@ -27,7 +27,8 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetWindowThreadProcessId, PeekMessageW, HWND_MESSAGE, MSG, PM_REMOVE, WM_HOTKEY,
+    GetWindowThreadProcessId, IsWindowVisible, PeekMessageW, ShowWindow, HWND_MESSAGE, MSG,
+    PM_REMOVE, SW_HIDE, SW_SHOWNOACTIVATE, WM_HOTKEY,
 };
 use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
@@ -144,12 +145,30 @@ fn foreground_game() -> Option<u32> {
     }
 }
 
+pub fn foreground_pid() -> u32 {
+    window_pid(unsafe { GetForegroundWindow() })
+}
+
+pub fn overlay_foreground(game: u32) -> bool {
+    let pid = foreground_pid();
+    (pid == game || pid == std::process::id()) && unsafe { GetAsyncKeyState(VK_ESCAPE as i32) >= 0 }
+}
+
+// Called on the window's UI thread. SW_SHOW would take focus from the game
+// and prevent registration of the next in-game hotkey.
+pub fn set_overlay_visible(window: &tauri::WebviewWindow, visible: bool) -> bool {
+    let Ok(hwnd) = window.hwnd() else { return false };
+    unsafe {
+        ShowWindow(hwnd.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        (IsWindowVisible(hwnd.0) != 0) == visible
+    }
+}
+
 fn plain_format(format: u32) -> bool {
     matches!(format, 1 | 7 | CF_UNICODETEXT | 16) // TEXT, OEMTEXT, UNICODETEXT, LOCALE
 }
 
-// Only back up empty/plain text clipboards. Never flatten rich contents or
-// private formats (including clipboard manager and password manager flags).
+// Only replace a game copy that is still plain text.
 unsafe fn plain_clipboard() -> Option<Option<String>> {
     let mut format = 0;
     let mut any = false;
@@ -173,6 +192,116 @@ unsafe fn plain_clipboard() -> Option<Option<String>> {
         return Some(None);
     }
     unsafe { read_open_text() }.ok().flatten().map(Some)
+}
+
+// Only copy formats with self-contained HGLOBAL payloads. A bitmap handle is
+// not a byte buffer: Windows synthesizes it from DIB/DIBV5 when restored.
+const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
+const CF_BITMAP: u32 = 2;
+const CF_DIB: u32 = 8;
+const CF_DIBV5: u32 = 17;
+const CF_HDROP: u32 = 15;
+
+fn backup_formats(formats: &[u32], name: impl Fn(u32) -> String) -> Option<Vec<u32>> {
+    let mut result = Vec::new();
+    for &format in formats {
+        if format == CF_BITMAP {
+            if !formats.contains(&CF_DIB) && !formats.contains(&CF_DIBV5) {
+                result.push(CF_DIB);
+            }
+            continue;
+        }
+        // Windows automatically makes ANSI/OEM text available from Unicode.
+        if matches!(format, 1 | 7) && formats.contains(&CF_UNICODETEXT) {
+            continue;
+        }
+        if !plain_format(format)
+            && !matches!(format, CF_DIB | CF_DIBV5 | CF_HDROP)
+            && !(format >= 0xc000 && matches!(name(format).as_str(),
+                "HTML Format" | "Rich Text Format" | "Rich Text Format Without Objects"
+                | "PNG" | "image/png" | "JFIF" | "Preferred DropEffect"
+                | "Shell IDList Array" | "UniformResourceLocator" | "UniformResourceLocatorW"
+                | "text/html" | "text/plain" | "text/rtf" | "Chromium Web Custom MIME Data Format"))
+        {
+            return None;
+        }
+        result.push(format);
+    }
+    Some(result)
+}
+
+struct BackupEntry {
+    format: u32,
+    memory: *mut c_void,
+}
+
+impl Drop for BackupEntry {
+    fn drop(&mut self) {
+        if !self.memory.is_null() {
+            unsafe { GlobalFree(self.memory); }
+        }
+    }
+}
+
+// Allocate the complete backup before sending Ctrl+Alt+C. It stays on the
+// clipboard thread, never enters HTTP, disk or Win+V through a side channel.
+fn duplicate_format(format: u32, source: *mut c_void, budget: &mut usize) -> Option<BackupEntry> {
+    unsafe {
+        if source.is_null() {
+            return None;
+        }
+        let size = GlobalSize(source);
+        if size == 0 || size > *budget {
+            return None;
+        }
+        let entry = BackupEntry { format, memory: GlobalAlloc(GMEM_MOVEABLE, size) };
+        if entry.memory.is_null() {
+            return None;
+        }
+        let src = GlobalLock(source);
+        if src.is_null() {
+            return None;
+        }
+        let dst = GlobalLock(entry.memory);
+        if dst.is_null() {
+            GlobalUnlock(source);
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(src.cast::<u8>(), dst.cast::<u8>(), size);
+        GlobalUnlock(entry.memory);
+        GlobalUnlock(source);
+        *budget -= size;
+        Some(entry)
+    }
+}
+
+unsafe fn backup_open_clipboard() -> Option<Vec<BackupEntry>> {
+    let mut formats = Vec::new();
+    let mut format = 0;
+    loop {
+        SetLastError(0);
+        format = EnumClipboardFormats(format);
+        if format == 0 {
+            if GetLastError() != 0 {
+                return None;
+            }
+            break;
+        }
+        formats.push(format);
+    }
+    let mut budget = MAX_BACKUP_BYTES;
+    backup_formats(&formats, |id| {
+        let mut buf = [0u16; 256];
+        let len = GetClipboardFormatNameW(id, buf.as_mut_ptr(), buf.len() as i32);
+        String::from_utf16_lossy(&buf[..len as usize])
+    })?.into_iter()
+        .map(|id| duplicate_format(id, GetClipboardData(id), &mut budget))
+        .collect()
+}
+
+pub enum HotkeyEvent {
+    Copy(CopyRequest),
+    ClipboardBlocked(u32, Option<ScreenPoint>),
 }
 
 pub struct ItemHotkey {
@@ -280,8 +409,8 @@ pub struct CopyRequest {
     pub before: u32,
     pub cursor: Option<ScreenPoint>,
     started: i64,
-    game: u32,
-    previous: Option<String>,
+    pub game: u32,
+    previous: Vec<BackupEntry>,
     history: Option<Vec<::windows::core::HSTRING>>,
 }
 
@@ -474,7 +603,7 @@ impl ItemHotkey {
         }
     }
 
-    pub fn poll(&self) -> Option<CopyRequest> {
+    pub fn poll(&self) -> Option<HotkeyEvent> {
         let mut msg = MSG::default();
         let mut pressed = false;
         unsafe {
@@ -490,13 +619,25 @@ impl ItemHotkey {
             }
             let game = self.game?;
             let history = if self.runtime { previous_ids() } else { None };
-            if foreground_game() != Some(game) || OpenClipboard(self.owner) == 0 {
+            if foreground_game() != Some(game) {
                 return None;
             }
-            let previous = plain_clipboard();
+            let cursor = cursor_position();
+            for attempt in 0..5 {
+                if OpenClipboard(self.owner) != 0 {
+                    break;
+                }
+                if attempt == 4 {
+                    return Some(HotkeyEvent::ClipboardBlocked(game, cursor));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let previous = backup_open_clipboard();
             let before = clipboard_sequence();
             CloseClipboard();
-            let previous = previous?;
+            let Some(previous) = previous else {
+                return Some(HotkeyEvent::ClipboardBlocked(game, cursor));
+            };
             if GetAsyncKeyState(VK_C as i32) < 0
                 || GetAsyncKeyState(VK_SHIFT as i32) < 0
                 || window_pid(GetForegroundWindow()) != game
@@ -508,25 +649,24 @@ impl ItemHotkey {
                 GetAsyncKeyState(VK_CONTROL as i32) < 0,
                 GetAsyncKeyState(VK_MENU as i32) < 0,
             );
-            let cursor = cursor_position();
             let started = history_ticks();
             if SendInput(tap.len() as u32, tap.as_ptr(), size_of::<INPUT>() as i32)
                 != tap.len() as u32
             {
                 return None;
             }
-            Some(CopyRequest {
+            Some(HotkeyEvent::Copy(CopyRequest {
                 before,
                 cursor,
                 started,
                 game,
                 previous,
                 history,
-            })
+            }))
         }
     }
 
-    pub fn complete(&self, request: &CopyRequest, sequence: u32, text: &str) -> Option<u32> {
+    pub fn complete(&self, request: &mut CopyRequest, sequence: u32, text: &str) -> Option<u32> {
         if same_copy(
             request,
             sequence,
@@ -552,7 +692,7 @@ impl ItemHotkey {
 
     // Compare and restore under one clipboard lock. No network or parsing
     // occurs while holding the lock. A later copy always wins.
-    fn restore(&self, request: &CopyRequest, sequence: u32, text: &str) -> Option<u32> {
+    fn restore(&self, request: &mut CopyRequest, sequence: u32, text: &str) -> Option<u32> {
         unsafe {
             if OpenClipboard(self.owner) == 0 {
                 return None;
@@ -567,27 +707,18 @@ impl ItemHotkey {
                 {
                     return None;
                 }
-                if let Some(previous) = &request.previous {
-                    let data = wide(previous);
-                    let handle = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
-                    if handle.is_null() {
-                        return None;
-                    }
-                    let pointer = GlobalLock(handle);
-                    if pointer.is_null() {
-                        GlobalFree(handle);
-                        return None;
-                    }
-                    std::ptr::copy_nonoverlapping(data.as_ptr(), pointer.cast::<u16>(), data.len());
-                    GlobalUnlock(handle);
-                    if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, handle).is_null() {
-                        GlobalFree(handle);
-                        return None;
-                    }
-                } else if EmptyClipboard() == 0 {
+                if EmptyClipboard() == 0 {
                     return None;
                 }
-                Some(clipboard_sequence())
+                let mut restored = true;
+                for entry in &mut request.previous {
+                    if !SetClipboardData(entry.format, entry.memory).is_null() {
+                        entry.memory = null_mut(); // ownership transferred to Windows
+                    } else {
+                        restored = false;
+                    }
+                }
+                restored.then(clipboard_sequence)
             })();
             CloseClipboard();
             result
@@ -618,6 +749,44 @@ impl Drop for ItemHotkey {
 #[cfg(test)]
 mod item_hotkey_tests {
     use super::*;
+    #[test]
+    fn first_press_accepts_common_clipboards_without_a_plain_text_warmup() {
+        let formats = |ids: &[u32]| backup_formats(ids, |id| match id {
+            0xc001 => "HTML Format".into(),
+            0xc002 => "PNG".into(),
+            0xc003 => "Rich Text Format".into(),
+            _ => "ExcludeClipboardContentFromMonitorProcessing".into(),
+        });
+        assert_eq!(formats(&[]), Some(vec![]));
+        assert_eq!(formats(&[13, 16, 1, 7, 0xc001, 0xc003]), Some(vec![13, 16, 0xc001, 0xc003]));
+        assert_eq!(formats(&[2, 8, 17, 0xc002]), Some(vec![8, 17, 0xc002]));
+        assert_eq!(formats(&[2]), Some(vec![8]));
+        assert_eq!(formats(&[15]), Some(vec![15]));
+        assert_eq!(formats(&[13, 0xc004]), None);
+        assert_eq!(formats(&[13, 0x200]), None);
+    }
+
+    #[test]
+    fn snapshot_owns_a_bounded_copy_without_touching_the_system_clipboard() {
+        unsafe {
+            let original = BackupEntry { format: CF_DIB, memory: GlobalAlloc(GMEM_MOVEABLE, 128) };
+            let size = GlobalSize(original.memory);
+            assert!(size >= 128);
+            let ptr = GlobalLock(original.memory).cast::<u8>();
+            assert!(!ptr.is_null());
+            *ptr = 71;
+            GlobalUnlock(original.memory);
+            let mut budget = size;
+            let copy = duplicate_format(CF_DIB, original.memory, &mut budget).unwrap();
+            assert_eq!(budget, 0);
+            assert!(duplicate_format(CF_DIB, original.memory, &mut budget).is_none());
+            drop(original);
+            let ptr = GlobalLock(copy.memory).cast::<u8>();
+            assert!(!ptr.is_null());
+            assert_eq!(*ptr, 71);
+            GlobalUnlock(copy.memory);
+        }
+    }
     #[test]
     fn stale_shortcut_and_preexisting_history_are_ignored() {
         let old = ((VK_F9 as u32) << 16 | MOD_CONTROL | MOD_ALT) as isize;
@@ -671,7 +840,7 @@ mod item_hotkey_tests {
             cursor: None,
             started: 0,
             game: 123,
-            previous: None,
+            previous: Vec::new(),
             history: None,
         };
         assert!(same_copy(&request, 11, 11, 123));

@@ -50,6 +50,17 @@
   <header class="site-header" id="site-header">
     <div class="shell header-inner">
       <div class="header-actions">
+        <div class="segmented theme-switch" id="theme-switch" role="group" aria-label="界面主题">
+          <button class="active" data-theme="emerald-obsidian" type="button" aria-pressed="true" title="翡翠黑曜">
+            <span class="theme-dot is-emerald" aria-hidden="true"></span><span>黑曜</span>
+          </button>
+          <button data-theme="precision-slate" type="button" aria-pressed="false" title="极简石板">
+            <span class="theme-dot is-slate" aria-hidden="true"></span><span>石板</span>
+          </button>
+          <button data-theme="parchment-light" type="button" aria-pressed="false" title="羊皮纸浅色">
+            <span class="theme-dot is-parchment" aria-hidden="true"></span><span>羊皮纸</span>
+          </button>
+        </div>
         <div class="segmented lang-switch" id="lang-switch" role="group" aria-label="装备与编年史语言">
           <button class="active" data-lang="tw" type="button" aria-pressed="true">繁中</button>
           <button data-lang="cn" type="button" aria-pressed="false">简中</button>
@@ -275,7 +286,7 @@
           </div>
         </article>
 
-        <article class="panel setup-card setup-card-wide" data-show-on-page="setup">
+        <article class="panel setup-card" data-show-on-page="setup">
           <div class="setup-card-head">
             <div>
               <h3>本地服务与网络代理</h3>
@@ -286,7 +297,7 @@
           <div class="setup-kv" id="setup-env-kv"></div>
         </article>
 
-        <article class="panel setup-card setup-card-wide" data-show-on-page="setup">
+        <article class="panel setup-card" data-show-on-page="setup">
           <div class="setup-card-head">
             <div>
               <h3>智能体适配层前置状态（预留）</h3>
@@ -295,6 +306,20 @@
             <span class="setup-badge is-ok" id="setup-agent-badge">协议就绪</span>
           </div>
           <div class="setup-agent-list" id="setup-agent-list"></div>
+        </article>
+
+        <article class="panel setup-card setup-card-wide credits-card" id="setup-credits-card" data-show-on-page="setup">
+          <div class="setup-card-head">
+            <div>
+              <h3>致谢名单</h3>
+              <p class="setup-sub">上游开源致谢与社区贡献者名单，自动从 Git 仓库 <code>credits.json</code> 同步。</p>
+            </div>
+            <div class="setup-code-actions">
+              <span class="setup-badge" id="setup-credits-badge">待同步</span>
+              <button class="button" id="setup-credits-refresh" type="button">刷新名单</button>
+            </div>
+          </div>
+          <div class="credits-body" id="setup-credits-body"></div>
         </article>
       </div>
     </section>

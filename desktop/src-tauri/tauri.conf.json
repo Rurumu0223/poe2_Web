@@ -1,12 +1,20 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PoE2 配装查看器",
-  "version": "0.2.55",
+  "version": "0.2.56",
   "identifier": "com.rurumu0223.poe2web",
   "app": {
     "windows": [],
     "security": {
-      "capabilities": []
+      "capabilities": [
+        {
+          "identifier": "game-item-overlay-drag",
+          "windows": ["game-item-overlay"],
+          "local": false,
+          "remote": { "urls": ["http://127.0.0.1:*/*"] },
+          "permissions": ["core:window:allow-start-dragging", "overlay-visibility"]
+        }
+      ]
     }
   },
   "bundle": {

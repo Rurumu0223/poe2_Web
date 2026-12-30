@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseGameItemClipboard } from '../game-item-import.mjs';
-import { setupGameItemOverlay } from '../dist/game-item-overlay.js';
+import { bindOverlayHost, setupGameItemOverlay } from '../dist/game-item-overlay.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -125,6 +125,8 @@ test('overlay loads exact record, swaps consecutively, ignores stale responses a
   await overlay.loadRecord('rec-staff', { side: 'right' });
   assert.equal(root.dataset.side, 'right');
   assert.equal(overlay.getState().recordId, 'rec-staff');
+  assert.equal(find(root, n => n.classList.contains('item-overlay-bar')).attributes['data-tauri-drag-region'], 'deep');
+  assert.equal(find(root, n => n.classList.contains('item-overlay-bar-right')).attributes['data-tauri-drag-region'], 'false');
   assert.match(find(root, n => n.classList.contains('game-item-title')).textContent, /遺忘 靈曲/);
   assert.ok(find(root, n => n.classList.contains('item-overlay-shell')).classList.contains('is-entering'));
 
@@ -196,4 +198,38 @@ test('overlay loads exact record, swaps consecutively, ignores stale responses a
   overlay.clear();
   assert.deepEqual(root.children, []);
   assert.equal(findAll(root, () => true).length - 1, 0);
+});
+
+test('native overlay only shows the latest mounted card, never a dismissed or late result', async () => {
+  const root = new FakeElement('main');
+  const messages = [];
+  const host = { __TAURI_INTERNALS__: { invoke: (command, args) => {
+    assert.equal(command, 'overlay_visibility');
+    messages.push([args.seq, args.visible]);
+  } } };
+  let resolveSlow;
+  const controller = setupGameItemOverlay({
+    root, make: (...args) => new FakeElement(...args), initialLang: 'cn',
+    api: path => path.endsWith('slow') ? new Promise(resolve => { resolveSlow = resolve; }) : Promise.resolve(ringRecord),
+    closeDelayMs: 0, onClose: () => close(),
+  });
+  const close = bindOverlayHost(host, controller);
+  const slow = host.__poe2OverlayLoad('slow', 'left', 1);
+  await host.__poe2OverlayLoad('rec-ring', 'right', 2);
+  resolveSlow({ ...staffRecord, id: 'slow' });
+  await slow;
+  await host.__poe2OverlayLoad('rec-staff', 'left', 1);
+  assert.equal(controller.getState().recordId, 'rec-ring');
+  assert.equal(findAll(root, el => el.classList.contains('game-item-card')).length, 1);
+  find(root, el => el.classList.contains('item-overlay-close')).dispatch('click');
+  assert.deepEqual(messages, [[2, true], [2, false]]);
+  const pending = host.__poe2OverlayLoad('slow', 'left', 3);
+  host.__poe2OverlayClear();
+  resolveSlow({ ...staffRecord, id: 'slow' });
+  await pending;
+  assert.deepEqual(root.children, []);
+  assert.equal(messages.length, 2);
+  await host.__poe2OverlayLoad(null, 'right', 4);
+  assert.match(controller.getState().errorMessage, /剪贴板/);
+  assert.deepEqual(messages.at(-1), [4, true]);
 });

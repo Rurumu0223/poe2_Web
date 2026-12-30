@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
-import { translateAffinityLine, translateJewelLine, translateLegacyLine } from './unique-l10n.mjs';
+import { affinityClientLines, translateAffinityLine, translateJewelLine, translateLegacyLine } from './unique-l10n.mjs';
 
 const dictCache = new Map();
 const sbiCache = new Map();
@@ -448,7 +448,7 @@ export function translateJewelOption(line, lang, { rootDir, dataDir, uniqueJewel
 function translateSingleLine(engineDir, installRoot, rawLine, lang, itemContext) {
   const line = cleanMarkup(rawLine);
   if (!line || lang === 'en') return line;
-  const uniqueOption = translateLegacyLine(line, lang) ?? translateAffinityLine(line, lang)
+  const uniqueOption = translateLegacyLine(line, lang) ?? affinityClientLines(line)?.[lang] ?? translateAffinityLine(line, lang)
     ?? (itemContext?.uniqueJewel && (translateJewelLine(itemContext.uniqueJewel, line, lang)
       ?? translateJewelOption(line, lang, itemContext)));
   if (uniqueOption) return uniqueOption;

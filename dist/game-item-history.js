@@ -135,7 +135,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
   const copy = {
     tw: {
       keyLabel: '快速辨識', keyEdit: '修改快捷鍵', keyReset: '恢復預設', keyOff: '停用', keyDisabled: '已停用',
-      keyPrompt: '按下新組合鍵 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、數字（保留 C）。僅在遊戲前景生效。辨識成功後移除本次裝備文字，還原先前純文字。剪貼簿含圖片、檔案或格式時跳過。',
+      keyPrompt: '按下新組合鍵 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、數字（保留 C）。僅在遊戲前景生效。自動暫存並還原支援的剪貼簿內容。按住頂欄拖動，Esc 關閉。',
       keyModalTitle: '錄製快速辨識快捷鍵', keyCurrent: '目前設定', keyWaiting: '請按下你想設定的按鍵組合…', keyHolding: '繼續按下主按鍵…', keyCancel: '取消 (Esc)',
       keyRules: '支援：F1–F11（可單按或搭配 Ctrl / Alt），或 Ctrl / Alt + 字母 / 數字（保留 C，不支援 Shift / Win）。',
       keyErrC: '無法使用 C 鍵：快速辨識會在遊戲中送出 Ctrl+Alt+C 觸發複製；按住實體 C 會與原生複製衝突並中斷觸發。請改用 Alt+V、Alt+Q、Ctrl+D 或 F1–F11。',
@@ -174,7 +174,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     },
     cn: {
       keyLabel: '快捷识别', keyEdit: '修改快捷键', keyReset: '恢复默认', keyOff: '停用', keyDisabled: '已停用',
-      keyPrompt: '按下新组合键 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、数字（保留 C）。仅在游戏前台生效。识别成功后移除本次装备文本，恢复之前的纯文本。剪贴板含图片、文件或格式时跳过。',
+      keyPrompt: '按下新组合键 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、数字（保留 C）。仅在游戏前台生效。自动暂存并恢复支持的剪贴板内容。按住顶栏拖动，Esc 关闭。',
       keyModalTitle: '录制快捷识别快捷键', keyCurrent: '当前设置', keyWaiting: '请按下你想设置的按键组合…', keyHolding: '继续按下主按键…', keyCancel: '取消 (Esc)',
       keyRules: '支持：F1–F11（可单按或搭配 Ctrl / Alt），或 Ctrl / Alt + 字母 / 数字（保留 C，不支持 Shift / Win）。',
       keyErrC: '无法使用 C 键：快捷识别会在游戏中发送 Ctrl+Alt+C 触发复制；按住物理 C 会与原生复制冲突并中止触发。请改用 Alt+V、Alt+Q、Ctrl+D 或 F1–F11。',
@@ -213,7 +213,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     },
     en: {
       keyLabel: 'Quick capture', keyEdit: 'Change shortcut', keyReset: 'Reset', keyOff: 'Disable', keyDisabled: 'Disabled',
-      keyPrompt: 'Press shortcut · Esc to cancel', keyHint: 'Use F1–F11 or Ctrl / Alt with a letter or digit (except C). In-game only. Successful capture removes the item text and restores prior plain text. Skips images, files and formatted content.',
+      keyPrompt: 'Press shortcut · Esc to cancel', keyHint: 'Use F1–F11 or Ctrl / Alt with a letter or digit (except C). In-game only. Restores supported clipboard contents. Drag the title bar to move. Esc closes the card.',
       keyModalTitle: 'Record Quick Capture Shortcut', keyCurrent: 'Current', keyWaiting: 'Press the key combination you want to use…', keyHolding: 'Now press a main key…', keyCancel: 'Cancel (Esc)',
       keyRules: 'Supported: F1–F11 (alone or with Ctrl / Alt), or Ctrl / Alt + letter / digit (C is reserved; Shift / Win are not supported).',
       keyErrC: 'Cannot use C: quick capture sends Ctrl+Alt+C to copy items in game. Holding physical C collides with native copy and aborts the trigger. Try Alt+V, Alt+Q, Ctrl+D, or F1–F11.',

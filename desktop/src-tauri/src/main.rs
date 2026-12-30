@@ -21,9 +21,10 @@ const POB_SETUP: &str = "https://github.com/exilemoulei/pob4agents#2-初始化�
 const RELEASES: &str = "https://github.com/Rurumu0223/poe2_Web/releases";
 const ASSETS_RELEASE: &str = "https://github.com/Rurumu0223/poe2_Web/releases/tag/assets-latest";
 const OVERLAY_LABEL: &str = "game-item-overlay";
-const OVERLAY_LOGICAL_W: f64 = 416.0;
-const OVERLAY_LOGICAL_H: f64 = 560.0;
+const OVERLAY_LOGICAL_W: f64 = 392.0;
+const OVERLAY_LOGICAL_H: f64 = 536.0;
 static OVERLAY_SEQ: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_OVERLAY: Mutex<Option<(u64, u32)>> = Mutex::new(None);
 
 enum Action {
     Open,
@@ -95,6 +96,9 @@ fn serve(
             }
             _ => None,
         };
+        if exit.is_some() {
+            hide_item_overlay(&app);
+        }
         if let Some(ServiceExit::PlannedReload { preferred_port }) = exit {
             drop(service.take());
             paths.log(&format!("本体更新请求重启，优先复用端口 {preferred_port}"));
@@ -223,13 +227,84 @@ fn stop_service(
     }
 }
 
-fn hide_item_overlay(app: &AppHandle) {
+fn conceal_overlay(window: &tauri::WebviewWindow) {
+    // Never remove the DOM while a native window can still swallow clicks.
+    let _ = window.set_ignore_cursor_events(true);
+    if !windows::set_overlay_visible(window, false) {
+        let _ = window.destroy();
+    }
+}
+
+fn dismiss_overlay(app: &AppHandle, expected: Option<u64>) {
+    let mut active = ACTIVE_OVERLAY.lock().unwrap();
+    if expected.is_some() && expected != active.map(|(seq, _)| seq) {
+        return;
+    }
+    *active = None;
+    drop(active);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
-            let _ = window.eval("window.__poe2OverlayClear && window.__poe2OverlayClear()");
-            let _ = window.hide();
+        if ACTIVE_OVERLAY.lock().unwrap().is_some() {
+            return;
         }
+        if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
+            conceal_overlay(&window);
+            let _ = window.eval("window.__poe2OverlayClear && window.__poe2OverlayClear()");
+        }
+    });
+}
+
+fn hide_item_overlay(app: &AppHandle) {
+    dismiss_overlay(app, None);
+}
+
+fn begin_overlay(app: &AppHandle, game: u32) -> u64 {
+    let seq = OVERLAY_SEQ.fetch_add(1, Ordering::Relaxed);
+    *ACTIVE_OVERLAY.lock().unwrap() = Some((seq, game));
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if ACTIVE_OVERLAY.lock().unwrap().map(|v| v.0) == Some(seq) {
+            if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
+                conceal_overlay(&window);
+            }
+        }
+    });
+    seq
+}
+
+#[tauri::command]
+fn overlay_visibility(window: tauri::WebviewWindow, seq: u64, visible: bool) {
+    if window.label() != OVERLAY_LABEL {
+        return;
+    }
+    if !visible {
+        dismiss_overlay(window.app_handle(), Some(seq));
+        return;
+    }
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let active = *ACTIVE_OVERLAY.lock().unwrap();
+        if let Some((current, game)) = active {
+            if current == seq && windows::overlay_foreground(game) {
+                let _ = win.set_ignore_cursor_events(false);
+                if !windows::set_overlay_visible(&win, true) {
+                    dismiss_overlay(win.app_handle(), Some(seq));
+                }
+            }
+        }
+    });
+}
+
+fn watch_overlay_focus(app: AppHandle) {
+    // Do not wait for parsing, clipboard history or the HTTP worker on Alt+Tab.
+    thread::spawn(move || loop {
+        let active = *ACTIVE_OVERLAY.lock().unwrap();
+        if let Some((seq, game)) = active {
+            if !windows::overlay_foreground(game) {
+                dismiss_overlay(&app, Some(seq));
+            }
+        }
+        thread::sleep(Duration::from_millis(if active.is_some() { 30 } else { 80 }));
     });
 }
 
@@ -247,13 +322,16 @@ fn is_allowed_overlay_external_url(url: &Url, allowed_origin: &str) -> bool {
 
 fn show_item_overlay(
     app: &AppHandle,
+    seq: u64,
     origin: String,
-    record_id: String,
+    record_id: Option<String>,
     cursor: Option<windows::ScreenPoint>,
 ) {
-    let seq = OVERLAY_SEQ.fetch_add(1, Ordering::Relaxed);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if ACTIVE_OVERLAY.lock().unwrap().map(|v| v.0) != Some(seq) {
+            return;
+        }
         let point = cursor.unwrap_or(windows::ScreenPoint { x: 120, y: 120 });
         let work = windows::monitor_work_area(point).unwrap_or(windows::WorkArea {
             left: 0,
@@ -277,8 +355,12 @@ fn show_item_overlay(
         let Ok(mut url) = Url::parse(&format!("{origin}/game-item-overlay.html")) else {
             return;
         };
+        if let Some(id) = &record_id {
+            url.query_pairs_mut().append_pair("recordId", id);
+        } else {
+            url.query_pairs_mut().append_pair("clipboardBlocked", "1");
+        }
         url.query_pairs_mut()
-            .append_pair("recordId", &record_id)
             .append_pair("side", placement.side.as_str())
             .append_pair("seq", &seq.to_string());
 
@@ -299,15 +381,17 @@ fn show_item_overlay(
                 let _ = window.navigate(url);
             }
             let _ = window.set_always_on_top(true);
-            let _ = window.show();
             return;
         }
 
         let allowed_origin = url.origin().ascii_serialization();
+        let navigation_host = handle.clone();
         if let Ok(window) = WebviewWindowBuilder::new(&handle, OVERLAY_LABEL, WebviewUrl::External(url))
             .title("PoE2 装备悬浮卡")
             .decorations(false)
-            .transparent(true)
+            .visible(false)
+            .transparent(false)
+            .maximizable(false)
             .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
@@ -315,6 +399,11 @@ fn show_item_overlay(
             .focused(false)
             .inner_size(OVERLAY_LOGICAL_W, OVERLAY_LOGICAL_H)
             .position(placement.x as f64 / scale, placement.y as f64 / scale)
+            .on_navigation(move |target| {
+                target.path() == "/game-item-overlay.html"
+                    && navigation_host.state::<Launcher>().origin.lock().unwrap().as_deref()
+                        == Some(target.origin().ascii_serialization().as_str())
+            })
             .on_new_window(move |target_url, _| {
                 if is_allowed_overlay_external_url(&target_url, &allowed_origin) {
                     let _ = windows::open_url(target_url.as_str());
@@ -328,7 +417,7 @@ fn show_item_overlay(
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = win.hide();
+                    hide_item_overlay(win.app_handle());
                 }
             });
         }
@@ -346,23 +435,39 @@ fn watch_game_clipboard(
         let mut last_sequence = windows::clipboard_sequence();
         let mut hotkey = windows::ItemHotkey::new();
         let mut next_check = Instant::now();
+        let mut foreground = 0;
         let mut request = None;
         loop {
             thread::sleep(Duration::from_millis(15));
             let now = Instant::now();
-            let check = now >= next_check;
+            let current = windows::foreground_pid();
+            let check = now >= next_check || current != foreground;
             if check {
+                foreground = current;
                 let ready = origin.lock().unwrap().is_some() && token.lock().unwrap().is_some();
                 hotkey.refresh(ready, &settings);
                 next_check = now + Duration::from_millis(450);
             }
-            if let Some(copy) = hotkey.poll() {
-                last_sequence = copy.before;
-                request = Some((copy, now + Duration::from_millis(900)));
+            // Finish restoring the previous copy before consuming the next WM_HOTKEY.
+            match request.is_none().then(|| hotkey.poll()).flatten() {
+                Some(windows::HotkeyEvent::Copy(copy)) => {
+                    last_sequence = copy.before;
+                    // Win+V initialization and backup can take time on the first press.
+                    let seq = begin_overlay(&app, copy.game);
+                    request = Some((copy, Instant::now() + Duration::from_millis(1500), seq));
+                }
+                Some(windows::HotkeyEvent::ClipboardBlocked(game, cursor)) => {
+                    request = None;
+                    if let Some(url) = origin.lock().unwrap().clone() {
+                        show_item_overlay(&app, begin_overlay(&app, game), url, None, cursor);
+                    }
+                    continue;
+                }
+                None => {}
             }
             if request
                 .as_ref()
-                .is_some_and(|(_, deadline)| now >= *deadline)
+                .is_some_and(|(_, deadline, _)| now >= *deadline)
             {
                 request = None;
                 hide_item_overlay(&app);
@@ -376,10 +481,8 @@ fn watch_game_clipboard(
             }
             let text = match windows::clipboard_text() {
                 Ok(Some(text)) => text,
+                Ok(None) if request.is_some() => continue,
                 Ok(None) => {
-                    if request.take().is_some() {
-                        hide_item_overlay(&app);
-                    }
                     last_sequence = sequence;
                     continue;
                 }
@@ -408,11 +511,11 @@ fn watch_game_clipboard(
             last_sequence = sequence;
             match http.capture_game_item(&origin, &token, &text) {
                 Ok(captured) => {
-                    if let Some((copy, _)) = cleanup {
-                        if let Some(restored) = hotkey.complete(&copy, sequence, &text) {
+                    if let Some((mut copy, _, seq)) = cleanup {
+                        if let Some(restored) = hotkey.complete(&mut copy, sequence, &text) {
                             last_sequence = restored;
                         }
-                        show_item_overlay(&app, origin, captured.id, copy.cursor);
+                        show_item_overlay(&app, seq, origin, Some(captured.id), copy.cursor);
                     }
                 }
                 Err(_) => {
@@ -605,6 +708,7 @@ fn send(app: &AppHandle, action: Action) {
 
 fn main() {
     let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![overlay_visibility])
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             send(app, Action::Open)
         }))
@@ -692,6 +796,7 @@ fn main() {
                 })
                 .build(app)?;
             let handle = app.handle().clone();
+            watch_overlay_focus(handle.clone());
             watch_game_clipboard(
                 handle.clone(),
                 paths.data.join(".game-item-hotkey"),
