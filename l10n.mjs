@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { activeL10nDir, l10nFileCandidates, MODS_FILE } from './l10n-store.mjs';
-import { affinityClientLines, translateAffinityLine, translateJewelLine, translateLegacyLine } from './unique-l10n.mjs';
+import { affinityClientLines, radiusClientLine, translateAffinityLine, translateJewelLine, translateLegacyLine } from './unique-l10n.mjs';
 
 const dictCache = new Map();
 const sbiCache = new Map();
@@ -439,9 +439,7 @@ export function translateJewelOption(line, lang, { rootDir, dataDir, uniqueJewel
   const name = passive?.[lang] || (lang === 'cn' && passive?.en === 'Blademaster' ? '刀剑宗师' : null);
   if (!/\p{Script=Han}/u.test(name ?? '')) return null;
   if (alloc) return '配置' + name;
-  if (radius) return tw
-    ? `無需與你的天賦樹相連即可配置「${name}」範圍內的天賦`
-    : `无需与你的天赋树相连即可配置「${name}」范围内的天赋`;
+  if (radius) return radiusClientLine(name, lang);
   return passive.k === 'keystone' ? name : null;
 }
 
@@ -505,9 +503,7 @@ function translateSingleLine(engineDir, installRoot, rawLine, lang, itemContext)
       const tw = lookupName(twDict, 'passives', ks);
       if (tw) zh = foldToSimplified(tw, installRoot);
     }
-    return lang === 'tw'
-      ? `無需與你的天賦樹相連即可配置「${zh || ks}」範圍內的天賦`
-      : `无需与你的天赋树相连即可配置「${zh || ks}」范围内的天赋`;
+    return radiusClientLine(zh || ks, lang);
   }
 
   const direct = translateFromIndex(dict?.stats, line) || translateFromIndex(dict?.passiveStats, line);

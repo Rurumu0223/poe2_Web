@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
 import { foldToSimplified, translateStatFallback } from '../l10n.mjs';
 import { fetchGemCards, parseAffinityCards } from '../encyclopedia-effects.mjs';
-import { translateAffinityLine } from '../unique-l10n.mjs';
+import { affinityClientLines } from '../unique-l10n.mjs';
 import { smartFetch } from '../net-fetch.mjs';
 
 const read = name => JSON.parse(gunzipSync(readFileSync(new URL('../l10n/' + name + '.json.gz', import.meta.url))));
@@ -83,40 +83,24 @@ for (const lang of languages) {
 const affinities = {};
 const options = stats.filter(row => row.d === 'explicit' && /^Grants (Lesser|Moderate|Greater) .+ Affinity$/.test(row.en));
 if (!options.length || Object.keys(byLang.en).length !== options.length) throw new Error('英文亲和目录数量与 Trade2 不一致');
-const affinityOrder = Object.keys(byLang.en);
-const localizedAffinityRows = Object.fromEntries(languages.filter(lang => lang !== 'en').map(lang => {
-  const rows = Object.values(byLang[lang]);
-  if (rows.length !== affinityOrder.length) throw new Error('编年史亲和目录数量与英文目录不一致 ' + lang);
-  return [lang, Object.fromEntries(affinityOrder.map((name, index) => [name, rows[index]]))];
-}));
+for (const lang of languages) {
+  if (Object.keys(byLang[lang]).length !== options.length) throw new Error('编年史亲和目录数量与英文目录不一致 ' + lang);
+}
 for (const { en, id } of options) {
   const expected = { Lesser: 3, Moderate: 5, Greater: 7 }[en.split(' ')[1]];
-  const english = byLang.en[en];
   const prior = previous.affinities?.[en];
   if (prior && prior.id !== id) throw new Error('亲和身份变化，需要重新核对译文 ' + en);
-  const translatedLine = translateAffinityLine(en, 'cn')?.replace(/^赋予/, '').replace(/亲和词缀$/, '亲和');
-  const traditionalLine = translateAffinityLine(en, 'tw')?.replace(/^賦予/, '').replace(/親和詞綴$/, '親和');
-  const priorMatches = prior && JSON.stringify(prior.en) === JSON.stringify(english);
+  const client = affinityClientLines(en);
   const record = { id };
   for (const lang of languages) {
-    const key = lang === 'en' ? en : lang === 'cn' ? translatedLine : traditionalLine;
-    const row = byLang[lang][key] ?? (lang === 'en' ? null : localizedAffinityRows[lang]?.[en])
-      ?? (lang !== 'en' && priorMatches ? prior?.[lang] : null);
-    if (!row?.tag || row.rewards.length !== expected || row.rewards.some(r => !r)
-      || (lang !== 'en' && !translateAffinityLine(en, lang))) {
+    const key = lang === 'en' ? en : client?.[lang].slice(2);
+    const row = byLang[lang][key];
+    if (!row?.tag || row.rewards.length !== expected || row.rewards.some(r => !r)) {
       throw new Error('请复核亲和分支 ' + en + ' ' + lang);
     }
     record[lang] = row;
   }
   affinities[en] = record;
-}
-// 1.0.1 corrected the English wording for Assault's attack-speed reward. The
-// old translated pages still carry the correct meaning for this wording-only
-// change. Keep the reviewed translations after matching the stable official ID.
-const assault = affinities['Grants Greater Assault Affinity'];
-if (assault?.en.rewards.includes('1% increased Attack Speed per Attack used Recently, up to 12%')) {
-  assault.cn.rewards[4] = '近期每使用一次攻击，攻击速度提高 1%，上限为 12%';
-  assault.tw.rewards[4] = '近期每使用一次攻擊，增加 1% 攻擊速度，最高 12%';
 }
 
 // Keep full three-language range cards for common gems and PoB formatting exceptions.
@@ -126,7 +110,7 @@ const names = ['Fireball', 'Lightning Arrow', 'Spark', 'Arc', 'Frostbolt', 'Come
   'Arcane Surge', 'Controlled Destruction', 'Bloodlust', 'Soul Extraction', 'Soulrend',
   'Daze', 'Reflection', 'Time Snap', 'Wild Protector', 'Azmerian Wolf', 'Abyssal Pact',
   'Skeletal Arsonist', 'Skeletal Sniper', 'Skeletal Reaver', 'Skeletal Brute', 'Skeletal Cleric',
-  'Skeletal Frost Mage', 'Skeletal Storm Mage', ...required, ...extras];
+  'Skeletal Frost Mage', 'Skeletal Storm Mage', "Queen's Procession", ...required, ...extras];
 for (const en of new Set(names)) {
   const slug = gems[en]?.s;
   const cards = await fetchGemCards(slug, { en });

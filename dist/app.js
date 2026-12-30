@@ -15,6 +15,7 @@ import { hasAvailableUpdates, hasPobUpdate } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
 import { setupGameItemHistory } from './game-item-history.js';
 import { renderCreditsCard } from './credits-panel.js';
+import { renderTermHelpContent, TERM_POP_COPY } from './term-popover.js';
 import { applyTheme, getActiveThemeId, initTheme, onThemeChange } from './theme.js';
 
 initTheme();
@@ -487,27 +488,58 @@ function scheduleHideEnPopover(holdMs = 180, fadeMs = 740) {
 }
 
 function showEnPopover(anchor, text, { copied = false } = {}) {
-  if (!anchor || !text) return;
+  const termHelp = anchor?._termHelp || null;
+  const dbUrl = anchor?.dataset?.dbUrl || '';
+  if (!anchor || (!text && !termHelp && !dbUrl)) return;
   cancelHideEnPopover();
   clearTimeout(enPopoverToastTimer);
   enPopoverAnchor = anchor;
-  enPopoverCurrentText = text;
+  enPopoverCurrentText = text || '';
   mountEnPopoverHost();
   enPopover.classList.toggle('is-copied', copied);
-  const badge = make('span', 'en-orig-badge', copied ? '✓' : 'EN');
-  const content = make('span', 'en-orig-text', text);
-  const copyBtn = make('button', 'en-orig-copy-btn' + (copied ? ' is-copied' : ''));
-  copyBtn.type = 'button';
-  const copyLabel = copied
-    ? (itemLang === 'tw' ? '已複製' : itemLang === 'en' ? 'Copied' : '已复制')
-    : (itemLang === 'tw' ? '複製' : itemLang === 'en' ? 'Copy' : '复制');
-  copyBtn.append(copied ? makeCheckIcon() : makeCopyIcon(), make('span', '', copyLabel));
-  copyBtn.addEventListener('click', async event => {
-    event.stopPropagation();
-    const ok = await copyTextToClipboard(text);
-    if (ok) showEnPopoverCopied(anchor, text);
-  });
-  enPopover.replaceChildren(badge, content, copyBtn);
+  enPopover.classList.toggle('is-rich', Boolean(termHelp));
+  const termUi = TERM_POP_COPY[itemLang] ?? TERM_POP_COPY.tw;
+
+  const makeCopyBar = () => {
+    const row = make('div', termHelp ? 'en-orig-row' : 'en-orig-inline');
+    if (text) {
+      const badge = make('span', 'en-orig-badge', copied ? '✓' : 'EN');
+      const content = make('span', 'en-orig-text', text);
+      const copyBtn = make('button', 'en-orig-copy-btn' + (copied ? ' is-copied' : ''));
+      copyBtn.type = 'button';
+      const copyLabel = copied
+        ? (itemLang === 'tw' ? '已複製' : itemLang === 'en' ? 'Copied' : '已复制')
+        : (itemLang === 'tw' ? '複製' : itemLang === 'en' ? 'Copy' : '复制');
+      copyBtn.append(copied ? makeCheckIcon() : makeCopyIcon(), make('span', '', copyLabel));
+      copyBtn.addEventListener('click', async event => {
+        event.stopPropagation();
+        const ok = await copyTextToClipboard(text);
+        if (ok) showEnPopoverCopied(anchor, text);
+      });
+      row.append(badge, content, copyBtn);
+    }
+    if (!termHelp && dbUrl) {
+      const dbAnchor = make('a', 'en-orig-db-link', `${termUi.db} ↗`);
+      dbAnchor.href = dbUrl;
+      dbAnchor.target = '_blank';
+      dbAnchor.rel = 'noopener noreferrer';
+      dbAnchor.title = termUi.dbTip;
+      dbAnchor.addEventListener('click', event => event.stopPropagation());
+      row.append(dbAnchor);
+    }
+    return row;
+  };
+
+  if (termHelp) {
+    const parts = [];
+    const richBody = renderTermHelpContent(termHelp, { make, lang: itemLang });
+    if (richBody) parts.push(richBody);
+    if (text) parts.push(makeCopyBar());
+    enPopover.replaceChildren(...parts);
+  } else {
+    const bar = makeCopyBar();
+    enPopover.replaceChildren(...bar.childNodes);
+  }
   enPopover.hidden = false;
   placeEnPopover(anchor);
 }
@@ -560,14 +592,15 @@ document.addEventListener('pointerover', event => {
     cancelHideEnPopover();
     return;
   }
-  const target = event.target?.closest?.('[data-en-original]');
+  const target = event.target?.closest?.('[data-en-original], [data-has-term-help="1"]');
   if (!target) {
     if (enPopoverAnchor && !enPopoverHovering && !enPopoverSelecting) scheduleHideEnPopover(180, 740);
     return;
   }
-  const enText = target.dataset.enOriginal?.trim();
-  if (!enText) return;
-  if (itemLang === 'en' && target.dataset.enAlways !== '1') {
+  const hasTermHelp = Boolean(target._termHelp);
+  const enText = target.dataset.enOriginal?.trim() || '';
+  if (!enText && !hasTermHelp) return;
+  if (!hasTermHelp && itemLang === 'en' && target.dataset.enAlways !== '1') {
     if (!enPopoverHovering) scheduleHideEnPopover(80, 500);
     return;
   }
@@ -579,7 +612,7 @@ document.addEventListener('pointerover', event => {
 document.addEventListener('pointerout', event => {
   if (!enPopoverAnchor) return;
   if (enPopover.contains(event.relatedTarget)) return;
-  const related = event.relatedTarget?.closest?.('[data-en-original]');
+  const related = event.relatedTarget?.closest?.('[data-en-original], [data-has-term-help="1"]');
   if (related === enPopoverAnchor) return;
   if (!related) scheduleHideEnPopover(180, 740);
 });
@@ -808,6 +841,12 @@ function renderAffixRow(entry) {
   }
   row.append(body);
   const url = pickDbUrl(entry.dbUrls, entry.dbUrl);
+  if (url) textWrap.dataset.dbUrl = url;
+  if (entry.termHelp) {
+    textWrap._termHelp = entry.termHelp;
+    textWrap.dataset.hasTermHelp = '1';
+    textWrap.classList.add('has-term-help');
+  }
   const labelParts = [ui.viewOnDb];
   if (entry.origin?.names) labelParts.push(pickLang(entry.origin.names));
   if (entry.tierNote || entry.tier) labelParts.push(entry.tierNote ?? ('T' + entry.tier));

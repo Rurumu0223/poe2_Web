@@ -113,11 +113,15 @@ export const legacies = [
   [14, 'Topaz', '黄玉', '黃玉', '闪电抗性 +60%，闪电抗性上限 +5%', '閃電抗性 +60%，閃電抗性上限 +5%', '+60% to Lightning Resistance and +5% to Maximum Lightning Resistance', '电抗 电抗上限 雷抗'],
 ];
 
-const legacyNames = new Map(legacies.map(([, en, cn, tw]) => ['Legacy of ' + en, { cn: cn + '之遗', tw: tw + '之遺' }]));
+// Mainland client labels differ from the old simplified Taiwan aliases.
+// In particular 坚岩遗产 is Granite, while 坚岩之遗 was Basalt.
+const legacyCn = { Basalt: '玄武岩', Diamond: '钻石', Granite: '坚岩', Jade: '青玉', Silver: '白银', Stibnite: '黑锑' };
+const legacyNames = new Map(legacies.map(([, en, cn, tw]) => ['Legacy of ' + en, { cn: (legacyCn[en] ?? cn) + '遗产', tw: tw + '之遺' }]));
 const legacyReverseNames = new Map();
 for (const [, en, cn, tw] of legacies) {
   const canonical = 'Legacy of ' + en;
   legacyReverseNames.set(cn + '之遗', canonical);
+  legacyReverseNames.set(legacyNames.get(canonical).cn, canonical);
   legacyReverseNames.set(tw + '之遺', canonical);
 }
 export function translateLegacyLine(line, lang) {
@@ -125,6 +129,12 @@ export function translateLegacyLine(line, lang) {
 }
 export function reverseLegacyLine(line) {
   return legacyReverseNames.get(String(line ?? '').trim()) ?? null;
+}
+
+export function radiusClientLine(name, lang) {
+  if (lang === 'tw') return '範圍' + name + '內的天賦可以在沒有連結你的天賦樹下被配置';
+  if (lang === 'cn') return name + '范围内的天赋可以在未连结至天赋树的情况下配置';
+  return 'Passives in Radius of ' + name + ' can be Allocated\nwithout being connected to your tree';
 }
 
 // PoB may split a jewel effect into rows. Keep each row's roll and condition

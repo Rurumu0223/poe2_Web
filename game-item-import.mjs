@@ -24,7 +24,7 @@ export function gameItemMappingVersion({ baseRoot, dataDir = baseRoot }) {
   const stamp = path => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   const manifest = l10nFileCandidates(baseRoot, dataDir, 'l10n-manifest.json')
     .map(([path, source]) => ({ source, time: stamp(path) })).find(row => row.time);
-  return [manifest?.source, manifest?.time, dataDir && stamp(join(dataDir, '.l10n-cache', 'overrides.json'))].join('/');
+  return [manifest?.source, manifest?.time, dataDir && stamp(join(dataDir, '.l10n-cache', 'overrides.json')), 'term-help-v1'].join('/');
 }
 
 // Import-only non-unique jewel bases backed by poe2db-mods pools.

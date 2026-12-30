@@ -23,6 +23,14 @@ const fire = stat('fire resistance', '#% to Fire Resistance');
 const cold = stat('cold resistance', '#% to Cold Resistance');
 const speed = stat('movement speed', '#% increased Movement Speed');
 
+test('a fractured stat borrows matching wording without borrowing the explicit ID', () => {
+  const { items } = searchTradeStats(ctx, { query: '碎片技能', domain: 'fractured' });
+  const hit = items.find(item => item.id === 'fractured.stat_3127297696');
+  assert.equal(hit.texts.tw, '增加#%碎片技能的傷害');
+  assert.equal(hit.texts.cn, '增加#%碎片技能的伤害');
+  assert.equal(hit.domain, 'fractured');
+});
+
 test("all PoE2DB affinity Trade2 rows have localized names", () => {
   const { items } = searchTradeStats(ctx, { query: '熔火亲和' });
   assert.equal(items.filter(row => ['Grants Lesser Molten Affinity', 'Grants Moderate Molten Affinity', 'Grants Greater Molten Affinity'].includes(row.texts.en)).length, 3);

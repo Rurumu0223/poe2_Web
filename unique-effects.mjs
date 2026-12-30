@@ -1,5 +1,5 @@
 import { affinityCatalog } from './encyclopedia-effects.mjs';
-import { affinityClientLines, legacies, translateLegacyLine } from './unique-l10n.mjs';
+import { affinityClientLines, legacies, radiusClientLine, translateAffinityLine, translateLegacyLine } from './unique-l10n.mjs';
 import passiveOptions from './scripts/unique-passive-options.json' with { type: 'json' };
 import { foldSearchText } from './search-fold.mjs';
 
@@ -83,20 +83,19 @@ export function uniqueEffectCatalog(stats) {
     if (!summary) groups.push(summary = { ...group, count: 0 });
     summary.count++;
   }
-  for (const [n, en, , , cnText, twText, enText, alias] of legacies) {
+  for (const [n, en, oldCn, , cnText, twText, enText, alias] of legacies) {
     const title = 'Legacy of ' + en;
     add('explicit.stat_264262054|' + n, title, {
       names: names(translateLegacyLine(title, 'cn'), translateLegacyLine(title, 'tw'), title),
       description: names(cnText, twText, enText),
-    }, ['宝石之遗', '魔法遗产', alias]);
+    }, ['宝石之遗', '魔法遗产', oldCn + '之遗', alias]);
   }
   for (const { id, names, tags, rewards } of affinityCatalog()) {
     const en = 'Grants ' + names.en;
     const client = affinityClientLines(en);
     const displayTexts = client && { ...client, en };
-    const titles = client ? { en: names.en, tw: client.tw.slice(2), cn: client.cn.slice(2) } : names;
-    add(id.slice('affinity:'.length), en, { names: titles, tags, rewards, displayTexts },
-      [names.tw, names.cn, '賦予' + names.tw, '赋予' + names.cn, ...Object.values(client ?? {}),
+    add(id.slice('affinity:'.length), en, { names, tags, rewards, displayTexts },
+      [translateAffinityLine(en, 'tw'), translateAffinityLine(en, 'cn'), ...Object.values(client ?? {}),
         ...(en.startsWith('Grants Lesser ') ? ['次级亲和', '次級親和'] : [])]);
   }
   // Keep the reviewed node ID with the name. A renumbered tree must not
@@ -104,9 +103,8 @@ export function uniqueEffectCatalog(stats) {
   for (const { id, cn, tw, en } of passiveOptions) {
     const description = id.startsWith('explicit.stat_3642528642|')
       ? names('只影响' + cn + '内的天赋', '只會影響' + tw + '內的天賦', 'Only affects Passives in ' + en)
-      : names(cn + '范围内的天赋可在未连接天赋树时配置', tw + '範圍內的天賦可在未連結天賦樹時配置',
-        'Passives in Radius of ' + en + ' can be Allocated\nwithout being connected to your tree');
-    add(id, description.en, { names: names(cn, tw, en), description, inlineDescription: true });
+      : names(radiusClientLine(cn, 'cn'), radiusClientLine(tw, 'tw'), radiusClientLine(en, 'en'));
+    add(id, description.en, { names: names(cn, tw, en), description, displayTexts: description, inlineDescription: true });
   }
   for (const owner of owners) {
     const info = byOwner.get(owner.names.en);

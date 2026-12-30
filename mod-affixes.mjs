@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import { getArtIndexStats } from './art.mjs';
 import { clearGemPackCache, foldToSimplified, translateItemNames, translateRuneName, translateStatFallback } from './l10n.mjs';
 import { affinityClientLines, reviewedUniqueTemplates, reverseLegacyLine, translateAffinityLine, translateUniqueSentences } from './unique-l10n.mjs';
+import { attachTermHelpToGroups } from './term-help.mjs';
 import { fetchSingleSlug, mergePreviousSlugRecords, poe2dbAffixPage } from './scripts/sync-poe2db.mjs';
 import { l10nFileCandidates, MODS_FILE, readL10nOverrides, REVIEWED_MAPPINGS_FILE, TRADE_MAPPING_FILE, withL10nWrite } from './l10n-store.mjs';
 import { affixLinkKey, applyReviewedTranslations, decodeReviewedMappings, getVerifiedFourDomainLinks, plainTradeText, tradeRolls, tradeSkeleton } from './trade-affix-links.mjs';
@@ -1783,6 +1784,8 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
     const translated = translateRuneName(engineDir, installRoot, runeEn, rootDir, dataDir);
     if (translated) runeNames[runeEn] = translated;
   }
+
+  attachTermHelpToGroups(groups, { rootDir, engineDir, installRoot, dataDir });
 
   return {
     properties: parsed.properties,

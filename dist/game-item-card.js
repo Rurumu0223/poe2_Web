@@ -202,6 +202,14 @@ export function renderGameItemCard(record, {
       textWrap.dataset.enOriginal = enText;
       textWrap.dataset.enCopyable = '1';
     }
+    if (modDbUrl) {
+      textWrap.dataset.dbUrl = modDbUrl;
+    }
+    if (row?.termHelp) {
+      textWrap._termHelp = row.termHelp;
+      textWrap.dataset.hasTermHelp = '1';
+      textWrap.classList?.add?.('has-term-help');
+    }
     mod.append(textWrap);
     return mod;
   };

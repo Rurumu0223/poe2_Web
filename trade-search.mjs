@@ -681,6 +681,23 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   }
   const searchable = [];
   const uniqueEffects = uniqueEffectCatalog(payload.stats);
+  // Share wording only, never a stat ID, domain, weight or eligibility. Include
+  // the option and complete English text, and refuse conflicting translations.
+  const siblingNames = new Map();
+  const nameKey = row => row.id.slice(row.id.indexOf('.') + 1) + '\0' + row.en;
+  for (const row of payload.stats) {
+    const key = nameKey(row);
+    const known = siblingNames.get(key) ?? {};
+    const effect = uniqueEffects.verified.get(row.id);
+    const labels = effect?.displayTexts ?? (effect?.names.en === row.en ? effect.names : row);
+    for (const lang of ['tw', 'cn']) {
+      const label = labels[lang];
+      if (!/\p{Script=Han}/u.test(label ?? '') || label.split('#').length !== row.en.split('#').length) continue;
+      if (known[lang] === undefined) known[lang] = label;
+      else if (known[lang] !== label) known[lang] = null;
+    }
+    siblingNames.set(key, known);
+  }
   let maxStatLines = 2;
 
   for (const raw of payload.stats) {
@@ -706,6 +723,12 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
         if (!/[a-z]{3}/i.test(texts[lang])) continue;
         const localized = translateJewelOption(raw.en, lang, { rootDir: baseRoot, dataDir });
         if (localized) displayTexts = { ...displayTexts, [lang]: localized };
+      }
+    }
+    const sibling = siblingNames.get(nameKey(raw));
+    for (const lang of ['tw', 'cn']) {
+      if (sibling?.[lang] && !/\p{Script=Han}/u.test(displayTexts[lang] ?? '')) {
+        displayTexts = { ...displayTexts, [lang]: sibling[lang] };
       }
     }
     const preferredAliases = Array.isArray(raw.a) ? raw.a : [];

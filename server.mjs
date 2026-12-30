@@ -174,7 +174,7 @@ const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history
   .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
     'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs',
-    'credits.mjs', 'dist/credits-panel.js')
+    'credits.mjs', 'dist/credits-panel.js', 'term-help.mjs', 'dist/term-popover.js')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -217,6 +217,7 @@ const staticFiles = new Map([
   ['/game-item-overlay.js', ['dist', 'game-item-overlay.js', 'text/javascript; charset=utf-8']],
   ['/game-item-overlay.css', ['dist', 'game-item-overlay.css', 'text/css; charset=utf-8']],
   ['/credits-panel.js', ['dist', 'credits-panel.js', 'text/javascript; charset=utf-8']],
+  ['/term-popover.js', ['dist', 'term-popover.js', 'text/javascript; charset=utf-8']],
   ...treeAtlases.map(path => [path, ['assets', path.slice(1), 'image/webp']]),
 ]);
 let queued = Promise.resolve();

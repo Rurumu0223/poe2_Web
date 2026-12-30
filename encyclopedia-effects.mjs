@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { smartFetch } from './net-fetch.mjs';
-import { translateAffinityLine } from './unique-l10n.mjs';
+import { affinityClientLines } from './unique-l10n.mjs';
 import { decodeEntities } from './scripts/sync-poe2db.mjs';
 
 const locales = { cn: 'cn', tw: 'tw', en: 'us' };
@@ -159,9 +159,9 @@ export function parseAffinityCards(html, lang = 'en') {
     if (lang === 'en' && !/ Affinity$/.test(name)) continue;
     if (lang !== 'en' && !/(?:親和|亲和)$/.test(name)) continue;
     const rewards = [];
-    for (const [, no, text] of body.matchAll(/<div><span class="text-secondary">(\d+):<\/span> (.+?)(?:<\/div>|$)/gs)) {
+    for (const [, no, text] of body.matchAll(/<div\b[^>]*>\s*<span class="text-secondary(?:\s+[^"]*)?">(\d+):<\/span>\s*(.+?)(?:<\/div>|$)/gs)) {
       if (Number(no) !== rewards.length + 1) throw new Error('亲和奖励件数不连续 ' + name);
-      rewards.push(plain(text));
+      rewards.push(plain(text).replace(/\[[^\]|]+\|([^\]]+)\]/g, '$1'));
     }
     cards[lang === 'en' ? 'Grants ' + name : plain(name)] = { tag: plain(tag), rewards };
   }
@@ -171,7 +171,8 @@ export function parseAffinityCards(html, lang = 'en') {
 export function affinityCatalog() {
   const entries = [];
   for (const [en, data] of Object.entries(snapshot().affinities ?? {})) {
-    const names = { en: en.slice(7), cn: translateAffinityLine(en, 'cn')?.slice(2), tw: translateAffinityLine(en, 'tw')?.slice(2) };
+    const client = affinityClientLines(en);
+    const names = { en: en.slice(7), cn: client?.cn.slice(2), tw: client?.tw.slice(2) };
     const tags = Object.fromEntries(Object.keys(locales).map(lang => [lang, data[lang].tag]));
     const rewards = data.en.rewards.map((_, index) => Object.fromEntries(Object.keys(locales).map(lang => [lang, data[lang].rewards[index]])));
     entries.push({ id: 'affinity:' + data.id, type: 'affinity', names, tags, rewards, kind: '苍白王谕 · ' + tags.cn,

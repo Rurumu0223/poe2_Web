@@ -1,4 +1,5 @@
 import { renderGameItemCard } from './game-item-card.js';
+import { renderTermHelpContent, TERM_POP_COPY } from './term-popover.js';
 import { initTheme } from './theme.js';
 
 const LANG_KEY = 'poe2_item_lang';
@@ -213,50 +214,83 @@ export function setupGameItemOverlay({
   }
 
   function showPopoverFor(target) {
-    if (!popover || !target?.dataset?.enOriginal || typeof target.getBoundingClientRect !== 'function') return;
+    if (!popover || typeof target?.getBoundingClientRect !== 'function') return;
+    const termHelp = target?._termHelp || null;
+    const text = target?.dataset?.enOriginal || '';
+    const dbUrl = target?.dataset?.dbUrl || '';
+    if (!termHelp && !text) return;
     if (popoverHideTimer) {
       clearTimeout(popoverHideTimer);
       popoverHideTimer = null;
     }
-    const text = target.dataset.enOriginal;
     const t = ui();
-    const head = make('div', 'item-overlay-en-head');
-    head.append(make('span', 'item-overlay-en-label', t.enLabel));
-    const btn = make('button', 'item-overlay-en-copy', t.copyEn);
-    btn.type = 'button';
-    btn.addEventListener('click', async event => {
-      event?.stopPropagation?.();
-      const ok = await copyText(text);
-      btn.textContent = ok ? `✓ ${t.copied}` : t.copyFail;
-      if (ok) btn.classList?.add('is-copied');
-    });
-    head.append(btn);
-    popover.replaceChildren(head, make('div', 'item-overlay-en-text', text));
+    const termUi = TERM_POP_COPY[lang] ?? TERM_POP_COPY.tw;
+    popover.classList?.toggle?.('is-rich', Boolean(termHelp));
+
+    const parts = [];
+    if (termHelp) {
+      const richBody = renderTermHelpContent(termHelp, { make, lang });
+      if (richBody) parts.push(richBody);
+    }
+
+    if (text) {
+      const head = make('div', termHelp ? 'item-overlay-en-head is-footer' : 'item-overlay-en-head');
+      head.append(make('span', 'item-overlay-en-label', termHelp ? termUi.en : t.enLabel));
+      const actions = make('div', 'item-overlay-en-actions');
+      if (!termHelp && dbUrl) {
+        const dbLink = make('a', 'term-pop-db-link', `${termUi.db} ↗`);
+        dbLink.href = dbUrl;
+        dbLink.target = '_blank';
+        dbLink.rel = 'noopener noreferrer';
+        dbLink.title = termUi.dbTip;
+        actions.append(dbLink);
+      }
+      const btn = make('button', 'item-overlay-en-copy', t.copyEn);
+      btn.type = 'button';
+      btn.addEventListener('click', async event => {
+        event?.stopPropagation?.();
+        const ok = await copyText(text);
+        btn.textContent = ok ? `✓ ${t.copied}` : t.copyFail;
+        if (ok) btn.classList?.add('is-copied');
+      });
+      actions.append(btn);
+      head.append(actions);
+      parts.push(head, make('div', 'item-overlay-en-text', text));
+    }
+
+    popover.replaceChildren(...parts);
     popover.hidden = false;
 
     const rect = target.getBoundingClientRect();
     const vw = typeof window !== 'undefined' ? window.innerWidth : 416;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 560;
-    const popWidth = Math.min(340, vw - 24);
+    const popWidth = Math.min(termHelp ? 380 : 340, vw - 24);
     const left = Math.max(12, Math.min(vw - popWidth - 12, rect.left));
-    const placeAbove = rect.bottom + 88 > vh - 12 && rect.top > 92;
-    const top = placeAbove ? Math.max(12, rect.top - 78) : Math.min(vh - 82, rect.bottom + 6);
     if (popover.style) {
       popover.style.left = `${Math.round(left)}px`;
-      popover.style.top = `${Math.round(top)}px`;
       popover.style.maxWidth = `${Math.round(popWidth)}px`;
+      popover.style.maxHeight = `${Math.round(Math.max(140, vh - 24))}px`;
+    }
+    const measuredH = Math.ceil(popover.getBoundingClientRect?.().height || (termHelp ? 220 : 72));
+    const placeAbove = rect.bottom + measuredH + 10 > vh - 12 && rect.top > measuredH + 12;
+    const top = placeAbove
+      ? Math.max(12, rect.top - measuredH - 6)
+      : Math.max(12, Math.min(vh - measuredH - 12, rect.bottom + 6));
+    if (popover.style) {
+      popover.style.top = `${Math.round(top)}px`;
     }
     popover.classList?.add('is-visible');
   }
 
   function wirePopoverHandlers() {
     if (!popover) return;
+    const selector = '[data-en-copyable], [data-has-term-help="1"]';
     root.addEventListener('pointerover', event => {
-      const target = event?.target?.closest?.('[data-en-copyable]');
+      const target = event?.target?.closest?.(selector);
       if (target) showPopoverFor(target);
     });
     root.addEventListener('pointerout', event => {
-      const from = event?.target?.closest?.('[data-en-copyable]');
+      const from = event?.target?.closest?.(selector);
       if (!from) return;
       const to = event?.relatedTarget;
       if (to && (from.contains?.(to) || popover.contains?.(to))) return;
@@ -270,7 +304,7 @@ export function setupGameItemOverlay({
     });
     popover.addEventListener('pointerleave', event => {
       const to = event?.relatedTarget;
-      if (to && to.closest?.('[data-en-copyable]')) return;
+      if (to && to.closest?.(selector)) return;
       hidePopover(false);
     });
   }

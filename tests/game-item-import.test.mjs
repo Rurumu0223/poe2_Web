@@ -866,6 +866,9 @@ test('parser v6 fixes EN negative signs, EN fixed numbers, bonded rune accountin
   for (const [line, expectedId] of [
     ['红玉之遗', 'explicit.stat_264262054|9'],
     ['黄金之遗', 'explicit.stat_264262054|5'],
+    ['坚岩之遗', 'explicit.stat_264262054|2'],
+    ['玄武岩遗产', 'explicit.stat_264262054|2'],
+    ['坚岩遗产', 'explicit.stat_264262054|6'],
     ['红玉 继承', 'explicit.stat_264262054|9'],
     ['黄金 继承', 'explicit.stat_264262054|5'],
   ]) {

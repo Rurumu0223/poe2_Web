@@ -13,6 +13,8 @@ import { buildTradeDraftFromItem, compileTradeLink, evaluateTradeStats, getTrade
 import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 import { uniqueEffectCatalog } from '../unique-effects.mjs';
 import { affinityClientLines } from '../unique-l10n.mjs';
+import { parseGameItemClipboard } from '../game-item-import.mjs';
+import { listTradeUniques } from '../trade-search.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
 const pale = "Pale Sovereign's Demand";
@@ -22,6 +24,32 @@ const search = (uniqueName, query, options) => searchTradeStats(ctx, { isUnique:
 const spec = (uniqueName, ids, extra) => ({ isUnique: true, uniqueName, league: 'Standard',
   stats: ids.map(statId => ({ statId, enabled: true })), ...extra });
 const queryOf = compiled => JSON.parse(new URL(compiled.tradeUrl).searchParams.get('q')).query;
+
+test('clipboard, hover help and market agree for every reviewed unique option in all three locales', () => {
+  const { stats } = JSON.parse(gunzipSync(readFileSync(new URL('../l10n/trade2-mapping.json.gz', import.meta.url))));
+  const byId = new Map(stats.map(row => [row.id, row]));
+  const uniques = listTradeUniques(ctx);
+  const { entries } = uniqueEffectCatalog(stats);
+  assert.ok(entries.length >= 157);
+  const compact = s => s.replace(/\s/g, '');
+  for (const option of entries) {
+    const base = uniques.find(item => item.name === option.owner.en);
+    const lines = option.subKind === 'Mageblood' ? option.names : option.displayTexts ?? byId.get(option.tradeId);
+    for (const lang of ['en', 'tw', 'cn']) {
+      const text = ['Rarity: Unique', base.name, base.baseName, '--------', 'Item Level: 82', '--------', lines[lang]].join('\n');
+      const { item, warnings } = parseGameItemClipboard(text, ctx);
+      assert.deepEqual(warnings, [], text);
+      const mod = item.affixData.groups.others[0];
+      const row = buildTradeDraftFromItem(item, { ctx }).stats[0];
+      assert.equal(row?.statId, option.tradeId, text);
+      assert.ok(mod.termHelp, text);
+      for (const locale of ['tw', 'cn']) {
+        assert.equal(compact(mod.linesByLang[locale].join('')), compact(row.textByLang[locale]), text);
+        assert.match(row.textByLang[locale], /\p{Script=Han}/u, text);
+      }
+    }
+  }
+});
 
 test('every reviewed option is reachable in its own group and compiles to a distinct unmodified Trade2 ID', async () => {
   const { uniqueEffects } = await getTradeMeta(ctx);
@@ -132,7 +160,7 @@ test('import keeps rolled effects and duplicate slots, wishlist restores the sel
     raw: 'Implicits: 0\nLegacy of Ruby\nLegacy of Ruby\nLegacy of Diamond\nLegacy of Gold' };
   const enriched = enrichItemAffixes({ rootDir: ctx.baseRoot }, item);
   const draft = buildTradeDraftFromItem({ ...item, ...enriched }, { ctx, league: 'Standard' });
-  assert.deepEqual(draft.stats.map(r => r.textByLang.cn), ['红玉之遗', '红玉之遗', '宝钻之遗', '黄金之遗']);
+  assert.deepEqual(draft.stats.map(r => r.textByLang.cn), ['红玉遗产', '红玉遗产', '钻石遗产', '黄金遗产']);
   assert.ok(draft.stats.every(r => !r.defaultOnUnique && r.tierLadder.uniqueEffect));
   const dataDir = await mkdtemp(join(tmpdir(), 'poe2-options-'));
   t.after(async () => { await unlink(join(dataDir, '.trade-wishlist.json')); await rmdir(dataDir); });

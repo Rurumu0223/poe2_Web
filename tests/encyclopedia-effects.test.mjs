@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { encyclopediaEntry, searchEncyclopedia } from '../encyclopedia.mjs';
@@ -16,6 +18,9 @@ test('affinity pages parse Simplified and Traditional branch labels directly', (
   const rows = parseAffinityCards(page, 'tw');
   assert.deepEqual(rows['低階熔火親和'], { tag: '火焰', rewards: ['火焰傷害增加 10%'] });
   assert.deepEqual(parseAffinityCards(page.replace('低階熔火親和', '<span data-hover="detail">低階熔火親和</span>'), 'tw'), rows);
+  const current = page.replace('<div><span class="text-secondary">1:</span> 火焰傷害增加 10%',
+    '<div class="d-flex"><span class="text-secondary text-start">1:</span> <span class="explicitMod text-center flex-fill">[Fire|火焰]傷害增加 <span class="mod-value">10</span>%</span>');
+  assert.deepEqual(parseAffinityCards(current, 'tw'), rows);
 });
 
 test('skill effects preserve subskills, quality and separate raw PoB properties even without the engine', async () => {
@@ -63,6 +68,9 @@ test('every indexed support has a verified offline card, including accented name
 });
 
 test('offline skills cover the complete catalog including companion commands with no individual gem page', async () => {
+  const queen = await detail((await search('skill', "Queen's Procession")).items[0].id);
+  assert.match(queen.cardsByLang.cn.description.join(' '), /蝗群/);
+  assert.match(queen.cardsByLang.tw.description.join(' '), /蝗蟲群/);
   for (let offset = 0; ; offset += 100) {
     const page = await search('skill', '', offset);
     for (const item of page.items) {
@@ -111,6 +119,7 @@ test('affinities retain every independent option and exact reward thresholds in 
   assert.equal(all.count, 97);
   assert.equal(new Set(all.items.map(r => r.id)).size, 97);
   assert.equal(all.items.flatMap(r => r.rewards).length, 485);
+  assert.equal(all.items.find(r => r.names.tw === '高階熔火親和').rewards[4].tw, '擊中會無視敵人的火焰抗性');
   for (const row of all.items) {
     assert.equal(row.rewards.length, { Lesser: 3, Moderate: 5, Greater: 7 }[row.names.en.split(' ')[0]]);
     for (const language of ['cn', 'tw', 'en']) assert.ok(row.tags[language] && row.rewards.every(r => r[language]));
@@ -122,7 +131,11 @@ test('affinities retain every independent option and exact reward thresholds in 
 test('weight lookup indexes all sources and keeps missing and marker-only weights out of probabilities', async () => {
   const all = await search('weights');
   assert.equal(all.count, 81);
-  assert.equal(all.items.reduce((sum, row) => sum + row.count, 0), 24457);
+  const { classes } = JSON.parse(gunzipSync(readFileSync(new URL('../l10n/poe2db-mods.json.gz', import.meta.url))));
+  assert.deepEqual(Object.fromEntries(all.items.map(row => [row.id, row.count])),
+    Object.fromEntries(Object.entries(classes).map(([slug, pools]) =>
+      ['weights:' + slug, Object.values(pools).reduce((sum, rows) => sum + rows.length, 0)])));
+  assert.equal(all.items.reduce((sum, row) => sum + row.count, 0), 24459);
   assert.ok(all.items.every(item => !item.pools && !item.poolIndex));
   const query = await search('weights', '戒指 火焰抗性');
   assert.equal(query.items[0].id, 'weights:Rings');

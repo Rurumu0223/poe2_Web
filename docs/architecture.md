@@ -110,3 +110,10 @@ flowchart TD
 - 名单源数据见 [`credits.json`](../credits.json)，支持上游链接、卡片网格分组（`cards`）与可折叠手滑滚动分组（`scroll`），成员通过 `qq` 自动解析头像或显式传入 `avatar`。
 - 服务端拉取、国内镜像回退与缓存策略见 [`credits.mjs`](../credits.mjs)，暴露为 `GET /api/credits`。
 - 前端卡片渲染与头像首字兜底见 [`dist/credits-panel.js`](../dist/credits-panel.js)，相关回归测试见 [`tests/credits.test.mjs`](../tests/credits.test.mjs)。
+
+## 专有名词悬停解释
+
+暗金专属效果与装备赋予技能在角色面板、游戏装备卡和游戏内悬浮卡中共用同一套离线解释与编年史跳转：
+
+- 离线词义解析见 [`term-help.mjs`](../term-help.mjs)，覆盖苍白君主的号令 97 种亲和、魔血 14 种魔遗、受控的蜕变 / 从无到有范围选项与装备赋予技能，并直连对应 PoE2DB 页面。
+- 共用浮层渲染见 [`dist/term-popover.js`](../dist/term-popover.js)，回归测试见 [`tests/term-help.test.mjs`](../tests/term-help.test.mjs)。
