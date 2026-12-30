@@ -1451,6 +1451,7 @@ export function buildTradeDraftFromItem(item, {
   relaxPct = 100,
   ctx = {},
 } = {}) {
+  if (item?.importInfo && item.importInfo.identity !== 'matched') throw Object.assign(new Error('请先核对游戏装备底材和类别'), { status: 422 });
   const db = loadTradeMapping(ctx);
   const rules = loadTradeRules(ctx);
   const realmAdapter = getRealmAdapter(rules, realm, db.realms?.[realm]) || getRealmAdapter(rules, rules.defaultRealm, db.realms?.intl);
@@ -1480,6 +1481,7 @@ export function buildTradeDraftFromItem(item, {
     affix => affix.lines?.join(' ') || affix.text || '',
     (parts, text) => {
       const first = parts[0];
+      if (parts.some(a => a.clipboard?.raw && a.clipboard.start !== first.clipboard?.start)) return null;
       if (parts.some(affix => db.affixLinks[affix.affixLinkKey])) return null;
       const modIds = new Set(parts.map(a => a.modId).filter(Boolean));
       if (modIds.size > 1 || parts.some(a => first._group !== a._group || first.affixType !== a.affixType

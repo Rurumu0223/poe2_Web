@@ -16,6 +16,122 @@ import { GAME_ITEM_PARSER_VERSION } from '../game-item-import.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ctx = { baseRoot: root, dataDir: root };
 
+const fallenFormation = `物品種類: 胸甲
+稀有度: 傳奇
+殞落之形
+分層鎖甲
+--------
+品質: +20% (augmented)
+護甲值: 596 (augmented)
+閃避值: 539 (augmented)
+--------
+需求: 等級 54, 48 (unmet) 力量, 48 (unmet) 敏捷
+--------
+插槽: S S
+--------
+物品等級: 81
+--------
+增加5%最大生命 (rune)
+生命值所受的15%傷害由魔力扣除 (rune)
+--------
+{ 固定詞綴 }
+增加20(15-20)%冷卻時間恢復率
+--------
+賦予技能: 等級 20 傳承堅決
+--------
+{ 傳奇詞綴 — 護甲,閃避 }
+增加116(90-125)%護甲值和閃避
+{ 傳奇詞綴 }
++60精魂
+{ 傳奇詞綴 — 能力 }
++20(10-20)點力量與敏捷
+{ 傳奇詞綴 — 生命 }
+9(8-12)每秒生命回復
+{ 傳奇詞綴 — 攻擊,光環 }
+你存在範圍內的友方獲得等同於
+你主手武器傷害14(10-15)%的附加攻擊傷害
+--------
+"原諒我，弟兄們。我沒辦法帶上你們所有人。
+我將背負奪走你們性命的帝國之刃，
+直到帝國為每一條性命付出代價！"
+- 奧格姆起義軍指揮官亞泰爾
+--------
+已汙染`;
+
+test('The Fallen Formation separates flavour and corruption, and trades the actual wrapped main-hand roll once', () => {
+  const { item, rawText, warnings } = parseGameItemClipboard(fallenFormation.replaceAll('\n', '\r\n'), ctx);
+  assert.equal(rawText, fallenFormation);
+  assert.equal(item.title, 'The Fallen Formation');
+  assert.equal(item.corrupted, true);
+  assert.equal(item.itemLevel, 81);
+  assert.equal(item.runes.length, 2);
+  assert.deepEqual(warnings, []);
+  assert.ok(item.properties.includes('Armour: 596 (augmented)'));
+  assert.ok(item.properties.includes('Evasion: 539 (augmented)'));
+  assert.doesNotMatch(item.raw, /弟兄|帝國|指揮官|已汙染|14\(10-15\)/);
+  assert.match(item.raw, /\nCorrupted$/);
+  const { implicits, others } = item.affixData.groups;
+  assert.equal(implicits.length, 4);
+  assert.equal(implicits.find(r => r.text.includes('Cooldown Recovery Rate')).rollPct, 100);
+  assert.equal(implicits.filter(r => r.text === 'Grants Skill: Level 20 Enduring Legacy').length, 1);
+  assert.deepEqual(others.map(r => r.values), [[116], [60], [20], [9], [14]]);
+  assert.deepEqual(others.map(r => r.rangeText), ['90–125', null, '10–20', '8–12', '10–15']);
+  assert.equal(others.at(-1).rollPct, 80);
+  assert.match(others.at(-1).linesByLang.tw[0], /主手武器傷害14%/);
+  const draft = buildTradeDraftFromItem(item, { ctx });
+  const damageId = 'explicit.stat_3868419741';
+  assert.equal(draft.stats.length, 9);
+  assert.equal(draft.stats.filter(s => s.statId === damageId).length, 1);
+  const damage = draft.stats.find(s => s.statId === damageId);
+  assert.equal(damage.matchStatus, 'matched');
+  damage.enabled = true;
+  const filters = compileTradeLink(draft, ctx).queryPayload.query.stats.flatMap(g => g.filters);
+  assert.deepEqual(filters.filter(row => row.id === damageId), [{ id: damageId, value: { min: 14 } }]);
+});
+
+test('normal and advanced copies use complete localized templates, never joining independent rows or header boundaries', () => {
+  const en = "Allies in your Presence gain added Attack Damage equal\nto 14% of your main hand Weapon's damage";
+  const cn = '你存在范围内的友方获得等同于\n你主手武器伤害14(10-15)%的附加攻击伤害';
+  const unique = mods => parseGameItemClipboard(`Rarity: Unique\nThe Fallen Formation\nLamellar Mail\n--------\nItem Level: 81\n--------\n${mods}`, ctx).item;
+  for (const text of [en, cn]) {
+    const item = unique(`+60 to Spirit\n${text}\n9 Life Regeneration per second\n--------\nA short story.\n--------\n已污染`);
+    assert.deepEqual(item.affixData.groups.others.map(r => r.values), [[60], [14], [9]]);
+    assert.equal(item.corrupted, true);
+    assert.doesNotMatch(item.raw, /short story/);
+    for (const delimiter of ['--------', '{ Unique Modifier }']) {
+      const separated = unique(text.replace('\n', '\n' + delimiter + '\n'));
+      assert.equal(separated.affixData.groups.others.length, 2);
+    }
+  }
+  const separate = unique('{ Unique Modifier }\n+60 to Spirit\n9 Life Regeneration per second\n--------\nUnknown modifier\n--------\n已聖化');
+  assert.equal(separate.sanctified, true);
+  assert.equal(separate.affixData.groups.others.length, 3);
+  assert.equal(separate.affixData.groups.others.at(-1).text, 'Unknown modifier');
+  const simplified = parseGameItemClipboard('稀有度：传奇\n溃灭之阵\n层叠锁甲\n--------\n护甲值：596\n闪避值：539\n--------\n物品等级：81\n--------\n' + cn + '\n--------\n“文案 1”\n— 作者\n--------\n已腐化', ctx).item;
+  assert.deepEqual(simplified.properties.slice(0, 2), ['Armour: 596', 'Evasion: 539']);
+  assert.equal(simplified.affixData.groups.others.length, 1);
+  assert.equal(simplified.corrupted, true);
+});
+
+test('v8 captured uniques are re-parsed from the saved clipboard without replacing history identity', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'poe2-unique-copy-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const filePath = join(directory, 'history.json');
+  const previous = await createGameItemHistory({ filePath }).add({
+    parserVersion: 8, rawText: fallenFormation, item: { id: 'old-chest', corrupted: false },
+  });
+  const history = createGameItemHistory({ filePath, reparse: text => parseGameItemClipboard(text, ctx) });
+  await history.list();
+  const [saved] = await createGameItemHistory({ filePath }).list();
+  assert.equal(saved.parserVersion, GAME_ITEM_PARSER_VERSION);
+  assert.equal(saved.id, previous.id);
+  assert.equal(saved.capturedAt, previous.capturedAt);
+  assert.equal(saved.rawText, previous.rawText);
+  assert.equal(saved.item.id, previous.item.id);
+  assert.equal(saved.item.corrupted, true);
+  assert.equal(saved.item.affixData.groups.others.length, 5);
+});
+
 const sampleEnglish = `Rarity: Rare
 Doom Loop
 Iron Ring
@@ -66,6 +182,62 @@ const sampleAdvancedTraditional = `物品種類: 長杖
 增加40(39-47)%施法速度
 --------
 破裂之物`;
+
+test('clipboard sections preserve advanced groups without an item level, in any section order', () => {
+  const missing = fallenFormation.replace('物品等級: 81', '');
+  for (const text of [missing, missing + '\n--------\n物品等級: 81']) {
+    const { item } = parseGameItemClipboard(text, ctx);
+    assert.equal(item.itemLevel, text === missing ? null : 81);
+    assert.equal(item.affixData.groups.others.length, 5);
+    assert.equal(item.affixData.groups.implicits.length, 4);
+    assert.equal(item.affixData.groups.others.at(-1).rollPct, 80);
+    assert.deepEqual(item.affixData.groups.others.at(-1).clipboard.keywords, ['攻擊', '光環']);
+  }
+  const conflict = parseGameItemClipboard(fallenFormation.replace('胸甲', '戒指'), ctx);
+  assert.equal(conflict.item.importInfo.identity, 'conflict');
+  assert.match(conflict.warnings.join(), /冲突/);
+  assert.equal(conflict.item.tradeable, false);
+  assert.equal(conflict.item.craftable, false);
+  assert.throws(() => buildTradeDraftFromItem(conflict.item, { ctx }), /核对/);
+  assert.throws(() => normalizeCraftItem(conflict.item, {}), /核对/);
+  const unknown = fallenFormation.replace('殞落之形', '新的名字').replace('分層鎖甲', '新的甲');
+  assert.throws(() => parseGameItemClipboard(unknown, ctx), /底材/);
+  assert.equal(parseGameItemClipboard(unknown, { ...ctx, manual: true }).item.importInfo.identity, 'unmapped');
+});
+
+test('unknown multi-line effects retain a single advanced instance and numeric bounds', () => {
+  const replaced = fallenFormation.replace(/你存在範圍內[^]*?的附加攻擊傷害/, '本季新詞\n未收錄14(10-15)%');
+  const { item, warnings } = parseGameItemClipboard(replaced, ctx);
+  const rows = item.affixData.groups.others;
+  assert.equal(rows.length, 5);
+  assert.equal(rows.at(-1).clipboard.mapping, 'unmapped');
+  assert.equal(rows.at(-1).clipboard.lines.length, 2);
+  assert.deepEqual(rows.at(-1).values, [14]);
+  assert.deepEqual(rows.at(-1).ranges, [[10, 15]]);
+  assert.match(warnings.join(), /保留原文/);
+});
+
+test('advanced titles preserve named sides, tier and source even without translations', () => {
+  const { item } = parseGameItemClipboard(sampleAdvancedTraditional.replace('品質:', '長杖\n元素傷害: 10-20\n品質:'), ctx);
+  assert.ok(item.properties.includes('Elemental Damage: 10-20'));
+  assert.deepEqual(item.affixData.groups.others, []);
+  const { prefixes, suffixes } = item.affixData.groups;
+  assert.equal(prefixes[0].clipboard.name, '巫師的');
+  assert.equal(prefixes[1].clipboard.tier, 2);
+  assert.equal(suffixes[2].clipboard.lines.length, 2);
+  assert.equal(suffixes[2].clipboard.side, 'suffix');
+  const modified = sampleAdvancedTraditional.replace('增加40(39-47)%施法速度', '本季新效果40(39-47)%');
+  const row = parseGameItemClipboard(modified, ctx).item.affixData.groups.suffixes.at(-1);
+  assert.equal(row.clipboard.name, '星辰之');
+  assert.equal(row.clipboard.mapping, 'unmapped');
+  assert.deepEqual(row.sourceFlags, ['crafted']);
+  assert.deepEqual(row.values, [15, 40]);
+  const ring = parseGameItemClipboard('Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\n{ Fractured Prefix Modifier "Virile" (Tier: 1) — Life }\n+132(120-139)生命上限\n{ 后缀 “测试之”（阶层：3） }\n新词条 9%', ctx).item;
+  assert.equal(ring.importInfo.category, 'accessory.ring');
+  assert.deepEqual(ring.affixData.groups.prefixes[0].families, ['IncreasedLife']);
+  assert.equal(ring.affixData.groups.suffixes[0].clipboard.name, '测试之');
+  assert.equal(ring.affixData.groups.suffixes[0].clipboard.tier, 3);
+});
 
 test('split socket headers preserve all sockets and count only S towards rune capacity', () => {
   for (const headers of ['Sockets: S\nSockets: S\nSockets: J', '插槽: J\n插槽: S\n插槽: S']) {
@@ -456,6 +628,33 @@ test('game item history persists bounded records and supports one-row or full de
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('a mapping revision replays saved text once and preserves the snapshot on failure', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'poe2-mapping-replay-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filePath = join(dir, 'history.json');
+  const old = await createGameItemHistory({ filePath }).add(parseGameItemClipboard(sampleEnglish, ctx));
+  let version = 'next';
+  let calls = 0;
+  const history = createGameItemHistory({
+    filePath, mappingVersion: () => version,
+    reparse(text) {
+      calls++;
+      if (version === 'bad') throw new Error('unavailable');
+      const parsed = parseGameItemClipboard(text, ctx);
+      parsed.item.importInfo.mappingVersion = version;
+      return parsed;
+    },
+  });
+  await history.list();
+  await history.list();
+  assert.equal(calls, 1);
+  version = 'bad';
+  const [row] = await history.list();
+  assert.equal(row.item.importInfo.mappingVersion, 'next');
+  assert.equal(row.item.id, old.item.id);
+  assert.match(row.warnings[0], /保留/);
 });
 
 test('game item history reparses older saved clipboard records without changing their history id', async () => {

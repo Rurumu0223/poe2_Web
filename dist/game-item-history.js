@@ -8,12 +8,17 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
   let timer = null;
   let entries = [];
   let captureMode = 'manual';
+  let hotkey = null;
+  let savingKey = false;
+  let recordingKey = false;
   let busy = false;
   let requestSeq = 0;
   let lastRenderSig = '';
 
   const copy = {
     tw: {
+      keyLabel: '快速辨識', keyEdit: '修改快捷鍵', keyReset: '恢復預設', keyOff: '停用', keyDisabled: '已停用',
+      keyPrompt: '按下新組合鍵 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、數字（保留 C）。僅在遊戲前景生效。辨識成功後移除本次裝備文字，還原先前純文字。剪貼簿含圖片、檔案或格式時跳過。',
       title: '遊戲裝備', subtitle: '把遊戲複製的裝備文字轉成可用的裝備快照。資料只保存在本機。',
       desktop: '桌面版會在背景監聽遊戲複製。遊戲中將游標移到裝備上按 Ctrl+C，高級複製可用 Ctrl+Alt+C。',
       manual: '瀏覽器版請先在遊戲中複製裝備，再點「從剪貼簿讀取」。',
@@ -29,7 +34,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
       rollTip: p => `當前 Roll 位置 ${p}%`,
       confirming: '確認清空全部裝備歷史？', clipboardError: '讀取剪貼簿失敗，請檢查瀏覽器權限。',
       rarity: { NORMAL: '普通', MAGIC: '魔法', RARE: '稀有', UNIQUE: '傳奇' },
-      flags: { fractured: '含破裂詞', corrupted: '已腐化', mirrored: '已複製', sanctified: '已聖化', unidentified: '未鑑定' },
+      flags: { fractured: '含破裂詞', corrupted: '已汙染', mirrored: '已複製', sanctified: '已聖化', unidentified: '未鑑定' },
       capture: '自動讀取已接通', manualStatus: '可用手動剪貼簿讀取', captured: '已讀取並保存遊戲裝備。',
       missingBase: '底材未能匹配，請保留原文並核對名稱。', actionsDisabled: '底材未匹配，暫不能跳轉。',
       craftUnsupported: '此底材暫不支援通貨製作，可使用市集搜尋。',
@@ -40,9 +45,11 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
         'Block Chance': '格擋率', Radius: '範圍', 'Limited to': '上限',
         'Charm Slots': '護符欄位', Requirements: '需求',
       },
-      reqWord: { level: '等級', str: '力量', dex: '敏捷', int: '智慧', augmented: '含詞綴' },
+      reqWord: { level: '等級', str: '力量', dex: '敏捷', int: '智慧', augmented: '含詞綴', unmet: '未達需求' },
     },
     cn: {
+      keyLabel: '快捷识别', keyEdit: '修改快捷键', keyReset: '恢复默认', keyOff: '停用', keyDisabled: '已停用',
+      keyPrompt: '按下新组合键 · Esc 取消', keyHint: '可用 F1–F11 或 Ctrl / Alt 加字母、数字（保留 C）。仅在游戏前台生效。识别成功后移除本次装备文本，恢复之前的纯文本。剪贴板含图片、文件或格式时跳过。',
       title: '游戏装备', subtitle: '把游戏复制的装备文本转成可用的装备快照。数据只保存在本机。',
       desktop: '桌面版会在后台监听游戏复制。在游戏中将鼠标移到装备上按 Ctrl+C，高级复制可用 Ctrl+Alt+C。',
       manual: '浏览器版请先在游戏中复制装备，再点“从剪贴板读取”。',
@@ -58,7 +65,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
       rollTip: p => `当前 Roll 位置 ${p}%`,
       confirming: '确认清空全部装备历史？', clipboardError: '读取剪贴板失败，请检查浏览器权限。',
       rarity: { NORMAL: '普通', MAGIC: '魔法', RARE: '稀有', UNIQUE: '传奇' },
-      flags: { fractured: '含破裂词', corrupted: '已腐化', mirrored: '已复制', sanctified: '已圣化', unidentified: '未鉴定' },
+      flags: { fractured: '含破裂词', corrupted: '已污染', mirrored: '已复制', sanctified: '已圣化', unidentified: '未鉴定' },
       capture: '自动读取已接通', manualStatus: '可用手动剪贴板读取', captured: '已读取并保存游戏装备。',
       missingBase: '底材未能匹配，请保留原文并核对名称。', actionsDisabled: '底材未匹配，暂不能跳转。',
       craftUnsupported: '此底材暂不支持通货制作，可使用市集搜索。',
@@ -69,9 +76,11 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
         'Block Chance': '格挡率', Radius: '范围', 'Limited to': '上限',
         'Charm Slots': '咒符槽位', Requirements: '需求',
       },
-      reqWord: { level: '等级', str: '力量', dex: '敏捷', int: '智慧', augmented: '含词缀' },
+      reqWord: { level: '等级', str: '力量', dex: '敏捷', int: '智慧', augmented: '含词缀', unmet: '未达需求' },
     },
     en: {
+      keyLabel: 'Quick capture', keyEdit: 'Change shortcut', keyReset: 'Reset', keyOff: 'Disable', keyDisabled: 'Disabled',
+      keyPrompt: 'Press shortcut · Esc to cancel', keyHint: 'Use F1–F11 or Ctrl / Alt with a letter or digit (except C). In-game only. Successful capture removes the item text and restores prior plain text. Skips images, files and formatted content.',
       title: 'Game Items', subtitle: 'Turn copied in-game item text into local item snapshots. Data stays on this device.',
       desktop: 'The desktop app listens for game copies in the background. Hover an item and press Ctrl+C, or Ctrl+Alt+C for advanced copy.',
       manual: 'In browser mode, copy an item in game, then choose Read Clipboard.',
@@ -92,7 +101,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
       missingBase: 'Base did not match. Keep the original text and review the name.', actionsDisabled: 'Cannot open tools until the base is matched.',
       craftUnsupported: 'Currency crafting is not yet supported for this base; use Search Trade instead.',
       prop: {},
-      reqWord: { level: 'Lv', str: 'Str', dex: 'Dex', int: 'Int', augmented: '' },
+      reqWord: { level: 'Lv', str: 'Str', dex: 'Dex', int: 'Int', augmented: '', unmet: 'unmet' },
     },
   };
 
@@ -126,6 +135,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     const words = t().reqWord;
     return String(rawValue ?? '')
       .replace(/\s*\(augmented\)\s*/gi, ' ')
+      .replace(/\(unmet\)/gi, '(' + words.unmet + ')')
       .replace(/\bLevel\b|等級|等级/gi, words.level)
       .replace(/\bStr(?:ength)?\b|力量/gi, words.str)
       .replace(/\bDex(?:terity)?\b|敏捷/gi, words.dex)
@@ -162,13 +172,17 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
 
     const top = make('div', 'game-item-mod-top');
     const badges = make('div', 'game-item-mod-badges');
-    if (row?.tierNote || row?.tier) {
-      const tierText = row.tierNote ?? `T${row.tier}`;
+    const copied = row?.clipboard;
+    if (copied?.raw) card.title = [copied.raw, ...copied.lines].join('\n');
+    if (copied?.tier || row?.tierNote || row?.tier) {
+      const tierText = copied?.tier ? 'T' + copied.tier : row.tierNote ?? 'T' + row.tier;
       const tb = make('span', 'affix-tier', tierText);
-      tb.dataset.tierTone = row.tier === 1 || row.tierNote ? 'top' : row.tier <= 3 ? 'high' : 'mid';
+      const tier = copied?.tier ?? row.tier;
+      tb.dataset.tierTone = tier === 1 || row.tierNote ? 'top' : tier <= 3 ? 'high' : 'mid';
       tb.title = ui.tierTip(tierText, row.tierCount, row.ilvlReq);
       badges.append(tb);
     }
+    if (copied?.name) badges.append(make('span', 'affix-tag', copied.name));
     if (Number.isFinite(row?.ilvlReq) && row.ilvlReq > 1) {
       badges.append(make('span', 'affix-level-pill', `L${row.ilvlReq}`));
     }
@@ -368,7 +382,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     const controls = make('div', 'game-item-card-actions');
     const trade = make('button', 'button', ui.toTrade);
     trade.type = 'button';
-    trade.disabled = !item?.baseName;
+    trade.disabled = !item?.baseName || item?.tradeable === false;
     trade.title = trade.disabled ? ui.actionsDisabled : '';
     trade.addEventListener('click', () => item && onTrade?.(item));
     const canCraft = Boolean(item?.baseName)
@@ -390,11 +404,70 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
   }
 
   function computeRenderSig() {
-    return `${lang()}|${captureMode}|${busy ? 1 : 0}|${entries.map(e => `${e.id}:${e.parserVersion ?? 0}:${e.capturedAt ?? ''}`).join(',')}`;
+    if (recordingKey) return lastRenderSig;
+    return JSON.stringify([lang(), captureMode, hotkey, busy, entries.map(e =>
+      [e.id, e.parserVersion, e.capturedAt, e.item?.importInfo?.mappingVersion, e.warnings])]);
+  }
+
+  async function saveKey(value) {
+    if (savingKey) return;
+    recordingKey = false;
+    savingKey = true;
+    ++requestSeq;
+    render({ force: true });
+    try {
+      const status = await api('/api/game-items/hotkey', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hotkey: value }),
+      });
+      hotkey = status.hotkey;
+    } catch (error) { onNotice?.(error.message); }
+    finally {
+      savingKey = false;
+      render({ force: true });
+    }
+  }
+
+  function renderShortcut(info, ui) {
+    const bar = make('div', 'game-item-shortcut');
+    bar.append(make('strong', '', ui.keyLabel), make('kbd', '', hotkey === 'off' ? ui.keyDisabled : hotkey));
+    function button(label, handler) {
+      const el = make('button', 'button', label);
+      el.type = 'button';
+      el.disabled = savingKey;
+      el.addEventListener('click', handler);
+      bar.append(el);
+      return el;
+    }
+    const edit = button(ui.keyEdit, () => {
+      recordingKey = true;
+      edit.textContent = ui.keyPrompt;
+      edit.focus?.();
+    });
+    const cancel = () => { recordingKey = false; edit.textContent = ui.keyEdit; };
+    edit.addEventListener('blur', cancel);
+    edit.addEventListener('keydown', event => {
+      if (!recordingKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape' || event.key === 'Tab') return cancel();
+      if (event.repeat || ['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
+      const code = event.code.replace(/^(Key|Digit)/, '');
+      if (event.metaKey || event.shiftKey || !(/^F(?:[1-9]|10|11)$/.test(code)
+        || ((event.ctrlKey || event.altKey) && /^[A-BD-Z0-9]$/.test(code)))) {
+        onNotice?.(ui.keyHint);
+        return;
+      }
+      return saveKey((event.ctrlKey ? 'Ctrl+' : '') + (event.altKey ? 'Alt+' : '') + code);
+    });
+    if (hotkey !== 'Ctrl+Alt+F9') button(ui.keyReset, () => saveKey('Ctrl+Alt+F9'));
+    if (hotkey !== 'off') button(ui.keyOff, () => saveKey('off'));
+    info.append(bar, make('small', 'game-item-shortcut-hint', ui.keyHint));
   }
 
   function render({ force = false } = {}) {
     if (!root) return;
+    if (force) recordingKey = false;
     const sig = computeRenderSig();
     if (!force && sig === lastRenderSig) return;
     lastRenderSig = sig;
@@ -422,6 +495,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     const info = make('div', 'panel game-item-capture-info');
     info.append(make('p', '', captureMode === 'desktop' ? ui.desktop : ui.manual));
     info.append(make('small', 'game-item-capture-status', captureMode === 'desktop' ? ui.capture : ui.manualStatus));
+    if (captureMode === 'desktop' && hotkey) renderShortcut(info, ui);
     const listHead = make('div', 'game-item-history-heading');
     listHead.append(make('h2', '', ui.status(entries.length)));
     const list = make('div', 'game-item-history-list');
@@ -435,6 +509,7 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
   }
 
   async function loadHistory({ quiet = false } = {}) {
+    if (savingKey) return;
     const seq = ++requestSeq;
     try {
       const [history, status] = await Promise.all([
@@ -444,7 +519,9 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
       if (seq !== requestSeq) return;
       entries = Array.isArray(history.items) ? history.items : [];
       captureMode = status?.nativeCapture ? 'desktop' : 'manual';
-      render({ force: !quiet });
+      const changed = hotkey !== (status?.hotkey ?? null);
+      hotkey = status?.hotkey ?? null;
+      render({ force: !quiet || changed });
     } catch (error) {
       if (!quiet && seq === requestSeq) onNotice?.(error.message || '读取游戏装备历史失败。');
     }

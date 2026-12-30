@@ -4,16 +4,28 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Child;
 use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, SetLastError, HWND};
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+    GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 };
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+    GetWindowThreadProcessId, PeekMessageW, HWND_MESSAGE, MSG, PM_REMOVE, WM_HOTKEY,
+};
 use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -51,7 +63,13 @@ pub fn clipboard_text() -> io::Result<Option<String>> {
     if unsafe { OpenClipboard(null_mut()) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let result = unsafe {
+    let result = unsafe { read_open_text() };
+    unsafe { CloseClipboard() };
+    result
+}
+
+unsafe fn read_open_text() -> io::Result<Option<String>> {
+    unsafe {
         let data = GetClipboardData(CF_UNICODETEXT);
         if data.is_null() {
             Ok(None)
@@ -61,27 +79,515 @@ pub fn clipboard_text() -> io::Result<Option<String>> {
                 Err(io::Error::last_os_error())
             } else {
                 let units = pointer.cast::<u16>();
-                let mut length = 0usize;
-                while length <= 64_000 && *units.add(length) != 0 {
-                    length += 1;
-                }
-                let text = if length > 64_000 {
-                    Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "剪贴板文本超过装备复制长度限制",
-                    ))
-                } else {
-                    Ok(Some(String::from_utf16_lossy(std::slice::from_raw_parts(
-                        units, length,
-                    ))))
-                };
+                let slice = std::slice::from_raw_parts(units, (GlobalSize(data) / 2).min(64_001));
+                let text = slice
+                    .iter()
+                    .position(|v| *v == 0)
+                    .and_then(|n| String::from_utf16(&slice[..n]).ok())
+                    .map(Some)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "剪贴板文本无效或过长")
+                    });
                 GlobalUnlock(data);
                 text
             }
         }
+    }
+}
+
+fn window_pid(window: HWND) -> u32 {
+    let mut pid = 0;
+    if !window.is_null() {
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    }
+    pid
+}
+
+fn poe_executable(path: &str) -> bool {
+    let file = path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        file.as_str(),
+        "pathofexile.exe"
+            | "pathofexile_x64.exe"
+            | "pathofexilesteam.exe"
+            | "pathofexilesteam_x64.exe"
+            | "pathofexilekg.exe"
+            | "pathofexilekg_x64.exe"
+            | "pathofexile2.exe"
+            | "pathofexile2_x64.exe"
+            | "pathofexile2steam.exe"
+            | "pathofexile2steam_x64.exe"
+    )
+}
+
+fn foreground_game() -> Option<u32> {
+    unsafe {
+        let pid = window_pid(GetForegroundWindow());
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let _guard = OwnedHandle::from_raw_handle(handle);
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        if QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len) == 0 {
+            return None;
+        }
+        poe_executable(&String::from_utf16_lossy(&path[..len as usize])).then_some(pid)
+    }
+}
+
+fn plain_format(format: u32) -> bool {
+    matches!(format, 1 | 7 | CF_UNICODETEXT | 16) // TEXT, OEMTEXT, UNICODETEXT, LOCALE
+}
+
+// Only back up empty/plain text clipboards. Never flatten rich contents or
+// private formats (including clipboard manager and password manager flags).
+unsafe fn plain_clipboard() -> Option<Option<String>> {
+    let mut format = 0;
+    let mut any = false;
+    loop {
+        unsafe {
+            SetLastError(0);
+            format = EnumClipboardFormats(format);
+        }
+        if format == 0 {
+            if unsafe { GetLastError() } != 0 {
+                return None;
+            }
+            break;
+        }
+        if !plain_format(format) {
+            return None;
+        }
+        any = true;
+    }
+    if !any {
+        return Some(None);
+    }
+    unsafe { read_open_text() }.ok().flatten().map(Some)
+}
+
+pub struct ItemHotkey {
+    runtime: bool,
+    registered: bool,
+    binding: Option<(u32, u32)>,
+    game: Option<u32>,
+    owner: HWND,
+}
+
+pub struct CopyRequest {
+    pub before: u32,
+    started: i64,
+    game: u32,
+    previous: Option<String>,
+    history: Option<Vec<::windows::core::HSTRING>>,
+}
+
+fn history_ticks() -> i64 {
+    // WinRT DateTime uses 100 ns ticks since 1601-01-01.
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    116_444_736_000_000_000 + (elapsed.as_nanos() / 100) as i64
+}
+
+use ::windows::ApplicationModel::DataTransfer::{
+    Clipboard, ClipboardHistoryItem, ClipboardHistoryItemsResultStatus,
+};
+use ::windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+
+// Win+V is independent of the current clipboard. Only collect opaque IDs
+// before the copy. Never read the contents of older history entries.
+fn previous_ids() -> Option<Vec<::windows::core::HSTRING>> {
+    if !Clipboard::IsHistoryEnabled().ok()? {
+        return None;
+    }
+    let result = Clipboard::GetHistoryItemsAsync().ok()?.join().ok()?;
+    if result.Status().ok()? != ClipboardHistoryItemsResultStatus::Success {
+        return None;
+    }
+    let items = result.Items().ok()?;
+    (0..items.Size().ok()?)
+        .map(|i| items.GetAt(i).ok()?.Id().ok())
+        .collect()
+}
+
+fn new_history_item(
+    request: &CopyRequest,
+    sequence: u32,
+    text: &str,
+) -> Option<ClipboardHistoryItem> {
+    let before = request.history.as_ref()?;
+    for delay in [0, 40, 80] {
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        if clipboard_sequence() != sequence {
+            return None;
+        }
+        let result = Clipboard::GetHistoryItemsAsync().ok()?.join().ok()?;
+        if result.Status().ok()? != ClipboardHistoryItemsResultStatus::Success {
+            return None;
+        }
+        let items = result.Items().ok()?;
+        if items.Size().ok()? == 0 {
+            continue;
+        }
+        let latest = items.GetAt(0).ok()?;
+        if !recent_item(
+            before,
+            &latest.Id().ok()?,
+            request.started,
+            latest.Timestamp().ok()?.UniversalTime,
+        ) {
+            continue;
+        }
+        let value = latest.Content().ok()?.GetTextAsync().ok()?.join().ok()?;
+        return (value == text && clipboard_sequence() == sequence).then_some(latest);
+    }
+    None
+}
+
+fn recent_item(
+    before: &[::windows::core::HSTRING],
+    id: &::windows::core::HSTRING,
+    started: i64,
+    timestamp: i64,
+) -> bool {
+    !id.is_empty() && !before.contains(id) && timestamp >= started
+}
+
+fn current_binding(binding: Option<(u32, u32)>, message: isize) -> bool {
+    let bits = message as u32;
+    binding.is_some_and(|(mods, key)| {
+        key == bits >> 16 && (mods & !MOD_NOREPEAT) == (bits & 0xffff & !MOD_NOREPEAT)
+    })
+}
+
+fn parse_binding(value: &str) -> Option<(u32, u32)> {
+    let mut mods = 0;
+    let key = if let Some(rest) = value.strip_prefix("Ctrl+") {
+        mods |= MOD_CONTROL;
+        rest
+    } else {
+        value
     };
-    unsafe { CloseClipboard() };
-    result
+    let key = if let Some(rest) = key.strip_prefix("Alt+") {
+        mods |= MOD_ALT;
+        rest
+    } else {
+        key
+    };
+    let vk = match key.as_bytes() {
+        [k @ (b'A'..=b'B' | b'D'..=b'Z' | b'0'..=b'9')] if mods != 0 => *k as u32,
+        _ => {
+            let number = key.strip_prefix('F')?.parse::<u32>().ok()?;
+            if !(1..=11).contains(&number) {
+                return None;
+            }
+            VK_F1 as u32 + number - 1
+        }
+    };
+    Some((mods | MOD_NOREPEAT, vk))
+}
+
+fn copy_keys(ctrl: bool, alt: bool) -> Vec<INPUT> {
+    let mut keys = Vec::with_capacity(6);
+    let mut push = |key, up| {
+        let mut input = INPUT::default();
+        input.r#type = INPUT_KEYBOARD;
+        input.Anonymous.ki = KEYBDINPUT {
+            wVk: key,
+            dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+            ..Default::default()
+        };
+        keys.push(input);
+    };
+    if !ctrl {
+        push(VK_CONTROL, false);
+    }
+    if !alt {
+        push(VK_MENU, false);
+    }
+    push(VK_C, false);
+    push(VK_C, true);
+    if !alt {
+        push(VK_MENU, true);
+    }
+    if !ctrl {
+        push(VK_CONTROL, true);
+    }
+    keys
+}
+
+impl ItemHotkey {
+    pub fn new() -> Self {
+        // A message-only window is required to become the clipboard owner
+        // when restoring text. It is never displayed or given focus.
+        let owner = unsafe {
+            CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        Self {
+            runtime: unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok(),
+            registered: false,
+            binding: None,
+            game: None,
+            owner,
+        }
+    }
+
+    pub fn refresh(&mut self, ready: bool, path: &std::path::Path) {
+        self.game = if ready && !self.owner.is_null() {
+            foreground_game()
+        } else {
+            None
+        };
+        let binding = self.game.and_then(|_| match std::fs::read_to_string(path) {
+            Ok(value) => parse_binding(&value),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => parse_binding("Ctrl+Alt+F9"),
+            _ => None,
+        });
+        if binding != self.binding && self.registered {
+            unsafe {
+                UnregisterHotKey(null_mut(), 1);
+            }
+            self.registered = false;
+        }
+        self.binding = binding;
+        if let Some((modifiers, vk)) = binding {
+            if !self.registered {
+                self.registered = unsafe { RegisterHotKey(null_mut(), 1, modifiers, vk) } != 0;
+            }
+        }
+    }
+
+    pub fn poll(&self) -> Option<CopyRequest> {
+        let mut msg = MSG::default();
+        let mut pressed = false;
+        unsafe {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_HOTKEY && msg.wParam == 1 {
+                    pressed |= current_binding(self.binding, msg.lParam);
+                } else {
+                    DispatchMessageW(&msg);
+                }
+            }
+            if !pressed || !self.registered {
+                return None;
+            }
+            let game = self.game?;
+            let history = if self.runtime { previous_ids() } else { None };
+            if foreground_game() != Some(game) || OpenClipboard(self.owner) == 0 {
+                return None;
+            }
+            let previous = plain_clipboard();
+            let before = clipboard_sequence();
+            CloseClipboard();
+            let previous = previous?;
+            if GetAsyncKeyState(VK_C as i32) < 0
+                || GetAsyncKeyState(VK_SHIFT as i32) < 0
+                || window_pid(GetForegroundWindow()) != game
+                || clipboard_sequence() != before
+            {
+                return None;
+            }
+            let tap = copy_keys(
+                GetAsyncKeyState(VK_CONTROL as i32) < 0,
+                GetAsyncKeyState(VK_MENU as i32) < 0,
+            );
+            let started = history_ticks();
+            if SendInput(tap.len() as u32, tap.as_ptr(), size_of::<INPUT>() as i32)
+                != tap.len() as u32
+            {
+                return None;
+            }
+            Some(CopyRequest {
+                before,
+                started,
+                game,
+                previous,
+                history,
+            })
+        }
+    }
+
+    pub fn complete(&self, request: &CopyRequest, sequence: u32, text: &str) -> Option<u32> {
+        if same_copy(
+            request,
+            sequence,
+            clipboard_sequence(),
+            window_pid(unsafe { GetClipboardOwner() }),
+        ) {
+            let history = new_history_item(request, sequence, text);
+            for _ in 0..4 {
+                if clipboard_sequence() != sequence {
+                    break;
+                }
+                if let Some(restored) = self.restore(request, sequence, text) {
+                    if let Some(item) = history {
+                        let _ = Clipboard::DeleteItemFromHistory(&item);
+                    }
+                    return Some(restored);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+        }
+        None
+    }
+
+    // Compare and restore under one clipboard lock. No network or parsing
+    // occurs while holding the lock. A later copy always wins.
+    fn restore(&self, request: &CopyRequest, sequence: u32, text: &str) -> Option<u32> {
+        unsafe {
+            if OpenClipboard(self.owner) == 0 {
+                return None;
+            }
+            let result = (|| {
+                if !same_copy(
+                    request,
+                    sequence,
+                    clipboard_sequence(),
+                    window_pid(GetClipboardOwner()),
+                ) || plain_clipboard()?? != text
+                {
+                    return None;
+                }
+                if let Some(previous) = &request.previous {
+                    let data = wide(previous);
+                    let handle = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+                    if handle.is_null() {
+                        return None;
+                    }
+                    let pointer = GlobalLock(handle);
+                    if pointer.is_null() {
+                        GlobalFree(handle);
+                        return None;
+                    }
+                    std::ptr::copy_nonoverlapping(data.as_ptr(), pointer.cast::<u16>(), data.len());
+                    GlobalUnlock(handle);
+                    if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+                        GlobalFree(handle);
+                        return None;
+                    }
+                } else if EmptyClipboard() == 0 {
+                    return None;
+                }
+                Some(clipboard_sequence())
+            })();
+            CloseClipboard();
+            result
+        }
+    }
+}
+
+fn same_copy(request: &CopyRequest, captured: u32, current: u32, owner: u32) -> bool {
+    captured != request.before && captured == current && owner == request.game
+}
+
+impl Drop for ItemHotkey {
+    fn drop(&mut self) {
+        self.refresh(false, std::path::Path::new(""));
+        if self.runtime {
+            unsafe {
+                RoUninitialize();
+            }
+        }
+        if !self.owner.is_null() {
+            unsafe {
+                DestroyWindow(self.owner);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod item_hotkey_tests {
+    use super::*;
+    #[test]
+    fn stale_shortcut_and_preexisting_history_are_ignored() {
+        let old = ((VK_F9 as u32) << 16 | MOD_CONTROL | MOD_ALT) as isize;
+        assert!(current_binding(parse_binding("Ctrl+Alt+F9"), old));
+        assert!(!current_binding(parse_binding("F9"), old));
+        assert!(!current_binding(parse_binding("Ctrl+D"), old));
+        assert!(!current_binding(parse_binding("off"), old));
+        let ids = [::windows::core::HSTRING::from("old")];
+        let new = ::windows::core::HSTRING::from("new");
+        assert!(!recent_item(&ids, &ids[0], 15, 20));
+        assert!(!recent_item(&ids, &new, 15, 10));
+        assert!(recent_item(&ids, &new, 15, 20));
+    }
+    #[test]
+    fn configurable_keys_preserve_physical_modifiers() {
+        assert_eq!(
+            parse_binding("Ctrl+Alt+F9"),
+            Some((MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9 as u32))
+        );
+        assert_eq!(parse_binding("F6"), Some((MOD_NOREPEAT, VK_F6 as u32)));
+        assert_eq!(
+            parse_binding("Ctrl+D"),
+            Some((MOD_CONTROL | MOD_NOREPEAT, VK_D as u32))
+        );
+        for value in ["off", "C", "Ctrl+C", "Ctrl+Alt+C", "F12", "Q"] {
+            assert!(parse_binding(value).is_none());
+        }
+        for (ctrl, alt, count) in [
+            (true, true, 2),
+            (true, false, 4),
+            (false, true, 4),
+            (false, false, 6),
+        ] {
+            let keys = copy_keys(ctrl, alt);
+            assert_eq!(keys.len(), count);
+            for i in 0..count / 2 {
+                unsafe {
+                    assert_eq!(
+                        keys[i].Anonymous.ki.wVk,
+                        keys[count - i - 1].Anonymous.ki.wVk
+                    );
+                    assert_eq!(keys[count - i - 1].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
+                }
+            }
+        }
+    }
+    #[test]
+    fn cleanup_only_for_new_unchanged_game_copy() {
+        let request = CopyRequest {
+            before: 10,
+            started: 0,
+            game: 123,
+            previous: None,
+            history: None,
+        };
+        assert!(same_copy(&request, 11, 11, 123));
+        assert!(!same_copy(&request, 10, 10, 123));
+        assert!(!same_copy(&request, 11, 12, 123));
+        assert!(!same_copy(&request, 11, 11, 124));
+    }
+    #[test]
+    fn only_plain_formats_and_game_executables() {
+        assert!(poe_executable(r"C:\Games\PathOfExileSteam.exe"));
+        assert!(!poe_executable("PathOfExileLauncher.exe"));
+        assert!(plain_format(CF_UNICODETEXT));
+        for format in [2, 8, 15, 0xc000] {
+            assert!(!plain_format(format));
+        }
+    }
 }
 
 pub struct Job(OwnedHandle);

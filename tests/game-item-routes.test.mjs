@@ -62,6 +62,7 @@ test('game item HTTP routes import, persist, guard native capture and delete his
       POE2_SKIP_APP_OVERLAY: '1',
       POE2_DESKTOP_HOST: '1',
       POE2_NATIVE_CAPTURE: '1',
+      POE2_ITEM_HOTKEY: 'Ctrl+Alt+F9',
       POE2_SHUTDOWN_TOKEN: token,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -82,6 +83,17 @@ test('game item HTTP routes import, persist, guard native capture and delete his
 
   const status = await fetch(`${origin}/api/game-items/status`).then(response => response.json());
   assert.equal(status.nativeCapture, true);
+  assert.equal(status.hotkey, 'Ctrl+Alt+F9');
+  const setKey = hotkey => fetch(origin + '/api/game-items/hotkey', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hotkey }),
+  });
+  for (const key of ['F6', 'Ctrl+D', 'Alt+7', 'off', 'Ctrl+Alt+F9']) {
+    assert.equal((await setKey(key)).status, 200);
+    assert.equal((await (await fetch(origin + '/api/game-items/status')).json()).hotkey, key);
+  }
+  for (const key of ['F12', 'Q', 'Ctrl+C', 'Ctrl+Alt+C', 'Ctrl+Alt+Delete', null]) {
+    assert.equal((await setKey(key)).status, 400);
+  }
 
   const manualResponse = await fetch(`${origin}/api/game-items/import`, {
     method: 'POST',

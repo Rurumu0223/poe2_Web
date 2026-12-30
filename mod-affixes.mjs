@@ -826,7 +826,7 @@ function pickBestCandidate(candidates, texts, itemLevel, allowOutOfRange = false
 function findModMatch(compiledClass, texts, rawTags, itemLevel, templates = texts) {
   if (!compiledClass) return null;
   const taggedPool = rawTags.find(tag => tag === 'essence' || tag === 'perfect_essence');
-  const marked = rawTags.find(tag => ['breach_minion', 'breach_caster', 'breach_otherworldly', 'liquid', 'corruption_upgrade', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother'].includes(tag));
+  const marked = rawTags.find(tag => ['bloodmarked', 'breach_minion', 'breach_caster', 'breach_otherworldly', 'liquid', 'corruption_upgrade', 'destruction', 'chronomancy', 'marksman', 'decay', 'soul', 'berserking', 'rotmother'].includes(tag));
   const side = rawTags.find(tag => tag === 'prefix' || tag === 'suffix');
   const order = taggedPool === 'essence' ? ['essence', 'perfect_essence'] : taggedPool ? [taggedPool]
     : marked ? [marked]
@@ -886,6 +886,12 @@ function matchExplicit(compiled, list, itemLevel) {
   const first = list[0];
   const flags = first.tags.join('|');
   const match = entries => findModMatch(compiled, entries.map(e => e.text), first.tags, itemLevel, entries.map(e => e.template));
+  if (first.evidence?.raw) {
+    // One advanced header owns all of its effects, including untranslated lines.
+    const entries = list.filter(e => e.evidence === first.evidence);
+    return { indices: entries.map((_, i) => i), match: match(entries) };
+  }
+  if (first.evidence) list = list.filter(e => !e.evidence?.raw && e.evidence?.boundary === first.evidence.boundary);
   const options = new Map();
   for (const row of compiled?.hybrids.get(templateKey(first.template)) ?? []) {
     const indices = [0];
@@ -1465,12 +1471,12 @@ function loadTradeReverseIndex({ rootDir, dataDir = rootDir }) {
   return index;
 }
 
-export function translateTradeStatReverse({ rootDir, dataDir = rootDir } = {}, line, domains = ['explicit'], { uniqueRecord = null } = {}) {
+export function translateTradeStatReverse({ rootDir, dataDir = rootDir } = {}, line, domains = ['explicit'], { uniqueRecord = null, requireMatch = false } = {}) {
   const measured = revMeasureLine(line);
   if (!measured.clean) return null;
   // Preserve already-English lines verbatim (stripping only Ctrl+Alt+C tooltip roll bounds),
   // preventing sign flips on negative ranges or placeholder corruption on fixed constants.
-  if (!measured.isCjk) {
+  if (!measured.isCjk && !requireMatch) {
     const stripped = measured.clean.replace(REV_ACTUAL_RE, '$1');
     return /#/.test(stripped) ? null : stripped;
   }
@@ -1590,9 +1596,13 @@ export function translateClipboardSpecialLine({ rootDir, dataDir = rootDir } = {
   return null;
 }
 
-export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir, bonded = false }, item) {
+export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, engineDir, bonded = false, clipboard }, item) {
   const tradeCtx = { rootDir, dataDir };
-  const raw = parseRawItem(item, engineDir);
+  const effect = ({ raw, evidence }) => ({ raw, evidence, ...stripTags(raw, engineDir) });
+  const raw = clipboard ? {
+    properties: item.properties, runes: item.runes, itemLevel: item.itemLevel, sanctified: item.sanctified,
+    implicitEntries: clipboard.implicits.map(effect), explicitEntries: clipboard.explicits.map(effect),
+  } : parseRawItem(item, engineDir);
   const db = loadDatabase(rootDir, installRoot, dataDir);
   const slug = resolveSlug(db, item, raw.properties);
   const parsed = resolveItemEffects(raw, { db, slug, type: item.type, installRoot, bonded });
@@ -1647,13 +1657,14 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         }
       }
     }
+    if (imp.evidence) record.clipboard = imp.evidence;
     groups.implicits.push(record);
   }
   translateSocketLines(groups.implicits, { rootDir, dataDir }, db.rawClasses[slug]);
 
   if (isUnique) {
     for (const exp of parsed.explicitEntries) {
-      groups.others.push(formatModRecord({
+      const record = formatModRecord({
         texts: [exp.text],
         rawTags: exp.tags,
         match: null,
@@ -1666,7 +1677,9 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         fallbackUrls: dbUrls,
         engineDir,
         installRoot,
-      }));
+      });
+      if (exp.evidence) record.clipboard = { ...exp.evidence };
+      groups.others.push(record);
     }
     translateUniqueSentences(groups.implicits, true);
     translateUniqueSentences(groups.others);
@@ -1695,6 +1708,14 @@ export function enrichItemAffixes({ rootDir, dataDir = rootDir, installRoot, eng
         engineDir,
         installRoot,
       });
+      if (slice[0].evidence) {
+        const evidence = slice[0].evidence;
+        record.clipboard = { ...evidence,
+          end: slice.at(-1).evidence.end,
+          lines: evidence.raw ? evidence.lines : slice.flatMap(e => e.evidence.lines),
+          mapping: !match ? 'unmapped' : match.ambiguousPosition || match.inferredSide ? 'ambiguous' : 'matched',
+        };
+      }
       if (record.affixType === 'prefix') groups.prefixes.push(record);
       else if (record.affixType === 'suffix') groups.suffixes.push(record);
       else groups.others.push(record);
@@ -1999,6 +2020,7 @@ export function enumerateClassAffixes({ rootDir, dataDir = rootDir, installRoot 
   pools = ['normal'],
   itemLevel = null,
   includeSynthetic = false,
+  includeTradeLinks = true,
 } = {}) {
   const db = loadDatabase(rootDir, installRoot, dataDir);
   if (!db || !slug || !db.rawClasses?.[slug]) {
@@ -2015,7 +2037,7 @@ export function enumerateClassAffixes({ rootDir, dataDir = rootDir, installRoot 
   }
 
   const compiled = getCompiledClass(db, slug);
-  const verifiedLinks = getVerifiedFourDomainLinks({ baseRoot: rootDir, dataDir });
+  const verifiedLinks = includeTradeLinks ? getVerifiedFourDomainLinks({ baseRoot: rootDir, dataDir }) : null;
   const maxIlvl = (itemLevel !== null && itemLevel !== undefined && Number.isFinite(Number(itemLevel)))
     ? Number(itemLevel)
     : null;

@@ -2920,6 +2920,10 @@ body.is-upgrade-planning .shell { width: min(1520px, calc(100% - 36px)); }
 .game-item-capture-info { padding: 11px 14px; margin-bottom: 14px; border-color: #38524d; background: linear-gradient(110deg, #182823, #171d21 65%); }
 .game-item-capture-info p { margin: 0 0 4px; font-size: .84rem; }
 .game-item-capture-info small { color: var(--accent); font-size: .74rem; }
+.game-item-shortcut { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid #38524d; margin: 10px 0 6px; padding-top: 10px; font-size: .84rem; }
+.game-item-shortcut kbd { padding: 5px 9px; margin-right: 6px; background: #10191a; color: #f4d69b; border: 1px solid #6b5b3f; border-radius: 5px; }
+.game-item-shortcut .button { padding: 5px 10px; font-size: .8rem; }
+.game-item-capture-info .game-item-shortcut-hint { color: #b9c8c6; }
 .game-item-history-heading { margin: 16px 0 10px; color: var(--muted); font-size: .82rem; }
 .game-item-history-heading h2 { margin: 0; font-size: .9rem; }
 .game-item-history-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(324px, 372px)); align-items: start; gap: 14px; }

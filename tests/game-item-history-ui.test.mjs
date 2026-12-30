@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setupGameItemHistory } from '../dist/game-item-history.js';
+import { fileURLToPath } from 'node:url';
+import { parseGameItemClipboard } from '../game-item-import.mjs';
 
 class FakeElement {
   constructor(tag, className = '', text = '') {
@@ -43,6 +45,83 @@ const findAll = (node, predicate, out = []) => {
   for (const child of node.children) findAll(child, predicate, out);
   return out;
 };
+
+test('quick capture shortcut records valid keys and supports cancel, disable and reset', async () => {
+  const page = new FakeElement('section');
+  const changes = [];
+  setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : null,
+    make: (tag, classes, text) => new FakeElement(tag, classes, text),
+    getLang: () => 'cn',
+    api: async (path, opts) => {
+      if (path.endsWith('/history')) return { items: [] };
+      if (opts) changes.push(JSON.parse(opts.body).hotkey);
+      return { nativeCapture: true, hotkey: changes.at(-1) ?? 'Ctrl+Alt+F9' };
+    },
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const button = label => find(page, node => node.textContent === label);
+  const edit = button('修改快捷键');
+  const press = (key, code) => edit.listeners.get('keydown')({ ctrlKey: true, key, code, preventDefault() {}, stopPropagation() {} });
+  edit.dispatch('click');
+  await press('c', 'KeyC');
+  await press('Escape', 'Escape');
+  assert.deepEqual(changes, []);
+  edit.dispatch('click');
+  await press('d', 'KeyD');
+  assert.ok(button('Ctrl+D'));
+  await button('停用').dispatch('click');
+  assert.ok(button('已停用'));
+  await button('恢复默认').dispatch('click');
+  assert.deepEqual(changes, ['Ctrl+D', 'off', 'Ctrl+Alt+F9']);
+});
+
+test('unique card shows defences, corruption and one wrapped aura with its range, keeping flavour only in the original', async () => {
+  const page = new FakeElement('section');
+  const record = parseGameItemClipboard(`稀有度: 傳奇
+殞落之形
+分層鎖甲
+--------
+護甲值: 596 (augmented)
+閃避值: 539 (augmented)
+--------
+需求: 等級 54, 48 (unmet) 力量, 48 (unmet) 敏捷
+--------
+物品等級: 81
+--------
+{ 傳奇詞綴 — 攻擊,光環 }
+你存在範圍內的友方獲得等同於
+你主手武器傷害14(10-15)%的附加攻擊傷害
+--------
+「測試故事」
+--------
+已汙染`, { baseRoot: fileURLToPath(new URL('..', import.meta.url)) });
+  let lang = 'tw';
+  const controller = setupGameItemHistory({
+    $: id => id === 'game-items-page' ? page : null,
+    make: (tag, classes, text) => new FakeElement(tag, classes, text),
+    api: async path => path.endsWith('/history') ? { items: [record] } : { nativeCapture: true },
+    getLang: () => lang,
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const byClass = cls => findAll(page, el => el.classList.contains(cls)).map(el => el.textContent);
+  assert.deepEqual(byClass('game-item-mod-group-title'), ['傳奇詞綴 (1)']);
+  assert.deepEqual(byClass('is-corrupted'), ['已汙染']);
+  assert.ok(byClass('game-item-spec').includes('護甲 596'));
+  assert.ok(byClass('game-item-spec').includes('閃避 539'));
+  assert.ok(byClass('game-item-spec').some(text => text.includes('48 (未達需求) 力量')));
+  assert.deepEqual(byClass('game-item-mod-range'), ['(10–15)']);
+  assert.match(byClass('game-item-mod-text')[0], /主手武器傷害14%/);
+  assert.match(find(page, el => el.tagName === 'pre').textContent, /測試故事/);
+  lang = 'cn';
+  controller.rerenderLang();
+  assert.deepEqual(byClass('is-corrupted'), ['已污染']);
+  assert.match(byClass('game-item-mod-text')[0], /主手武器伤害14%/);
+  lang = 'en';
+  controller.rerenderLang();
+  assert.deepEqual(byClass('is-corrupted'), ['Corrupted']);
+  assert.match(byClass('game-item-mod-text')[0], /14% of your main hand Weapon/);
+});
 
 test('history item cards open the existing trade and crafting flows with the parsed snapshot', async () => {
   const page = new FakeElement('section');

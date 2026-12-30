@@ -42,7 +42,7 @@ import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
 import { assessCampaignRewards, campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
 import { cmpSemver } from './semver.mjs';
 import { createGameItemHistory } from './game-item-history.mjs';
-import { parseGameItemClipboard } from './game-item-import.mjs';
+import { gameItemMappingVersion, parseGameItemClipboard } from './game-item-import.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -145,6 +145,14 @@ const origin = 'http://127.0.0.1:' + port;
 const stateFile = join(dataRoot, '.server-state-' + port + '.json');
 const shutdownToken = process.env.POE2_SHUTDOWN_TOKEN?.trim() || randomBytes(16).toString('hex');
 const nativeCaptureEnabled = isDesktopHost && process.env.POE2_NATIVE_CAPTURE === '1';
+const itemHotkeyEnabled = nativeCaptureEnabled && process.env.POE2_ITEM_HOTKEY === 'Ctrl+Alt+F9';
+const itemHotkeyFile = join(dataRoot, '.game-item-hotkey');
+const validItemKey = /^(?:off|(?:Ctrl\+)?(?:Alt\+)?F(?:[1-9]|10|11)|(?:Ctrl\+(?:Alt\+)?|Alt\+)[A-BD-Z0-9])$/;
+async function itemCaptureStatus() {
+  if (!itemHotkeyEnabled) return { nativeCapture: nativeCaptureEnabled };
+  const value = await readFile(itemHotkeyFile, 'utf8').catch(error => error.code === 'ENOENT' ? 'Ctrl+Alt+F9' : 'off');
+  return { nativeCapture: true, hotkey: validItemKey.test(value) ? value : 'off' };
+}
 const desktopHost = isDesktopHost && !delegatedToOverlay ? inspectDesktop(baseRoot) : Promise.resolve(null);
 desktopHost.then(desktop => {
   if (desktop?.mode === 'installed') {
@@ -153,7 +161,8 @@ desktopHost.then(desktop => {
 });
 const gameItemHistory = createGameItemHistory({
   filePath: join(dataRoot, '.game-item-history.json'),
-  reparse: text => parseGameItemClipboard(text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir }),
+  mappingVersion: () => gameItemMappingVersion({ baseRoot, dataDir: dataRoot }),
+  reparse: (text, source) => parseGameItemClipboard(text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir, manual: source === 'manual' }),
 });
 const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
   .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
@@ -871,7 +880,16 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await status());
     }
     if (request.method === 'GET' && url.pathname === '/api/game-items/status') {
-      return sendJson(response, 200, { nativeCapture: nativeCaptureEnabled });
+      return sendJson(response, 200, await itemCaptureStatus());
+    }
+    if (request.method === 'POST' && url.pathname === '/api/game-items/hotkey') {
+      if (!itemHotkeyEnabled) throw new HttpError(409, '需要支持快捷键的新版桌面端。');
+      const { hotkey } = await readRequest(request);
+      if (typeof hotkey !== 'string' || !validItemKey.test(hotkey)) throw new HttpError(400, '不支持此快捷键。');
+      const tmp = itemHotkeyFile + '.' + randomBytes(6).toString('hex') + '.tmp';
+      await writeFile(tmp, hotkey, { flag: 'wx' });
+      await rename(tmp, itemHotkeyFile);
+      return sendJson(response, 200, { nativeCapture: true, hotkey });
     }
     if (request.method === 'GET' && url.pathname === '/api/game-items/history') {
       return sendJson(response, 200, { items: await gameItemHistory.list() });
@@ -888,7 +906,7 @@ const server = createServer(async (request, response) => {
     if (request.method === 'POST' && url.pathname === '/api/game-items/import') {
       const input = await readRequest(request);
       if (typeof input?.text !== 'string') throw new HttpError(400, '请提供游戏复制的装备文本。');
-      const parsed = parseGameItemClipboard(input.text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir });
+      const parsed = parseGameItemClipboard(input.text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir, manual: true });
       const record = await gameItemHistory.add({ ...parsed, source: 'manual' });
       return sendJson(response, 201, record);
     }

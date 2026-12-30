@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import { l10nFileCandidates } from './l10n-store.mjs';
 import {
+  computeRollPct,
   enrichItemAffixes,
   enumerateClassAffixes,
   fillLocalizedTemplate,
@@ -11,8 +15,16 @@ import {
 import { listTradeUniques, queryTradeBases } from './trade-search.mjs';
 import { craftCatalog } from './craft-catalog.mjs';
 import { foldSearchText } from './search-fold.mjs';
+import { loadTradeRules } from './trade-rules.mjs';
 
-export const GAME_ITEM_PARSER_VERSION = 8;
+export const GAME_ITEM_PARSER_VERSION = 10;
+
+export function gameItemMappingVersion({ baseRoot, dataDir = baseRoot }) {
+  const stamp = path => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  const manifest = l10nFileCandidates(baseRoot, dataDir, 'l10n-manifest.json')
+    .map(([path, source]) => ({ source, time: stamp(path) })).find(row => row.time);
+  return [manifest?.source, manifest?.time, dataDir && stamp(join(dataDir, '.l10n-cache', 'overrides.json'))].join('/');
+}
 
 // Import-only non-unique jewel bases backed by poe2db-mods pools.
 // Kept separate from craftable bases-index.json.gz so crafting rules stay unchanged.
@@ -24,6 +36,7 @@ const IMPORTABLE_JEWEL_BASES = [
   { name: 'Diamond', names: { en: 'Diamond', tw: '鑽石', cn: '宝钻' }, slug: 'Diamond', category: 'jewel', implicitLines: [], implicitAffixes: [] },
 ];
 const separators = /^\s*-{5,}\s*$/;
+const trailingModTag = /\s+\((rune|implicit|fractured|crafted|desecrated|enchant)\)$/i;
 const rarityAliases = new Map([
   ['normal', 'NORMAL'], ['普通', 'NORMAL'],
   ['magic', 'MAGIC'], ['魔法', 'MAGIC'],
@@ -31,22 +44,27 @@ const rarityAliases = new Map([
   ['unique', 'UNIQUE'], ['传奇', 'UNIQUE'], ['傳奇', 'UNIQUE'],
 ]);
 const statusAliases = new Map([
-  ['corrupted', 'Corrupted'], ['twice corrupted', 'Twice Corrupted'], ['已腐化', 'Corrupted'],
+  ['corrupted', 'Corrupted'], ['已腐化', 'Corrupted'], ['已污染', 'Corrupted'], ['已汙染', 'Corrupted'],
+  ['twice corrupted', 'Twice Corrupted'], ['已双重腐化', 'Twice Corrupted'], ['已双重污染', 'Twice Corrupted'], ['已双重汙染', 'Twice Corrupted'],
   ['mirrored', 'Mirrored'], ['已复制', 'Mirrored'], ['已複製', 'Mirrored'],
-  ['split', 'Split'], ['unidentified', 'Unidentified'], ['sanctified', 'Sanctified'],
+  ['split', 'Split'], ['已分裂', 'Split'], ['unidentified', 'Unidentified'], ['未鉴定', 'Unidentified'], ['未鑑定', 'Unidentified'],
+  ['sanctified', 'Sanctified'], ['已圣化', 'Sanctified'],
   ['fractured item', 'Fractured Item'], ['破裂之物', 'Fractured Item'], ['破裂物品', 'Fractured Item'],
 ]);
 const propertyLabels = [
   [/^(?:Quality|品質|品质)\s*:\s*/i, 'Quality:'],
   [/^(?:Item Level|物品等級|物品等级)\s*:\s*/i, 'Item Level:'],
-  [/^(?:Armour|Armor|護甲|护甲)\s*:\s*/i, 'Armour:'],
-  [/^(?:Evasion|閃避|闪避)\s*:\s*/i, 'Evasion:'],
+  [/^(?:Armour|Armor|[護护]甲值?)\s*:\s*/i, 'Armour:'],
+  [/^(?:Evasion|[閃闪]避值?)\s*:\s*/i, 'Evasion:'],
   [/^(?:Energy Shield|能量護盾|能量护盾)\s*:\s*/i, 'Energy Shield:'],
   [/^(?:Runic Ward|符文護衛|符文护卫)\s*:\s*/i, 'Runic Ward:'],
   [/^(?:Spirit|精魂)\s*:\s*/i, 'Spirit:'],
   [/^(?:Sockets|插槽)\s*:\s*/i, 'Sockets:'],
   [/^(?:Rune|符文)\s*:\s*/i, 'Rune:'],
   [/^(?:Physical Damage|物理傷害|物理伤害)\s*:\s*/i, 'Physical Damage:'],
+  [/^(?:Elemental Damage|元素傷害|元素伤害)\s*:\s*/i, 'Elemental Damage:'],
+  [/^(?:Chaos Damage|混沌傷害|混沌伤害)\s*:\s*/i, 'Chaos Damage:'],
+  [/^(?:Weapon Range|武器距離|武器距离|武器範圍|武器范围)\s*:\s*/i, 'Weapon Range:'],
   [/^(?:Critical Strike Chance|暴擊率|暴击率)\s*:\s*/i, 'Critical Strike Chance:'],
   [/^(?:Attacks per Second|每秒攻擊次數|每秒攻击次数)\s*:\s*/i, 'Attacks per Second:'],
   [/^(?:Block Chance|格擋率|格挡率)\s*:\s*/i, 'Block Chance:'],
@@ -95,7 +113,13 @@ const hasRoll = new RegExp(interval);
 const actualToken = new RegExp('(' + numeric + ')(?:\\s*' + interval + ')?', 'g');
 const templateToken = new RegExp('([+-]?)' + interval + '|(' + numeric + ')|[+-]?#', 'g');
 const number = token => Number(token.replaceAll(',', ''));
+// The two Chinese clients differ in spaces, punctuation and terminology.
+// Fold the comparison key only. Never translate the stored source this way.
 const keyForLine = line => line.replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+// Collapse Han spacing only after extracting signs. "1 - 30" has a
+// separator, while "-30" is a signed component.
+const foldedSkeleton = key => /\p{Script=Han}/u.test(key) ? searchKey(key).replace(/\s+/g, '') : key;
+const templateCache = new Map();
 const sorted = (a, b) => [Math.min(a, b), Math.max(a, b)];
 
 function measuredLine(line) {
@@ -104,11 +128,10 @@ function measuredLine(line) {
     parts.push({ value: number(roll), bounds: lo == null ? null : sorted(number(lo), number(hi)) });
     return '#';
   });
-  return { key, parts };
+  return { key: foldedSkeleton(key), parts };
 }
 
-function matchTemplateLine(template, measured) {
-  if (!template) return null;
+function compileClipboardTemplate(template) {
   const slots = [];
   const key = keyForLine(template).replace(templateToken, (_, sign, lo, hi, fixed) => {
     const scale = sign === '-' ? -1 : 1;
@@ -121,6 +144,15 @@ function matchTemplateLine(template, measured) {
     }
     return '#';
   });
+  const compiled = { key: foldedSkeleton(key), slots };
+  if (templateCache.size >= 16000) templateCache.clear();
+  templateCache.set(template, compiled);
+  return compiled;
+}
+
+function matchTemplateLine(template, measured) {
+  if (!template) return null;
+  const { key, slots } = templateCache.get(template) ?? compileClipboardTemplate(template);
   if (measured.key !== key || slots.length !== measured.parts.length) return null;
   const rolls = [];
   const all = [];
@@ -151,11 +183,12 @@ function fillEnglishTemplate(enLine, matched) {
   return filled?.length === 1 ? filled[0] : null;
 }
 
-function translateModLine(line, rows) {
+function translateModLine(line, rows, header = null) {
   const clean = stripAdvancedTags(line);
   const measured = measuredLine(clean);
-  const candidates = new Set();
+  const candidates = new Map();
   for (const row of rows) {
+    if (header?.side && row.affixType && row.affixType !== header.side) continue;
     const enLines = (row.template ?? row.templates?.en ?? '').split(/\r?\n/);
     const twLines = (row.twTemplate ?? row.templates?.tw ?? '').split(/\r?\n/);
     const cnLines = (row.cnTemplate ?? row.templates?.cn ?? '').split(/\r?\n/);
@@ -164,57 +197,183 @@ function translateModLine(line, rows) {
         const matched = matchTemplateLine(template, measured);
         if (!matched) continue;
         const english = fillEnglishTemplate(enLines[index], matched);
-        if (english) candidates.add(english);
+        if (english) {
+          const rank = (header?.name && searchKey(header.name) === searchKey(row.name) ? 2 : 0)
+            + (header?.tier && header.tier === row.tier ? 1 : 0);
+          candidates.set(english, Math.max(rank, candidates.get(english) ?? 0));
+        }
         break;
       }
     }
   }
-  return candidates.size === 1 ? [...candidates][0] : clean;
+  const best = Math.max(...candidates.values());
+  const hits = [...candidates.keys()].filter(key => candidates.get(key) === best);
+  return hits.length === 1 ? hits[0] : null;
 }
 
 function advancedTagLine(line) {
   const match = String(line).match(/^\{\s*(.*?)\s*\}$/);
   if (!match) return null;
-  const label = match[1].split(/["“—]/, 1)[0].toLowerCase();
+  const originalLabel = match[1].split(/["“「『—(（]/, 1)[0].trim();
+  const label = originalLabel.toLowerCase();
   const tags = [];
   const push = value => { if (!tags.includes(value)) tags.push(value); };
   if (/\bfractured\b|破裂/u.test(label)) push('fractured');
   if (/\bdesecrated\b|褻瀆|亵渎/u.test(label)) push('desecrated');
   if (/\bcrafted\b|工藝|工艺/u.test(label)) push('crafted');
-  if (/\bcorrupted\b|污染/u.test(label)) push('corrupted');
+  if (/\bessence\b|精髓|精華|精华/u.test(label)) push(/perfect|完美/.test(label) ? 'perfect_essence' : 'essence');
+  if (/\bbloodmarked\b|染血/u.test(label)) push('bloodmarked');
+  if (/\bcorrupted\b|[污汙]染|腐化/u.test(label)) push('corrupted');
   if (/\brune\b|符文/u.test(label)) push('rune');
   if (/\benchant(?:ed)?\b|附魔/u.test(label)) push('enchant');
   if (/\bimplicit\b|固定(?:詞綴|词缀|詞條|词条)|固有|隱性|隐性|基底/u.test(label)) push('implicit');
   if (/\bprefix\b|前綴|前缀/u.test(label)) push('prefix');
   if (/\bsuffix\b|後綴|后缀/u.test(label)) push('suffix');
-  return tags;
+  const tier = match[1].match(/(?:Tier|階層|阶层|階級|阶级|品阶|品階|等階|等阶|等級|等级|T)\s*[:：]?\s*(\d+)/i);
+  return {
+    raw: line, label: originalLabel, tags, side: tags.find(t => t === 'prefix' || t === 'suffix') ?? null,
+    name: match[1].match(/["“「『]([^"”」』]+)["”」』]/)?.[1] ?? null,
+    tier: tier ? Number(tier[1]) : null,
+    keywords: match[1].split(/\s*—\s*/).at(1)?.split(/[,，、]/).map(k => k.trim()).filter(Boolean) ?? [],
+  };
 }
 
 function taggedLine(tags, line) {
   return `${tags.map(tag => `{${tag}}`).join('')}${line}`;
 }
 
-function collectAdvancedMods(lines) {
+// A flavour stanza is separated from the modifiers, but can precede a
+// corruption/status section. Never discard a section just because it is last.
+function uniqueFlavourSection(section) {
+  if (!section.length || section.some(line => advancedTagLine(line) || trailingModTag.test(line))) return false;
+  const stanza = section.join('\n');
+  if (/^["“「『‘][\s\S]+["”」』’]/u.test(stanza)) return true;
+  if (section.length > 1 && /^(?:[-—–]\s+|——)\S/u.test(section.at(-1))) return true;
+  return !/\d/.test(stanza) && /[。！？.!?]$/u.test(stanza);
+}
+
+const classField = /^(?:Item Class|物品种类|物品種類|物品类别|物品類別|物品類型|物品类型)\s*:\s*/i;
+function categoryForClass(name, ctx) {
+  if (!name) return null;
+  const key = searchKey(name).replaceAll('_', ' ');
+  return loadTradeRules(ctx).categories.find(c =>
+    [...Object.values(c.labels), ...(c.slugs ?? [])].some(label => {
+      const value = searchKey(label).replaceAll('_', ' ');
+      return key === value || key === value + 's';
+    }))?.id ?? null;
+}
+
+// Line numbers are 1-based in rawText. Headers and separators form hard
+// boundaries even when no dictionary has ever seen the item or modifier.
+function clipboardFacts(text) {
+  const blocks = [[]];
+  for (const [i, raw] of text.split('\n').entries()) {
+    const line = raw.trim().replace(/^([^:：{}]+)：/, '$1:').replace(/[（）％＋－]/g, c => c.normalize('NFKC'));
+    if (separators.test(line)) blocks.push([]);
+    else if (line) blocks.at(-1).push({ line, number: i + 1 });
+  }
+  if (blocks.length < 2) throw gameItemError(422, '没有找到游戏装备分隔线，请将鼠标移到装备上后使用游戏复制键。');
+  const header = blocks[0].map(row => row.line);
+  const rarity = captureRarity(header);
+  if (!rarity) throw gameItemError(422, '没有识别到装备稀有度。');
+  const itemClass = header.find(s => classField.test(s))?.replace(classField, '').trim() ?? null;
+  const statuses = new Set();
+  const properties = [];
+  const levels = new Set();
+  const groups = [];
+  const sections = [];
+  let boundary = 0;
+  for (const [section, block] of blocks.entries()) {
+    if (!section || !block.length) continue;
+    const kinds = new Set();
+    const propertyBlock = block.some(({ line }) => propertyLabels.some(([pattern]) => pattern.test(line)));
+    const flavour = rarity === 'UNIQUE' && uniqueFlavourSection(block.map(r => r.line).filter(s => !statusAliases.has(searchKey(s))));
+    let active = null;
+    boundary++;
+    for (const { line, number } of block) {
+      const status = statusAliases.get(searchKey(line));
+      const prop = propertyLine(line);
+      const isProperty = propertyLabels.some(([pattern]) => pattern.test(prop));
+      if (status) {
+        statuses.add(status);
+        kinds.add('status');
+      } else if (!active && propertyBlock && number === block[0].number && !line.includes(':')
+        && !advancedTagLine(line) && (searchKey(line) === searchKey(itemClass)
+          || /^(?:wand|staff|bow|sceptre|quarterstaff|crossbow|one hand (?:axe|sword|mace)|two hand (?:axe|sword|mace))$/i.test(line))) {
+        kinds.add('class');
+      } else if (isProperty && (!active || /^(?:Item Level|Granted Skill|Sockets|Requirements):/i.test(prop))) {
+        if (/^Item Level:/i.test(prop)) {
+          const value = Number(prop.match(/\d+/)?.[0]);
+          if (value) levels.add(value);
+          kinds.add('level');
+        } else {
+          properties.push(prop);
+          kinds.add('property');
+        }
+      } else if (flavour) {
+        kinds.add('flavour');
+      } else if (/^(?:Rarity|Unique ID|Base Type Id|Version|Selected Version|Selected Variant|Selected Base Variant|Level|Str|Dex|Int|等级|等級|力量|敏捷|智慧)\s*:/i.test(line)
+        || /^(?:[A-Za-z ]+|[\p{Script=Han}]+)\s*[:：]\s*\d+.*\(augmented\)$/iu.test(line)) {
+        kinds.add('metadata');
+      } else {
+        const title = advancedTagLine(line);
+        if (title) {
+          active = { ...title, section, start: number, end: number, lines: [], boundary: ++boundary };
+          groups.push(active);
+          kinds.add('modifier');
+          continue;
+        }
+        const marker = line.match(trailingModTag);
+        const content = marker ? line.slice(0, marker.index) : line;
+        const tags = marker ? [...new Set([...(active?.tags ?? []), marker[1].toLowerCase()])] : active?.tags ?? [];
+        if (!active || marker) {
+          active = { section, start: number, end: number, lines: [], tags, boundary };
+          groups.push(active);
+        }
+        active.lines.push(content);
+        active.end = number;
+        kinds.add('modifier');
+        if (!active.raw) active = null;
+        continue;
+      }
+      active = null;
+      boundary++;
+    }
+    sections.push({ section, start: block[0].number, end: block.at(-1).number, kinds: [...kinds] });
+  }
+  if (groups.length > 256 || groups.some(g => g.lines.length > 128)) throw gameItemError(422, '装备词缀数量超出范围。');
+  return { header, rarity, itemClass, statuses: [...statuses], properties, levels: [...levels], sections, groups };
+}
+
+function collectAdvancedMods(groups, joinKnownStat) {
   const mods = [];
-  let activeTags = [];
-  for (const line of lines) {
-    if (separators.test(line) || statusAliases.has(searchKey(line))) {
-      activeTags = [];
-      continue;
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    const { tags } = group;
+    if (!group.lines.length) continue;
+    const canJoin = joinKnownStat && !tags.includes('rune') && !tags.includes('enchant');
+    let lines = group.lines;
+    let original = group.lines;
+    let end = group.end;
+    if (canJoin && group.raw && lines.length > 1) {
+      const whole = lines.join(' ');
+      // A wrapped sentence and a hybrid with several known effects are
+      // different. Unknown advanced text still belongs to one instance.
+      if (joinKnownStat(whole, tags) || !lines.some(line => joinKnownStat(line, tags))) lines = [whole];
+    } else if (canJoin && !group.raw && !tags.length) {
+      const span = [lines[0]];
+      for (const next of groups.slice(i + 1, i + 4)) {
+        if (next.boundary !== group.boundary || next.raw || next.tags.length) break;
+        span.push(next.lines[0]);
+      }
+      while (span.length > 1 && !joinKnownStat(span.join(' '), tags)) span.pop();
+      original = span;
+      i += span.length - 1;
+      end = groups[i].end;
+      lines = [span.join(' ')];
     }
-    const parsedTags = advancedTagLine(line);
-    if (parsedTags) {
-      activeTags = parsedTags;
-      continue;
-    }
-    const marker = line.match(/\s+\((rune|implicit|fractured|crafted|desecrated|enchant)\)$/i);
-    if (marker) {
-      const tag = marker[1].toLowerCase();
-      mods.push({ line: line.slice(0, marker.index), tags: [...new Set([...activeTags, tag])] });
-      activeTags = [];
-      continue;
-    }
-    mods.push({ line, tags: activeTags });
+    const evidence = { ...group, end, lines: original };
+    for (const line of lines) mods.push({ line, tags, evidence });
   }
   return mods;
 }
@@ -643,27 +802,14 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
   if (typeof rawText !== 'string') throw gameItemError(400, '剪贴板内容不是文本。');
   const text = rawText.replace(/\u0000/g, '').replace(/\r\n?/g, '\n').trim();
   if (text.length < 12 || text.length > 64_000) throw gameItemError(422, '复制内容长度不符合装备文本格式。');
-  const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
-  if (!lines.some(line => separators.test(line))) throw gameItemError(422, '没有找到游戏装备分隔线，请将鼠标移到装备上后使用游戏复制键。');
-  const rarity = captureRarity(lines);
-  if (!rarity) throw gameItemError(422, '没有识别到装备稀有度。');
-  const sections = [];
-  let section = [];
-  for (const line of lines) {
-    if (separators.test(line)) {
-      sections.push(section);
-      section = [];
-    } else section.push(line);
-  }
-  sections.push(section);
-  const header = sections[0] ?? [];
+  const facts = clipboardFacts(text);
+  const { header, rarity, properties, statuses, itemClass } = facts;
+  const category = categoryForClass(itemClass, ctx);
   const rarityIndex = header.findIndex(line => /^(?:Rarity|稀有度|物品稀有度)\s*:/i.test(line));
   const headerNames = header.slice(rarityIndex + 1).filter(line => !line.includes(':') && !statusAliases.has(searchKey(line)));
-  const bases = queryTradeBases(ctx, {}).items;
-  let matchedBase = exactBaseFromHeader(headerNames, bases);
-  if (!matchedBase) {
-    matchedBase = exactBaseFromHeader(headerNames, IMPORTABLE_JEWEL_BASES);
-  }
+  const bases = [...queryTradeBases(ctx, {}).items, ...IMPORTABLE_JEWEL_BASES];
+  let matchedBase = (category && exactBaseFromHeader(headerNames, bases.filter(b => b.category === category)))
+    || exactBaseFromHeader(headerNames, bases);
   let uniqueMatch = rarity === 'UNIQUE'
     ? exactUniqueRecord(ctx, headerNames, matchedBase?.base?.name ?? null)
     : null;
@@ -673,24 +819,25 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
       index: uniqueMatch.baseIndex,
     };
   }
-  if (!matchedBase) throw gameItemError(422, '复制文本中没有匹配到已收录底材。原文已保留在剪贴板，可检查游戏语言或底材名称。');
+  const pending = !matchedBase;
+  if (pending) {
+    if (!ctx.manual || !category || !headerNames.length || !facts.levels.length || !facts.groups.length) {
+      throw gameItemError(422, '复制文本中没有匹配到已收录底材。原文已保留在剪贴板，可检查游戏语言或底材名称。');
+    }
+    matchedBase = { base: { name: headerNames.at(-1), category, slug: null }, index: headerNames.length - 1 };
+  }
   const { base, index: baseHeaderIndex } = matchedBase;
+  const conflict = Boolean(category && base.category && category !== base.category);
   const uniqueRecord = uniqueMatch?.record ?? null;
   const titleText = headerNames.slice(0, baseHeaderIndex).at(-1) ?? uniqueRecord?.name ?? base.name;
   const title = uniqueRecord?.name ?? titleText;
 
-  const normalizedLines = lines.map(propertyLine);
-  const levelLine = normalizedLines.find(line => /^Item Level:\s*\d+/i.test(line));
-  const itemLevel = Number(levelLine?.match(/\d+/)?.[0]) || null;
-  const properties = normalizedLines.filter(line => propertyLabels.some(([pattern]) => pattern.test(line))
-    && !/^Item Level:/i.test(line));
-  const itemLevelIndex = normalizedLines.findIndex(line => /^Item Level:/i.test(line));
-  const postLevelLines = (itemLevelIndex >= 0 ? normalizedLines.slice(itemLevelIndex + 1) : [])
-    .filter(line => !propertyLabels.some(([pattern]) => pattern.test(line)))
-    .filter(line => !/^(?:Rarity|Unique ID|Base Type Id|Version|Selected Version|Selected Variant|Selected Base Variant)\s*:/i.test(line));
-  const statuses = postLevelLines.filter(line => statusAliases.has(searchKey(line))).map(line => statusAliases.get(searchKey(line)));
-  const modEntries = collectAdvancedMods(postLevelLines);
+  const isUnique = rarity === 'UNIQUE';
+  const itemLevel = facts.levels.length === 1 ? facts.levels[0] : null;
   const l10nCtx = { rootDir: ctx.baseRoot, dataDir: ctx.dataDir ?? ctx.baseRoot, installRoot: ctx.installRoot };
+  const modEntries = collectAdvancedMods(facts.groups, isUnique ? (line, tags) =>
+    translateTradeStatReverse(l10nCtx, line, tags.includes('implicit') ? ['implicit'] : ['explicit', 'desecrated'],
+      { uniqueRecord, requireMatch: true }) : null);
   const socketPools = base.slug ? listSocketableEntries(l10nCtx, base.slug) : { socketable: [], bonded: [] };
   const sockets = itemSockets(properties);
   const socketCount = sockets ? (sockets.replace(/^Sockets:\s*/i, '').match(/\bS\b/gi) ?? []).length : 0;
@@ -702,11 +849,12 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
 
   const unusedImplicitRows = [...(base.implicitAffixes ?? [])];
   const localizedImplicit = [];
+  const implicitSources = [];
   const explicitLines = [];
-  const isUnique = rarity === 'UNIQUE';
 
   for (const entry of modEntries) {
     const { tags, line } = entry;
+    implicitSources.push(entry.evidence);
     if (tags.includes('rune')) {
       const rIdx = runeIndexMap.get(entry);
       const solved = runeSolution.lines[rIdx];
@@ -722,17 +870,18 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
     // A suffix can have precisely the same text and roll as the base implicit.
     // Only infer a missing header for otherwise untagged copy text.
     const measured = measuredLine(line);
-    const index = tags.length && !tags.includes('implicit') ? -1
+    const index = (tags.length || entry.evidence.raw) && !tags.includes('implicit') ? -1
       : unusedImplicitRows.findIndex(row => Object.values(row.templates).some(t => matchTemplateLine(t, measured)));
     if (index >= 0) {
       const [row] = unusedImplicitRows.splice(index, 1);
-      localizedImplicit.push(taggedLine(tags, translateModLine(line, [row])));
+      const translated = translateModLine(line, [row]) ?? line;
+      localizedImplicit.push(taggedLine(tags, translated));
     } else if (tags.includes('implicit')) {
-      const translated = isUnique
-        ? (translateTradeStatReverse(l10nCtx, stripAdvancedTags(line), ['implicit', 'skill', 'enchant'], { uniqueRecord }) ?? stripAdvancedTags(line))
-        : stripAdvancedTags(line);
+      const translated = translateTradeStatReverse(l10nCtx, stripAdvancedTags(line), ['implicit', 'skill', 'enchant'], { uniqueRecord })
+        ?? stripAdvancedTags(line).replace(actualToken, '$1');
       localizedImplicit.push(taggedLine(tags, translated));
     } else {
+      implicitSources.pop();
       explicitLines.push(entry);
     }
   }
@@ -750,16 +899,25 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
 
   let localizedExplicit;
   if (isUnique) {
-    localizedExplicit = explicitLines.map(({ tags, line }) => {
+    localizedExplicit = explicitLines.map(entry => {
+      const { tags, line } = entry;
       const clean = stripAdvancedTags(line);
-      const translated = translateTradeStatReverse(l10nCtx, clean, ['explicit', 'desecrated'], { uniqueRecord }) ?? clean;
+      const hit = translateTradeStatReverse(l10nCtx, clean, ['explicit', 'desecrated'], { uniqueRecord, requireMatch: true });
+      const translated = hit ?? clean.replace(actualToken, '$1');
+      entry.evidence = { ...entry.evidence, effect: line, mapping: hit ? 'matched' : 'unmapped' };
       return taggedLine(tags, translated);
     });
   } else {
     const translatedRows = explicitLines.length && base.slug
-      ? enumerateClassAffixes(l10nCtx, { slug: base.slug, pools: supportedPools, itemLevel, includeSynthetic: true }).affixes
+      ? enumerateClassAffixes(l10nCtx, { slug: base.slug, pools: supportedPools, itemLevel, includeSynthetic: true, includeTradeLinks: false }).affixes
       : [];
-    localizedExplicit = explicitLines.map(({ tags, line }) => taggedLine(tags, translateModLine(line, translatedRows)));
+    localizedExplicit = explicitLines.map(({ tags, line, evidence }) => {
+      const clean = stripAdvancedTags(line);
+      const translated = translateModLine(clean, translatedRows, evidence)
+        ?? translateTradeStatReverse(l10nCtx, clean, ['explicit', 'desecrated'], { requireMatch: true })
+        ?? clean.replace(actualToken, '$1');
+      return taggedLine(tags, translated);
+    });
   }
 
   const qualityLine = properties.find(line => /^Quality:/i.test(line));
@@ -823,10 +981,34 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
     installRoot: ctx.installRoot,
     engineDir: ctx.engineDir,
     bonded: false,
+    clipboard: {
+      implicits: localizedImplicit.map((raw, i) => ({ raw, evidence: implicitSources[i] })),
+      explicits: localizedExplicit.map((raw, i) => ({ raw, evidence: explicitLines[i].evidence })),
+    },
   }, item);
+  const implicitsOut = enriched.affixData?.groups?.implicits ?? [];
+  // Only restore bounds if the translated stat kept every value in order.
+  // The canonical PoB text and trade query must contain actual values only.
+  for (const row of Object.values(enriched.affixData.groups).flat()) {
+    const source = row.clipboard;
+    if (!source) continue;
+    source.mapping ??= row.modId || row.origin?.names || row.affixType === 'enchant' ? 'matched' : 'unmapped';
+    if (!source.lines.length) continue;
+    const parts = (source.effect ? [source.effect] : source.lines).flatMap(line => measuredLine(line).parts);
+    if (!parts.some(p => p.bounds) || parts.length !== row.values.length
+      || !parts.every((p, i) => p.value === row.values[i])) continue;
+    if (parts.some(p => p.bounds && (p.value < p.bounds[0] || p.value > p.bounds[1]))) {
+      source.mapping = 'conflict';
+      continue;
+    }
+    if (!row.ranges.length) {
+      row.ranges = parts.map(({ bounds, value }) => bounds ?? [value, value]);
+      row.rangeText = parts.filter(part => part.bounds).map(part => part.bounds.join('–')).join(' / ');
+      row.rollPct = computeRollPct(row.values, row.ranges);
+    }
+  }
   // Restore inferred rune origin details by normalized line identity (not positional index),
   // so dropped inactive bonded lines can never shift a later rune's source attribution.
-  const implicitsOut = enriched.affixData?.groups?.implicits ?? [];
   for (const imp of implicitsOut) {
     if (imp.origin?.evidence !== 'unresolved') continue;
     const key = `${imp.tagKeys?.includes('bonded') ? 'b' : 'r'}:${normRuneLine(imp.text)}`;
@@ -840,11 +1022,24 @@ export function parseGameItemClipboard(rawText, ctx = {}) {
     resolved.properties = [...new Set([...(enriched.properties ?? []), ...unresolvedGrantedSkillProps])];
   }
   resolved.runes = displayRunes;
-  resolved.craftable = Boolean(base.slug && craftCatalog(l10nCtx, { slug: base.slug, baseName: base.name })?.base);
+  resolved.importInfo = {
+    schema: 'poe2-clipboard/1', itemClass, category, sections: facts.sections,
+    identity: pending ? 'unmapped' : conflict ? 'conflict' : 'matched',
+    mappingVersion: gameItemMappingVersion(ctx),
+    patch: resolved.affixData.patch, parser: GAME_ITEM_PARSER_VERSION,
+  };
+  resolved.tradeable = !pending && !conflict;
+  resolved.craftable = Boolean(resolved.tradeable && itemLevel && base.slug && craftCatalog(l10nCtx, { slug: base.slug, baseName: base.name })?.base);
   const unknownSide = [...(resolved.affixData?.groups?.prefixes ?? []), ...(resolved.affixData?.groups?.suffixes ?? [])]
     .filter(mod => !mod.families?.length || !['prefix', 'suffix'].includes(mod.affixType));
   const warnings = [];
-  if (!itemLevel) warnings.push('复制文本没有物品等级，制作可用性与市集物等条件需要手动确认。');
+  if (itemClass && !category) warnings.push('未识别物品类别「' + itemClass + '」，已按底材名称核对。');
+  if (pending) warnings.push('底材尚未收录，保留复制原文，暂不可用于制作或市集。');
+  if (conflict) warnings.push('物品类别「' + itemClass + '」与底材「' + headerNames[baseHeaderIndex] + '」冲突，请核对原文。');
+  if (facts.levels.length > 1) warnings.push('复制文本出现不同的物品等级，请核对原文。');
+  const unmapped = resolved.affixData.groups.others.filter(row => row.clipboard?.mapping === 'unmapped');
+  if (unmapped.length) warnings.push(unmapped.length + ' 组词缀尚未匹配，已保留原文。');
+  if (!facts.levels.length) warnings.push('复制文本没有物品等级，制作可用性与市集物等条件需要手动确认。');
   if (unknownSide.length) warnings.push(`${unknownSide.length} 条词缀的前后缀或词族未能确定，制作器会保留待核状态。`);
   if (item.fractured && ![...(resolved.affixData?.groups?.prefixes ?? []), ...(resolved.affixData?.groups?.suffixes ?? [])].some(mod => mod.sourceFlags?.includes('fractured'))) {
     warnings.push('装备标记为破裂，但复制文本未能定位具体破裂词缀。');

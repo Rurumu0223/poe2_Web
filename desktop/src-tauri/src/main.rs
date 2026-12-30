@@ -217,14 +217,38 @@ fn stop_service(
 }
 
 fn watch_game_clipboard(
+    settings: PathBuf,
     origin: Arc<Mutex<Option<String>>>,
     token: Arc<Mutex<Option<String>>>,
     http: LocalHttp,
 ) {
     thread::spawn(move || {
         let mut last_sequence = windows::clipboard_sequence();
+        let mut hotkey = windows::ItemHotkey::new();
+        let mut next_check = Instant::now();
+        let mut request = None;
         loop {
-            thread::sleep(Duration::from_millis(450));
+            thread::sleep(Duration::from_millis(15));
+            let now = Instant::now();
+            let check = now >= next_check;
+            if check {
+                let ready = origin.lock().unwrap().is_some() && token.lock().unwrap().is_some();
+                hotkey.refresh(ready, &settings);
+                next_check = now + Duration::from_millis(450);
+            }
+            if let Some(copy) = hotkey.poll() {
+                last_sequence = copy.before;
+                request = Some((copy, now + Duration::from_millis(900)));
+            }
+            if request
+                .as_ref()
+                .is_some_and(|(_, deadline)| now >= *deadline)
+            {
+                request = None;
+            }
+            if !check && request.is_none() {
+                continue;
+            }
             let sequence = windows::clipboard_sequence();
             if sequence == last_sequence {
                 continue;
@@ -232,12 +256,17 @@ fn watch_game_clipboard(
             let text = match windows::clipboard_text() {
                 Ok(Some(text)) => text,
                 Ok(None) => {
+                    request = None;
                     last_sequence = sequence;
                     continue;
                 }
                 Err(_) => continue,
             };
-            if text.len() > 64_000 || !text.contains("--------") {
+            if windows::clipboard_sequence() != sequence {
+                continue;
+            }
+            let cleanup = request.take();
+            if !text.contains("--------") {
                 last_sequence = sequence;
                 continue;
             }
@@ -248,7 +277,13 @@ fn watch_game_clipboard(
                 continue;
             };
             last_sequence = sequence;
-            let _ = http.capture_game_item(&origin, &token, &text);
+            if http.capture_game_item(&origin, &token, &text).is_ok() {
+                if let Some((copy, _)) = cleanup {
+                    if let Some(restored) = hotkey.complete(&copy, sequence, &text) {
+                        last_sequence = restored;
+                    }
+                }
+            }
         }
     });
 }
@@ -520,7 +555,12 @@ fn main() {
                 })
                 .build(app)?;
             let handle = app.handle().clone();
-            watch_game_clipboard(origin.clone(), capture_token.clone(), http.clone());
+            watch_game_clipboard(
+                paths.data.join(".game-item-hotkey"),
+                origin.clone(),
+                capture_token.clone(),
+                http.clone(),
+            );
             thread::spawn(move || serve(handle, paths, http, rx, origin, capture_token));
             Ok(())
         })

@@ -39,6 +39,7 @@ function identify(m, side, families, catalog) {
 }
 
 export function normalizeCraftItem(input, catalog) {
+  requireInput(!input.importInfo || input.importInfo.identity === 'matched', '请先核对游戏装备底材和类别');
   const data = input.affixData ?? {};
   const groups = data.groups ?? input.affixes;
   if (groups != null && !Array.isArray(groups)) {

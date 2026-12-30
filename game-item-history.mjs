@@ -5,7 +5,7 @@ import { GAME_ITEM_PARSER_VERSION } from './game-item-import.mjs';
 
 const emptyHistory = () => ({ schema: 'poe2-game-item-history/1.0', items: [] });
 
-export function createGameItemHistory({ filePath, limit = 100, reparse = null }) {
+export function createGameItemHistory({ filePath, limit = 100, reparse = null, mappingVersion = null }) {
   if (typeof filePath !== 'string' || !filePath) throw new TypeError('游戏装备历史路径无效。');
   const maxItems = Math.max(1, Math.min(500, Number(limit) || 100));
   let queue = Promise.resolve();
@@ -40,16 +40,22 @@ export function createGameItemHistory({ filePath, limit = 100, reparse = null })
         const current = await read();
         if (typeof reparse !== 'function') return current.items;
         let changed = false;
+        const version = mappingVersion?.();
         for (const record of current.items) {
-          if (Number(record.parserVersion) >= GAME_ITEM_PARSER_VERSION || typeof record.rawText !== 'string' || !record.rawText) continue;
+          if (typeof record.rawText !== 'string' || !record.rawText || Number(record.parserVersion) > GAME_ITEM_PARSER_VERSION) continue;
+          if (Number(record.parserVersion) === GAME_ITEM_PARSER_VERSION
+            && (!version || version === record.item?.importInfo?.mappingVersion)) continue;
           try {
-            const parsed = await reparse(record.rawText);
+            const parsed = await reparse(record.rawText, record.source);
             record.item = { ...parsed.item, id: record.item?.id ?? parsed.item.id };
             record.warnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
             record.parserVersion = Number(parsed.parserVersion) || GAME_ITEM_PARSER_VERSION;
             changed = true;
           } catch {
             // Keep the last saved parse if a historical clipboard cannot be parsed by this version.
+            const warning = '重新解析失败，暂时保留上次识别结果。';
+            record.warnings ??= [];
+            if (!record.warnings.includes(warning)) { record.warnings.push(warning); changed = true; }
           }
         }
         if (changed) await write(current);
