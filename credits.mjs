@@ -1,11 +1,27 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fetchWithGithubFallback } from './update-sources.mjs';
 
 export const DEFAULT_CREDITS_TTL_MS = 30 * 60_000;
+export const DEFAULT_AVATAR_TTL_MS = 24 * 60 * 60_000;
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const DEFAULT_CREDITS_REPO = 'Rurumu0223/poe2_Web';
 const DEFAULT_CREDITS_BRANCH = 'main';
 const CACHE_FILENAME = '.credits-cache.json';
+const AVATAR_CACHE_DIR = '.credits-avatars';
+const SAFE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+function detectImageMime(bytes, headerType = '') {
+  const cleanHeader = String(headerType ?? '').split(';')[0].trim().toLowerCase();
+  if (SAFE_IMAGE_TYPES.has(cleanHeader)) return cleanHeader;
+  if (!Buffer.isBuffer(bytes) || bytes.length < 4) return '';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (bytes.length >= 6 && /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('ascii'))) return 'image/gif';
+  return '';
+}
 
 function safeHttpUrl(value) {
   if (typeof value !== 'string') return '';
@@ -111,12 +127,16 @@ export function createCreditsStore({
   fetchRemote,
   remoteUrl,
   ttlMs = DEFAULT_CREDITS_TTL_MS,
+  avatarTtlMs = DEFAULT_AVATAR_TTL_MS,
   now = () => Date.now(),
 } = {}) {
   const cachePath = dataDir ? join(dataDir, CACHE_FILENAME) : '';
+  const avatarDir = dataDir ? join(dataDir, AVATAR_CACHE_DIR) : '';
   const bundledPath = baseRoot ? join(baseRoot, 'credits.json') : '';
   let memoryCache = null;
   let inflight = null;
+  const avatarCache = new Map();
+  const avatarInflight = new Map();
 
   async function readBundled() {
     if (!bundledPath) return normalizeCredits({ title: '致谢名单', description: '', links: [], groups: [] });
@@ -249,5 +269,110 @@ export function createCreditsStore({
     return inflight;
   }
 
-  return { getCredits };
+  async function isAllowedCustomAvatarUrl(url) {
+    const safe = safeHttpUrl(url);
+    if (!safe) return false;
+    const sources = [];
+    if (memoryCache?.credits) sources.push(memoryCache.credits);
+    const disk = await readDiskCache();
+    if (disk?.credits) sources.push(disk.credits);
+    const bundled = await readBundled();
+    if (bundled) sources.push(bundled);
+    for (const credits of sources) {
+      for (const group of credits.groups ?? []) {
+        for (const member of group.members ?? []) {
+          if (member.avatarUrl && member.avatarUrl === safe) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  async function readAvatarDisk(key) {
+    if (!avatarDir) return null;
+    try {
+      const meta = JSON.parse(await readFile(join(avatarDir, `${key}.json`), 'utf8'));
+      const contentType = SAFE_IMAGE_TYPES.has(meta?.contentType) ? meta.contentType : '';
+      if (!contentType) return null;
+      const bytes = await readFile(join(avatarDir, `${key}.bin`));
+      if (!bytes?.length) return null;
+      return { contentType, bytes, fetchedAt: Number(meta?.fetchedAt) || 0 };
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeAvatarDisk(key, entry) {
+    if (!avatarDir) return;
+    try {
+      await mkdir(avatarDir, { recursive: true });
+      await writeFile(join(avatarDir, `${key}.bin`), entry.bytes);
+      await writeFile(join(avatarDir, `${key}.json`), JSON.stringify({
+        contentType: entry.contentType,
+        fetchedAt: entry.fetchedAt,
+      }), 'utf8');
+    } catch {
+      // Ignore disk cache errors; in-memory response still succeeds.
+    }
+  }
+
+  async function getAvatar({ qq = '', url = '' } = {}) {
+    const digits = String(qq ?? '').trim();
+    let targetUrl = '';
+    let key = '';
+
+    if (/^\d{5,15}$/.test(digits)) {
+      targetUrl = qqAvatarUrl(digits, 140);
+      key = `qq-${digits}`;
+    } else if (url) {
+      const safe = safeHttpUrl(url);
+      if (!safe) return null;
+      const allowed = await isAllowedCustomAvatarUrl(safe);
+      if (!allowed) return null;
+      targetUrl = safe;
+      key = `url-${createHash('sha256').update(safe).digest('hex').slice(0, 24)}`;
+    } else {
+      return null;
+    }
+
+    const ts = now();
+    const mem = avatarCache.get(key);
+    if (mem && (ts - mem.fetchedAt) < avatarTtlMs) {
+      return { contentType: mem.contentType, bytes: mem.bytes };
+    }
+
+    const disk = await readAvatarDisk(key);
+    if (disk && (ts - disk.fetchedAt) < avatarTtlMs) {
+      avatarCache.set(key, disk);
+      return { contentType: disk.contentType, bytes: disk.bytes };
+    }
+
+    if (!avatarInflight.has(key)) {
+      const task = (async () => {
+        try {
+          if (typeof fetchRemote !== 'function') throw new Error('no fetcher');
+          const res = await fetchRemote(targetUrl, { timeoutMs: 6000 });
+          if (!res?.ok) throw new Error(`HTTP ${res?.status || 0}`);
+          const bytes = Buffer.isBuffer(res.body) ? res.body : Buffer.from(res.body ?? '');
+          if (!bytes.length || bytes.length > MAX_AVATAR_BYTES) throw new Error('invalid size');
+          const contentType = detectImageMime(bytes, res.headers?.['content-type'] ?? res.headers?.get?.('content-type'));
+          if (!contentType) throw new Error('unsupported image type');
+          const entry = { contentType, bytes, fetchedAt: now() };
+          avatarCache.set(key, entry);
+          await writeAvatarDisk(key, entry);
+          return { contentType: entry.contentType, bytes: entry.bytes };
+        } catch {
+          const fallback = mem || disk;
+          return fallback ? { contentType: fallback.contentType, bytes: fallback.bytes } : null;
+        } finally {
+          avatarInflight.delete(key);
+        }
+      })();
+      avatarInflight.set(key, task);
+    }
+
+    return avatarInflight.get(key);
+  }
+
+  return { getCredits, getAvatar };
 }

@@ -33,6 +33,7 @@
 | --- | --- | --- |
 | `GET /api/setup` | 无 | 环境概览和包状态 |
 | `GET /api/credits` | 可选 `refresh=1` | 从 Git 仓库读取致谢名单并缓存，远端失败时回退至本地缓存或内置 `credits.json` |
+| `GET /api/credits/avatar` | `qq` 或清单内 `url` | 同源代理并本地缓存致谢名单头像（维持 `img-src 'self'` 策略，非清单地址拒绝） |
 | `POST /api/setup/pick-folder` | `initialDir, install` | 打开 Windows 目录选择器 |
 | `POST /api/setup/pob-dir` | `dir` | 应用已有安装路径，空值恢复自动查找，清理相关缓存 |
 | `GET /api/pob/versions` | `remote=1` 可选 | 分别检测工具和引擎 |

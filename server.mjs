@@ -969,6 +969,14 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && url.pathname === '/api/credits') {
       return sendJson(response, 200, await creditsStore.getCredits({ refresh: url.searchParams.get('refresh') === '1' }));
     }
+    if (request.method === 'GET' && url.pathname === '/api/credits/avatar') {
+      const avatar = await creditsStore.getAvatar({
+        qq: url.searchParams.get('qq') ?? '',
+        url: url.searchParams.get('url') ?? '',
+      });
+      if (!avatar) return send(response, 404, 'text/plain; charset=utf-8', 'Avatar not available');
+      return send(response, 200, avatar.contentType, avatar.bytes);
+    }
     if (request.method === 'POST' && url.pathname === '/api/setup/pick-folder') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
         throw new HttpError(403, '目录选择请求必须来自本机页面。');

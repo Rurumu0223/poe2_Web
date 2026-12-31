@@ -53,6 +53,22 @@ function syncSourceBadge(badgeEl, payload) {
   }
 }
 
+export function resolveAvatarSrc(member) {
+  if (!member || typeof member !== 'object') return '';
+  const rawUrl = typeof member.avatarUrl === 'string' ? member.avatarUrl.trim() : '';
+  if (rawUrl.startsWith('/')) return rawUrl;
+  const qq = typeof member.qq === 'string' ? member.qq.trim() : String(member.qq ?? '').trim();
+  const isQqDigits = /^\d{5,15}$/.test(qq);
+  const isQlogo = /^https?:\/\/(?:q\d?\.qlogo\.cn)\//i.test(rawUrl);
+  if (isQqDigits && (!rawUrl || isQlogo)) {
+    return `/api/credits/avatar?qq=${encodeURIComponent(qq)}`;
+  }
+  if (/^https?:\/\//i.test(rawUrl)) {
+    return `/api/credits/avatar?url=${encodeURIComponent(rawUrl)}`;
+  }
+  return '';
+}
+
 function buildMemberNode(member) {
   const isLink = Boolean(member.url);
   const card = createEl(isLink ? 'a' : 'div', 'credits-member-card');
@@ -66,9 +82,10 @@ function buildMemberNode(member) {
   const fallback = createEl('span', 'credits-avatar-fallback', avatarFallbackChar(member.name));
   avatarBox.append(fallback);
 
-  if (member.avatarUrl) {
+  const avatarSrc = resolveAvatarSrc(member);
+  if (avatarSrc) {
     const img = document.createElement('img');
-    img.src = member.avatarUrl;
+    img.src = avatarSrc;
     img.alt = `${member.name} 头像`;
     img.loading = 'lazy';
     img.referrerPolicy = 'no-referrer';

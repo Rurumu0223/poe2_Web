@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCreditsStore, normalizeCredits, qqAvatarUrl } from '../credits.mjs';
-import { avatarFallbackChar, renderCreditsCard } from '../dist/credits-panel.js';
+import { avatarFallbackChar, renderCreditsCard, resolveAvatarSrc } from '../dist/credits-panel.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -259,10 +259,13 @@ test('renderCreditsCard renders grid cards, collapsible scroll list, avatar fall
     const svgs = findAll(body, n => n.tagName === 'SVG');
     assert.equal(svgs[0].getAttribute('class'), 'credits-chevron');
 
-    // Verify avatar onerror swaps to monogram fallback
+    // Verify avatar uses same-origin proxy endpoint and onerror swaps to monogram fallback
     const imgs = findAll(body, n => n.tagName === 'IMG');
     const fallbacks = findAll(body, n => n.className === 'credits-avatar-fallback');
     assert.equal(imgs.length, 1);
+    assert.equal(imgs[0].src, '/api/credits/avatar?url=https%3A%2F%2Fq1.qlogo.cn%2Fg%3Fb%3Dqq%26nk%3D123456%26s%3D140');
+    assert.equal(resolveAvatarSrc({ qq: '2562887084', avatarUrl: 'https://q1.qlogo.cn/g?b=qq&nk=2562887084&s=140' }), '/api/credits/avatar?qq=2562887084');
+    assert.equal(resolveAvatarSrc({ avatarUrl: 'https://cdn.example.com/a.png' }), '/api/credits/avatar?url=https%3A%2F%2Fcdn.example.com%2Fa.png');
     assert.equal(fallbacks[0].hidden, true);
     imgs[0].dispatchEvent('error');
     assert.equal(imgs[0].hidden, true);
@@ -270,5 +273,80 @@ test('renderCreditsCard renders grid cards, collapsible scroll list, avatar fall
     assert.equal(fallbacks[0].textContent, 'A');
   } finally {
     globalThis.document = origDoc;
+  }
+});
+
+test('createCreditsStore.getAvatar proxies QQ avatars with disk cache, stale fallback and SSRF allowlist', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-credits-avatar-'));
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  let clock = 1000;
+  let avatarCalls = 0;
+  let failAvatar = false;
+  const customUrl = 'https://cdn.example.com/custom-avatar.jpg';
+
+  try {
+    const store = createCreditsStore({
+      baseRoot: root,
+      dataDir,
+      remoteUrl: 'https://example.com/credits.json',
+      avatarTtlMs: 60_000,
+      now: () => clock,
+      fetchRemote: async target => {
+        if (target === 'https://example.com/credits.json') {
+          return {
+            ok: true,
+            status: 200,
+            body: Buffer.from(JSON.stringify({
+              schema: 1,
+              title: '致谢名单',
+              groups: [{
+                id: 'supporters',
+                title: '支持者名单',
+                members: [
+                  { name: 'Custom', avatar: customUrl },
+                ],
+              }],
+            })),
+          };
+        }
+        avatarCalls += 1;
+        if (failAvatar) throw new Error('offline');
+        return { ok: true, status: 200, headers: { 'content-type': 'image/jpeg' }, body: jpegBytes };
+      },
+    });
+
+    // Reject unallowlisted arbitrary URL
+    assert.equal(await store.getAvatar({ url: 'https://evil.example/x.png' }), null);
+    assert.equal(avatarCalls, 0);
+
+    // Fetch & cache QQ avatar
+    const first = await store.getAvatar({ qq: '2562887084' });
+    assert.ok(first);
+    assert.equal(first.contentType, 'image/jpeg');
+    assert.deepEqual(first.bytes, jpegBytes);
+    assert.equal(avatarCalls, 1);
+
+    // Reuse cache within TTL
+    clock += 5_000;
+    const cached = await store.getAvatar({ qq: '2562887084' });
+    assert.deepEqual(cached.bytes, jpegBytes);
+    assert.equal(avatarCalls, 1);
+
+    // Stale disk cache fallback when offline
+    clock += 70_000;
+    failAvatar = true;
+    const stale = await store.getAvatar({ qq: '2562887084' });
+    assert.deepEqual(stale.bytes, jpegBytes);
+    assert.equal(avatarCalls, 2);
+
+    // Allowlisted custom avatar from credits.json succeeds
+    failAvatar = false;
+    await store.getCredits({ refresh: true });
+    const custom = await store.getAvatar({ url: customUrl });
+    assert.ok(custom);
+    assert.equal(custom.contentType, 'image/jpeg');
+    assert.equal(avatarCalls, 3);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
   }
 });
