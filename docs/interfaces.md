@@ -31,7 +31,7 @@
 
 | 方法与路径 | 主要输入 | 输出或副作用 |
 | --- | --- | --- |
-| `GET /api/setup` | 无 | 环境概览和包状态 |
+| `GET /api/setup` | 可选 `refresh=1` 重新查找 | 环境概览和包状态。`pob.standalone` 列出独立版 PoB2 的目录与版本，`pob.detectedTools` 列出待选工具目录与配套文件检查结果。实际就绪状态以 `installed`、`engine` 为准 |
 | `GET /api/credits` | 可选 `refresh=1` | 从 Git 仓库读取致谢名单并缓存，远端失败时回退至本地缓存或内置 `credits.json` |
 | `GET /api/credits/avatar` | `qq` 或清单内 `url` | 同源代理并本地缓存致谢名单头像（维持 `img-src 'self'` 策略，非清单地址拒绝） |
 | `POST /api/setup/pick-folder` | `initialDir, install` | 打开 Windows 目录选择器 |
@@ -53,7 +53,7 @@
 | `GET /api/game-items/status` | 无 | 桌面剪贴板捕获状态，支持快捷键的宿主另返回 hotkey |
 | `POST /api/game-items/hotkey` | `hotkey` | 仅新版桌面端，保存游戏内快捷键，off 表示关闭 |
 | `GET /api/game-items/history` | 无 | 返回本机保存的装备记录 |
-| `GET /api/game-items/history/:id` | 记录编号 | 返回一条装备记录，不存在返回 404 |
+| `GET /api/game-items/history/:id` | 记录编号，可选请求头 `X-Item-Overlay: 1` | 返回一条装备记录，不存在返回 404。仅悬浮卡请求会附带当前扩展连接状态 `overlayListings`，不写入历史 |
 | `POST /api/game-items/import` | `text` | 解析浏览器剪贴板装备并保存记录 |
 | `POST /api/game-items/capture` | `text`，桌面宿主令牌 | 桌面后台捕获装备并保存记录 |
 | `DELETE /api/game-items/history` | 无 | 清空本机游戏装备历史 |
@@ -79,6 +79,11 @@
 | `POST /api/trade/draft-gem` | `gem, side, realm, league` | 可交易宝石草稿 |
 | `POST /api/trade/draft-passive` | `node.{id,treeVersion,name}, mode, side, realm, league` | 分版校验，按涂油、显性分配、破裂分配、半径或核心天赋生成草稿，身份不符返回 422 |
 | `POST /api/trade/link` | 直接传筛选 `spec` | 编译结果、所用条件、警告、链接及载荷 |
+| `GET /api/trade/overlay-stream` | 浏览器市集的 `realm` 和 `league` | 仅桌面捕获可用，向一个本机查看器推送待查询的编号和已验证市集链接，普通服务返回 204 |
+| `POST /api/trade/overlay-quote` | 悬浮卡的 `recordId` | 从本机游戏捕获记录编译一次搜索，返回状态、赛季和最多 10 件挂牌，最多等待 95 秒 |
+| `POST /api/trade/overlay-prices` | 本次 `id`、状态和可见挂牌 `rows` | 仅匹配当前等待中的查询，只转交装备名、底材、物等、价格和单位，过期响应丢弃 |
+| `POST /api/trade/market` | `realm, league, isUnique, uniqueName, baseName` | 国际服暗金同款行情。成功返回 `status=ok, source, scope, name, baseName, price, currency, divineRate, fetchedAt`。无可用报价时返回状态，省略价格 |
+| `POST /api/trade/listing-labels` | `stats, bases, skills` 三组词条 ID、底材名、技能名 | 只查本机三语字典。原始挂牌 JSON、账号和交易令牌不进入请求 |
 | `POST /api/trade/batch` | `items` 及共享筛选 | 批量编译，逐件读取状态 |
 
 词条候选的部位上下文为 `category, baseName, limitBaseType, slug, lockPoolSlug, isUnique, uniqueName`。筛选使用 `statCategory`、`affixType=prefix/suffix` 或省略、`availableOnly=1`、`includeAffixes=1`。复合候选见 `options`，只读 `items` 会漏掉它们。直接查询的品阶见 `spec.rarity`。

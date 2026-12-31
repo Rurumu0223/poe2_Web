@@ -233,6 +233,7 @@
               <span class="setup-badge" id="setup-pob-badge">检测中</span>
             </div>
           </div>
+          <div class="setup-kv" id="setup-pob-found" data-show-on-page="setup"></div>
           <div class="setup-kv" id="setup-pob-kv" data-show-on-page="setup"></div>
           <div class="setup-kv" id="setup-pob-versions"></div>
           <div class="setup-code-actions">
@@ -584,9 +585,10 @@
     <div class="trade-dialog-body">
       <div class="dialog-title">
         <div>
-          <p class="eyebrow" id="trade-eyebrow">官方正规市集快速筛选（不经第三方代查）</p>
+          <p class="eyebrow" id="trade-eyebrow">官方市集筛选</p>
           <div class="trade-title-row">
             <h2 id="trade-title">构造市集筛选条件</h2>
+            <button class="button" type="button" id="trade-market-toggle" aria-expanded="false" aria-controls="trade-market" hidden disabled>查看挂牌价</button>
             <span class="trade-dirty-badge" id="trade-dirty-badge" hidden>● 有未保存修改</span>
           </div>
           <div class="trade-item-summary-wrap">
@@ -600,6 +602,7 @@
         <button id="close-trade" class="button icon-button" type="button" aria-label="关闭">×</button>
       </div>
 
+      <section class="trade-market" id="trade-market" aria-live="polite" hidden></section>
       <div class="trade-controls-grid">
         <label class="trade-field">
           <span><em id="trade-lbl-realm">目标服务区</em> <i class="setup-badge" id="trade-realm-badge"></i></span>

@@ -1,9 +1,10 @@
 import { buildAddedDamageSumSpec, groupTradeStats, resolveTierForMinValue, summarizeAddedDamage } from './trade-stat-groups.js';
 import { affixTagLabel } from './affix-origin.js';
+import { setupMarketPanel } from './trade-market.js';
 
 const TRADE_UI = {
   tw: {
-    eyebrow: '官方正規市集快速篩選（不經第三方代查）',
+    eyebrow: '官方市集篩選',
     title: '構造市集篩選條件',
     sourceCurrent: '當前配裝',
     sourceReference: '參照配裝',
@@ -223,7 +224,7 @@ const TRADE_UI = {
     },
   },
   cn: {
-    eyebrow: '官方正规市集快速筛选（不经第三方代查）',
+    eyebrow: '官方市集筛选',
     title: '构造市集筛选条件',
     sourceCurrent: '当前配装',
     sourceReference: '参照配装',
@@ -443,7 +444,7 @@ const TRADE_UI = {
     },
   },
   en: {
-    eyebrow: 'Official Trade2 Filter Builder (Direct Official Link)',
+    eyebrow: 'Official Trade2 filters',
     title: 'Trade2 Filter Builder',
     sourceCurrent: 'Current Build',
     sourceReference: 'Reference Build',
@@ -797,6 +798,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   const ui = () => TRADE_UI[getLang?.()] || TRADE_UI.cn;
   const lang = () => getLang?.() || 'tw';
+  const market = setupMarketPanel({ $, api, make, lang });
 
   function readNumericInput(input) {
     if (input.validity.badInput) return 'invalid';
@@ -2090,6 +2092,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     }
 
     copyBtn.disabled = (compiled.unresolvedFilters ?? []).some(item => item.blocking);
+    market.bind(compiled);
 
     previewEl.textContent = compiled.copyChecklist || '';
 
@@ -2139,6 +2142,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   }
 
   function invalidateCompiled() {
+    market.reset();
     compileSeq++;
     compiled = null;
     const openBtn = $('trade-open-btn');
@@ -3456,7 +3460,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
 
   $('trade-open-btn').addEventListener('click', () => {
     if (!compiled?.tradeUrl || compiledSeq !== compileSeq || compiled.requiresConfirmation) return;
-    window.open(compiled.tradeUrl, '_blank', 'noopener,noreferrer');
+    if (!market.search($('trade-open-btn'))) window.open(compiled.tradeUrl, '_blank', 'noopener,noreferrer');
   });
 
   $('trade-save-wishlist-btn')?.addEventListener('click', () => {
@@ -3464,6 +3468,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
   });
 
   function resetDialogChrome(wishlistId = null, initialLabel = '') {
+    market.reset();
     effectOwner = '';
     closeUniqueResults();
     editingWishlistId = wishlistId;
@@ -3495,7 +3500,7 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
     syncDirtyUI();
   }
 
-  async function openForItem(item, { side = 'current', slotKey = null } = {}) {
+  async function openForItem(item, { side = 'current', slotKey = null, openOfficial = false } = {}) {
     if (!item) return;
     try {
       await ensureMeta(false);
@@ -3506,6 +3511,16 @@ export function setupTradeModal({ api, make, getLang, onNotice, makeInlineCopyBu
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, side, slotKey, realm, league }),
       });
+      if (openOfficial) {
+        const link = await api('/api/trade/link', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...draft, lang: lang() }),
+        });
+        if (link.ready && !link.requiresConfirmation && link.tradeUrl) {
+          window.location.replace(link.tradeUrl);
+          return;
+        }
+      }
       resetDialogChrome(null, '');
       renderHeaderAndLabels();
       populateMetaSelects();

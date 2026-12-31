@@ -275,6 +275,30 @@ async function withTradeModal(check) {
   }
 }
 
+test('without a browser extension the modal and overlay open the same official listing search', () =>
+  withTradeModal(async ({ panel, logs, $ }) => {
+    const ring = parseGameItemClipboard([
+      'Rarity: Rare', 'Storm Loop', 'Iron Ring', '--------', 'Item Level: 82', '--------',
+      '+94 to maximum Life', '+34% to Fire Resistance',
+    ].join('\n'), ctx).item;
+    const previous = globalThis.window;
+    const visits = [];
+    globalThis.window = { open: url => visits.push(url), location: { replace: url => visits.push(url) } };
+    try {
+      await panel.openForItem(ring);
+      const link = logs.at(-1).link;
+      assert.ok(link.ready && link.tradeUrl.includes('?q='));
+      assert.equal($('trade-market-toggle').hidden, true);
+      $('trade-open-btn').click();
+      assert.equal($('trade-market').hidden, true);
+      await panel.openForItem(ring, { openOfficial: true });
+      assert.deepEqual(visits, [link.tradeUrl, link.tradeUrl]);
+    } finally {
+      if (previous) globalThis.window = previous;
+      else delete globalThis.window;
+    }
+  }));
+
 test('live damage tiers keep the clicked tier at overlapping minima and infer only on manual edits', () =>
   withTradeModal(async ({ panel, logs, $, delay }) => {
     const ring = parseGameItemClipboard([

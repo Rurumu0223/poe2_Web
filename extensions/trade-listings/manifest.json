@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "106",
+  "name": "PoE2 配装查看器 · 市集挂牌",
+  "description": "按装备识别快捷键或点击市集查价后，在后台读取国际服搜索页首批挂牌，显示在装备卡下方或原配装页。",
+  "version": "1.1.0",
+  "permissions": ["storage", "alarms"],
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [
+    { "matches": ["http://127.0.0.1/*"], "js": ["viewer.js"], "run_at": "document_start" },
+    { "matches": ["https://www.pathofexile.com/trade2/search/poe2/*"], "js": ["listings.js"], "run_at": "document_start" }
+  ]
+}

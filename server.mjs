@@ -5,7 +5,8 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, realpath, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { inspectPobHints, locatePob, windowsPobHints } from './pob-discovery.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -44,6 +45,9 @@ import { cmpSemver } from './semver.mjs';
 import { createGameItemHistory } from './game-item-history.mjs';
 import { gameItemMappingVersion, parseGameItemClipboard } from './game-item-import.mjs';
 import { createCreditsStore } from './credits.mjs';
+import { createTradeMarket } from './trade-market.mjs';
+import { createOverlayQuotes } from './trade-overlay.mjs';
+import { tradeListingLabels } from './trade-search.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataRoot = process.env.POE2_WEB_DATA_DIR?.trim() ? resolve(process.env.POE2_WEB_DATA_DIR.trim()) : root;
@@ -84,13 +88,17 @@ const isDesktopHost = Boolean(
   process.env.POE2_DESKTOP_HOST === '1'
   || (process.env.POE2_WEB_DATA_DIR?.trim() && process.env.POE2_SHUTDOWN_TOKEN?.trim()),
 );
-const siblingRoot = join(baseRoot, '..', 'pob4agents2');
-const portableExeSiblingRoot = join(baseRoot, '..', '..', 'pob4agents2');
-const portableParentSiblingRoot = join(baseRoot, '..', '..', '..', 'pob4agents2');
 const bundledPobDir = join(baseRoot, '..', 'offline-pob2');
 const defaultRuntime = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'pob4agents2') : join(homedir(), '.pob4agents2');
 const launcherSettingsFile = join(dataRoot, 'launcher.json');
-const searchPath = (process.env.PATH ?? '').split(delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(isAbsolute);
+let discovery;
+function discoverInstallations(refresh = false) {
+  if (!discovery || refresh) {
+    discovery = windowsPobHints().then(hints => inspectPobHints({ baseRoot, defaultRuntime, hints }))
+      .catch(() => ({ standalone: [], tools: [] }));
+  }
+  return discovery;
+}
 
 function readLauncherSettingsSync() {
   try {
@@ -122,21 +130,7 @@ function refreshPobPaths(overrideDir) {
   configuredRoot = overrideDir !== undefined
     ? String(overrideDir ?? '').trim()
     : (process.env.POB4AGENTS2_DIR?.trim() || String(persisted ?? '').trim());
-  const candidates = configuredRoot
-    ? [resolve(configuredRoot, 'bin', 'pob2.exe'), resolve(configuredRoot, 'pob2.exe')]
-    : [
-        join(siblingRoot, 'bin', 'pob2.exe'),
-        join(portableExeSiblingRoot, 'bin', 'pob2.exe'),
-        join(portableParentSiblingRoot, 'bin', 'pob2.exe'),
-        join(defaultRuntime, 'bin', 'pob2.exe'),
-        ...searchPath.map(dir => join(dir, 'pob2.exe')),
-      ];
-  exe = candidates.find(existsSync) ?? candidates[0];
-  exeDir = dirname(exe);
-  installRoot = basename(exeDir).toLowerCase() === 'bin' ? dirname(exeDir) : exeDir;
-  const portableRuntime = join(installRoot, 'runtime');
-  const runtimeOverride = process.env.POB2_RUNTIME_DIR?.trim();
-  runtimeHint = runtimeOverride ? resolve(runtimeOverride) : existsSync(portableRuntime) ? portableRuntime : undefined;
+  ({ exe, exeDir, installRoot, runtimeHint } = locatePob({ baseRoot, defaultRuntime, configuredRoot }));
 }
 
 refreshPobPaths();
@@ -165,16 +159,18 @@ const gameItemHistory = createGameItemHistory({
   mappingVersion: () => gameItemMappingVersion({ baseRoot, dataDir: dataRoot }),
   reparse: (text, source) => parseGameItemClipboard(text, { baseRoot, dataDir: dataRoot, installRoot, engineDir: enginePaths(null).engineDir, manual: source === 'manual' }),
 });
+const quoteMarket = createTradeMarket();
+const overlayQuotes = createOverlayQuotes();
 const creditsStore = createCreditsStore({
   baseRoot: root,
   dataDir: dataRoot,
   fetchRemote: smartFetch,
 });
 const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
-  .concat('craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
+  .concat('pob-discovery.mjs', 'trade-market.mjs', 'dist/trade-market.js', 'dist/trade-listings.zip', 'craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
     'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs',
-    'credits.mjs', 'dist/credits-panel.js', 'term-help.mjs', 'dist/term-popover.js')
+    'credits.mjs', 'dist/credits-panel.js', 'term-help.mjs', 'dist/term-popover.js', 'trade-overlay.mjs')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
 const run = promisify(execFile);
@@ -205,6 +201,8 @@ const staticFiles = new Map([
   ['/jewel-compare.js', ['dist', 'jewel-compare.js', 'text/javascript; charset=utf-8']],
   ['/affix-origin.js', ['dist', 'affix-origin.js', 'text/javascript; charset=utf-8']],
   ['/trade-modal.js', ['dist', 'trade-modal.js', 'text/javascript; charset=utf-8']],
+  ['/trade-market.js', ['dist', 'trade-market.js', 'text/javascript; charset=utf-8']],
+  ['/trade-listings.zip', ['dist', 'trade-listings.zip', 'application/zip']],
   ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
   ['/trade-stat-groups.js', ['dist', 'trade-stat-groups.js', 'text/javascript; charset=utf-8']],
   ['/modifier-projection.js', ['dist', 'modifier-projection.js', 'text/javascript; charset=utf-8']],
@@ -347,7 +345,10 @@ async function status() {
   try {
     await access(exe);
   } catch {
-    const setupMessage = '尚未检测到 pob4agents2，请在「环境配置」点击「一键安装」，或选择已有的安装目录。';
+    const { tools, standalone } = await discoverInstallations();
+    const setupMessage = tools.length ? '已找到本机的 pob4agents2，请在「环境配置」确认使用已有安装。'
+      : standalone.length ? '已找到独立版 PoB2，请在「环境配置」补齐 pob4agents2 和计算引擎。'
+      : '尚未检测到 pob4agents2，请在「环境配置」点击「选择目录并安装」，或选择已有的安装目录。';
     return { ...base, installed: false, setupMessage, configuredDir: configuredRoot || null };
   }
   const [version, info] = await Promise.all([
@@ -374,8 +375,9 @@ async function status() {
   };
 }
 
-async function setupOverview() {
-  const [st, agents] = await Promise.all([status(), probeAllAdapters()]);
+async function setupOverview(refresh = false) {
+  if (refresh && !configuredRoot && !existsSync(exe) && pobUpdater.getJob()?.status !== 'running') refreshPobPaths('');
+  const [{ tools, standalone }, st, agents] = await Promise.all([discoverInstallations(refresh), status(), probeAllAdapters()]);
   const l10n = getL10nStatus(baseRoot, installRoot, dataRoot);
   const packages = getLocalPackageVersions({ rootDir: root, baseRoot, dataDir: dataRoot, installRoot });
   const runtime = st.runtimeDir || runtimeHint || defaultRuntime;
@@ -397,6 +399,8 @@ async function setupOverview() {
       version: st.version ?? null,
       toolVersion: versions.tool,
       engineVersion: versions.engine,
+      standalone,
+      detectedTools: tools.filter(tool => !st.installed || resolve(tool.dir).toLowerCase() !== resolve(installRoot).toLowerCase()),
       exe: st.installed ? exe : null,
       configuredDir: configuredRoot || null,
       offlineInstall: existsSync(join(bundledPobDir, 'bin', 'pob2.exe')),
@@ -918,6 +922,10 @@ const server = createServer(async (request, response) => {
       if (!id || id.length > 160) throw new HttpError(400, '装备历史编号无效。');
       const record = await gameItemHistory.get(id);
       if (!record) throw new HttpError(404, '未找到对应的装备记录。');
+      if (request.headers['x-item-overlay'] === '1') {
+        return sendJson(response, 200, { ...record, overlayListings: nativeCaptureEnabled &&
+          record.source === 'game-clipboard' && overlayQuotes.available });
+      }
       return sendJson(response, 200, record);
     }
     const gameItemHistoryMatch = url.pathname.match(/^\/api\/game-items\/history\/([^/]+)$/);
@@ -964,7 +972,7 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await serial(() => build(slot)));
     }
     if (request.method === 'GET' && url.pathname === '/api/setup') {
-      return sendJson(response, 200, await setupOverview());
+      return sendJson(response, 200, await setupOverview(url.searchParams.get('refresh') === '1'));
     }
     if (request.method === 'GET' && url.pathname === '/api/credits') {
       return sendJson(response, 200, await creditsStore.getCredits({ refresh: url.searchParams.get('refresh') === '1' }));
@@ -1007,7 +1015,7 @@ const server = createServer(async (request, response) => {
         }
         clearAffixCache();
         builtSlotCache.clear();
-        return setupOverview();
+        return setupOverview(!rawDir);
       }));
     }
     if (request.method === 'GET' && url.pathname === '/api/icon') {
@@ -1359,6 +1367,44 @@ const server = createServer(async (request, response) => {
       });
       return sendJson(response, 200, draft);
     }
+    if (request.method === 'GET' && url.pathname === '/api/trade/overlay-stream') {
+      if (!nativeCaptureEnabled) return send(response, 204, 'text/plain', '');
+      return overlayQuotes.connect(response, url.searchParams.get('realm'), url.searchParams.get('league'));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/overlay-quote') {
+      if (!nativeCaptureEnabled || request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '仅支持本机桌面悬浮窗查价。');
+      }
+      const { recordId } = await readRequest(request);
+      const quote = await overlayQuotes.lookup(recordId, async (id, league) => {
+        const record = await gameItemHistory.get(id);
+        if (record?.source !== 'game-clipboard' || !record.item?.baseName || record.item.tradeable === false) return null;
+        const ctx = { baseRoot, dataDir: dataRoot, installRoot };
+        if (!league) await refreshLiveLeaguesIfStale(false).catch(() => {});
+        const draft = buildTradeDraftFromItem(record.item, { realm: 'intl', league, ctx });
+        return compileTradeLink(draft, ctx);
+      }, response);
+      return sendJson(response, 200, quote);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/overlay-prices') {
+      if (!nativeCaptureEnabled || request.headers.origin !== origin || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '仅支持本机查看器返回挂牌。');
+      }
+      return sendJson(response, 200, { accepted: overlayQuotes.complete(await readRequest(request)) });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/listing-labels') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '挂牌词条翻译请求必须为本机 JSON 请求。');
+      }
+      return sendJson(response, 200, tradeListingLabels({ baseRoot, dataDir: dataRoot, installRoot,
+        engineDir: enginePaths(null).engineDir }, await readRequest(request)));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/trade/market') {
+      if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
+        throw new HttpError(403, '市集行情请求必须为本机 JSON 请求。');
+      }
+      return sendJson(response, 200, await quoteMarket(await readRequest(request), { baseRoot, dataDir: dataRoot, installRoot }));
+    }
     if (request.method === 'POST' && url.pathname === '/api/trade/link') {
       if ((request.headers.origin && request.headers.origin !== origin) || !request.headers['content-type']?.startsWith('application/json')) {
         throw new HttpError(403, '市集链接请求必须为本机 JSON 请求。');
@@ -1683,6 +1729,7 @@ const server = createServer(async (request, response) => {
     if (request.method === 'POST' && url.pathname === '/api/shutdown') {
       if (request.headers['x-server-token'] !== shutdownToken) throw new HttpError(403, '禁止操作。');
       sendJson(response, 200, { ok: true });
+      overlayQuotes.close();
       setTimeout(() => server.close(() => process.exit(0)), 30);
       return;
     }

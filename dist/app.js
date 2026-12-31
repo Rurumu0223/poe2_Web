@@ -3562,6 +3562,29 @@ async function loadCredits({ refresh = false } = {}) {
   }
 }
 
+function renderPobInstallations(pob) {
+  const ready = Boolean(pob.installed && pob.engine);
+  const options = ready ? [] : pob.detectedTools ?? [];
+  const standalone = pob.standalone ?? [];
+  const rows = options.map(tool => {
+    const row = kvRow(tool.paired ? '已发现工具和配套引擎' : '已发现 pob4agents2 工具', tool.dir);
+    const apply = make('button', 'button primary', '使用此安装');
+    apply.type = 'button';
+    apply.addEventListener('click', () => savePobDirectory(tool.dir));
+    row.append(apply);
+    return row;
+  });
+  for (const item of standalone) rows.push(kvRow('独立版 PoB2 · v' + item.version, item.dir));
+  $('setup-pob-found').replaceChildren(...rows);
+  if (options.length) {
+    setBadge('setup-pob-badge', '发现已有安装', 'is-warn');
+    $('setup-summary').textContent = '找到本机已有的 pob4agents2。核对目录后点击「使用此安装」，即可检查并接入现有引擎。';
+  } else if (!pob.installed && standalone.length) {
+    setBadge('setup-pob-badge', '已找到独立版 PoB2', 'is-warn');
+    $('setup-summary').textContent = '独立版 PoB2 可继续使用。请点击「选择目录并安装」补齐计算所需的 pob4agents2 和配套引擎，原安装与配装文件会保留。';
+  }
+}
+
 function renderSetupOverview(data) {
   setupData = data;
   const pob = data.pob ?? {};
@@ -3584,6 +3607,7 @@ function renderSetupOverview(data) {
   else if (pob.installed) setBadge('setup-pob-badge', '引擎待初始化', 'is-warn');
   else setBadge('setup-pob-badge', '未找到目录', 'is-err');
 
+  renderPobInstallations(pob);
   $('setup-pob-kv').replaceChildren(
     kvRow('pob4agents2 工具版本', pob.toolVersion || pob.version || '未检测到'),
     kvRow('PoB2 计算引擎版本', pob.engineVersion || '未检测到'),
@@ -3638,10 +3662,10 @@ function renderSetupOverview(data) {
   }));
 }
 
-async function loadSetupOverview({ clearFeedback = true } = {}) {
+async function loadSetupOverview({ clearFeedback = true, rescan = false } = {}) {
   if (clearFeedback) setSetupFeedback('');
   try {
-    const data = await api('/api/setup');
+    const data = await api(rescan ? '/api/setup?refresh=1' : '/api/setup');
     renderSetupOverview(data);
     if (data.status) {
       referenceSlot = data.status.reference?.id;
@@ -3761,7 +3785,7 @@ $('open-upgrade-planner')?.addEventListener('click', () => {
 });
 $('setup-refresh').addEventListener('click', async () => {
   setSetupFeedback('正在重新检测本机环境…');
-  const [overview] = await Promise.all([loadSetupOverview({ clearFeedback: false }), loadPobVersions(), loadCredits({ refresh: true })]);
+  const [overview] = await Promise.all([loadSetupOverview({ clearFeedback: false, rescan: true }), loadPobVersions(), loadCredits({ refresh: true })]);
   if (overview) setSetupFeedback('检测完成。');
 });
 $('setup-credits-refresh')?.addEventListener('click', () => loadCredits({ refresh: true }));
@@ -3835,6 +3859,14 @@ if (state?.appVersion) lastAppVersion = state.appVersion;
     showPage('game-items');
     if (startupRecordId) gameItemHistory.focusRecord?.(startupRecordId);
     window.history?.replaceState?.(null, '', window.location.pathname + window.location.hash);
+    if (startupRecordId && startupParams.get('action') === 'trade') {
+      try {
+        const record = await api('/api/game-items/history/' + encodeURIComponent(startupRecordId));
+        if (record.source === 'game-clipboard' && record.item?.baseName && record.item.tradeable !== false) {
+          await tradeModal.openForItem(record.item, { openOfficial: true });
+        }
+      } catch (error) { console.warn('Unable to open captured item on Trade2', error.message); }
+    }
   }
 }
 if (!hasSelectedPage) {

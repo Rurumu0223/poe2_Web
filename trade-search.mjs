@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { smartFetch } from './net-fetch.mjs';
 import { resolveTierForMinValue } from './dist/trade-stat-groups.js';
-import { buildPoE2DBUrls, lookupPoE2DBItemNames, translateJewelOption } from './l10n.mjs';
+import { buildPoE2DBUrls, lookupPoE2DBItemNames, translateGemName, translateJewelOption } from './l10n.mjs';
 import { reviewedUniqueTemplate, translateAffinityLine } from './unique-l10n.mjs';
 import { uniqueEffectCatalog, uniqueEffectOwner } from './unique-effects.mjs';
 import { foldSearchText } from './search-fold.mjs';
@@ -783,6 +783,19 @@ function loadTradeMapping({ baseRoot, dataDir = baseRoot, installRoot } = {}) {
   };
   mappingCache.set(key, compiled);
   return compiled;
+}
+
+// Only dictionary keys are needed to localize a user-supplied listing snapshot.
+export function tradeListingLabels(ctx, input) {
+  const db = loadTradeMapping(ctx);
+  const labels = (keys, lookup) => Object.fromEntries((Array.isArray(keys) ? keys : [])
+    .slice(0, 512).filter(k => typeof k === 'string' && k.length > 0 && k.length <= 160)
+    .map(k => [k, lookup(k)]).filter(([, label]) => label));
+  return {
+    stats: labels(input?.stats, id => db.byId.get(id)?.displayTexts),
+    bases: labels(input?.bases, baseName => lookupPoE2DBItemNames(ctx.baseRoot, ctx.dataDir, { baseName }).bases),
+    skills: labels(input?.skills, name => translateGemName(ctx.baseRoot, ctx.engineDir, ctx.installRoot, name, null, null, ctx.dataDir).names),
+  };
 }
 
 export function getTradeMappingRevision(ctx) {

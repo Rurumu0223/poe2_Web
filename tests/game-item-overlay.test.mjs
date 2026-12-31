@@ -92,6 +92,59 @@ Item Level: 82
 +34% to Fire Resistance`, { baseRoot: rootDir }),
 };
 
+test('hotkey overlay only opens Trade on demand without an extension and never requests prices', async () => {
+  const root = new FakeElement('main', 'item-overlay-root');
+  const requests = [], opened = [];
+  const overlay = setupGameItemOverlay({ root, initialLang: 'cn', make: (...args) => new FakeElement(...args),
+    closeDelayMs: 0, onClose() {}, onOpenInWeb: (_, url) => opened.push(url),
+    api: async (path, options) => {
+      requests.push(path);
+      assert.equal(options.headers['X-Item-Overlay'], '1');
+      return { ...staffRecord, overlayListings: false };
+    } });
+  await overlay.loadRecord('rec-staff');
+  assert.deepEqual(requests, ['/api/game-items/history/rec-staff']);
+  assert.deepEqual(opened, []);
+  assert.equal(find(root, n => n.classList.contains('trade-live')), null);
+  find(root, n => n.classList.contains('item-overlay-market')).dispatch('click');
+  assert.deepEqual(opened, ['/?page=game-items&action=trade&recordId=rec-staff']);
+});
+
+test('hotkey immediately starts one lookup below the item, ignores re-renders and cancels on swap', async () => {
+  const root = new FakeElement('main', 'item-overlay-root');
+  let reply, signal, calls = 0;
+  const overlay = setupGameItemOverlay({ root, initialLang: 'cn', make: (tag, cls, text) => new FakeElement(tag, cls, text),
+    api: async (path, options) => {
+      if (path.endsWith('rec-ring')) return ringRecord;
+      if (path.endsWith('rec-staff')) return { ...staffRecord, overlayListings: true };
+      assert.equal(path, '/api/trade/overlay-quote');
+      assert.deepEqual(JSON.parse(options.body), { recordId: 'rec-staff' });
+      signal = options.signal;
+      calls++;
+      return new Promise(resolve => { reply = resolve; });
+    } });
+  await overlay.loadRecord('rec-staff');
+  assert.equal(calls, 1);
+  const shell = root.children[0];
+  assert.ok(shell.children[1].classList.contains('item-overlay-body'));
+  assert.ok(shell.children[2].classList.contains('item-overlay-quote'));
+  assert.match(find(root, n => n.classList.contains('trade-live')).textContent, /后台读取/);
+  overlay.setLang('tw');
+  overlay.setLang('cn');
+  assert.equal(calls, 1);
+  const result = { status: 'ok', rows: [{ amount: 3, currency: 'divine', base: 'Roaring Staff' }] };
+  reply(result);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(find(root, n => n.textContent === '3 神圣石'));
+  const next = find(root, n => n.textContent === '重新查价').dispatch('click');
+  assert.equal(calls, 2);
+  await overlay.loadRecord('rec-ring');
+  assert.equal(signal.aborted, true);
+  reply(result);
+  await next;
+  assert.equal(find(root, n => n.textContent === '3 神圣石'), null);
+});
+
 test('overlay loads exact record, swaps consecutively, ignores stale responses and clears on failure', async () => {
   const root = new FakeElement('main', 'item-overlay-root');
   const popover = new FakeElement('div', 'item-overlay-en-popover');

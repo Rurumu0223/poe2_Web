@@ -24,7 +24,7 @@ body.item-overlay-body {
   width: 100%;
   height: 100%;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   overflow: hidden;
   border-radius: 0;
   border: 1px solid var(--border-strong);
@@ -308,6 +308,19 @@ body.item-overlay-body {
   border-top-color: var(--accent);
   animation: item-overlay-spin 650ms linear infinite;
 }
+
+.item-overlay-quote:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-0);
+}
+.item-overlay-quote .trade-live { font-size: .76rem; max-height: 23vh; margin: 0; flex: 1 1 190px; }
+.item-overlay-quote .trade-live:has(.trade-live-price) { flex-basis: 100%; }
+.item-overlay-quote .trade-live-price { gap: 2px 8px; }
 
 .item-overlay-raw-drawer {
   margin-top: 8px;

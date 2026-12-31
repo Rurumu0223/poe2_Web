@@ -1,11 +1,13 @@
 import { renderGameItemCard } from './game-item-card.js';
 import { renderTermHelpContent, TERM_POP_COPY } from './term-popover.js';
 import { initTheme } from './theme.js';
+import { renderListings } from './trade-market.js';
 
 const LANG_KEY = 'poe2_item_lang';
 
 const OVERLAY_COPY = Object.freeze({
   tw: {
+    lookup: '重新查價', market: '開啟市集 ↗',
     live: '即時辨識',
     drag: '按住頂欄拖動',
     blocked: '目前的剪貼簿內容無法安全暫存，已保留原內容。請稍後重試或在遊戲中手動複製裝備。',
@@ -28,6 +30,7 @@ const OVERLAY_COPY = Object.freeze({
     langLabels: { tw: '繁', cn: '简', en: 'EN' },
   },
   cn: {
+    lookup: '重新查价', market: '打开市集 ↗',
     live: '实时识别',
     drag: '按住顶栏拖动',
     blocked: '当前剪贴板内容无法安全暂存，已保留原内容。请稍后重试或在游戏中手动复制装备。',
@@ -50,6 +53,7 @@ const OVERLAY_COPY = Object.freeze({
     langLabels: { tw: '繁', cn: '简', en: 'EN' },
   },
   en: {
+    lookup: 'Refresh prices', market: 'Open Trade ↗',
     live: 'Captured',
     drag: 'Drag the title bar to move',
     blocked: 'Cannot safely back up the clipboard. Its contents were preserved. Retry or copy the item manually in game.',
@@ -144,8 +148,8 @@ export function setupGameItemOverlay({
   root,
   popover = null,
   make = defaultMake,
-  api = async path => {
-    const response = await fetch(path, { headers: { Accept: 'application/json' } });
+  api = async (path, options = {}) => {
+    const response = await fetch(path, { headers: { Accept: 'application/json' }, ...options });
     if (!response.ok) {
       let message = `HTTP ${response.status}`;
       try {
@@ -172,6 +176,8 @@ export function setupGameItemOverlay({
   let lang = ['tw', 'cn', 'en'].includes(initialLang) ? initialLang : 'tw';
   let side = 'right';
   let currentRecord = null;
+  let quote = null;
+  let quoteController;
   let errorMessage = '';
   let loading = false;
   let rawExpanded = false;
@@ -312,6 +318,7 @@ export function setupGameItemOverlay({
   function requestClose() {
     if (closing) return;
     ++loadSeq;
+    quoteController?.abort();
     closing = true;
     hidePopover(true);
     if (closeDelayMs === 0) {
@@ -333,6 +340,52 @@ export function setupGameItemOverlay({
     try { localStorage?.setItem?.(LANG_KEY, lang); } catch { /* ignore */ }
     hidePopover(true);
     render({ animate: false });
+  }
+
+  let prices;
+  const tradeable = () => currentRecord?.item?.baseName && currentRecord.item.tradeable !== false;
+  function updatePrices() {
+    if (!prices) return;
+    prices.replaceChildren();
+    prices.hidden = !tradeable();
+    if (prices.hidden) return;
+    const t = ui();
+    const market = make('button', 'item-overlay-btn item-overlay-market', t.market);
+    market.type = 'button';
+    market.addEventListener('click', () => {
+      if (!tradeable()) return;
+      const origin = typeof location !== 'undefined' ? location.origin : '';
+      onOpenInWeb?.(currentRecord, origin + '/?page=game-items&action=trade&recordId=' + encodeURIComponent(currentRecord.id));
+      requestClose();
+    });
+    prices.append(market);
+    if (!currentRecord.overlayListings || !quote) return;
+    if (quote.status !== 'pending') {
+      const lookup = make('button', 'item-overlay-btn', t.lookup);
+      lookup.type = 'button';
+      lookup.addEventListener('click', requestPrices);
+      prices.append(lookup);
+    }
+    const list = make('div', 'trade-market-list trade-live');
+    renderListings(list, quote, make, lang);
+    prices.append(list);
+  }
+
+  async function requestPrices() {
+    if (!tradeable() || !currentRecord.overlayListings || quote?.status === 'pending' || closing) return;
+    const seq = loadSeq;
+    const recordId = currentRecord.id;
+    quoteController = new AbortController();
+    quote = { status: 'pending' };
+    updatePrices();
+    let result;
+    try {
+      result = await api('/api/trade/overlay-quote', { method: 'POST', signal: quoteController.signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recordId }) });
+    } catch { result = { status: 'failed' }; }
+    if (seq !== loadSeq || closing) return;
+    quote = result?.status === 'offline' ? null : result;
+    updatePrices();
   }
 
   function render({ animate = true, isSwap = false } = {}) {
@@ -460,7 +513,9 @@ export function setupGameItemOverlay({
     footRight.append(dismissBtn);
     foot.append(footLeft, footRight);
 
-    shell.append(bar, body, foot);
+    prices = make('section', 'item-overlay-quote');
+    updatePrices();
+    shell.append(bar, body, prices, foot);
     if (animate && !isSwap && currentRecord) {
       shell.append(make('span', 'item-overlay-sheen'));
     }
@@ -469,6 +524,8 @@ export function setupGameItemOverlay({
 
   function clear() {
     ++loadSeq;
+    quoteController?.abort();
+    quote = null;
     closing = false;
     if (closeTimer) {
       clearTimeout(closeTimer);
@@ -484,6 +541,8 @@ export function setupGameItemOverlay({
 
   async function loadRecord(recordId, { side: nextSide = side } = {}) {
     const seq = ++loadSeq;
+    quoteController?.abort();
+    quote = null;
     closing = false;
     if (closeTimer) {
       clearTimeout(closeTimer);
@@ -507,7 +566,7 @@ export function setupGameItemOverlay({
     errorMessage = '';
     render({ animate: !hadRecord });
     try {
-      const record = await api(`/api/game-items/history/${encodeURIComponent(id)}`);
+      const record = await api('/api/game-items/history/' + encodeURIComponent(id), { headers: { 'X-Item-Overlay': '1' } });
       if (seq !== loadSeq) return null;
       if (record?.id !== id) {
         throw new Error(ui().loadFail);
@@ -520,6 +579,7 @@ export function setupGameItemOverlay({
       const isSwap = swapCount > 0 && hadRecord;
       swapCount += 1;
       render({ animate: true, isSwap });
+      void requestPrices();
       return record;
     } catch (error) {
       if (seq !== loadSeq) return null;

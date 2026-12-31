@@ -1,4 +1,5 @@
 import { groupTradeStats } from './trade-stat-groups.js';
+import { canReadListings, searchListings } from './trade-market.js';
 
 const WISHLIST_UI = {
   tw: {
@@ -323,6 +324,7 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
 
       card.addEventListener('click', () => onEditItem?.(item));
       card.addEventListener('keydown', event => {
+        if (event.target !== card) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           onEditItem?.(item);
@@ -417,9 +419,12 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
         : (comp.prefillVerified ? t.cartOpenTip : t.cartPortalTip);
       cartBtn.setAttribute('aria-label', cartBtn.title);
       cartBtn.append(createCartSvg(15));
+      const prices = make('div', 'trade-market-list trade-live');
+      prices.setAttribute('aria-live', 'polite');
+      body.append(prices);
       cartBtn.addEventListener('click', event => {
         event.stopPropagation();
-        if (!blocked && comp.tradeUrl) {
+        if (!blocked && comp.tradeUrl && !(canReadListings(comp) && searchListings(cartBtn, comp, prices, make, l))) {
           window.open(comp.tradeUrl, '_blank', 'noopener,noreferrer');
         }
       });
