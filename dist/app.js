@@ -14,6 +14,9 @@ import { setupEncyclopedia } from './encyclopedia.js';
 import { hasAvailableUpdates, hasPobUpdate } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
 import { setupGameItemHistory } from './game-item-history.js';
+import { activeSkills, weaponSetOf } from './equipment-context.js';
+import { showEquipmentComparison } from './equipment-compare.js';
+import { diagnosticButton, diagnosticSections, numericSection, sourceShares } from './pob-details.js';
 import { renderCreditsCard } from './credits-panel.js';
 import { renderTermHelpContent, TERM_POP_COPY } from './term-popover.js';
 import { applyTheme, getActiveThemeId, initTheme, onThemeChange } from './theme.js';
@@ -1128,6 +1131,7 @@ function hideTooltip() {
 }
 
 function describeOnHover(button, details) {
+  button.setAttribute('aria-describedby', 'tooltip');
   const locate = () => {
     const box = button.getBoundingClientRect();
     const x = details.alignLeft ? box.left : box.right;
@@ -1328,6 +1332,20 @@ function resistOverCap(data, key) {
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
+function panelDetails(data, key) {
+  const section = numericSection(data?.summary?.coreStats, key);
+  return [...(section ? [section] : []), ...diagnosticSections(data, key, itemLang)];
+}
+
+function renderModelLimit(warnings = []) {
+  const box = $('model-limit');
+  const options = { make, describeOnHover, lang: itemLang };
+  const buttons = [diagnosticButton(build, '当前配装', options)];
+  if (comparing && reference) buttons.push(diagnosticButton(reference, '参照配装', options));
+  box.replaceChildren(...buttons.filter(Boolean), ...warnings.map(text => make('div', '', text)));
+  box.hidden = !box.childElementCount;
+}
+
 function statButton(data, label, key, percent, isReference = false) {
   const value = data?.summary.coreStats?.[key];
   const text = statValue(value, percent);
@@ -1344,8 +1362,8 @@ function statButton(data, label, key, percent, isReference = false) {
   }
   button.type = 'button';
   button.setAttribute('aria-label', side + ' ' + label + ' ' + text + (overCap !== null ? `（溢出 ${overText}）` : '') + '，查看来源');
-  const source = data.statSources?.stats[key];
-  const sections = [];
+  const source = data.statSources?.stats?.[key];
+  const sections = panelDetails(data, key);
   const makeEntry = entry => ({
     badge: pickLang(entry.slotByLang, entry.slot) || '',
     label: pickLang(entry.labelByLang, entry.label) || '',
@@ -1389,11 +1407,12 @@ function statButton(data, label, key, percent, isReference = false) {
       if (!list?.length) continue;
       hasDirect = true;
       const totals = sourceTotals(list);
+      const shares = sourceShares(list);
       const countText = list.length > 1 ? ` (${list.length})` : '';
       sections.push({
-        title: totals ? `${heading}${countText} · ${totals}` : `${heading}${countText}`,
+        title: heading + countText + (totals ? ' · ' + totals : '') + (shares.length ? ' · 组内占比' : ''),
         tone,
-        entries: list.map(makeEntry),
+        entries: list.map((entry, i) => ({ ...makeEntry(entry), basisTag: shares[i] })),
       });
     }
     if (!hasDirect && source.relatedGroups) {
@@ -1429,15 +1448,17 @@ function statButton(data, label, key, percent, isReference = false) {
     if (source.formula?.length) {
       sections.push({ title: '引擎计算', tone: 'formula', entries: source.formula.map(line => ({ label: sourceFormula(line) })) });
     }
-    if (key === 'CombinedDPS' && data.slotGate?.required) {
-      sections.push({ title: '计算限制', tone: 'limit', entries: [{ label: '当前面板有核心机制未计入伤害。' }] });
-    }
     if (!sections.length) sections.push({ title: '引擎计算', tone: 'formula', entries: [{ label: '本项为 ' + text + '。' }] });
   } else {
     sections.push({ title: '来源', tone: 'other', entries: [{ label: '本次引擎未返回来源明细。' }] });
   }
-  const set = data.statSources?.weaponSet;
+  const set = weaponSetOf(data);
   const subParts = [side];
+  if (key === 'CombinedDPS') {
+    const main = mainSkillInfo(data);
+    if (main.label) subParts.push(main.label);
+    if (main.skill?.branches > 1) subParts.push('分支 ' + main.skill.branch + '/' + main.skill.branches);
+  }
   if (overCap !== null) subParts.push(`溢出 ${overText} · 总计 ${totalText}`);
   if (set) subParts.push('按武器组 ' + (set === 2 ? 'II' : 'I') + ' 计算');
   describeOnHover(button, {
@@ -1451,15 +1472,14 @@ function statButton(data, label, key, percent, isReference = false) {
 }
 
 function mainSkillInfo(data) {
-  const group = data?.skills.groups?.find(group => group.isMain);
+  const skill = activeSkills(data).find(s => s.main);
+  const group = data?.skills?.groups?.find(group => group.isMain);
+  const names = skill?.names ?? (group?.skills?.length ? null : group?.displayNames);
   return {
-    label: pickLang(group?.displayNames, group?.displayLabelZh || group?.displayLabel),
-    en: group?.displayNames?.en || group?.displayLabel || '',
+    label: pickLang(names, group?.skills?.length ? '' : group?.displayLabelZh || group?.displayLabel),
+    en: names?.en || '',
+    skill,
   };
-}
-
-function mainSkill(data) {
-  return mainSkillInfo(data).label;
 }
 
 function renderComparisonStats() {
@@ -1473,9 +1493,11 @@ function renderComparisonStats() {
     header.scope = 'col';
     headings.append(header);
   }
-  const currentSkill = mainSkill(build);
-  const referenceSkill = mainSkill(reference);
-  const sameSkill = Boolean(currentSkill && currentSkill === referenceSkill);
+  const current = mainSkillInfo(build);
+  const otherSkill = mainSkillInfo(reference);
+  const currentSkill = current.label;
+  const referenceSkill = otherSkill.label;
+  const sameSkill = Boolean(current.en && current.en === otherSkill.en && current.skill?.branch === otherSkill.skill?.branch);
   const limited = build.slotGate?.required || reference?.slotGate?.required;
   for (const [index, [title, rows]] of statGroups.entries()) {
     const body = table.createTBody();
@@ -1513,17 +1535,15 @@ function renderComparisonStats() {
   $('stats').replaceChildren(table);
   $('stat-context').textContent = '差值为当前减参照，百分比属性以百分点计';
   const warnings = [];
-  if (build.slotGate?.required) warnings.push('当前配装有核心机制未计入 PoB2 计算。');
-  if (reference?.slotGate?.required) warnings.push('参照配装有核心机制未计入 PoB2 计算。');
   if (reference && !sameSkill) {
     warnings.push('当前主技能为' + (currentSkill ?? '未识别') + '，参照主技能为' + (referenceSkill ?? '未识别') + '。');
   }
   if (reference && (limited || !sameSkill)) warnings.push('伤害栏显示各自的面板值。');
-  $('model-limit').hidden = warnings.length === 0;
-  $('model-limit').textContent = warnings.join('');
+  renderModelLimit(warnings);
 }
 
 function renderStats() {
+  if (pinned?.closest?.('#stats, #model-limit')) hideTooltip();
   renderModifierPanel();
   if (statsMode === 'campaign') renderCampaignRewards();
   if (comparing) return renderComparisonStats();
@@ -1569,9 +1589,12 @@ function renderStats() {
   } else {
     statCtx.textContent = '本机 PoB2 计算';
   }
-  const blocked = build.slotGate?.required;
-  $('model-limit').hidden = !blocked;
-  $('model-limit').textContent = blocked ? 'PoB2 检测到未计入计算的核心机制。面板仅显示引擎已模拟的结果。' : '';
+  if (selected.skill) {
+    const s = selected.skill;
+    const branch = s.branches > 1 ? ' · 分支 ' + s.branch + '/' + s.branches : '';
+    statCtx.append(make('span', 'skill-origin', '武器组 ' + weaponSetOf(build) + ' · 第 ' + s.group + ' 组 · 主动技能 ' + s.index + branch));
+  }
+  renderModelLimit();
 }
 
 function renderSkillCards(data, container, { tiled = false } = {}) {
@@ -1730,6 +1753,17 @@ function openCraftingForItem(item) {
   showPage('crafting');
   craftPlanner.openForItem(item);
 }
+function compareGameItem(record) {
+  if (!build) return notice('请先导入当前角色配装，再对比游戏装备。');
+  hideTooltip();
+  const dialog = showEquipmentComparison({ record, getBuild: () => build, lang: itemLang, make, api,
+    makeInlineCopyButton, makeDbLink, describeOnHover, hideTooltip });
+  // Native modal dialogs sit above the document. Keep the shared tooltip in their top layer.
+  dialog.append(tooltip);
+  dialog.addEventListener('close', () => {
+    if (tooltip.parentNode === dialog) { hideTooltip(); document.body.append(tooltip); }
+  }, { once: true });
+}
 const gameItemHistory = setupGameItemHistory({
   $, make, api, makeInlineCopyButton, makeDbLink,
   getLang: () => itemLang,
@@ -1739,6 +1773,7 @@ const gameItemHistory = setupGameItemHistory({
     tradeModal.openForItem(item);
   },
   onCraft: openCraftingForItem,
+  onCompare: compareGameItem,
 });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
   make, art, makeDbLink, makeTradeButton, makeCraftButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
@@ -1753,6 +1788,7 @@ const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
 
 const modifierPanel = setupModifierPanel({
   $, make,
+  panelDetails: (isRef, key) => panelDetails(isRef ? reference : build, key),
   getLang: () => itemLang,
   describeOnHover,
   hideTooltip,
@@ -3866,6 +3902,7 @@ function syncScrolledHeader() {
 }
 window.addEventListener('scroll', syncScrolledHeader, { passive: true });
 syncScrolledHeader();
+let pendingComparison = '';
 const state = await refresh();
 if (state?.serverStamp) lastServerStamp = state.serverStamp;
 if (state?.appVersion) lastAppVersion = state.appVersion;
@@ -3877,6 +3914,7 @@ if (state?.appVersion) lastAppVersion = state.appVersion;
     hasSelectedPage = true;
     showPage('game-items');
     if (startupRecordId) gameItemHistory.focusRecord?.(startupRecordId);
+    if (startupParams.get('action') === 'compare') pendingComparison = startupRecordId;
     window.history?.replaceState?.(null, '', window.location.pathname + window.location.hash);
     if (startupRecordId && startupParams.get('action') === 'trade') {
       try {
@@ -3904,6 +3942,10 @@ if (state?.installed && state?.engine) {
   }
 }
 
+if (pendingComparison) {
+  try { compareGameItem(await api('/api/game-items/history/' + encodeURIComponent(pendingComparison))); }
+  catch (error) { notice(error.message); }
+}
 setTimeout(refreshImportedData, 5000);
 setInterval(refreshImportedData, 10 * 60_000);
 setTimeout(() => checkRemoteUpdatesUI({ silent: true }), 1200);

@@ -356,7 +356,7 @@ export function setupModifierPanel({
   $, make, getLang, describeOnHover, hideTooltip, getPinnedKey, refreshPinnedTooltip,
   clearSourceHighlight, highlightEquipment, focusNode, canFocusNode,
   pickDbUrl, openTradeForItem, openTradeForPassive, getItemById,
-  getEquipmentPanel, onAddUpgradeGoal, makeInlineCopyButton = null,
+  getEquipmentPanel, onAddUpgradeGoal, makeInlineCopyButton = null, panelDetails,
 }) {
   const activeSources = { equipment: true, tree: true, jewel: true };
   let searchQuery = '';
@@ -651,6 +651,9 @@ export function setupModifierPanel({
       subParts.push(t.panelRef(formatPanelRef(filteredRow.statKey, filteredRow.panelRefValue)));
     }
     const sections = buildSectionsForSide(filteredRow, sideIdx, lang, t);
+    if (filteredRow.kind === 'panel_reference' && panelDetails && sideLedger?.context?.coreStatsMatchesWeaponSet) {
+      sections.unshift(...panelDetails(sideIdx === 1, filteredRow.statKey));
+    }
     const isGlobalRow = !filteredRow.scope?.locality || filteredRow.scope.locality === 'global';
     if (
       activeSources.tree

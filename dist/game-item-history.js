@@ -110,7 +110,7 @@ export function classifyShortcutKeyEvent(event, ui = {}) {
   return { kind: 'invalid', keys, value: null, reason };
 }
 
-export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeDbLink, getLang, onTrade, onCraft, onNotice }) {
+export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeDbLink, getLang, onTrade, onCraft, onCompare, onNotice }) {
   const root = $('game-items-page');
   const countBadge = $('nav-game-item-count');
   if (!root) return { setVisible() {}, rerenderLang() {} };
@@ -265,13 +265,17 @@ export function setupGameItemHistory({ $, make, api, makeInlineCopyButton, makeD
     craft.disabled = !canCraft;
     craft.title = !item?.baseName ? ui.actionsDisabled : !canCraft ? ui.craftUnsupported : '';
     craft.addEventListener('click', () => item && canCraft && onCraft?.(item));
+    const compare = make('button', 'button', { tw: '對比與試穿', cn: '对比与试穿', en: 'Compare & simulate' }[lang()]);
+    compare.type = 'button';
+    compare.disabled = !item?.baseName;
+    compare.addEventListener('click', () => onCompare?.(record));
     return renderGameItemCard(record, {
       make,
       lang: lang(),
       makeInlineCopyButton,
       makeDbLink,
       onRemove: removeRecord,
-      actions: [trade, craft],
+      actions: onCompare ? [trade, compare, craft] : [trade, craft],
       showRaw: true,
     });
   }

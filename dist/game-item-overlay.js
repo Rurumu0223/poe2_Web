@@ -347,7 +347,7 @@ export function setupGameItemOverlay({
   function updatePrices() {
     if (!prices) return;
     prices.replaceChildren();
-    prices.hidden = !tradeable();
+    prices.hidden = !currentRecord?.item?.baseName;
     if (prices.hidden) return;
     const t = ui();
     const market = make('button', 'item-overlay-btn item-overlay-market', t.market);
@@ -358,7 +358,18 @@ export function setupGameItemOverlay({
       onOpenInWeb?.(currentRecord, origin + '/?page=game-items&action=trade&recordId=' + encodeURIComponent(currentRecord.id));
       requestClose();
     });
-    prices.append(market);
+    if (tradeable()) prices.append(market);
+    const compare = make('button', 'item-overlay-btn item-overlay-compare',
+      { tw: '對比與試穿 ↗', cn: '对比与试穿 ↗', en: 'Compare ↗' }[lang] ?? '對比與試穿 ↗');
+    compare.type = 'button';
+    compare.addEventListener('click', () => {
+      if (!currentRecord?.id) return;
+      const origin = typeof location !== 'undefined' ? location.origin : '';
+      onOpenInWeb?.(currentRecord, origin + '/?page=game-items&action=compare&recordId=' + encodeURIComponent(currentRecord.id));
+      requestClose();
+    });
+    prices.append(compare);
+    if (!tradeable()) return;
     if (!currentRecord.overlayListings || !quote) return;
     if (quote.status !== 'pending') {
       const lookup = make('button', 'item-overlay-btn', t.lookup);

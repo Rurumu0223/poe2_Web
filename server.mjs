@@ -43,6 +43,7 @@ import { fetchPoeNinjaCharacterCode } from './poe-ninja.mjs';
 import { assessCampaignRewards, campaignConfigHints, validCampaignCheck } from './dist/campaign-rewards.js';
 import { cmpSemver } from './semver.mjs';
 import { createGameItemHistory } from './game-item-history.mjs';
+import { diagnoseGate, simulateEquipment } from './equipment-simulation.mjs';
 import { gameItemMappingVersion, parseGameItemClipboard } from './game-item-import.mjs';
 import { createCreditsStore } from './credits.mjs';
 import { createTradeMarket } from './trade-market.mjs';
@@ -170,6 +171,7 @@ const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history
   .concat('pob-discovery.mjs', 'trade-market.mjs', 'dist/trade-market.js', 'dist/trade-listings.zip', 'craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
     'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs',
+    'equipment-simulation.mjs', 'dist/equipment-context.js', 'dist/equipment-compare.js', 'dist/pob-details.js',
     'credits.mjs', 'dist/credits-panel.js', 'term-help.mjs', 'dist/term-popover.js', 'trade-overlay.mjs')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
@@ -211,6 +213,9 @@ const staticFiles = new Map([
   ['/craft-planner-ui.js', ['dist', 'craft-planner-ui.js', 'text/javascript; charset=utf-8']],
   ['/game-item-card.js', ['dist', 'game-item-card.js', 'text/javascript; charset=utf-8']],
   ['/game-item-history.js', ['dist', 'game-item-history.js', 'text/javascript; charset=utf-8']],
+  ['/equipment-context.js', ['dist', 'equipment-context.js', 'text/javascript; charset=utf-8']],
+  ['/pob-details.js', ['dist', 'pob-details.js', 'text/javascript; charset=utf-8']],
+  ['/equipment-compare.js', ['dist', 'equipment-compare.js', 'text/javascript; charset=utf-8']],
   ['/game-item-overlay.html', ['dist', 'game-item-overlay.html', 'text/html; charset=utf-8']],
   ['/game-item-overlay.js', ['dist', 'game-item-overlay.js', 'text/javascript; charset=utf-8']],
   ['/game-item-overlay.css', ['dist', 'game-item-overlay.css', 'text/css; charset=utf-8']],
@@ -550,13 +555,16 @@ async function build(slot) {
     return { ...metadata, ...enrichItemAffixes(affixContext, item) };
   });
   const slots = armour.slots.filter(item => !item.parent);
-  const [statSources, enrichedSkills] = await Promise.all([
+  const [statSources, enrichedSkills, slotGate] = await Promise.all([
     getStatSources(runtime, slot, armour, summary.coreStats ?? {}, { enrichedItems: items, rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => null),
     getSkillSources(runtime, slot, skills, cli, { rootDir: baseRoot, dataDir: dataRoot, engineDir, installRoot }).catch(() => skills),
+    diagnoseGate(cli, slot, daemon?.slots?.[slot]?.redTextGate),
   ]);
+  // Inspecting the tree and collecting panel breakdowns can advance the engine revision.
+  const settled = await cli(['status', '--no-start', '--fields', 'slots']).catch(() => null);
   const payload = {
     slot, summary, equipment: { slots, items }, skills: enrichedSkills, tree: activeTree,
-    slotGate: daemon?.slots?.[slot]?.redTextGate, statSources,
+    slotGate, slotRevision: settled?.slots?.[slot]?.rev, statSources,
     campaignHints: campaignConfigHints(summary.build.treeVersion, config?.inputs),
     campaignRewards: assessCampaignRewards(summary.build.treeVersion, config?.inputs, activeTree),
   };
@@ -1004,6 +1012,21 @@ const server = createServer(async (request, response) => {
       const id = decodeURIComponent(gameItemHistoryMatch[1]);
       if (!id || id.length > 160) throw new HttpError(400, '装备历史编号无效。');
       return sendJson(response, 200, await gameItemHistory.remove(id));
+    }
+    if (request.method === 'POST' && url.pathname === '/api/game-items/simulate') {
+      const input = await readRequest(request);
+      if (!/^[a-z0-9._-]{1,48}$/i.test(input?.slot ?? '') || typeof input.recordId !== 'string' || !input.recordId) {
+        throw new HttpError(400, '需要当前配装和游戏装备记录。');
+      }
+      return sendJson(response, 200, await serial(async () => {
+        const current = builtSlotCache.get(input.slot);
+        if (!current || [referenceSlot, analysisCurrentSlot, analysisReferenceSlot].includes(input.slot)) {
+          throw new HttpError(409, '请先加载当前角色。');
+        }
+        const record = await gameItemHistory.get(input.recordId);
+        if (!record) throw new HttpError(404, '装备记录已失效。');
+        return simulateEquipment({ cli, build: current, record, input });
+      }));
     }
     if (request.method === 'POST' && url.pathname === '/api/game-items/import') {
       const input = await readRequest(request);

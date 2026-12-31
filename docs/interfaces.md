@@ -53,6 +53,7 @@
 | `GET /api/game-items/status` | 无 | 桌面剪贴板捕获状态，支持快捷键的宿主另返回 hotkey |
 | `POST /api/game-items/hotkey` | `hotkey` | 仅新版桌面端，保存游戏内快捷键，off 表示关闭 |
 | `GET /api/game-items/history` | 无 | 返回本机保存的装备记录 |
+| `POST /api/game-items/simulate` | `recordId, slot, revision, position, skill` | 仅对已加载配装，用本地记录中的装备文本按指定部位及组号/主动技能号只读试算。返回同技能换装前后属性与引擎警告。配装过期、红字未通过或无法验证回滚时拒绝 |
 | `GET /api/game-items/history/:id` | 记录编号，可选请求头 `X-Item-Overlay: 1` | 返回一条装备记录，不存在返回 404。仅悬浮卡请求会附带当前扩展连接状态 `overlayListings`，不写入历史 |
 | `POST /api/game-items/import` | `text` | 解析浏览器剪贴板装备并保存记录 |
 | `POST /api/game-items/capture` | `text`，桌面宿主令牌 | 桌面后台捕获装备并保存记录 |

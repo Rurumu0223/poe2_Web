@@ -66,6 +66,7 @@ export function renderGameItemCard(record, {
   actions = null,
   showRaw = true,
   staggerMods = false,
+  changedRows = null,
 } = {}) {
   const ui = GAME_ITEM_CARD_COPY[lang] ?? GAME_ITEM_CARD_COPY.tw;
   const pickMap = (map, fallback = '') => map?.[lang] ?? map?.tw ?? map?.cn ?? map?.en ?? fallback;
@@ -128,6 +129,7 @@ export function renderGameItemCard(record, {
     const isUnresolved = !row?.families?.length && side !== 'implicit' && !isUnique;
 
     const mod = make('div', 'game-item-mod');
+    if (changedRows?.has(row)) mod.classList.add('is-changed');
     if (isFractured) mod.classList.add('is-fractured');
     if (isDesecrated) mod.classList.add('is-desecrated');
     if (isUnresolved) mod.classList.add('is-unresolved');
@@ -323,7 +325,7 @@ export function renderGameItemCard(record, {
     if (socketPill) specs.append(make('span', 'game-item-spec', socketPill));
 
     for (const line of item.properties || []) {
-      if (/^(?:Item Level|Quality|Sockets|Rune):/i.test(line)) continue;
+      if (/^(?:Item Level|Quality|Sockets|Rune):/i.test(line) || /^LevelReq:\s*0$/i.test(line)) continue;
       if (hasGrantedSkillInImplicits && /^(?:Granted Skill|Grants Skill):/i.test(line)) continue;
       const formatted = formatPropertyPill(line);
       if (formatted) specs.append(make('span', 'game-item-spec', formatted));

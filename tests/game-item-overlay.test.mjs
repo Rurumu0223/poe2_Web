@@ -110,6 +110,17 @@ test('hotkey overlay only opens Trade on demand without an extension and never r
   assert.deepEqual(opened, ['/?page=game-items&action=trade&recordId=rec-staff']);
 });
 
+test('comparison link targets the captured record without a trade extension', async () => {
+  const root = new FakeElement('main', 'item-overlay-root');
+  const opened = [];
+  const overlay = setupGameItemOverlay({ root, initialLang: 'cn', make: (...args) => new FakeElement(...args),
+    closeDelayMs: 0, onClose() {}, onOpenInWeb: (_, url) => opened.push(url),
+    api: async () => ({ ...staffRecord, overlayListings: false }) });
+  await overlay.loadRecord('rec-staff');
+  find(root, n => n.classList.contains('item-overlay-compare')).dispatch('click');
+  assert.deepEqual(opened, ['/?page=game-items&action=compare&recordId=rec-staff']);
+});
+
 test('hotkey immediately starts one lookup below the item, ignores re-renders and cancels on swap', async () => {
   const root = new FakeElement('main', 'item-overlay-root');
   let reply, signal, calls = 0;
