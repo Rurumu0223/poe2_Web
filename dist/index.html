@@ -553,7 +553,10 @@
         <button id="close-dialog" class="button icon-button" type="button" aria-label="关闭">×</button>
       </div>
       <label class="file-label"><span>配装备注（选填）</span><input id="build-label" type="text" maxlength="60" placeholder="例如：我的 62 级开荒 / 96 级毕业参照（留空自动命名）"></label>
-      <label for="source">PoB2 分享码或角色链接</label>
+      <div class="import-source-head">
+        <label for="source">PoB2 分享码或角色链接</label>
+        <a class="button import-ninja-link" id="open-poe-ninja" href="https://poe.ninja/poe2/builds" target="_blank" rel="noopener noreferrer" title="打开 poe.ninja 浏览流放之路 2 角色并复制角色页链接">前往 poe.ninja ↗</a>
+      </div>
       <textarea id="source" rows="5" placeholder="粘贴 eN… 分享码或具体角色的链接" spellcheck="false"></textarea>
       <p class="hint" id="source-hint">支持 poe.ninja 角色页、pobb.in 和 WeGame 公开分享链接。</p>
       <label class="file-label"><span>也可选择 .xml 或 .txt 文件</span><input type="file" id="build-file" accept=".xml,.txt,text/plain,application/xml,text/xml"></label>

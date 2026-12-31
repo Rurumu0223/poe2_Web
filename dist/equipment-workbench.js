@@ -5,11 +5,14 @@ import {
   cardFromWishlistItem,
   changedEquippedRows,
   countPlaceholders,
+  createModFromCurrencyResult,
   createModFromSearchHit,
   inferCategoryFromSlotOrItem,
   isCandidateCompatibleWithSlot,
   renderModLineLocalized,
+  resolveAffixSlugForCard,
   validateAndSynthesizePobItem,
+  validateCurrencyScopeForCard,
 } from './equipment-card-model.js';
 import { renderGameItemCard } from './game-item-card.js';
 import { diagnosticButton, numericSection, warningText } from './pob-details.js';
@@ -177,6 +180,21 @@ export function setupEquipmentWorkbench({
   let affixResultsOpen = false;
   let skillMenuOpen = false;
   let activeAffixBucket = 'auto';
+  let addModMode = 'affix'; // 'affix' | 'currency'
+  let poolOnlyAffix = true;
+  let activeCurrencySubKind = '';
+  let slotOnlyCurrency = true;
+  let currencyCatalogCache = null;
+  let currencyCatalogPromise = null;
+  const currencyDetailCache = new Map();
+  const baseSlugCache = new Map();
+  let currencySeq = 0;
+  let selectedCurrencyId = '';
+
+  function effectiveCardIlvl() {
+    const n = Number(currentCard?.itemLevel);
+    return Number.isFinite(n) && n >= 1 ? Math.min(100, Math.trunc(n)) : 82;
+  }
 
   const refs = {};
 
@@ -379,50 +397,37 @@ export function setupEquipmentWorkbench({
 
   function renderSlotStrip() {
     const slots = currentSlots();
-    const gearSlots = slots.filter(s => !s.isJewel);
-    const jewelSlots = slots.filter(s => s.isJewel);
     refs.slotStrip.replaceChildren();
-
-    const addGroup = (heading, list) => {
-      if (!list.length) return;
-      const wrap = make('div', 'ewb-slot-group');
-      wrap.append(make('div', 'ewb-slot-group-label', heading));
-      const grid = make('div', 'ewb-slot-grid');
-      for (const slot of list) {
-        const btn = make('button', 'ewb-slot-tile' + (slot.name === activeSlotName ? ' is-active' : '') + (!slot.equipped ? ' is-empty' : ''));
-        btn.type = 'button';
-        btn.dataset.slotName = slot.name;
-        if (slot.equipped?.rarity) btn.dataset.rarity = slot.equipped.rarity;
-        const label = shortSlotLabel(slot);
-        btn.title = `${slot.label}${slot.equipped ? ' · ' + (slot.equipped.names?.[lang()] || slot.equipped.title || slot.equipped.baseName) : ' · 空栏位'}`;
-        const iconNames = slot.equipped
-          ? (slot.equipped.rarity === 'UNIQUE' ? [slot.equipped.title, slot.equipped.baseName] : [slot.equipped.baseName || slot.equipped.name])
-          : [];
-        btn.append(art(iconNames, 'ewb-slot-art', slot.isJewel ? '珠' : label.slice(0, 1)));
-        btn.append(make('span', 'ewb-slot-name', label));
-        btn.addEventListener('click', () => {
-          if (activeSlotName === slot.name) return;
-          selectSlot(slot);
-        });
-        grid.append(btn);
-      }
-      wrap.append(grid);
-      refs.slotStrip.append(wrap);
-    };
-
-    addGroup(t('穿戴装备', '穿戴裝備', 'Equipped Gear'), gearSlots);
-    addGroup(t('天赋宝珠', '天賦寶珠', 'Socketed Jewels'), jewelSlots);
+    const row = make('div', 'ewb-slot-row');
+    for (const slot of slots) {
+      const btn = make('button', 'ewb-slot-tile' + (slot.name === activeSlotName ? ' is-active' : '') + (!slot.equipped ? ' is-empty' : '') + (slot.isJewel ? ' is-jewel' : ''));
+      btn.type = 'button';
+      btn.dataset.slotName = slot.name;
+      if (slot.equipped?.rarity) btn.dataset.rarity = slot.equipped.rarity;
+      const label = shortSlotLabel(slot);
+      btn.title = `${slot.label}${slot.equipped ? ' · ' + (slot.equipped.names?.[lang()] || slot.equipped.title || slot.equipped.baseName) : ' · 空栏位'}`;
+      const iconNames = slot.equipped
+        ? (slot.equipped.rarity === 'UNIQUE' ? [slot.equipped.title, slot.equipped.baseName] : [slot.equipped.baseName || slot.equipped.name])
+        : [];
+      btn.append(art(iconNames, 'ewb-slot-art', slot.isJewel ? '珠' : label.slice(0, 1)));
+      btn.append(make('span', 'ewb-slot-name', label));
+      btn.addEventListener('click', () => {
+        if (activeSlotName === slot.name) return;
+        selectSlot(slot);
+      });
+      row.append(btn);
+    }
     const free = emptyJewelSlots(currentBuild());
-    const add = make('button', 'button ewb-add-jewel', t('＋ 添加珠宝', '＋ 新增珠寶', '+ Add jewel') + ' · ' +
-      t('空孔 ', '空孔 ', 'Free sockets ') + free.length);
+    const add = make('button', 'button ewb-add-jewel', t('＋ 珠宝', '＋ 珠寶', '+ Jewel') + (free.length ? ` (${free.length})` : ''));
     add.type = 'button';
+    add.title = free.length ? t('向已解锁的空天赋孔添加珠宝', '向已解鎖的空天賦孔新增珠寶', 'Add jewel to an empty allocated socket') : noSocket();
     add.disabled = !free.length;
     add.addEventListener('click', () => {
       const target = emptyJewelSlots(currentBuild())[0];
       if (target) selectSlot(target);
     });
-    refs.slotStrip.append(add);
-    if (!free.length) refs.slotStrip.append(make('small', 'ewb-field-hint', noSocket()));
+    row.append(add);
+    refs.slotStrip.append(row);
   }
 
   function renderEquippedPreview() {
@@ -604,7 +609,10 @@ export function setupEquipmentWorkbench({
         make('td', row.delta > 0 ? 'stat-higher' : row.delta < 0 ? 'stat-lower' : '', deltaText),
       );
     }
-    refs.simOutput.append(table);
+    refs.simOutput.append(kpis);
+    const diffDetails = make('details', 'ewb-diff-details');
+    diffDetails.append(make('summary', '', t('展开完整属性变化明细', '展開完整屬性變化明細', 'Show full stat delta table')));
+    diffDetails.append(table);
 
     if (unchanged.length) {
       const toggle = make('button', 'button ewb-unchanged-toggle');
@@ -618,8 +626,9 @@ export function setupEquipmentWorkbench({
       };
       toggle.addEventListener('click', () => setExpanded(unchanged[0].hidden));
       setExpanded(false);
-      refs.simOutput.append(toggle);
+      diffDetails.append(toggle);
     }
+    refs.simOutput.append(diffDetails);
   }
 
   function renderValidationAndPreview() {
@@ -693,8 +702,51 @@ export function setupEquipmentWorkbench({
       wishlist: t('预购清单反推', '預購清單反推', 'From wishlist'),
       custom: t('自定义装备卡', '自訂裝備卡', 'Custom card'),
     };
+    if (refs.editCard) {
+      refs.editCard.dataset.rarity = String(currentCard.rarity || 'RARE').toLowerCase();
+    }
+    if (refs.editCardArt) {
+      const iconNames = currentCard.rarity === 'UNIQUE'
+        ? [currentCard.title, currentCard.baseName]
+        : [currentCard.baseName || currentCard.title];
+      refs.editCardArt.replaceChildren(art(iconNames, 'ewb-card-art-inner', '◇'));
+    }
+    if (refs.editCardTitle) {
+      refs.editCardTitle.textContent = currentCard.titleLocalized || currentCard.title || currentCard.baseLocalized || currentCard.baseName || t('自定义装备', '自訂裝備', 'Custom Item');
+    }
+    if (refs.editCardSub) {
+      const rOpt = RARITY_OPTIONS.find(r => r[0] === (currentCard.rarity || 'RARE'));
+      const rLabel = rOpt ? t(rOpt[1], rOpt[2], rOpt[3]) : '';
+      const pCount = (currentCard.prefixes ?? []).filter(m => m.enabled !== false).length;
+      const sCount = (currentCard.suffixes ?? []).filter(m => m.enabled !== false).length;
+      refs.editCardSub.textContent = [
+        rLabel,
+        currentCard.baseLocalized || currentCard.baseName,
+        `${pCount}${t('前', '前', 'P')} ${sCount}${t('后', '後', 'S')}`,
+      ].filter(Boolean).join(' · ');
+    }
     refs.sourceBadge.textContent = sourceBadges[currentCard.sourceKind] || sourceBadges.custom;
     refs.sourceBadge.dataset.sourceKind = currentCard.sourceKind || 'custom';
+  }
+
+  function localizeFlagFallback(flag) {
+    const map = {
+      fractured: t('破裂', '破裂', 'Fractured'),
+      desecrated: t('亵渎', '褻瀆', 'Desecrated'),
+      crafted: t('工艺', '工藝', 'Crafted'),
+      enchant: t('附魔', '附魔', 'Enchant'),
+      rune: t('符文', '符文', 'Rune'),
+      alloy: t('合金', '合金', 'Alloy'),
+      essence: t('精华', '精髓', 'Essence'),
+      implicit: t('基底', '基底', 'Implicit'),
+    };
+    return map[flag] || flag;
+  }
+
+  function hybridLabelForBucket(bucket) {
+    if (bucket === 'prefixes') return t('复合前缀', '複合前綴', 'Hybrid Prefix');
+    if (bucket === 'suffixes') return t('复合后缀', '複合後綴', 'Hybrid Suffix');
+    return t('复合词缀', '複合詞綴', 'Hybrid');
   }
 
   function renderModGroups() {
@@ -714,7 +766,7 @@ export function setupEquipmentWorkbench({
         sec.append(make('div', 'ewb-mod-empty', t('暂无词缀，可从上方搜索添加。', '暫無詞綴，可從上方搜尋新增。', 'No modifiers yet. Search above to add.')));
       } else {
         for (const [idx, mod] of list.entries()) {
-          const row = make('div', 'ewb-mod-row' + (mod.enabled === false ? ' is-disabled' : ''));
+          const row = make('div', 'ewb-mod-row' + (mod.enabled === false ? ' is-disabled' : '') + (mod.pending ? ' is-pending' : ''));
           const check = make('input', 'ewb-mod-check');
           check.type = 'checkbox';
           check.checked = mod.enabled !== false;
@@ -732,23 +784,56 @@ export function setupEquipmentWorkbench({
             tierBadge.dataset.tierTone = mod.tier === 1 ? 'top' : (Number(mod.tier) <= 3 ? 'high' : 'mid');
             topLine.append(tierBadge);
           }
-          for (const flag of mod.sourceFlags ?? []) {
-            const chip = make('span', 'affix-tag', flag);
-            chip.dataset.tagKey = flag;
+          if (mod.isHybrid) {
+            const hyb = make('span', 'affix-tag is-hybrid', hybridLabelForBucket(bucketKey));
+            hyb.dataset.tagKey = 'hybrid';
+            topLine.append(hyb);
+          }
+          if (mod.pending) {
+            const pb = make('span', 'affix-tag is-warn', t('待核', '待核', 'Pending'));
+            if (mod.pendingReason) pb.title = mod.pendingReason;
+            topLine.append(pb);
+          }
+          const chips = Array.isArray(mod.tagChips) && mod.tagChips.length
+            ? mod.tagChips
+            : (mod.sourceFlags ?? []).map(flag => ({ key: flag, label: localizeFlagFallback(flag) }));
+          for (const chipData of chips) {
+            if (!chipData?.label) continue;
+            const chip = make('span', 'affix-tag', chipData.label);
+            chip.dataset.tagKey = chipData.key || '';
+            if (chipData.key === 'fractured') chip.classList.add('is-fractured');
+            if (chipData.key === 'desecrated') chip.classList.add('is-desecrated');
+            if (chipData.key === 'alloy' || chipData.key === 'essence') chip.classList.add('is-pool-alloy');
+            if (chipData.key === 'crafted') chip.classList.add('is-pool-crafted');
             topLine.append(chip);
           }
-          const textEl = make('span', 'ewb-mod-text', renderModLineLocalized(mod));
+          const renderedText = renderModLineLocalized(mod);
+          const textLines = renderedText.split('\n').filter(Boolean);
+          const textEl = make('span', 'ewb-mod-text', textLines.length <= 1 ? renderedText : '');
+          if (textLines.length > 1) {
+            textLines.forEach((ln, li) => {
+              if (li) textEl.append(make('br'));
+              textEl.append(document.createTextNode(ln));
+            });
+          }
           if (mod.templateEn && mod.templateEn !== mod.templateLoc) {
-            textEl.dataset.enOriginal = mod.templateEn;
+            textEl.dataset.enOriginal = mod.templateEn.replace(/\n/g, ' / ');
             textEl.dataset.enCopyable = '1';
           }
           topLine.append(textEl);
           main.append(topLine);
+          if (mod.pending) {
+            main.append(make('div', 'ewb-mod-pending-note', mod.pendingReason || t(
+              '该词条尚缺少 PoB2 核实结果，停用或移除后方可试算。',
+              '該詞綴尚缺少 PoB2 核實結果，停用或移除後方可試算。',
+              'Pending PoB2 verification; disable or remove before simulating.',
+            )));
+          }
 
+          const valuesCell = make('div', 'ewb-mod-values');
           const placeholderCount = countPlaceholders(mod.templateEn);
           if (placeholderCount > 0 && !mod.optionText) {
-            const inputsRow = make('div', 'ewb-mod-values');
-            if (mod.rangeText) inputsRow.append(make('span', 'ewb-mod-range', `(${mod.rangeText})`));
+            if (mod.rangeText) valuesCell.append(make('span', 'ewb-mod-range', `(${mod.rangeText})`));
             for (let vi = 0; vi < placeholderCount; vi++) {
               const input = make('input', 'ewb-num-input');
               input.type = 'number';
@@ -765,9 +850,8 @@ export function setupEquipmentWorkbench({
                 textEl.textContent = renderModLineLocalized(mod);
                 markDirty();
               });
-              inputsRow.append(input);
+              valuesCell.append(input);
             }
-            main.append(inputsRow);
           }
 
           const delBtn = make('button', 'ewb-mod-del', '×');
@@ -780,7 +864,7 @@ export function setupEquipmentWorkbench({
             renderModGroups();
           });
 
-          row.append(check, main, delBtn);
+          row.append(check, main, valuesCell, delBtn);
           sec.append(row);
         }
       }
@@ -799,6 +883,8 @@ export function setupEquipmentWorkbench({
   function renderEditor() {
     baseSeq++;
     affixSeq++;
+    currencySeq++;
+    selectedCurrencyId = '';
     clearTimeout(baseSearchTimer);
     clearTimeout(affixSearchTimer);
     refs.baseDropdown.hidden = refs.affixDropdown.hidden = true;
@@ -806,6 +892,9 @@ export function setupEquipmentWorkbench({
     renderCardMeta();
     renderModGroups();
     renderValidationAndPreview();
+    if (addModMode === 'currency' && currencyCatalogCache) {
+      renderCurrencyCategoryPills(currencyCatalogCache, resolveAffixSlugForCard(currentCard, currencyCatalogCache.gearSlugs));
+    }
   }
 
   function selectCandidate(card, key) {
@@ -1006,6 +1095,7 @@ export function setupEquipmentWorkbench({
         } else {
           currentCard.baseName = enName;
           currentCard.baseLocalized = locName;
+          currentCard.affixSlug = item.slug || item.affixSlug || '';
           if (item.category) currentCard.category = item.category;
         }
         markDirty();
@@ -1016,9 +1106,154 @@ export function setupEquipmentWorkbench({
     refs.baseDropdown.hidden = false;
   }
 
+  const CURRENCY_SUBKIND_ORDER = ['essence', 'alloy', 'bone', 'currency', 'reveal', 'omen'];
+  const CURRENCY_SUBKIND_LABELS = {
+    essence: ['精华', '精髓', 'Essence'],
+    alloy: ['合金', '合金', 'Alloy'],
+    bone: ['亵渎骸骨', '褻瀆骸骨', 'Desecrated Bone'],
+    currency: ['基础通货', '基礎通貨', 'Currency'],
+    reveal: ['亵渎揭示', '褻瀆揭示', 'Desecrate Reveal'],
+    omen: ['预兆', '預兆', 'Omen'],
+  };
+
+  function currencySubKindLabel(subKind) {
+    const arr = CURRENCY_SUBKIND_LABELS[subKind] || CURRENCY_SUBKIND_LABELS.currency;
+    return t(arr[0], arr[1], arr[2]);
+  }
+
+  function isCurrencyApplicable(cur, slug) {
+    if (!slug) return true;
+    if (!Array.isArray(cur?.applicableSlugs) || !cur.applicableSlugs.length) return true;
+    return cur.applicableSlugs.includes(slug);
+  }
+
+  function currencySlotLabel(slug, gearSlugs = []) {
+    const found = gearSlugs.find(s => s?.slug === slug);
+    if (found?.names) return pickLocalText(found.names, lang(), slug);
+    return String(slug || '').replaceAll('_', ' ');
+  }
+
+  function currencyStatLines(statsByLang, l) {
+    const raw = statsByLang?.[l] ?? statsByLang?.tw ?? statsByLang?.cn ?? statsByLang?.en ?? '';
+    if (Array.isArray(raw)) return raw.map(s => String(s ?? '').trim()).filter(Boolean);
+    return String(raw ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  }
+
+  async function ensureCurrencyCatalog() {
+    if (currencyCatalogCache) return currencyCatalogCache;
+    if (currencyCatalogPromise) return currencyCatalogPromise;
+    currencyCatalogPromise = (async () => {
+      const first = await api('/api/encyclopedia?type=currency&limit=100&offset=0');
+      const items = Array.isArray(first?.items) ? [...first.items] : [];
+      const total = Number(first?.count) || items.length;
+      if (total > items.length) {
+        const offsets = [];
+        for (let off = items.length; off < total; off += 100) offsets.push(off);
+        const pages = await Promise.all(
+          offsets.map(off => api(`/api/encyclopedia?type=currency&limit=100&offset=${off}`)),
+        );
+        for (const p of pages) {
+          if (Array.isArray(p?.items)) items.push(...p.items);
+        }
+      }
+      currencyCatalogCache = {
+        items,
+        subKinds: Array.isArray(first?.subKinds) ? first.subKinds : [],
+        gearSlugs: Array.isArray(first?.gearSlugs) ? first.gearSlugs : [],
+      };
+      return currencyCatalogCache;
+    })();
+    try {
+      return await currencyCatalogPromise;
+    } finally {
+      currencyCatalogPromise = null;
+    }
+  }
+
+  function renderCurrencyCategoryPills(catalog, slug) {
+    if (!refs.currencyCats) return;
+    refs.currencyCats.replaceChildren();
+    const baseItems = slotOnlyCurrency && slug
+      ? catalog.items.filter(cur => isCurrencyApplicable(cur, slug))
+      : catalog.items;
+    const counts = new Map();
+    for (const cur of baseItems) {
+      counts.set(cur.subKind, (counts.get(cur.subKind) || 0) + 1);
+    }
+
+    const addPill = (id, label, count) => {
+      const btn = make('button', 'ewb-cur-cat-pill' + (activeCurrencySubKind === id ? ' is-active' : ''));
+      btn.type = 'button';
+      if (id) btn.dataset.subkind = id;
+      btn.setAttribute('aria-pressed', String(activeCurrencySubKind === id));
+      btn.append(make('span', '', label));
+      btn.append(make('span', 'ewb-cur-cat-count', String(count)));
+      btn.addEventListener('click', event => {
+        event.stopPropagation();
+        activeCurrencySubKind = id;
+        selectedCurrencyId = '';
+        affixResultsOpen = true;
+        renderCurrencyCategoryPills(catalog, slug);
+        filterAndRenderCurrencies(refs.affixSearchInput.value, catalog);
+      });
+      refs.currencyCats.append(btn);
+    };
+
+    addPill('', t('全部', '全部', 'All'), baseItems.length);
+    for (const subId of CURRENCY_SUBKIND_ORDER) {
+      const cnt = counts.get(subId) || 0;
+      if (!cnt && activeCurrencySubKind !== subId) continue;
+      addPill(subId, currencySubKindLabel(subId), cnt);
+    }
+  }
+
+  function filterAndRenderCurrencies(q, catalog) {
+    const l = lang();
+    const slug = resolveAffixSlugForCard(currentCard, catalog.gearSlugs);
+    const terms = String(q ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const orderIdx = id => {
+      const i = CURRENCY_SUBKIND_ORDER.indexOf(id);
+      return i >= 0 ? i : 99;
+    };
+
+    const filtered = catalog.items.filter(cur => {
+      if (activeCurrencySubKind && cur.subKind !== activeCurrencySubKind) return false;
+      if (slotOnlyCurrency && slug && !isCurrencyApplicable(cur, slug)) return false;
+      if (!terms.length) return true;
+      const hay = [
+        cur.names?.cn,
+        cur.names?.tw,
+        cur.names?.en,
+        cur.matId,
+        cur.subKindLabels?.cn,
+        cur.subKindLabels?.tw,
+        cur.subKindLabels?.en,
+        ...currencyStatLines(cur.statsByLang, l),
+      ].filter(Boolean).join(' ').toLowerCase();
+      return terms.every(term => hay.includes(term));
+    });
+
+    filtered.sort((a, b) => {
+      const appA = isCurrencyApplicable(a, slug) ? 0 : 1;
+      const appB = isCurrencyApplicable(b, slug) ? 0 : 1;
+      if (appA !== appB) return appA - appB;
+      const ordDiff = orderIdx(a.subKind) - orderIdx(b.subKind);
+      if (ordDiff !== 0) return ordDiff;
+      const na = pickLocalText(a.names, l, a.id || '');
+      const nb = pickLocalText(b.names, l, b.id || '');
+      return na.localeCompare(nb);
+    });
+
+    renderCurrencyDropdown(filtered, catalog, slug);
+  }
+
   async function searchAffixes(q) {
     const seq = ++affixSeq;
     const query = String(q ?? '').trim();
+    if (addModMode === 'currency') {
+      return searchCurrencies(query);
+    }
+    refs.affixDropdown.classList.remove('is-currency');
     if (!query) {
       refs.affixDropdown.hidden = true;
       return;
@@ -1030,7 +1265,7 @@ export function setupEquipmentWorkbench({
       includeAffixes: '1',
     });
     if (category) params.set('category', category);
-    if (currentCard.baseName) {
+    if (currentCard.baseName && poolOnlyAffix) {
       params.set('baseName', currentCard.baseName);
       params.set('limitBaseType', '1');
       params.set('availableOnly', '1');
@@ -1044,6 +1279,480 @@ export function setupEquipmentWorkbench({
     } catch {
       if (seq === affixSeq) refs.affixDropdown.hidden = true;
     }
+  }
+
+  async function ensureCardAffixSlug(catalog) {
+    const direct = resolveAffixSlugForCard(currentCard, catalog?.gearSlugs ?? []);
+    if (direct) return direct;
+    const baseName = String(currentCard?.baseName ?? '').trim();
+    if (!baseName) return '';
+    const category = String(currentCard?.category ?? '').trim();
+    const cacheKey = `${category}|${baseName.toLowerCase()}`;
+    if (baseSlugCache.has(cacheKey)) {
+      const cachedSlug = baseSlugCache.get(cacheKey);
+      if (cachedSlug) currentCard.affixSlug = cachedSlug;
+      return cachedSlug;
+    }
+    try {
+      const params = new URLSearchParams({ q: baseName });
+      if (category) params.set('category', category);
+      const res = await api('/api/trade/bases?' + params.toString());
+      const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.bases) ? res.bases : []);
+      const lower = baseName.toLowerCase();
+      const exact = items.find(b => String(b?.baseName || b?.name || '').trim().toLowerCase() === lower && b?.slug);
+      const resolved = exact?.slug ? String(exact.slug) : '';
+      baseSlugCache.set(cacheKey, resolved);
+      if (resolved && String(currentCard?.baseName ?? '').trim().toLowerCase() === lower) {
+        currentCard.affixSlug = resolved;
+      }
+      return resolved;
+    } catch {
+      return '';
+    }
+  }
+
+  async function searchCurrencies(q) {
+    const seq = ++currencySeq;
+    refs.affixDropdown.classList.add('is-currency');
+    if (!currencyCatalogCache) {
+      refs.affixDropdown.replaceChildren(make('div', 'ewb-mod-empty', t('正在读取通货分类目录…', '正在讀取通貨分類目錄…', 'Loading currency catalog…')));
+      refs.affixDropdown.hidden = !affixResultsOpen;
+    }
+    try {
+      const catalog = await ensureCurrencyCatalog();
+      if (seq !== currencySeq || addModMode !== 'currency') return;
+      const slug = await ensureCardAffixSlug(catalog);
+      if (seq !== currencySeq || addModMode !== 'currency') return;
+      renderCurrencyCategoryPills(catalog, slug);
+      filterAndRenderCurrencies(q, catalog);
+    } catch {
+      if (seq === currencySeq) {
+        refs.affixDropdown.replaceChildren(make('div', 'ewb-mod-empty', t('读取通货目录失败。', '讀取通貨目錄失敗。', 'Failed to load currency catalog.')));
+        refs.affixDropdown.hidden = !affixResultsOpen;
+      }
+    }
+  }
+
+  function addModFromCurrencyAndClose(mod) {
+    currentCard[mod.bucket].push(mod);
+    affixResultsOpen = false;
+    selectedCurrencyId = '';
+    refs.affixDropdown.hidden = true;
+    refs.affixSearchInput.value = '';
+    markDirty();
+    renderModGroups();
+    renderCardMeta();
+  }
+
+  function renderCurrencyOutcomeRow(resItem, cur, curName, extra = {}) {
+    const l = lang();
+    const mod = createModFromCurrencyResult(resItem, {
+      subKind: cur.subKind,
+      pool: resItem.pool || extra.pool || cur.subKind,
+      names: cur.names,
+      label: curName,
+    }, l);
+    const row = make('button', 'ewb-cur-outcome-btn');
+    row.type = 'button';
+    const badges = make('span', 'ewb-cur-outcome-badges');
+    const posBadge = make('span', 'affix-tag', mod.bucket === 'prefixes' ? t('前', '前', 'P') : mod.bucket === 'suffixes' ? t('後', '後', 'S') : t('词', '詞', 'M'));
+    posBadge.dataset.tagKey = mod.bucket === 'prefixes' ? 'prefix' : mod.bucket === 'suffixes' ? 'suffix' : 'implicit';
+    badges.append(posBadge);
+    if (resItem.tier != null) {
+      const tBadge = make('span', 'affix-tier', `T${resItem.tier}`);
+      tBadge.dataset.tierTone = resItem.tier === 1 ? 'top' : (Number(resItem.tier) <= 3 ? 'high' : 'mid');
+      badges.append(tBadge);
+    }
+    if (resItem.pool === 'desecrated') {
+      const dBadge = make('span', 'affix-tag is-desecrated', t('亵渎', '褻瀆', 'Desec.'));
+      badges.append(dBadge);
+    }
+    if (mod.isHybrid) {
+      const hb = make('span', 'affix-tag is-hybrid', hybridLabelForBucket(mod.bucket));
+      hb.dataset.tagKey = 'hybrid';
+      badges.append(hb);
+    }
+    if (resItem.status === 'pending' || resItem.pending) {
+      const pb = make('span', 'affix-tag is-warn', t('待核', '待核', 'Pending'));
+      if (typeof resItem.pending === 'string' && resItem.pending.trim()) {
+        pb.title = resItem.pending.trim();
+        row.title = resItem.pending.trim();
+      }
+      badges.append(pb);
+    }
+    const rawPreview = renderModLineLocalized(mod).replace(/\n/g, ' / ');
+    const txt = make('span', 'ewb-cur-outcome-text', mod.rangeText ? `${rawPreview} (${mod.rangeText})` : rawPreview);
+    const metaRight = make('span', 'ewb-cur-outcome-right');
+    if (Number.isFinite(resItem.totalShare) && resItem.totalShare > 0) {
+      const pct = resItem.totalShare * 100;
+      metaRight.append(make('span', 'ewb-cur-weight', `${pct < 0.1 ? pct.toFixed(2) : pct.toFixed(1)}%`));
+    }
+    metaRight.append(make('span', 'ewb-cur-add-pill', extra.isRef ? t('＋ 参考加入', '＋ 參考加入', '+ Add') : t('＋ 加入', '＋ 加入', '+ Add')));
+    row.append(badges, txt, metaRight);
+    row.addEventListener('click', event => {
+      event.stopPropagation();
+      if (extra.expectedSlug != null) {
+        const liveSlug = resolveAffixSlugForCard(currentCard, extra.gearSlugs ?? currencyCatalogCache?.gearSlugs ?? []);
+        const liveIlvl = effectiveCardIlvl();
+        if (!extra.expectedSlug || liveSlug !== extra.expectedSlug || liveIlvl !== extra.expectedIlvl) {
+          currencySeq++;
+          selectedCurrencyId = '';
+          searchCurrencies(refs.affixSearchInput.value);
+          return;
+        }
+      }
+      addModFromCurrencyAndClose(mod);
+    });
+    return row;
+  }
+
+  function renderPoolOutcomes(outcomeBox, cur, curName, scope, extra = {}) {
+    const l = lang();
+    const isBlocked = scope.status === 'blocked';
+    if (isBlocked) {
+      const warn = make('div', 'ewb-cur-warn', t(
+        `当前物等 ${scope.requestedIlvl} 超出该通货上限 ${scope.maxLevel}（不可直接使用）。以下展示物等 ${scope.maxLevel} 的参考词池：`,
+        `目前物等 ${scope.requestedIlvl} 超出該通貨上限 ${scope.maxLevel}（不可直接使用）。以下展示物等 ${scope.maxLevel} 的參考詞池：`,
+        `Item level ${scope.requestedIlvl} exceeds max ${scope.maxLevel}. Showing reference pool at iLvl ${scope.maxLevel}:`,
+      ));
+      outcomeBox.append(warn);
+    }
+
+    const activePool = isBlocked ? (scope.referencePool ?? {}) : scope;
+    const exclusiveRows = Array.isArray(activePool.exclusiveRows) ? activePool.exclusiveRows : [];
+    const normalRows = Array.isArray(activePool.rows) ? activePool.rows : [];
+    const allRows = [...exclusiveRows, ...normalRows];
+
+    if (!allRows.length) {
+      outcomeBox.append(make('div', 'ewb-cur-info', t('当前部位和物等下没有可选词条。', '目前部位和物等下沒有可選詞綴。', 'No matching mods in pool for this slot and iLvl.')));
+      return;
+    }
+
+    const toolbar = make('div', 'ewb-cur-pool-bar');
+    const sideRow = make('div', 'ewb-cur-pool-sides');
+    const poolSearch = make('input', 'ewb-cur-pool-filter');
+    poolSearch.type = 'search';
+    poolSearch.placeholder = t('筛选词池内词缀（简/繁/EN）…', '篩選詞池內詞綴（簡/繁/EN）…', 'Filter pool mods…');
+    poolSearch.addEventListener('click', event => event.stopPropagation());
+
+    const notes = [];
+    if (exclusiveRows.length) notes.push(t(`含 ${exclusiveRows.length} 条专属亵渎`, `含 ${exclusiveRows.length} 條專屬褻瀆`, `${exclusiveRows.length} exclusive`));
+    if (scope.minLevel > 1) notes.push(t(`最低词缀等级 ≥ ${scope.minLevel}`, `最低詞綴等級 ≥ ${scope.minLevel}`, `min lvl ${scope.minLevel}`));
+    if (scope.forcedSide) notes.push(scope.forcedSide === 'prefix' ? t('仅限前缀', '僅限前綴', 'Prefix only') : t('仅限后缀', '僅限後綴', 'Suffix only'));
+    const noteEl = notes.length ? make('span', 'ewb-cur-pool-note', notes.join(' · ')) : null;
+
+    const listEl = make('div', 'ewb-cur-pool-list');
+    let sideFilter = scope.forcedSide || '';
+    let showLimit = 24;
+
+    const renderList = () => {
+      sideRow.replaceChildren();
+      const preCount = allRows.filter(r => r.affixType === 'prefix').length;
+      const sufCount = allRows.filter(r => r.affixType === 'suffix').length;
+      const sideDefs = [
+        ['', t(`全部 ${allRows.length}`, `全部 ${allRows.length}`, `All ${allRows.length}`)],
+        ['prefix', t(`前缀 ${preCount}`, `前綴 ${preCount}`, `P ${preCount}`)],
+        ['suffix', t(`后缀 ${sufCount}`, `後綴 ${sufCount}`, `S ${sufCount}`)],
+      ];
+      for (const [val, lbl] of sideDefs) {
+        if (val && !allRows.some(r => r.affixType === val)) continue;
+        const b = make('button', 'ewb-cur-side-pill' + (sideFilter === val ? ' is-active' : ''), lbl);
+        b.type = 'button';
+        b.addEventListener('click', event => {
+          event.stopPropagation();
+          sideFilter = val;
+          showLimit = 24;
+          renderList();
+        });
+        sideRow.append(b);
+      }
+
+      const qTerms = poolSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const matched = allRows.filter(row => {
+        if (sideFilter && row.affixType !== sideFilter) return false;
+        if (!qTerms.length) return true;
+        const hay = [
+          row.templates?.cn,
+          row.templates?.tw,
+          row.templates?.en,
+          row.pobGroup,
+          ...(row.families ?? []),
+        ].filter(Boolean).join(' ').toLowerCase();
+        return qTerms.every(term => hay.includes(term));
+      });
+
+      listEl.replaceChildren();
+      if (!matched.length) {
+        listEl.append(make('div', 'ewb-mod-empty', t('没有匹配的词池词条。', '沒有符合的詞池詞綴。', 'No matching pool mods.')));
+        return;
+      }
+      for (const row of matched.slice(0, showLimit)) {
+        listEl.append(renderCurrencyOutcomeRow(row, cur, curName, {
+          isRef: isBlocked,
+          expectedSlug: extra.expectedSlug,
+          expectedIlvl: extra.expectedIlvl,
+          gearSlugs: extra.gearSlugs,
+        }));
+      }
+      if (matched.length > showLimit) {
+        const moreBtn = make('button', 'button ewb-cur-more-btn', t(
+          `展开更多 (+${matched.length - showLimit})`,
+          `展開更多 (+${matched.length - showLimit})`,
+          `Show more (+${matched.length - showLimit})`,
+        ));
+        moreBtn.type = 'button';
+        moreBtn.addEventListener('click', event => {
+          event.stopPropagation();
+          showLimit += 36;
+          renderList();
+        });
+        listEl.append(moreBtn);
+      }
+    };
+
+    poolSearch.addEventListener('input', event => {
+      event.stopPropagation();
+      showLimit = 24;
+      renderList();
+    });
+
+    toolbar.append(sideRow, poolSearch);
+    if (noteEl) toolbar.append(noteEl);
+    outcomeBox.append(toolbar, listEl);
+    renderList();
+  }
+
+  function renderCurrencyDropdown(items, catalog, slug) {
+    refs.affixDropdown.replaceChildren();
+    if (!affixResultsOpen) {
+      refs.affixDropdown.hidden = true;
+      return;
+    }
+    const l = lang();
+    const ilvl = effectiveCardIlvl();
+    const gearSlugs = catalog?.gearSlugs ?? [];
+    const unresolvedMultiSlug = !slug && (() => {
+      const cat = String(currentCard?.category ?? '').trim();
+      if (!cat) return true;
+      return gearSlugs.filter(s => s?.cat === cat && s?.slug).length !== 1;
+    })();
+
+    if (unresolvedMultiSlug) {
+      refs.affixDropdown.append(make('div', 'ewb-cur-warn', t(
+        '当前底材尚未匹配到具体子类型词池（如护甲 / 闪避 / 护盾胸甲），请先在上方选择具体底材后再查看定向或随机词池。',
+        '目前底材尚未匹配到具體子類型詞池（如護甲 / 閃避 / 護盾胸甲），請先在上方選擇具體底材後再查看定向或隨機詞池。',
+        'This base has not resolved to a specific affix pool yet. Select a concrete base above before adding pool/directed currency mods.',
+      )));
+    }
+
+    if (!items.length) {
+      const emptyBox = make('div', 'ewb-cur-info');
+      emptyBox.append(make('div', '', slotOnlyCurrency && slug
+        ? t('当前部位和筛选条件下没有匹配的通货。', '目前部位和篩選條件下沒有符合的通貨。', 'No currencies match this slot and filter.')
+        : t('没有匹配的通货。', '沒有符合的通貨。', 'No matching currencies.')));
+      if (slotOnlyCurrency && slug) {
+        const showAllBtn = make('button', 'button ewb-mini-btn', t('显示全部通货', '顯示全部通貨', 'Show all currencies'));
+        showAllBtn.type = 'button';
+        showAllBtn.addEventListener('click', event => {
+          event.stopPropagation();
+          slotOnlyCurrency = false;
+          if (refs.slotOnlyCurCb) refs.slotOnlyCurCb.checked = false;
+          renderCurrencyCategoryPills(catalog, slug);
+          filterAndRenderCurrencies(refs.affixSearchInput.value, catalog);
+        });
+        emptyBox.append(showAllBtn);
+      }
+      refs.affixDropdown.append(emptyBox);
+      refs.affixDropdown.hidden = false;
+      return;
+    }
+
+    for (const cur of items) {
+      const applicable = isCurrencyApplicable(cur, slug);
+      const isExpanded = selectedCurrencyId === cur.id;
+      const wrap = make('div', 'ewb-cur-hit' + (isExpanded ? ' is-expanded' : '') + (!applicable ? ' is-ineligible' : ''));
+      const head = make('button', 'ewb-cur-hit-main');
+      head.type = 'button';
+      if (cur.artMode === 'reveal') {
+        head.append(make('span', 'ewb-cur-art is-reveal', t('揭', '揭', 'R')));
+      } else {
+        const iconNames = [cur.iconName, cur.names?.en].filter(Boolean);
+        head.append(art(iconNames, 'ewb-cur-art', '通'));
+      }
+      const body = make('div', 'ewb-cur-hit-body');
+      const meta = make('div', 'ewb-cur-meta');
+      const name = pickLocalText(cur.names, l, cur.id || '');
+      meta.append(make('strong', '', name));
+
+      const catBadge = make('span', 'affix-tag ewb-cur-subkind', currencySubKindLabel(cur.subKind));
+      catBadge.dataset.subkind = cur.subKind;
+      meta.append(catBadge);
+
+      const poolMode = cur.rules?.poolMode;
+      const modeHint = !slug && poolMode !== 'state_only'
+        ? t('需先选底材', '需先選底材', 'Pick base')
+        : !applicable
+          ? t('不适用此部位', '不適用此部位', 'Wrong slot')
+          : poolMode === 'directed'
+            ? t('定向', '定向', 'Directed')
+            : (poolMode === 'normal' || poolMode === 'normal_and_desecrated' || poolMode === 'desecrated_only')
+              ? t('词池', '詞池', 'Pool')
+              : cur.subKind === 'omen'
+                ? t('辅助', '輔助', 'Omen')
+                : t('状态', '狀態', 'State');
+      const modeBadge = make('span', 'ewb-cur-mode-pill' + ((!applicable || (!slug && poolMode !== 'state_only')) ? ' is-muted' : poolMode === 'directed' ? ' is-directed' : ''), modeHint);
+      meta.append(modeBadge);
+      body.append(meta);
+
+      const desc = currencyStatLines(cur.statsByLang, l)[0] || '';
+      if (desc) body.append(make('div', 'ewb-cur-desc', desc));
+
+      const chev = make('span', 'ewb-cur-chev', isExpanded ? '▾' : '▸');
+      head.append(body, chev);
+
+      const outcomeBox = make('div', 'ewb-cur-outcomes');
+      outcomeBox.hidden = true;
+
+      const renderUnresolvedPoolWarning = () => {
+        outcomeBox.replaceChildren(make('div', 'ewb-cur-warn', t(
+          '无法确定当前底材的词缀池（避免错误套用其他部位词池）。请先在上方选择具体底材。',
+          '無法確定目前底材的詞綴池（避免錯誤套用其他部位詞池）。請先在上方選擇具體底材。',
+          'Cannot determine the affix pool for this base. Select a concrete base item above first.',
+        )));
+        if (cur.subKind === 'omen') {
+          const lines = currencyStatLines(cur.statsByLang, l);
+          if (lines.length) {
+            const info = make('div', 'ewb-cur-info');
+            info.append(make('strong', '', t('辅助预兆说明', '輔助預兆說明', 'Omen effect')));
+            for (const ln of lines.slice(0, 4)) info.append(make('div', '', ln));
+            outcomeBox.append(info);
+          }
+        }
+      };
+
+      const loadOutcomes = async () => {
+        outcomeBox.hidden = false;
+        const reqSeq = currencySeq;
+        const reqIlvl = effectiveCardIlvl();
+        const isPureState = cur.rules?.poolMode === 'state_only';
+        if (!slug && !isPureState) {
+          renderUnresolvedPoolWarning();
+          return;
+        }
+        outcomeBox.replaceChildren(make('div', 'ewb-mod-empty', t('正在读取当前部位可用词条…', '正在讀取目前部位可用詞綴…', 'Loading outcomes for this slot…')));
+        try {
+          const cacheKey = `${cur.id}|${slug}|${reqIlvl}`;
+          let detail = currencyDetailCache.get(cacheKey);
+          if (!detail) {
+            const qp = new URLSearchParams({ id: cur.id, ilvl: String(reqIlvl) });
+            if (slug) qp.set('slug', slug);
+            detail = await api('/api/encyclopedia/entry?' + qp.toString());
+            currencyDetailCache.set(cacheKey, detail);
+          }
+          if (selectedCurrencyId !== cur.id || reqSeq !== currencySeq || effectiveCardIlvl() !== reqIlvl) return;
+          const scope = detail?.craftScope;
+          outcomeBox.replaceChildren();
+
+          const scopeCheck = validateCurrencyScopeForCard(scope, slug);
+          if (!scopeCheck.ok) {
+            if (scopeCheck.reason === 'unresolved_base') {
+              renderUnresolvedPoolWarning();
+              return;
+            }
+            const appSlugs = scopeCheck.applicableSlugs ?? [];
+            const box = make('div', 'ewb-cur-info');
+            box.append(make('div', '', t(
+              '该通货不适用于当前装备部位。',
+              '該通貨不適用於目前裝備部位。',
+              'This currency does not apply to the current gear slot.',
+            )));
+            if (appSlugs.length) {
+              const chipRow = make('div', 'ewb-cur-slot-chips');
+              for (const s of appSlugs.slice(0, 6)) {
+                chipRow.append(make('span', 'affix-tag is-muted', currencySlotLabel(s, gearSlugs)));
+              }
+              if (appSlugs.length > 6) chipRow.append(make('span', 'affix-tag is-muted', `+${appSlugs.length - 6}`));
+              box.append(chipRow);
+            }
+            outcomeBox.append(box);
+            return;
+          }
+
+          if (scope?.mode === 'directed') {
+            const results = scope?.selectedResults ?? [];
+            if (!results.length) {
+              outcomeBox.append(make('div', 'ewb-cur-info', t(
+                '该通货在当前部位暂无已核实的定向词条。',
+                '該通貨在目前部位暫無已核實的定向詞綴。',
+                'No verified deterministic outcomes for this slot.',
+              )));
+              return;
+            }
+            for (const resItem of results) {
+              outcomeBox.append(renderCurrencyOutcomeRow(resItem, cur, name, {
+                pool: scope.pool || cur.subKind,
+                expectedSlug: scopeCheck.selectedSlug,
+                expectedIlvl: reqIlvl,
+                gearSlugs,
+              }));
+            }
+            return;
+          }
+
+          if (scope?.mode === 'pool') {
+            renderPoolOutcomes(outcomeBox, cur, name, scope, {
+              expectedSlug: scopeCheck.selectedSlug,
+              expectedIlvl: reqIlvl,
+              gearSlugs,
+            });
+            return;
+          }
+
+          // Case C: state_only / auxiliary omen
+          const lines = currencyStatLines(scope?.summaryByLang ?? cur.statsByLang, l);
+          const info = make('div', 'ewb-cur-info');
+          info.append(make('strong', '', cur.subKind === 'omen'
+            ? t('辅助预兆（不直接新增词缀）', '輔助預兆（不直接新增詞綴）', 'Auxiliary Omen (does not directly add a mod)')
+            : t('状态 / 数值类通货（不直接新增词缀）', '狀態 / 數值類通貨（不直接新增詞綴）', 'State / utility currency (does not directly add a mod)')));
+          for (const ln of lines.slice(0, 4)) {
+            info.append(make('div', '', ln));
+          }
+          outcomeBox.append(info);
+        } catch {
+          if (selectedCurrencyId === cur.id) {
+            outcomeBox.replaceChildren(make('div', 'ewb-cur-warn', t('读取通货词条失败。', '讀取通貨詞綴失敗。', 'Failed to load currency outcomes.')));
+          }
+        }
+      };
+
+      head.addEventListener('click', event => {
+        event.stopPropagation();
+        if (selectedCurrencyId === cur.id && !outcomeBox.hidden) {
+          selectedCurrencyId = '';
+          wrap.classList.remove('is-expanded');
+          chev.textContent = '▸';
+          outcomeBox.hidden = true;
+          return;
+        }
+        // Collapse previously expanded item cleanly
+        for (const prev of refs.affixDropdown.querySelectorAll('.ewb-cur-hit.is-expanded')) {
+          prev.classList.remove('is-expanded');
+          const pc = prev.querySelector('.ewb-cur-chev');
+          if (pc) pc.textContent = '▸';
+          const po = prev.querySelector('.ewb-cur-outcomes');
+          if (po) po.hidden = true;
+        }
+        selectedCurrencyId = cur.id;
+        wrap.classList.add('is-expanded');
+        chev.textContent = '▾';
+        loadOutcomes();
+      });
+
+      wrap.append(head, outcomeBox);
+      refs.affixDropdown.append(wrap);
+      if (isExpanded) loadOutcomes();
+    }
+    refs.affixDropdown.hidden = false;
   }
 
   function renderAffixDropdown(options) {
@@ -1060,13 +1769,22 @@ export function setupEquipmentWorkbench({
       const targetBucket = activeAffixBucket !== 'auto'
         ? activeAffixBucket
         : (group === 'prefix' ? 'prefixes' : group === 'suffix' ? 'suffixes' : (hit.domain === 'implicit' ? 'implicits' : 'others'));
+      const isHybridHit = Boolean((hit.parts?.length ?? 0) > 1 || hit.isHybrid);
       const badgeText = targetBucket === 'prefixes' ? t('前', '前', 'P')
         : targetBucket === 'suffixes' ? t('後', '後', 'S')
           : targetBucket === 'implicits' ? t('基', '基', 'I') : t('词', '詞', 'M');
       const badge = make('span', 'affix-tag', badgeText);
       badge.dataset.tagKey = targetBucket === 'prefixes' ? 'prefix' : targetBucket === 'suffixes' ? 'suffix' : 'implicit';
-      const text = pickLocalText(hit.texts, lang(), hit.text || hit.id || '');
-      addRow.append(badge, make('span', '', text));
+      addRow.append(badge);
+      if (isHybridHit) {
+        const hyb = make('span', 'affix-tag is-hybrid', hybridLabelForBucket(targetBucket));
+        hyb.dataset.tagKey = 'hybrid';
+        addRow.append(hyb);
+      }
+      const text = isHybridHit && hit.parts?.length
+        ? hit.parts.map(p => pickLocalText(p.texts, lang(), p.text || '')).filter(Boolean).join(' / ')
+        : pickLocalText(hit.texts, lang(), hit.text || hit.id || '');
+      addRow.append(make('span', '', text));
       addRow.addEventListener('click', () => {
         const mod = createModFromSearchHit(hit, targetBucket, lang());
         currentCard[targetBucket].push(mod);
@@ -1075,6 +1793,7 @@ export function setupEquipmentWorkbench({
         refs.affixSearchInput.value = '';
         markDirty();
         renderModGroups();
+        renderCardMeta();
       });
       itemWrap.append(addRow);
 
@@ -1098,6 +1817,7 @@ export function setupEquipmentWorkbench({
             refs.affixSearchInput.value = '';
             markDirty();
             renderModGroups();
+            renderCardMeta();
           });
           tierRow.append(chip);
         }
@@ -1203,26 +1923,33 @@ export function setupEquipmentWorkbench({
     headerControls.append(skillLabel, closeBtn);
     header.append(titleBox, headerControls);
 
-    // Body 3-column grid
-    const grid = make('div', 'ewb-grid');
-
-    // Left Column: Worn gear strip + Equipped item + Gate + Results
-    const leftCol = make('section', 'ewb-col ewb-col-left');
+    // Top Strip: Compact horizontal slot bar + Gate + Primary Simulate button
+    const topStrip = make('div', 'ewb-top-strip');
     refs.slotStrip = make('div', 'ewb-slot-strip');
+    const topRight = make('div', 'ewb-top-right');
     refs.gateBox = make('div', 'ewb-gate-box');
     refs.simBtnLeft = make('button', 'button primary ewb-sim-cta', t('试算换装与 DPS', '試算換裝與 DPS', 'Simulate DPS'));
     refs.simBtnLeft.type = 'button';
     refs.simBtnLeft.addEventListener('click', runSimulation);
-    refs.simOutput = make('div', 'ewb-sim-output');
+    topRight.append(refs.gateBox, refs.simBtnLeft);
+    topStrip.append(refs.slotStrip, topRight);
+
+    // Simulation output banner (spans full width directly above the side-by-side cards)
+    refs.simOutput = make('div', 'ewb-sim-output ewb-sim-banner');
     refs.simOutput.setAttribute('aria-live', 'polite');
 
+    // Body 3-column grid: Left (Worn Card) | Center (Editable Card) | Right (Candidates)
+    const grid = make('div', 'ewb-grid');
+
+    // Left Column: Currently Equipped Card
+    const leftCol = make('section', 'ewb-col ewb-col-left');
     const equippedHead = make('div', 'ewb-section-head');
     refs.equippedTitle = make('h3', '', t('当前穿戴', '目前穿戴', 'Currently equipped'));
     equippedHead.append(refs.equippedTitle);
     refs.equippedCardWrap = make('div', 'ewb-equipped-card-wrap');
-    leftCol.append(refs.slotStrip, refs.gateBox, refs.simBtnLeft, refs.simOutput, equippedHead, refs.equippedCardWrap);
+    leftCol.append(equippedHead, refs.equippedCardWrap);
 
-    // Center Column: Editable Equipment Card
+    // Center Column: Editable Equipment Card (styled as an authentic PoE2 item card)
     const centerCol = make('section', 'ewb-col ewb-col-center');
     const centerHead = make('div', 'ewb-section-head');
     const centerTitleWrap = make('div', 'ewb-title-inline');
@@ -1252,6 +1979,7 @@ export function setupEquipmentWorkbench({
       currentCard.others = [];
       markDirty();
       renderModGroups();
+      renderCardMeta();
     });
     const toTradeBtn = make('button', 'button ewb-mini-btn', t('转入市集 ↗', '轉入市集 ↗', 'To Trade ↗'));
     toTradeBtn.type = 'button';
@@ -1262,11 +1990,20 @@ export function setupEquipmentWorkbench({
       dialog.close();
       onOpenTradeForCard(item, slotName);
     });
-    refs.simBtnTop = make('button', 'button primary ewb-mini-btn', t('试算换装与 DPS', '試算換裝與 DPS', 'Simulate DPS'));
+    refs.simBtnTop = make('button', 'button primary ewb-mini-btn', t('试算', '試算', 'Sim'));
     refs.simBtnTop.type = 'button';
     refs.simBtnTop.addEventListener('click', runSimulation);
     centerActions.append(importBtn, clearBtn, toTradeBtn, refs.simBtnTop);
-    centerHead.append(centerTitleWrap, centerActions);
+    centerHead.append(centerTitleWrap);
+
+    refs.editCard = make('article', 'panel ewb-edit-card');
+    const editCardHead = make('div', 'ewb-edit-card-head');
+    refs.editCardArt = make('div', 'ewb-card-art');
+    const editCardMetaHead = make('div', 'ewb-edit-card-head-main');
+    refs.editCardTitle = make('strong', 'ewb-edit-card-title', '');
+    refs.editCardSub = make('small', 'ewb-edit-card-sub', '');
+    editCardMetaHead.append(refs.editCardTitle, refs.editCardSub);
+    editCardHead.append(refs.editCardArt, editCardMetaHead);
 
     // Metadata editor
     const metaForm = make('div', 'ewb-meta-form');
@@ -1286,8 +2023,11 @@ export function setupEquipmentWorkbench({
     });
     rField.append(refs.raritySelect);
 
-    const bField = make('div', 'ewb-field ewb-field-wide ewb-anchor');
-    bField.append(make('span', '', t('底材 / 暗金名', '底材 / 暗金名', 'Base / Unique')));
+    const bField = make('div', 'ewb-field ewb-field-base ewb-anchor');
+    const bHead = make('div', 'ewb-field-head');
+    bHead.append(make('span', '', t('底材 / 暗金名', '底材 / 暗金名', 'Base / Unique')));
+    refs.baseHint = make('small', 'ewb-field-hint');
+    bHead.append(refs.baseHint);
     refs.baseInput = make('input');
     refs.baseInput.type = 'text';
     refs.baseInput.placeholder = t('输入简/繁/EN 搜索底材或暗金', '輸入簡/繁/EN 搜尋底材或暗金', 'Search base or unique name…');
@@ -1297,10 +2037,13 @@ export function setupEquipmentWorkbench({
     });
     refs.baseInput.addEventListener('input', () => {
       baseSeq++;
+      currencySeq++;
+      selectedCurrencyId = '';
       refs.baseDropdown.hidden = true;
       refs.baseDropdown.replaceChildren();
       currentCard.baseName = '';
       currentCard.baseLocalized = '';
+      currentCard.affixSlug = '';
       refs.baseHint.textContent = t('请选择下拉列表中的底材', '請選擇下拉列表中的底材', 'Select a base from the list');
       baseResultsOpen = true;
       markDirty();
@@ -1308,12 +2051,11 @@ export function setupEquipmentWorkbench({
       baseSearchTimer = setTimeout(() => searchBases(refs.baseInput.value), 180);
     });
     refs.baseInput.addEventListener('blur', () => setTimeout(() => { baseResultsOpen = false; refs.baseDropdown.hidden = true; }, 160));
-    refs.baseHint = make('small', 'ewb-field-hint');
     refs.baseDropdown = make('div', 'ewb-dropdown');
     refs.baseDropdown.hidden = true;
-    bField.append(refs.baseInput, refs.baseHint, refs.baseDropdown);
+    bField.append(bHead, refs.baseInput, refs.baseDropdown);
 
-    const tField = make('label', 'ewb-field');
+    const tField = make('label', 'ewb-field ewb-field-title');
     tField.append(make('span', '', t('名称（可选）', '名稱（可選）', 'Name (opt)')));
     refs.titleInput = make('input');
     refs.titleInput.type = 'text';
@@ -1325,8 +2067,18 @@ export function setupEquipmentWorkbench({
     refs.ilvlInput = make('input');
     refs.ilvlInput.type = 'number';
     refs.ilvlInput.addEventListener('input', () => {
-      currentCard.itemLevel = refs.ilvlInput.value === '' ? null : Number(refs.ilvlInput.value);
+      const raw = refs.ilvlInput.value.trim();
+      currentCard.itemLevel = raw === '' ? null : Number(raw);
+      currencySeq++;
       markDirty();
+      if (addModMode === 'currency') {
+        if (affixResultsOpen && currencyCatalogCache) {
+          filterAndRenderCurrencies(refs.affixSearchInput.value, currencyCatalogCache);
+        } else {
+          selectedCurrencyId = '';
+          refs.affixDropdown.replaceChildren();
+        }
+      }
     });
     ilvlField.append(refs.ilvlInput);
 
@@ -1362,36 +2114,101 @@ export function setupEquipmentWorkbench({
 
     metaForm.append(rField, bField, tField, ilvlField, qField, sField, cField);
 
-    // Affix search bar
-    const affixBar = make('div', 'ewb-affix-bar ewb-anchor');
+    // Unified Affix + Currency search panel
+    const addPanel = make('div', 'ewb-add-panel ewb-anchor');
+    const addTop = make('div', 'ewb-add-top');
+    const modeTabs = make('div', 'segmented ewb-add-tabs');
+    const tabAffix = make('button', 'active', t('搜词条', '搜詞綴', 'Affixes'));
+    tabAffix.type = 'button';
+    const tabCur = make('button', '', t('搜通货', '搜通貨', 'Currency'));
+    tabCur.type = 'button';
+    const poolLabel = make('label', 'ewb-check-inline');
+    const poolCb = make('input');
+    poolCb.type = 'checkbox';
+    poolCb.checked = poolOnlyAffix;
+    poolCb.addEventListener('change', () => {
+      poolOnlyAffix = poolCb.checked;
+      if (addModMode === 'affix' && refs.affixSearchInput.value.trim()) searchAffixes(refs.affixSearchInput.value);
+    });
+    poolLabel.append(poolCb, make('span', '', t('仅限当前词池', '僅限目前詞池', 'Pool only')));
+    const slotOnlyCurLabel = make('label', 'ewb-check-inline');
+    const slotOnlyCurCb = make('input');
+    slotOnlyCurCb.type = 'checkbox';
+    slotOnlyCurCb.checked = slotOnlyCurrency;
+    slotOnlyCurCb.addEventListener('change', event => {
+      event.stopPropagation();
+      slotOnlyCurrency = slotOnlyCurCb.checked;
+      selectedCurrencyId = '';
+      if (currencyCatalogCache) {
+        const slug = resolveAffixSlugForCard(currentCard, currencyCatalogCache.gearSlugs);
+        renderCurrencyCategoryPills(currencyCatalogCache, slug);
+        filterAndRenderCurrencies(refs.affixSearchInput.value, currencyCatalogCache);
+      } else {
+        searchCurrencies(refs.affixSearchInput.value);
+      }
+    });
+    slotOnlyCurLabel.append(slotOnlyCurCb, make('span', '', t('仅看当前部位可用', '僅看目前部位可用', 'Slot only')));
+    slotOnlyCurLabel.hidden = true;
+    refs.slotOnlyCurCb = slotOnlyCurCb;
+
     const bucketSel = make('select', 'ewb-bucket-select');
     for (const [val, lbl] of [['auto', t('自动', '自動', 'Auto')], ['prefixes', t('前缀', '前綴', 'Prefix')], ['suffixes', t('后缀', '後綴', 'Suffix')], ['implicits', t('基底', '基底', 'Implicit')]]) {
       bucketSel.add(new Option(lbl, val));
     }
     bucketSel.addEventListener('change', () => {
       activeAffixBucket = bucketSel.value;
-      if (refs.affixSearchInput.value.trim()) searchAffixes(refs.affixSearchInput.value);
+      if (addModMode === 'affix' && refs.affixSearchInput.value.trim()) searchAffixes(refs.affixSearchInput.value);
     });
+    refs.currencyCats = make('div', 'ewb-cur-cats');
+    refs.currencyCats.hidden = true;
+    const setAddMode = mode => {
+      addModMode = mode;
+      tabAffix.classList.toggle('active', mode === 'affix');
+      tabCur.classList.toggle('active', mode === 'currency');
+      bucketSel.hidden = mode !== 'affix';
+      poolLabel.hidden = mode !== 'affix';
+      slotOnlyCurLabel.hidden = mode !== 'currency';
+      refs.currencyCats.hidden = mode !== 'currency';
+      selectedCurrencyId = '';
+      refs.affixSearchInput.placeholder = mode === 'affix'
+        ? t('搜索词缀并点选 T 阶加入卡片（简/繁/EN）…', '搜尋詞綴並點選 T 階加入卡片（簡/繁/EN）…', 'Search affixes & click a tier to add…')
+        : t('搜索精华 / 合金 / 亵渎骸骨 / 通货（简/繁/EN）…', '搜尋精髓 / 合金 / 褻瀆骸骨 / 通貨（簡/繁/EN）…', 'Search essences / alloys / bones / currency…');
+      affixResultsOpen = true;
+      searchAffixes(refs.affixSearchInput.value);
+    };
+    tabAffix.addEventListener('click', () => setAddMode('affix'));
+    tabCur.addEventListener('click', () => setAddMode('currency'));
+    modeTabs.append(tabAffix, tabCur);
+    addTop.append(modeTabs, poolLabel, slotOnlyCurLabel);
+
+    const affixBar = make('div', 'ewb-affix-bar');
     refs.affixSearchInput = make('input');
     refs.affixSearchInput.type = 'search';
     refs.affixSearchInput.placeholder = t('搜索词缀并点选 T 阶加入卡片（简/繁/EN）…', '搜尋詞綴並點選 T 階加入卡片（簡/繁/EN）…', 'Search affixes & click a tier to add…');
     refs.affixSearchInput.addEventListener('input', () => {
       affixSeq++;
+      currencySeq++;
+      affixResultsOpen = true;
+      if (addModMode === 'currency' && currencyCatalogCache) {
+        selectedCurrencyId = '';
+        filterAndRenderCurrencies(refs.affixSearchInput.value, currencyCatalogCache);
+        return;
+      }
       refs.affixDropdown.hidden = true;
       refs.affixDropdown.replaceChildren();
-      affixResultsOpen = true;
       clearTimeout(affixSearchTimer);
       affixSearchTimer = setTimeout(() => searchAffixes(refs.affixSearchInput.value), 180);
     });
     refs.affixSearchInput.addEventListener('focus', () => {
-      if (refs.affixSearchInput.value.trim()) {
+      if (addModMode === 'currency' || refs.affixSearchInput.value.trim()) {
         affixResultsOpen = true;
         searchAffixes(refs.affixSearchInput.value);
       }
     });
     refs.affixDropdown = make('div', 'ewb-dropdown ewb-affix-dropdown');
     refs.affixDropdown.hidden = true;
-    affixBar.append(bucketSel, refs.affixSearchInput, refs.affixDropdown);
+    affixBar.append(bucketSel, refs.affixSearchInput);
+    addPanel.append(addTop, refs.currencyCats, affixBar, refs.affixDropdown);
 
     refs.validationBox = make('div', 'ewb-validation-box');
     refs.validationBox.hidden = true;
@@ -1402,7 +2219,8 @@ export function setupEquipmentWorkbench({
     refs.rawPreview = make('pre', 'ewb-raw-pre');
     rawDetails.append(refs.rawPreview);
 
-    centerCol.append(centerHead, metaForm, affixBar, refs.validationBox, refs.modGroupsWrap, rawDetails);
+    refs.editCard.append(editCardHead, centerActions, metaForm, addPanel, refs.validationBox, refs.modGroupsWrap, rawDetails);
+    centerCol.append(centerHead, refs.editCard);
 
     // Right Column: Candidate Lists (History + Wishlist)
     const rightCol = make('section', 'ewb-col ewb-col-right');
@@ -1432,10 +2250,10 @@ export function setupEquipmentWorkbench({
     rightCol.append(rightHead, tabs, refs.candidateList);
 
     grid.append(leftCol, centerCol, rightCol);
-    dialog.append(header, grid);
+    dialog.append(header, topStrip, refs.simOutput, grid);
 
     dialog.addEventListener('click', event => {
-      if (!event.target.closest('.ewb-affix-bar')) {
+      if (!event.target.closest('.ewb-add-panel')) {
         affixResultsOpen = false;
         refs.affixDropdown.hidden = true;
       }

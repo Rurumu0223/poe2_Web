@@ -9,8 +9,11 @@ import {
   cardFromEquippedItem,
   cardFromWishlistItem,
   changedEquippedRows,
+  createModFromCurrencyResult,
   createModFromSearchHit,
+  resolveAffixSlugForCard,
   validateAndSynthesizePobItem,
+  validateCurrencyScopeForCard,
 } from '../dist/equipment-card-model.js';
 
 function fixture() {
@@ -442,4 +445,212 @@ test('cardFromWishlistItem merges compiled.appliedSummary.stats and formats arra
     affixData: { groups: { prefixes: [{ linesByLang: { en: ['+72 to maximum Energy Shield'] } }] } },
   }, 'Body Armour', 'tw');
   assert.equal(equipped.sockets, 'S S');
+});
+
+test('cardFromEquippedItem keeps localized rune/origin tagChips and flags multi-line hybrids', () => {
+  const item = {
+    id: 20, rarity: 'RARE', title: 'Oblivion Gnarl', baseName: 'Paralysing Staff', type: 'Staff',
+    affixData: {
+      slug: 'Staves',
+      groups: {
+        implicits: [{
+          linesByLang: { en: ['50% increased Spell Damage'], tw: ['增加 50%法術傷害'] },
+          tagKeys: ['rune'],
+          tagsByLang: { tw: ['符文'] },
+          origin: { kind: 'rune', names: { tw: '高階鍛鐵符文', en: 'Greater Iron Rune' } },
+        }],
+        suffixes: [{
+          linesByLang: {
+            en: ['Gain 15% of Elemental Damage as Extra Cold Damage', '40% increased Cast Speed'],
+            tw: ['獲得等同於15%元素傷害的額外冰冷傷害', '增加40%施法速度'],
+          },
+          tagKeys: ['alloy'],
+          tagsByLang: { tw: ['合金'] },
+          origin: { kind: 'alloy', evidence: 'inferred', names: { tw: '超凡合金', en: 'Transcendent Alloy' } },
+        }],
+      },
+    },
+  };
+  const card = cardFromEquippedItem(item, 'Weapon 1', 'tw');
+  assert.equal(card.affixSlug, 'Staves');
+  assert.equal(card.implicits[0].tagChips[0].label, '高階鍛鐵符文');
+  assert.equal(card.suffixes[0].isHybrid, true);
+  assert.equal(card.suffixes[0].tagChips[0].label, '可能來自超凡合金');
+  assert.equal(changedEquippedRows(item, card).size, 0);
+
+  const curMod = createModFromCurrencyResult({
+    id: 'ess_1',
+    affixType: 'prefix',
+    pool: 'essence',
+    templates: { en: 'Adds (13-20) to (23-34) Physical Damage', tw: '附加(13-20)至(23-34)物理傷害' },
+    ranges: [[13, 20], [23, 34]],
+  }, { subKind: 'essence', names: { tw: '磨礪精髓', en: 'Essence of Abrasion' } }, 'tw');
+  assert.equal(curMod.bucket, 'prefixes');
+  assert.deepEqual(curMod.values, ['20', '34']);
+  assert.equal(curMod.rangeText, '13–20 / 23–34');
+  assert.equal(curMod.tagChips[0].label, '磨礪精髓');
+  card.prefixes.push(curMod);
+  const synth = validateAndSynthesizePobItem(card);
+  assert.equal(synth.ok, true);
+  assert.match(synth.itemText, /Adds 20 to 34 Physical Damage/);
+});
+
+test('resolveAffixSlugForCard and createModFromCurrencyResult handle normal, desecrated, and essence pools', () => {
+  const gearSlugs = [
+    { slug: 'Rings', cat: 'accessory.ring', hasNormalPool: true },
+    { slug: 'Staves', cat: 'weapon.staff', hasNormalPool: true },
+    { slug: 'Body_Armours_int', cat: 'armour.chest', hasNormalPool: true },
+  ];
+  assert.equal(resolveAffixSlugForCard({ affixSlug: 'Body_Armours_str', category: 'armour.chest' }, gearSlugs), 'Body_Armours_str');
+  assert.equal(resolveAffixSlugForCard({ affixSlug: '', category: 'weapon.staff' }, gearSlugs), 'Staves');
+  assert.equal(resolveAffixSlugForCard({ affixSlug: '', category: 'accessory.ring' }, gearSlugs), 'Rings');
+  assert.equal(resolveAffixSlugForCard({ affixSlug: '', category: 'unknown.slot' }, gearSlugs), '');
+  assert.equal(resolveAffixSlugForCard(null, gearSlugs), '');
+
+  const normalMod = createModFromCurrencyResult({
+    id: 'ex_1',
+    affixType: 'suffix',
+    pool: 'normal',
+    tier: 1,
+    templates: { en: '+(41-45)% to Lightning Resistance', tw: '+(41-45)%閃電抗性' },
+    ranges: [[41, 45]],
+  }, { subKind: 'currency', names: { tw: '崇高石', en: 'Exalted Orb' } }, 'tw');
+  assert.equal(normalMod.bucket, 'suffixes');
+  assert.deepEqual(normalMod.values, ['45']);
+  assert.deepEqual(normalMod.sourceFlags, []);
+  assert.deepEqual(normalMod.tagChips, []);
+
+  const desecMod = createModFromCurrencyResult({
+    id: 'des_1',
+    affixType: 'prefix',
+    pool: 'desecrated',
+    templates: { en: '(20-29)% increased Spell Damage', tw: '增加(20-29)%法術傷害' },
+    ranges: [[20, 29]],
+  }, { subKind: 'bone', names: { tw: '遠古鎖骨', en: 'Ancient Collarbone' } }, 'tw');
+  assert.equal(desecMod.bucket, 'prefixes');
+  assert.deepEqual(desecMod.sourceFlags, ['desecrated']);
+  assert.equal(desecMod.tagChips[0].key, 'desecrated');
+  assert.equal(desecMod.tagChips[0].label, '遠古鎖骨');
+});
+
+test('currency mod fixes: flat damage range alignment, multi-subtype slug guard, desecrated reveal origin, and pending review blocking', () => {
+  // 1. Flat damage with fixed min/max must not shift range index
+  const flatLight = createModFromCurrencyResult({
+    id: 'flat_l',
+    affixType: 'prefix',
+    pool: 'normal',
+    tier: 5,
+    templates: { en: 'Adds 1 to (28-32) Lightning damage to Attacks', tw: '攻擊附加1至(28-32)閃電傷害' },
+    ranges: [[1, 1], [28, 32]],
+  }, { subKind: 'currency', names: { tw: '崇高石', en: 'Exalted Orb' } }, 'tw');
+  assert.deepEqual(flatLight.values, ['32']);
+  assert.equal(flatLight.rangeText, '28–32');
+
+  const flatPhys = createModFromCurrencyResult({
+    id: 'flat_p',
+    affixType: 'prefix',
+    pool: 'normal',
+    tier: 7,
+    templates: { en: 'Adds (1-2) to 3 Physical Damage to Attacks', tw: '攻擊附加(1-2)至3物理傷害' },
+    ranges: [[1, 2], [3, 3]],
+  }, { subKind: 'currency', names: { tw: '崇高石', en: 'Exalted Orb' } }, 'tw');
+  assert.deepEqual(flatPhys.values, ['2']);
+  assert.equal(flatPhys.rangeText, '1–2');
+
+  const hybridFixed = createModFromCurrencyResult({
+    id: 'hyb_f',
+    affixType: 'suffix',
+    pool: 'normal',
+    tier: 6,
+    templates: { en: '(18-22)% increased Mana Regeneration Rate\n15% increased Light Radius', tw: '增加(18-22)%魔力回復率\n增加15%照亮範圍' },
+    ranges: [[18, 22], [15, 15]],
+  }, { subKind: 'currency', names: { tw: '崇高石', en: 'Exalted Orb' } }, 'tw');
+  assert.deepEqual(hybridFixed.values, ['22']);
+  assert.equal(hybridFixed.rangeText, '18–22');
+
+  // 2. Normal-pool mod chosen via Reveal_Desecrated or bone must keep {desecrated} origin
+  const revealedNormal = createModFromCurrencyResult({
+    id: 'rev_n',
+    affixType: 'suffix',
+    pool: 'normal',
+    tier: 1,
+    templates: { en: '+(41-45)% to Fire Resistance', tw: '+(41-45)%火焰抗性' },
+    ranges: [[41, 45]],
+  }, { subKind: 'reveal', names: { tw: '揭示褻瀆詞綴', en: 'Reveal Desecrated' } }, 'tw');
+  assert.deepEqual(revealedNormal.sourceFlags, ['desecrated']);
+  assert.equal(revealedNormal.tagChips[0].key, 'desecrated');
+
+  const boneNormal = createModFromCurrencyResult({
+    id: 'bone_n',
+    affixType: 'suffix',
+    pool: 'normal',
+    tier: 1,
+    templates: { en: '+(41-45)% to Cold Resistance', tw: '+(41-45)%冰冷抗性' },
+    ranges: [[41, 45]],
+  }, { subKind: 'bone', names: { tw: '遠古鎖骨', en: 'Ancient Collarbone' } }, 'tw');
+  assert.deepEqual(boneNormal.sourceFlags, ['desecrated']);
+  assert.equal(boneNormal.tagChips[0].key, 'desecrated');
+
+  // 3. Pending-review mod (e.g. Sceptre Adaptive Alloy) stays marked and blocks simulation while enabled
+  const pendingAlloy = createModFromCurrencyResult({
+    id: 'alloy_p',
+    affixType: 'prefix',
+    pool: 'perfect_essence',
+    status: 'pending',
+    pending: '权杖适性合金缺少对应的 PoB 结果',
+    templates: { en: '(30-50)% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill', tw: '每當你使用號令技能時，有(30-50)%滿溢機率獲得一層傀儡大師' },
+    ranges: [[30, 50]],
+  }, { subKind: 'alloy', names: { tw: '適性合金', en: 'Adaptive Alloy' } }, 'tw');
+  assert.equal(pendingAlloy.pending, true);
+  assert.match(pendingAlloy.pendingReason, /权杖适性合金/);
+
+  const testCard = {
+    sourceKind: 'custom', dirty: true, rarity: 'RARE', title: 'Test Ring', baseName: 'Ruby Ring',
+    implicits: [], prefixes: [flatLight, pendingAlloy], suffixes: [revealedNormal], others: [],
+  };
+  const blocked = validateAndSynthesizePobItem(testCard);
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.pendingModIds, [pendingAlloy.id]);
+  assert.match(blocked.errors.join('\n'), /待核词条/);
+
+  pendingAlloy.enabled = false;
+  const unblocked = validateAndSynthesizePobItem(testCard);
+  assert.equal(unblocked.ok, true);
+  assert.match(unblocked.itemText, /Adds 1 to 32 Lightning damage to Attacks/);
+  assert.match(unblocked.itemText, /\{desecrated\}\+45% to Fire Resistance/);
+  assert.doesNotMatch(unblocked.itemText, /Puppet Master/);
+
+  // 4. Multi-subtype categories (e.g. armour.chest) must NOT silently fall back to Body_Armours_int
+  const multiSlugs = [
+    { slug: 'Body_Armours_int', cat: 'armour.chest', hasNormalPool: true },
+    { slug: 'Body_Armours_str', cat: 'armour.chest', hasNormalPool: true },
+    { slug: 'Staves', cat: 'weapon.staff', hasNormalPool: true },
+  ];
+  assert.equal(resolveAffixSlugForCard({ affixSlug: '', category: 'armour.chest' }, multiSlugs), '');
+  assert.equal(resolveAffixSlugForCard({ affixSlug: 'Body_Armours_str', category: 'armour.chest' }, multiSlugs), 'Body_Armours_str');
+  assert.equal(resolveAffixSlugForCard({ affixSlug: '', category: 'weapon.staff' }, multiSlugs), 'Staves');
+});
+
+test('validateCurrencyScopeForCard blocks unresolved or mismatched pool/directed scopes including omens', () => {
+  assert.deepEqual(validateCurrencyScopeForCard({ mode: 'state_only' }, ''), { ok: true, mode: 'state_only' });
+  assert.deepEqual(
+    validateCurrencyScopeForCard({ mode: 'pool', selectedSlug: 'Rings', applicableSlugs: ['Rings', 'Body_Armours_str'] }, ''),
+    { ok: false, reason: 'unresolved_base' },
+  );
+  assert.deepEqual(
+    validateCurrencyScopeForCard({ mode: 'directed', selectedSlug: 'Rings', applicableSlugs: ['Rings'] }, ''),
+    { ok: false, reason: 'unresolved_base' },
+  );
+  assert.deepEqual(
+    validateCurrencyScopeForCard({ mode: 'pool', selectedSlug: 'Rings', applicableSlugs: ['Rings', 'Body_Armours_str'] }, 'Body_Armours_str'),
+    { ok: false, reason: 'slug_mismatch', selectedSlug: 'Rings', applicableSlugs: ['Rings', 'Body_Armours_str'] },
+  );
+  assert.deepEqual(
+    validateCurrencyScopeForCard({ mode: 'pool', selectedSlug: 'Rings', applicableSlugs: ['Rings'] }, 'Body_Armours_str'),
+    { ok: false, reason: 'inapplicable_slot', applicableSlugs: ['Rings'] },
+  );
+  assert.deepEqual(
+    validateCurrencyScopeForCard({ mode: 'pool', selectedSlug: 'Body_Armours_str', applicableSlugs: ['Rings', 'Body_Armours_str'] }, 'Body_Armours_str'),
+    { ok: true, mode: 'pool', selectedSlug: 'Body_Armours_str' },
+  );
 });

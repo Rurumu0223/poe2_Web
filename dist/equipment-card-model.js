@@ -1,5 +1,6 @@
 // Pure editable equipment card model and PoB2 item text synthesizer.
 // Shared across browser UI, server routes, and Node tests.
+import { affixTagLabel } from './affix-origin.js';
 
 const RARITIES = new Set(['NORMAL', 'MAGIC', 'RARE', 'UNIQUE']);
 const NUMERIC_TOKEN_RE = /([+-]?\d+(?:\.\d+)?)/g;
@@ -227,6 +228,17 @@ function modFromAffixRow(row, bucket, lang = 'tw') {
     if (tagKeys.includes(f) && !flags.includes(f)) flags.push(f);
   }
   const tier = row?.clipboard?.tier ?? row?.tier ?? null;
+  const rawTags = Array.isArray(row?.tagsByLang?.[lang]) && row.tagsByLang[lang].length
+    ? row.tagsByLang[lang]
+    : Array.isArray(row?.tags) ? row.tags : [];
+  const tagChips = [];
+  for (let i = 0; i < Math.max(rawTags.length, tagKeys.length); i++) {
+    const key = tagKeys[i] ?? '';
+    const rawTag = rawTags[i] ?? '';
+    const label = affixTagLabel(rawTag, key, row?.origin, lang);
+    if (label) tagChips.push({ key, label });
+  }
+  const isHybrid = enLines.length > 1 || Boolean(row?.isHybrid);
   return {
     id: makeModId(bucket[0]),
     enabled: true,
@@ -237,6 +249,8 @@ function modFromAffixRow(row, bucket, lang = 'tw') {
     tier: Number.isFinite(tier) ? Number(tier) : (row?.tierNote || null),
     rangeText: row?.rangeText || '',
     sourceFlags: flags,
+    tagChips,
+    isHybrid,
     statId: row?.tradeStatId || row?.statId || null,
     optionText: null,
   };
@@ -361,6 +375,7 @@ export function cardFromEquippedItem(item, slotKey = '', lang = 'tw') {
     originalRaw: '',
     dirty: true,
     category: inferCategoryFromSlotOrItem(slotKey, item),
+    affixSlug: item?.affixData?.slug || '',
     rarity,
     title,
     titleLocalized,
@@ -543,6 +558,13 @@ export function createModFromSearchHit(hit, bucket, lang = 'tw', presetValues = 
     for (let i = 0; i < k; i++) values.push('');
   }
   const targetBucket = bucket || wishlistBucket(hit);
+  const isHybrid = Boolean((hit?.parts?.length ?? 0) > 1 || hit?.isHybrid || templateEn.includes('\n'));
+  const tagChips = [];
+  const domain = String(hit?.domain ?? '').toLowerCase();
+  if (domain === 'desecrated') tagChips.push({ key: 'desecrated', label: lang === 'en' ? 'Desecrated' : lang === 'tw' ? '褻瀆' : '亵渎' });
+  else if (domain === 'fractured') tagChips.push({ key: 'fractured', label: lang === 'en' ? 'Fractured' : '破裂' });
+  else if (domain === 'crafted') tagChips.push({ key: 'crafted', label: lang === 'en' ? 'Crafted' : lang === 'tw' ? '工藝' : '工艺' });
+  else if (domain === 'implicit') tagChips.push({ key: 'implicit', label: lang === 'en' ? 'Implicit' : '基底' });
   return {
     id: makeModId(targetBucket[0]),
     enabled: true,
@@ -552,8 +574,150 @@ export function createModFromSearchHit(hit, bucket, lang = 'tw', presetValues = 
     values,
     tier: hit?.selectedTier ?? null,
     rangeText: hit?.rangeText || '',
-    sourceFlags: [],
+    sourceFlags: ['desecrated', 'fractured', 'crafted'].includes(domain) ? [domain] : [],
+    tagChips,
+    isHybrid,
     statId: hit?.id || null,
+    optionText: null,
+  };
+}
+
+function replaceRangesWithPlaceholders(text = '') {
+  const ranges = [];
+  const template = String(text ?? '')
+    .replace(/\^x[\da-f]{6}|\^\d/gi, '')
+    .replace(/([+-]?)\(\s*(-?\d+(?:\.\d+)?)\s*[-–]\s*(-?\d+(?:\.\d+)?)\s*\)/g, (_, sign, min, max) => {
+      ranges.push([Number(min), Number(max)]);
+      return sign === '+' ? '+#' : '#';
+    })
+    .trim();
+  return { template, ranges };
+}
+
+export function resolveAffixSlugForCard(card, gearSlugs = []) {
+  const explicit = String(card?.affixSlug ?? '').trim();
+  if (explicit) return explicit;
+  const cat = String(card?.category ?? '').trim();
+  if (!cat || !Array.isArray(gearSlugs) || !gearSlugs.length) return '';
+  const matching = gearSlugs.filter(s => s?.cat === cat && s?.slug);
+  return matching.length === 1 ? String(matching[0].slug) : '';
+}
+
+export function validateCurrencyScopeForCard(scope, resolvedSlug) {
+  const slug = String(resolvedSlug ?? '').trim();
+  const mode = String(scope?.mode ?? '').trim();
+  if (mode === 'directed' || mode === 'pool') {
+    if (!slug) return { ok: false, reason: 'unresolved_base' };
+    const applicableSlugs = Array.isArray(scope?.applicableSlugs) ? scope.applicableSlugs : [];
+    if (applicableSlugs.length && !applicableSlugs.includes(slug)) {
+      return { ok: false, reason: 'inapplicable_slot', applicableSlugs };
+    }
+    const selectedSlug = String(scope?.selectedSlug ?? '').trim();
+    if (selectedSlug && selectedSlug !== slug) {
+      return { ok: false, reason: 'slug_mismatch', selectedSlug, applicableSlugs };
+    }
+    return { ok: true, mode, selectedSlug: selectedSlug || slug };
+  }
+  return { ok: true, mode: mode || 'state_only' };
+}
+
+export function createModFromCurrencyResult(result, currencyMeta = {}, lang = 'tw') {
+  const rawEn = String(result?.templates?.en ?? '').trim();
+  const rawLoc = String(result?.templates?.[lang] ?? result?.templates?.tw ?? result?.templates?.cn ?? rawEn).trim();
+  const parsedEn = replaceRangesWithPlaceholders(rawEn);
+  const parsedLoc = replaceRangesWithPlaceholders(rawLoc);
+  const templateEn = parsedEn.template || rawEn;
+  const templateLoc = parsedLoc.template || templateEn;
+
+  const expected = countPlaceholders(templateEn);
+  let effectiveRanges = [];
+  if (expected > 0) {
+    if (parsedEn.ranges.length === expected) {
+      effectiveRanges = parsedEn.ranges;
+    } else if (Array.isArray(result?.ranges) && result.ranges.length === expected) {
+      effectiveRanges = result.ranges;
+    } else if (Array.isArray(result?.ranges)) {
+      const variablePairs = result.ranges.filter(
+        pair => Array.isArray(pair) && pair.length >= 2 && Number(pair[0]) !== Number(pair[1]),
+      );
+      effectiveRanges = variablePairs.length === expected
+        ? variablePairs
+        : (parsedEn.ranges.length ? parsedEn.ranges : result.ranges);
+    } else {
+      effectiveRanges = parsedEn.ranges;
+    }
+  }
+  let values = [];
+  if (expected > 0) {
+    if (effectiveRanges.length) {
+      for (let i = 0; i < expected; i++) {
+        const pair = effectiveRanges[i];
+        if (Array.isArray(pair) && pair.length >= 2 && Number.isFinite(Number(pair[1]))) {
+          values.push(String(pair[1]));
+        } else if (Array.isArray(pair) && Number.isFinite(Number(pair[0]))) {
+          values.push(String(pair[0]));
+        } else {
+          values.push('');
+        }
+      }
+    } else {
+      const extracted = extractTemplateAndValues(templateEn);
+      values = extracted.values.slice(0, expected);
+      while (values.length < expected) values.push('');
+    }
+  }
+  const rangeText = effectiveRanges
+    .filter(pair => Array.isArray(pair) && pair.length >= 2)
+    .map(([min, max]) => (min === max ? `${min}` : `${min}–${max}`))
+    .join(' / ');
+
+  const affixType = String(result?.affixType ?? '').toLowerCase();
+  const targetBucket = affixType === 'prefix' ? 'prefixes' : affixType === 'suffix' ? 'suffixes' : 'others';
+  const isHybrid = templateEn.includes('\n') || (Array.isArray(result?.families) && result.families.length > 1);
+  const rawPool = String(result?.pool ?? currencyMeta?.pool ?? currencyMeta?.subKind ?? '').toLowerCase();
+  const curSub = String(currencyMeta?.subKind ?? '').toLowerCase();
+  const isDesecratedOrigin = rawPool === 'desecrated' || rawPool === 'bone' || rawPool === 'reveal' || curSub === 'bone' || curSub === 'reveal';
+  const pool = isDesecratedOrigin ? 'desecrated' : rawPool;
+  const sourceFlags = [];
+  if (result?.fractured) sourceFlags.push('fractured');
+  if (isDesecratedOrigin) sourceFlags.push('desecrated');
+  if (result?.crafted || pool === 'alloy' || pool === 'crafted') sourceFlags.push('crafted');
+
+  let tagChips = [];
+  if (isDesecratedOrigin || pool !== 'normal' || result?.fractured || result?.crafted) {
+    const tagKey = isDesecratedOrigin ? 'desecrated'
+      : pool === 'alloy' ? 'alloy'
+        : (pool === 'essence' || pool === 'perfect_essence') ? 'essence'
+          : result?.fractured ? 'fractured'
+            : 'crafted';
+    const fallbackLabel = isDesecratedOrigin
+      ? (lang === 'en' ? 'Desecrated' : lang === 'tw' ? '褻瀆' : '亵渎')
+      : tagKey;
+    const curLabel = currencyMeta?.label
+      || (lang === 'en' ? (currencyMeta?.names?.en || fallbackLabel) : (currencyMeta?.names?.[lang] || currencyMeta?.names?.tw || currencyMeta?.names?.cn || fallbackLabel));
+    if (curLabel) tagChips = [{ key: tagKey, label: curLabel }];
+  }
+
+  const isPending = Boolean(result?.status === 'pending' || result?.pending);
+  const pendingReason = typeof result?.pending === 'string' && result.pending.trim()
+    ? result.pending.trim()
+    : (isPending ? '该词条尚缺少 PoB2 核实结果' : '');
+
+  return {
+    id: makeModId(targetBucket[0]),
+    enabled: true,
+    bucket: targetBucket,
+    templateEn,
+    templateLoc,
+    values,
+    tier: result?.tier ?? null,
+    rangeText,
+    sourceFlags,
+    tagChips,
+    isHybrid,
+    pending: isPending,
+    pendingReason,
+    statId: result?.id || null,
     optionText: null,
   };
 }
@@ -568,13 +732,15 @@ function formatModTagPrefix(mod) {
 }
 
 export function validateAndSynthesizePobItem(card) {
-  if (!card) return { ok: false, errors: ['尚未载入装备卡。'], missingBase: true, missingModIds: [] };
+  if (!card) return { ok: false, errors: ['尚未载入装备卡。'], missingBase: true, missingModIds: [], pendingModIds: [] };
   if (!card.dirty && card.originalRaw && /^Rarity:/m.test(card.originalRaw)) {
-    return { ok: true, itemText: card.originalRaw, warnings: [], missingBase: false, missingModIds: [] };
+    return { ok: true, itemText: card.originalRaw, warnings: [], missingBase: false, missingModIds: [], pendingModIds: [] };
   }
 
   const errors = [];
   const missingModIds = [];
+  const pendingModIds = [];
+  const pendingReasons = [];
   const baseName = String(card.baseName ?? '').trim();
   const missingBase = !baseName;
   if (missingBase) errors.push('请先选择装备底材。');
@@ -585,6 +751,10 @@ export function validateAndSynthesizePobItem(card) {
 
   for (const mod of card.implicits ?? []) {
     if (!mod || mod.enabled === false) continue;
+    if (mod.pending) {
+      pendingModIds.push(mod.id);
+      if (mod.pendingReason) pendingReasons.push(mod.pendingReason);
+    }
     const res = renderModLineEn(mod);
     if (!res.ok) missingModIds.push(mod.id);
     else implicitLines.push(...res.line.split('\n').map(line => formatModTagPrefix(mod) + line));
@@ -592,19 +762,28 @@ export function validateAndSynthesizePobItem(card) {
   for (const bucket of ['prefixes', 'suffixes', 'others']) {
     for (const mod of card[bucket] ?? []) {
       if (!mod || mod.enabled === false) continue;
+      if (mod.pending) {
+        pendingModIds.push(mod.id);
+        if (mod.pendingReason) pendingReasons.push(mod.pendingReason);
+      }
       const res = renderModLineEn(mod);
       if (!res.ok) missingModIds.push(mod.id);
       else explicitLines.push(...res.line.split('\n').map(line => formatModTagPrefix(mod) + line));
     }
   }
 
-  if (rarity === 'UNIQUE' && !explicitLines.length && !missingModIds.length) errors.push('请先选择暗金装备并补全专属词条。');
+  if (rarity === 'UNIQUE' && !explicitLines.length && !missingModIds.length && !pendingModIds.length) errors.push('请先选择暗金装备并补全专属词条。');
   if (missingModIds.length > 0) {
     errors.push(`还有 ${missingModIds.length} 条词缀未填写数值。`);
   }
+  if (pendingModIds.length > 0) {
+    errors.push(pendingModIds.length === 1 && pendingReasons[0]
+      ? `存在待核词条（${pendingReasons[0]}），请先取消勾选或移除后再试算。`
+      : `还有 ${pendingModIds.length} 条待核词条尚未完成 PoB2 核实，请先取消勾选或移除后再试算。`);
+  }
 
   if (errors.length > 0) {
-    return { ok: false, errors, missingBase, missingModIds };
+    return { ok: false, errors, missingBase, missingModIds, pendingModIds };
   }
 
   const lines = [`Rarity: ${rarity}`];
@@ -637,5 +816,6 @@ export function validateAndSynthesizePobItem(card) {
     warnings: [],
     missingBase: false,
     missingModIds: [],
+    pendingModIds: [],
   };
 }
