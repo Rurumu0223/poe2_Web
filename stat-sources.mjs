@@ -6,8 +6,17 @@ const panelStats = [
   'EffectiveBlockChance', 'TotalEHP', 'FireResist', 'ColdResist', 'LightningResist', 'ChaosResist', 'CombinedDPS',
 ];
 const damageInputs = {
-  TotalDPS: '击中伤害', TotalDotDPS: '持续伤害', Speed: '攻击或施法速度',
-  PreEffectiveCritChance: '暴击率', AverageHit: '平均击中伤害',
+  TotalDPS: '击中每秒伤害',
+  TotalDotDPS: '持续每秒伤害',
+  IgniteDPS: '点燃每秒伤害',
+  BleedDPS: '流血每秒伤害',
+  PoisonDPS: '中毒每秒伤害',
+  ImpaleDPS: '穿刺每秒伤害',
+  AverageHit: '平均击中伤害',
+  Speed: '攻击或施法速度',
+  PreEffectiveCritChance: '暴击率',
+  CritMultiplier: '暴击倍率',
+  HitChance: '命中率',
 };
 const defenceInputs = {
   Life: '生命', EnergyShield: '能量护盾', Armour: '护甲', EffectiveBlockChance: '格挡率',
@@ -303,22 +312,81 @@ function breakdownParts(sections, key, gear, ctx = {}) {
   return parts;
 }
 
-export async function getStatSources(runtime, target, armour, stats, { enrichedItems, rootDir, dataDir = rootDir, engineDir, installRoot } = {}) {
-  const rpc = await connectEngine(runtime, target);
-  const sidebar = await rpc('get_sidebar');
-  if (!Array.isArray(sidebar?.rows)) return null;
-  const damageKeys = stats.CombinedDPS > 0 ? Object.keys(damageInputs) : [];
-  const keys = [...new Set([...panelStats, ...damageKeys])];
-  const rows = new Map();
-  for (const [index, row] of sidebar.rows.entries()) {
-    if (row.stat && row.hasBreakdown && row.actor !== 'minion' && row.actor !== 'enemy' && !rows.has(row.stat)) {
-      rows.set(row.stat, index + 1);
+const blankBreakdown = () => breakdownParts([], '', []);
+
+function fmtDpsSummaryValue(value) {
+  return Number.isFinite(value) ? Number(value.toFixed(1)).toString() : '';
+}
+
+function collectRelatedBuckets(parts, inputs) {
+  const groups = { equipment: [], jewels: [], accessories: [], skills: [], conversion: [] };
+  for (const [key, factor] of Object.entries(inputs)) {
+    const part = parts[key];
+    if (!part) continue;
+    for (const bucket of Object.keys(groups)) {
+      for (const entry of part[bucket] ?? []) {
+        groups[bucket].push({ ...entry, factor });
+      }
     }
   }
-  const [results, native] = await Promise.all([
-    Promise.all(keys.map(async key => [key, rows.has(key) ? await rpc('sidebar_breakdown', { rowIndex: rows.get(key) }).catch(() => null) : null])),
-    stats.EffectiveBlockChance > 0 ? rpc('get_stats').catch(() => null) : null,
-  ]);
+  return groups;
+}
+
+export function buildCombinedDpsPart(parts, stats = {}) {
+  const combined = parts.CombinedDPS ? { ...parts.CombinedDPS } : blankBreakdown();
+  const formulaGroups = [];
+  for (const [key, label] of Object.entries(damageInputs)) {
+    const lines = (parts[key]?.formula ?? []).map(line => String(line ?? '').trim()).filter(Boolean);
+    if (lines.length) formulaGroups.push({ key, label, lines });
+  }
+  if (!combined.formula?.length) {
+    if (stats.CombinedDPS === stats.TotalDPS && parts.TotalDPS?.formula?.length) {
+      combined.formula = [...parts.TotalDPS.formula];
+    } else {
+      const summaryLines = [];
+      if (Number.isFinite(stats.TotalDPS) && stats.TotalDPS > 0 && Number.isFinite(stats.TotalDotDPS) && stats.TotalDotDPS > 0
+          && Math.abs(stats.TotalDPS + stats.TotalDotDPS - stats.CombinedDPS) < Math.max(1e-7, stats.CombinedDPS * 1e-8)) {
+        summaryLines.push(`${fmtDpsSummaryValue(stats.TotalDPS)} + ${fmtDpsSummaryValue(stats.TotalDotDPS)} = ${fmtDpsSummaryValue(stats.CombinedDPS)}`);
+      }
+      if (parts.TotalDPS?.formula?.length) {
+        summaryLines.push(...parts.TotalDPS.formula.filter(line => String(line ?? '').trim()));
+      } else if (formulaGroups.length) {
+        summaryLines.push(...formulaGroups[0].lines);
+      }
+      combined.formula = summaryLines;
+    }
+  }
+  if (formulaGroups.length) combined.formulaGroups = formulaGroups;
+  if (stats.CombinedDPS > 0) combined.relatedGroups = collectRelatedBuckets(parts, damageInputs);
+  return combined;
+}
+
+export async function getStatSources(runtime, target, armour, stats, { enrichedItems, rootDir, dataDir = rootDir, engineDir, installRoot } = {}) {
+  const rpc = await connectEngine(runtime, target);
+  const fetchSnapshot = async () => {
+    const sidebar = await rpc('get_sidebar');
+    if (!Array.isArray(sidebar?.rows)) return null;
+    const damageKeys = stats.CombinedDPS > 0 ? Object.keys(damageInputs) : [];
+    const keys = [...new Set([...panelStats, ...damageKeys])];
+    const rows = new Map();
+    for (const [index, row] of sidebar.rows.entries()) {
+      if (row.stat && row.hasBreakdown && row.actor !== 'minion' && row.actor !== 'enemy' && !rows.has(row.stat)) {
+        rows.set(row.stat, index + 1);
+      }
+    }
+    const [results, native] = await Promise.all([
+      Promise.all(keys.map(async key => [key, rows.has(key) ? await rpc('sidebar_breakdown', { rowIndex: rows.get(key) }).catch(() => null) : null])),
+      stats.EffectiveBlockChance > 0 ? rpc('get_stats').catch(() => null) : null,
+    ]);
+    return { sidebar, results, native };
+  };
+  let snapshot = await fetchSnapshot();
+  if (!snapshot) return null;
+  if (snapshot.results.some(([, result]) => result && result.rev !== snapshot.sidebar.rev)) {
+    const retried = await fetchSnapshot();
+    if (retried) snapshot = retried;
+  }
+  const { sidebar, results, native } = snapshot;
   const set = armour.slots.find(slot => slot.weaponSet && slot.shown)?.weaponSet || 1;
   const enrichedById = new Map((enrichedItems ?? []).map(item => [item.id, item]));
   const gear = selectedGear(armour, set, enrichedById);
@@ -327,8 +395,7 @@ export async function getStatSources(runtime, target, armour, stats, { enrichedI
     result?.rev === sidebar.rev && Array.isArray(result.sections) && result.sections.length
       ? [[key, breakdownParts(result.sections, key, gear, ctx)]] : []
   )));
-  const blank = () => breakdownParts([], '', []);
-  if (stats.EffectiveBlockChance === 0) parts.EffectiveBlockChance ??= blank();
+  if (stats.EffectiveBlockChance === 0) parts.EffectiveBlockChance ??= blankBreakdown();
   const shield = gear.find(item => !item.inactiveSet && item.slotKey === 'Weapon 2' && item.item.type === 'Shield');
   const shieldBlock = native?.outputRevision === sidebar.rev ? native.stats?.ShieldBlockChance : undefined;
   if (shield && shieldBlock > 0 && parts.EffectiveBlockChance && !parts.EffectiveBlockChance.equipment.length) {
@@ -339,27 +406,11 @@ export async function getStatSources(runtime, target, armour, stats, { enrichedI
     });
   }
 
-  const collectRelated = (inputs) => {
-    const groups = { equipment: [], jewels: [], accessories: [], skills: [], conversion: [] };
-    for (const [key, factor] of Object.entries(inputs)) {
-      const part = parts[key];
-      if (!part) continue;
-      for (const bucket of Object.keys(groups)) {
-        for (const entry of part[bucket] ?? []) {
-          groups[bucket].push({ ...entry, factor });
-        }
-      }
-    }
-    return groups;
-  };
-
-  if (parts.TotalEHP) parts.TotalEHP.relatedGroups = collectRelated(defenceInputs);
-  if (stats.CombinedDPS === 0) parts.CombinedDPS ??= blank();
-  if (!parts.CombinedDPS && Object.keys(damageInputs).some(key => parts[key])) {
-    parts.CombinedDPS = blank();
-    if (stats.CombinedDPS === stats.TotalDPS) parts.CombinedDPS.formula = parts.TotalDPS?.formula ?? [];
+  if (parts.TotalEHP) parts.TotalEHP.relatedGroups = collectRelatedBuckets(parts, defenceInputs);
+  if (stats.CombinedDPS === 0) parts.CombinedDPS ??= blankBreakdown();
+  if (parts.CombinedDPS || Object.keys(damageInputs).some(key => parts[key])) {
+    parts.CombinedDPS = buildCombinedDpsPart(parts, stats);
   }
-  if (parts.CombinedDPS && stats.CombinedDPS > 0) parts.CombinedDPS.relatedGroups = collectRelated(damageInputs);
   return {
     weaponSet: set,
     engineRevision: sidebar.rev ?? null,

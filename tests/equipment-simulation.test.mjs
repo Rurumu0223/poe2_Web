@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { diagnoseGate, mechanismDetail, simulateEquipment } from '../equipment-simulation.mjs';
-import { activeSkills, replacementSlots, swapBlock } from '../dist/equipment-context.js';
+import { activeSkills, allEquipSlots, emptyJewelSlots, gatePreference, replacementSlots, swapBlock } from '../dist/equipment-context.js';
 import { differentRows } from '../dist/equipment-compare.js';
 import { diagnosticSections, numericSection, sourceShares } from '../dist/pob-details.js';
+import { buildCombinedDpsPart } from '../stat-sources.mjs';
+import {
+  cardFromEquippedItem,
+  cardFromWishlistItem,
+  changedEquippedRows,
+  createModFromSearchHit,
+  validateAndSynthesizePobItem,
+} from '../dist/equipment-card-model.js';
 
 function fixture() {
   const build = {
@@ -174,4 +182,264 @@ test('separates warnings from unmodeled effects, preserving missing or partial d
   assert.deepEqual(rows('Life'), []);
   build.slotGate = await diagnoseGate(async () => null, 'fixture');
   assert.match(diagnosticSections(build)[0].title, /检查未完成/);
+});
+
+test('buildCombinedDpsPart preserves formulas for pure hit and hit+ignite DPS', () => {
+  const emptyBuckets = { equipment: [], jewels: [], accessories: [], skills: [], conversion: [], tree: [], other: [], formula: [] };
+  const hitOnly = buildCombinedDpsPart(
+    { TotalDPS: { ...emptyBuckets, formula: ['100 (average damage)', 'x 2.50 (hit rate)', '= 250'] } },
+    { CombinedDPS: 250, TotalDPS: 250, TotalDotDPS: 0 },
+  );
+  assert.deepEqual(hitOnly.formula, ['100 (average damage)', 'x 2.50 (hit rate)', '= 250']);
+  assert.deepEqual(hitOnly.formulaGroups.map(g => g.key), ['TotalDPS']);
+
+  const hitAndIgnite = buildCombinedDpsPart(
+    {
+      TotalDPS: { ...emptyBuckets, formula: ['41593.5 (average damage)', 'x 5.00 (hit rate)', '= 207967.6'] },
+      AverageHit: { ...emptyBuckets, formula: ['32893.4 x (1 - 0.1603)', '= 41593.5'] },
+      PreEffectiveCritChance: { ...emptyBuckets, formula: ['7 (base)', 'x 2.29 (increased/reduced)', '= 16.03%'] },
+      IgniteDPS: { ...emptyBuckets, formula: ['Average DPS for all Ignites:', '10511.0 (base damage per second)', '= 12297.9 per second'] },
+    },
+    { CombinedDPS: 220265.5, TotalDPS: 207967.6, TotalDotDPS: 12297.9 },
+  );
+  assert.ok(hitAndIgnite.formula.length >= 2);
+  assert.match(hitAndIgnite.formula[0], /207967\.6 \+ 12297\.9 = 220265\.5/);
+  assert.deepEqual(
+    hitAndIgnite.formulaGroups.map(g => g.key),
+    ['TotalDPS', 'IgniteDPS', 'AverageHit', 'PreEffectiveCritChance'],
+  );
+});
+
+test('cardFromWishlistItem strictly keeps only explicit values and blocks missing fields (A3)', () => {
+  const wl = {
+    id: 'wl_test',
+    label: 'Ruby Ring',
+    spec: {
+      category: 'accessory.ring',
+      rarity: 'rare',
+      baseName: '',
+      stats: [
+        { id: 's1', enabled: true, group: 'prefix', text: '+# to maximum Life', min: 112, max: null },
+        { id: 's2', enabled: true, group: 'suffix', text: '+#% to Fire Resistance', min: null, max: 35 },
+        { id: 's3', enabled: true, group: 'suffix', text: '+#% to Cold Resistance', min: null, max: null },
+        { id: 's4', enabled: true, group: 'suffix', groupRole: 'not', text: '+# to Intelligence', min: 10 },
+      ],
+    },
+  };
+  const card = cardFromWishlistItem(wl, 'cn');
+  assert.equal(card.quality, null);
+  assert.equal(card.baseName, '');
+  assert.equal(card.prefixes[0].values[0], '112');
+  assert.equal(card.suffixes[0].values[0], '35');
+  assert.equal(card.suffixes[1].values[0], '');
+  assert.equal(card.suffixes.length, 2); // NOT stat skipped
+
+  const blocked = validateAndSynthesizePobItem(card);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.missingBase, true);
+  assert.equal(blocked.missingModIds.length, 1);
+
+  card.baseName = 'Ruby Ring';
+  card.suffixes[1].values[0] = '28';
+  const ok = validateAndSynthesizePobItem(card);
+  assert.equal(ok.ok, true);
+  assert.match(ok.itemText, /Rarity: RARE/);
+  assert.match(ok.itemText, /Ruby Ring/);
+  assert.match(ok.itemText, /\+112 to maximum Life/);
+  assert.match(ok.itemText, /\+35% to Fire Resistance/);
+  assert.match(ok.itemText, /\+28% to Cold Resistance/);
+  assert.doesNotMatch(ok.itemText, /Quality:/);
+});
+
+test('cardFromEquippedItem synthesizes valid PoB2 item text and jewel slots are supported', () => {
+  const item = {
+    id: 10,
+    rarity: 'RARE',
+    title: 'Storm Band',
+    baseName: 'Iron Ring',
+    type: 'Ring',
+    properties: ['Item Level: 80', 'Quality: 20', 'Sockets: S'],
+    affixData: {
+      groups: {
+        implicits: [{ linesByLang: { en: ['Adds 2 to 4 Physical Damage to Attacks'] } }],
+        prefixes: [{ linesByLang: { en: ['+65 to maximum Life'] }, sourceFlags: ['fractured'] }],
+        suffixes: [{ linesByLang: { en: ['+30% to Fire Resistance'] } }],
+      },
+    },
+  };
+  const card = cardFromEquippedItem(item, 'Ring 1', 'cn');
+  card.prefixes[0].values[0] = '95';
+  const res = validateAndSynthesizePobItem(card);
+  assert.equal(res.ok, true);
+  assert.match(res.itemText, /Item Level: 80/);
+  assert.match(res.itemText, /Quality: 20/);
+  assert.match(res.itemText, /Implicits: 1/);
+  assert.match(res.itemText, /\{fractured\}\+95 to maximum Life/);
+
+  const { build } = fixture();
+  build.equipment.slots.push({ name: 'Jewel 13511', nodeId: 13511, socketIndex: 1, shown: true, selItemId: 99 });
+  build.equipment.items.push({ id: 99, type: 'Jewel', category: 'jewel', rarity: 'RARE', baseName: 'Sapphire' });
+  const jewelSlots = replacementSlots(build, { type: 'Jewel', category: 'jewel' });
+  assert.deepEqual(jewelSlots.map(s => s.name), ['Jewel 13511']);
+  assert.ok(allEquipSlots(build).some(s => s.name === 'Jewel 13511' && s.isJewel));
+});
+
+test('jewel addition requires an allocated empty socket even when PoB reports active=false', async () => {
+  const f = fixture();
+  const { build, input, record } = f;
+  build.tree = { allocatedNodes: [344, 345, 346, 347, 348, 349] };
+  const socket = (id, extra) => ({ name: 'Jewel ' + id, nodeId: id, socketIndex: id - 343,
+    active: false, inactive: false, shown: true, selItemId: 0, ...extra });
+  build.equipment.slots.push(socket(344), socket(345, { selItemId: 42 }), socket(346, { inactive: true }),
+    socket(347, { shown: false }), socket(348, { selItemId: 99 }), socket(349, { selItemId: null }), socket(350));
+  build.equipment.items.push({ id: 42, type: 'Jewel', category: 'jewel' });
+  assert.deepEqual(emptyJewelSlots(build).map(s => s.name), ['Jewel 344']);
+  assert.deepEqual(emptyJewelSlots({ ...build, tree: null }), []);
+  input.mode = 'add-jewel';
+  await assert.rejects(simulateEquipment(f), /空天赋孔/);
+  record.source = 'custom-card';
+  record.item.category = 'jewel';
+  input.position = 'Jewel 344';
+  await assert.rejects(simulateEquipment(f), /底材/);
+  record.item.raw = 'Rarity: RARE\nTest Spark\nSapphire\nImplicits: 0\n12% increased Spell Damage';
+  for (const id of [345, 346, 347, 348, 349, 350]) {
+    await assert.rejects(simulateEquipment({ ...f, input: { ...input, position: 'Jewel ' + id } }), /空天赋孔/);
+  }
+  assert.equal(f.calls.length, 0);
+  assert.equal((await simulateEquipment(f)).position, 'Jewel 344');
+  const ops = JSON.parse(f.calls.findLast(args => args.includes('--ops'))[5]);
+  assert.deepEqual(ops.at(-1), { equip: { slot: 'Jewel 344', itemText: record.item.raw } });
+  input.position = 'Jewel 345';
+  delete input.mode;
+  await assert.rejects(simulateEquipment(f), /明确选择替换/);
+  input.mode = 'replace-jewel';
+  assert.equal((await simulateEquipment(f)).position, 'Jewel 345');
+  assert.equal(build.equipment.slots.find(s => s.name === 'Jewel 345').selItemId, 42);
+});
+
+test('acknowledgement is scoped to the build and the set of unmodeled mechanics', () => {
+  const { build } = fixture();
+  assert.equal(gatePreference(build, 'one'), null);
+  build.slotGate = { required: true, gateKey: 'a', coreCount: 2, reasons: ['fire', 'ice'] };
+  assert.equal(gatePreference(build), null);
+  const original = gatePreference(build, 'one');
+  assert.notEqual(gatePreference(build, 'two').key, original.key);
+  assert.notEqual(gatePreference({ ...build, slot: 'other' }, 'one').key, original.key);
+  build.slotGate.reasons.reverse();
+  assert.deepEqual(gatePreference(build, 'one'), original);
+  build.slotGate.reasons[0] = 'lightning';
+  assert.notEqual(gatePreference(build, 'one').value, original.value);
+  build.slotGate.gateKey = null;
+  assert.equal(gatePreference(build, 'one'), null);
+});
+
+test('comparison respects duplicate modifiers and multi-line implicits keep their count', () => {
+  const row = { lines: ['+10 to maximum Life'] };
+  const item = { baseName: 'Iron Ring', affixData: { groups: { prefixes: [row, { ...row }] } } };
+  const card = cardFromEquippedItem(item);
+  assert.equal(changedEquippedRows(item, card).size, 0);
+  card.prefixes[0].values[0] = '20';
+  assert.equal(changedEquippedRows(item, card).size, 1);
+  card.implicits = [createModFromSearchHit({ parts: [{ texts: { en: '+# to Strength' } },
+    { texts: { en: '+# to Dexterity' } }] }, 'implicits', 'en', [3, 4])];
+  assert.match(validateAndSynthesizePobItem(card).itemText, /Implicits: 2\n\+3 to Strength\n\+4 to Dexterity/);
+  const result = buildCombinedDpsPart({}, { TotalDPS: 80, TotalDotDPS: 10, CombinedDPS: 100 });
+  assert.deepEqual(result.formula, []);
+});
+
+test('simulateEquipment enforces explicit matching ackGateKey for red-text builds', async () => {
+  const f = fixture();
+  f.build.slotGate = { required: true, gateKey: 'abc123', coreCount: 1, reasons: ['折射灌注 · 未完整模拟'] };
+  const calls = [];
+  f.cli = async args => {
+    calls.push(args);
+    if (args[0] === 'diagnose') {
+      return {
+        audit: { unsupportedMods: {
+          gate: { required: true, gateKey: 'abc123', coreCount: 1 },
+          coreSuspects: [{ sourceNameZh: '折射灌注', line: 'When collecting an Elemental Infusion, gain another different Elemental Infusion' }],
+        } },
+      };
+    }
+    if (args[0] === 'status') return { slots: { fixture: { rev: 5, hasLoadedBuild: true, redTextGate: { required: true } } } };
+    const before = { primaryDpsKey: 'CombinedDPS', primaryDps: 50, life: 1025 };
+    return {
+      applied: false, rev: 5, verified: true, redTextGate: { required: true },
+      before, after: { ...before, primaryDps: 62, life: 1050 },
+      ops: [{ op: 'equip_item', applied: true }],
+      diff: { deltas: [{ stat: 'Life', before: 1025, after: 1050 }] },
+    };
+  };
+  await assert.rejects(simulateEquipment(f), /核心机制/);
+  await assert.rejects(simulateEquipment({ ...f, input: { ...f.input, ackGateKey: 'wrong' } }), /核心机制/);
+  const result = await simulateEquipment({ ...f, input: { ...f.input, skill: '9/2', ackGateKey: 'abc123' } });
+  assert.equal(result.redTextAcknowledged, true);
+  assert.equal(result.unmodeledMechanisms.length, 1);
+  assert.equal(result.rows.find(r => r.key === 'CombinedDPS').after, 62);
+  const whatIfCall = calls.find(a => a[0] === 'what-if');
+  assert.ok(whatIfCall.includes('--red-text-ack'));
+  assert.equal(whatIfCall[whatIfCall.indexOf('--red-text-ack') + 1], 'abc123');
+  const oldCli = f.cli;
+  f.input.ackGateKey = 'abc123';
+  for (const phase of ['diagnose', 'status', 'what-if']) {
+    f.cli = async args => {
+      const result = await oldCli(args);
+      if (args[0] === phase) {
+        const target = phase === 'status' ? result.slots.fixture : result;
+        target.redTextGate = { required: true, gateKey: 'changed' };
+      }
+      return result;
+    };
+    await assert.rejects(simulateEquipment(f), /核心机制|配装已变更|验证回滚/);
+  }
+});
+
+test('cardFromWishlistItem merges compiled.appliedSummary.stats and formats array sockets', () => {
+  const wl = {
+    id: 'wl_compiled',
+    label: 'Compiled Vile Robe',
+    spec: {
+      category: 'armour.chest',
+      rarity: 'rare',
+      baseName: 'Vile Robe',
+      stats: [
+        { statId: 'explicit.stat_4015621042', enabled: true, group: 'prefix', min: 57, max: null },
+        { statId: 'explicit.stat_4052037485', enabled: true, group: 'prefix', min: null, max: null },
+      ],
+    },
+    compiled: {
+      appliedSummary: {
+        stats: [
+          {
+            id: 'explicit.stat_4015621042', domain: 'explicit', group: 'prefix', min: 57, max: null,
+            texts: { en: '#% increased Energy Shield', cn: '提高 #% 能量护盾', tw: '增加 #% 能量護盾' },
+          },
+          {
+            id: 'explicit.stat_4052037485', domain: 'explicit', group: 'prefix', min: null, max: null,
+            texts: { en: '+# to maximum Energy Shield (Local)', cn: '+# 最大能量护盾', tw: '+# 最大能量護盾' },
+          },
+        ],
+      },
+    },
+  };
+  const card = cardFromWishlistItem(wl, 'tw');
+  assert.equal(card.prefixes.length, 2);
+  assert.equal(card.prefixes[0].values[0], '57');
+  assert.equal(card.prefixes[1].values[0], '');
+  const synth = validateAndSynthesizePobItem(card);
+  assert.equal(synth.ok, false);
+  assert.equal(synth.missingModIds.length, 1);
+
+  card.prefixes[1].values[0] = '72';
+  const ok = validateAndSynthesizePobItem(card);
+  assert.equal(ok.ok, true);
+  assert.match(ok.itemText, /57% increased Energy Shield/);
+  assert.match(ok.itemText, /\+72 to maximum Energy Shield$/m);
+
+  const equipped = cardFromEquippedItem({
+    id: 5, rarity: 'RARE', title: 'Test Robe', baseName: 'Vile Robe', type: 'Body Armour',
+    sockets: [{ group: 1 }, { group: 2 }],
+    affixData: { groups: { prefixes: [{ linesByLang: { en: ['+72 to maximum Energy Shield'] } }] } },
+  }, 'Body Armour', 'tw');
+  assert.equal(equipped.sockets, 'S S');
 });

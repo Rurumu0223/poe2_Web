@@ -220,7 +220,31 @@ function resolveItemRarity(item) {
   return 'rare';
 }
 
-export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCopyButton, onOpenBlank, onEditItem }) {
+function createCardCompareSvg(size = 14) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const r1 = document.createElementNS(ns, 'rect');
+  r1.setAttribute('x', '3.5');
+  r1.setAttribute('y', '4');
+  r1.setAttribute('width', '11');
+  r1.setAttribute('height', '15');
+  r1.setAttribute('rx', '2');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M8.5 19.5h9a2 2 0 0 0 2-2V7');
+  svg.append(r1, p);
+  return svg;
+}
+
+export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCopyButton, onOpenBlank, onEditItem, onOpenWorkbench }) {
   const $ = id => document.getElementById(id);
   const rail = $('trade-wishlist-drawer');
   const collapsedView = $('trade-wl-collapsed');
@@ -469,7 +493,21 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
       });
 
       subBtns.append(check, delBtn);
-      sideActions.append(cartBtn, subBtns);
+      if (onOpenWorkbench && !sum.isGem) {
+        const cardBtn = make('button', 'trade-wl-card-btn');
+        cardBtn.type = 'button';
+        cardBtn.title = l === 'en' ? 'Generate editable card & simulate DPS' : l === 'tw' ? '反向生成裝備卡並試穿對比' : '反向生成装备卡并试穿对比';
+        cardBtn.setAttribute('aria-label', cardBtn.title);
+        cardBtn.append(createCardCompareSvg(14));
+        cardBtn.addEventListener('click', event => {
+          event.stopPropagation();
+          setOpen(false);
+          onOpenWorkbench(item);
+        });
+        sideActions.append(cartBtn, cardBtn, subBtns);
+      } else {
+        sideActions.append(cartBtn, subBtns);
+      }
 
       card.append(iconSlot, body, sideActions);
       return card;

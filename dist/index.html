@@ -79,6 +79,7 @@
         <p id="profile-note" class="profile-note">导入分享码、角色链接或配装文件</p>
       </div>
       <div class="overview-controls">
+        <button class="button" id="open-equip-workbench" type="button" hidden title="打开装备卡编辑与 PoB2 无损试穿工作台">装备卡试穿</button>
         <button class="button" id="refresh-role-info" type="button" title="立即重读当前与参照角色的在线来源并刷新装备信息；本地文件配装需要重新导入">刷新角色信息</button>
         <label class="slot-select" id="slot-field" hidden>
           当前配装
@@ -536,6 +537,7 @@
       <section class="panel section-panel" id="jewel-comparison" aria-labelledby="jewel-heading">
         <div class="panel-title">
           <div><h2 id="jewel-heading">天赋宝珠</h2><p>悬停数值查看来源，点击宝珠查看单颗明细</p></div>
+          <button type="button" id="add-jewel" class="button">＋ 添加珠宝</button>
         </div>
         <div id="jewel-comparison-grid"></div>
       </section>

@@ -89,6 +89,13 @@ export function renderGameItemCard(record, {
 
   const formatSockets = rawSockets => {
     if (!rawSockets) return '';
+    if (Array.isArray(rawSockets)) {
+      const joined = rawSockets
+        .map(s => (typeof s === 'string' ? s.trim() : String(s?.attr || s?.color || 'S').trim()))
+        .filter(Boolean)
+        .join(' ');
+      return joined ? `${ui.sockets} ${joined}` : '';
+    }
     const cleaned = String(rawSockets).replace(/^Sockets:\s*/i, '').trim();
     return cleaned ? `${ui.sockets} ${cleaned}` : '';
   };

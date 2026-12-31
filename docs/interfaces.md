@@ -53,7 +53,8 @@
 | `GET /api/game-items/status` | 无 | 桌面剪贴板捕获状态，支持快捷键的宿主另返回 hotkey |
 | `POST /api/game-items/hotkey` | `hotkey` | 仅新版桌面端，保存游戏内快捷键，off 表示关闭 |
 | `GET /api/game-items/history` | 无 | 返回本机保存的装备记录 |
-| `POST /api/game-items/simulate` | `recordId, slot, revision, position, skill` | 仅对已加载配装，用本地记录中的装备文本按指定部位及组号/主动技能号只读试算。返回同技能换装前后属性与引擎警告。配装过期、红字未通过或无法验证回滚时拒绝 |
+| `POST /api/game-items/simulate` | `recordId, slot, revision, position, skill`，可选 `mode, ackGateKey` | 只读试算本地记录。珠宝必须传 `mode`，`add-jewel` 仅允许已解锁的空天赋孔，`replace-jewel` 仅允许指定已有珠宝的孔。普通装备省略该字段。配装过期、未确认核心机制或无法验证回滚时拒绝 |
+| `POST /api/equipment/simulate-card` | `slot, revision, position, skill`，`recordId` 或 `itemText` 与 `category`，可选 `baseName, rarity, mode, ackGateKey` | 装备卡编辑与试穿工作台入口。珠宝模式同上。两个试算接口均校验用户确认的 `ackGateKey` 与缓存和最新诊断一致，试算后返回 `redTextAcknowledged` 与 `unmodeledMechanisms` |
 | `GET /api/game-items/history/:id` | 记录编号，可选请求头 `X-Item-Overlay: 1` | 返回一条装备记录，不存在返回 404。仅悬浮卡请求会附带当前扩展连接状态 `overlayListings`，不写入历史 |
 | `POST /api/game-items/import` | `text` | 解析浏览器剪贴板装备并保存记录 |
 | `POST /api/game-items/capture` | `text`，桌面宿主令牌 | 桌面后台捕获装备并保存记录 |

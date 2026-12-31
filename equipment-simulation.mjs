@@ -40,8 +40,10 @@ export async function diagnoseGate(cli, slot, fallback) {
   const reasons = core.map(entry => entry.text);
   const impactful = mechanismRows(mods?.impactful).filter(entry => !reasons.includes(entry.text));
   const blocked = gate?.required || mods?.gate?.required || fallback?.required || reasons.length > 0;
+  const gateKey = gate?.gateKey ?? mods?.gate?.gateKey ?? fallback?.gateKey ?? null;
   return { required: blocked ? true : gate?.required === false ? false : null,
     state: blocked ? 'BLOCKED' : gate?.required === false ? 'CLEAR' : 'UNKNOWN',
+    gateKey: blocked ? gateKey : null,
     coreCount: Math.max(gate?.coreCount ?? 0, mods?.gate?.coreCount ?? 0, fallback?.coreCount ?? 0, reasons.length),
     reasons, core, impactful };
 }
@@ -52,25 +54,50 @@ function reject(message) {
 
 export async function simulateEquipment({ cli, build, record, input }) {
   const slot = replacementSlots(build, record.item).find(s => s.name === input.position);
+  const addingJewel = input.mode === 'add-jewel';
+  if (addingJewel && (!slot?.isJewel || slot.equipped)) reject('添加珠宝只能选择已解锁的空天赋孔，不会替换已有珠宝。');
+  if (slot?.isJewel && !slot.equipped && !addingJewel) reject('请使用添加珠宝模式选择空孔。');
+  if (slot?.isJewel && slot.equipped && input.mode !== 'replace-jewel') reject('该孔已有珠宝，请明确选择替换或改用空孔。');
+  if (input.mode === 'replace-jewel' && (!slot?.isJewel || !slot.equipped)) reject('待替换的珠宝已变更。');
+  if (record.source === 'custom-card') {
+    const [rarity, name, base] = record.item.raw.split(/\r?\n/);
+    const actualBase = /^Rarity:\s*(?:RARE|UNIQUE)$/i.test(rarity) ? base : name;
+    const isJewel = /^(?:(?:Time-Lost )?(?:Ruby|Emerald|Sapphire|Diamond)|Timeless Jewel)$/i.test(actualBase?.trim());
+    if (isJewel !== Boolean(slot?.isJewel)) reject('装备底材和珠宝孔位不匹配。');
+  }
   const skill = activeSkills(build).find(s => s.key === input.skill);
-  const blocked = swapBlock(build, record, slot, skill);
+  const wantsRedTextAck = Boolean(build.slotGate?.required && build.slotGate.gateKey && input.ackGateKey === build.slotGate.gateKey);
+  const blocked = swapBlock(build, record, slot, skill, { allowRedTextAck: wantsRedTextAck });
   if (blocked) reject(blocked);
   const stale = '配装已变更，请重新加载角色后再试算。';
   if (input.revision !== build.slotRevision) reject(stale);
   const gate = await diagnoseGate(cli, build.slot);
-  if (gate.required !== false) reject(['无法确认核心机制已完整模拟，已停止试算。', ...gate.reasons].join(' '));
+  let redTextAck = null;
+  if (gate.required === true) {
+    if (wantsRedTextAck && gate.gateKey && input.ackGateKey.trim() === gate.gateKey) {
+      redTextAck = gate.gateKey;
+    } else {
+      reject(['无法确认核心机制已完整模拟，已停止试算。', ...gate.reasons].join(' '));
+    }
+  } else if (gate.required !== false) {
+    reject(['无法确认核心机制已完整模拟，已停止试算。', ...gate.reasons].join(' '));
+  }
   async function checkRevision() {
     const status = await cli(['status', '--no-start', '--fields', 'slots']);
     const current = status.slots?.[build.slot];
-    if (!current?.hasLoadedBuild || current.rev !== build.slotRevision || current.redTextGate?.required) reject(stale);
+    if (!current?.hasLoadedBuild || current.rev !== build.slotRevision ||
+        (current.redTextGate?.required && (!redTextAck || (current.redTextGate.gateKey && current.redTextGate.gateKey !== redTextAck)))) reject(stale);
   }
   await checkRevision();
   const ops = skill.main ? [] : [{ skill: { mainSocketGroup: skill.group, mainActiveSkill: skill.index } }];
   const run = async operations => {
-    const result = await cli(['what-if', 'apply', '--target', build.slot, '--ops', JSON.stringify(operations), '--full']);
+    const args = ['what-if', 'apply', '--target', build.slot, '--ops', JSON.stringify(operations), '--full'];
+    if (redTextAck) args.push('--red-text-ack', redTextAck);
+    const result = await cli(args);
     if (result.restoreFallback) reject(String(result.restoreFallback));
     if (result.rev !== build.slotRevision) reject(stale);
-    if (result.applied !== false || result.verified !== true || result.redTextGate?.required ||
+    if (result.applied !== false || result.verified !== true ||
+        (result.redTextGate?.required && (!redTextAck || (result.redTextGate.gateKey && result.redTextGate.gateKey !== redTextAck))) ||
         result.before?.primaryDpsKey !== 'CombinedDPS' || result.after?.primaryDpsKey !== 'CombinedDPS' ||
         !Number.isFinite(result.after.primaryDps) || !Number.isFinite(result.before.primaryDps)) {
       reject('未能验证回滚状态或同一技能的伤害口径，无法对比。');
@@ -111,5 +138,7 @@ export async function simulateEquipment({ cli, build, record, input }) {
   const selectStats = stats => Object.fromEntries([...keys, ...extras].filter(k => Number.isFinite(stats[k])).map(k => [k, stats[k]]));
   return { position: slot.name, skill: skill.key, applied: false, rows,
     beforeStats: selectStats(before), afterStats: selectStats(after),
-    warnings: changed.diff?.allWarningsAfter ?? changed.diff?.newWarnings ?? [] };
+    warnings: changed.diff?.allWarningsAfter ?? changed.diff?.newWarnings ?? [],
+    redTextAcknowledged: Boolean(redTextAck),
+    unmodeledMechanisms: redTextAck ? gate.reasons : [] };
 }

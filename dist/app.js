@@ -15,7 +15,7 @@ import { hasAvailableUpdates, hasPobUpdate } from './update-indicator.js';
 import { setupCraftPlannerUI } from './craft-planner-ui.js';
 import { setupGameItemHistory } from './game-item-history.js';
 import { activeSkills, weaponSetOf } from './equipment-context.js';
-import { showEquipmentComparison } from './equipment-compare.js';
+import { setupEquipmentWorkbench } from './equipment-workbench.js';
 import { diagnosticButton, diagnosticSections, numericSection, sourceShares } from './pob-details.js';
 import { renderCreditsCard } from './credits-panel.js';
 import { renderTermHelpContent, TERM_POP_COPY } from './term-popover.js';
@@ -140,7 +140,7 @@ const uiText = {
     craftShort: '製作',
     craftTip: '在通貨製作模擬器中規劃此裝備',
     pinHint: '點擊固定提示後可查流放編年史或在市集搜尋',
-    pinnedHint: '已固定 · 可點擊編年史或在市集搜尋',
+    pinnedHint: '已固定 · 按住標題欄可拖動，可查編年史或市集',
     refreshSlug: '刷新此類詞庫',
     refreshingSlug: '刷新中…',
     viewOnDb: '在流放編年史查看',
@@ -169,7 +169,7 @@ const uiText = {
     craftShort: '制作',
     craftTip: '在通货制作模拟器中规划此装备',
     pinHint: '点击固定提示后可查流放编年史或在市集搜索',
-    pinnedHint: '已固定 · 可点击编年史或在市集搜索',
+    pinnedHint: '已固定 · 按住标题栏可拖动，可查编年史或市集',
     refreshSlug: '刷新此类词库',
     refreshingSlug: '刷新中…',
     viewOnDb: '在流放编年史查看',
@@ -198,7 +198,7 @@ const uiText = {
     craftShort: 'Craft',
     craftTip: 'Simulate currency crafting from this item',
     pinHint: 'Click to pin tooltip, then open PoE2DB or Trade2',
-    pinnedHint: 'Pinned · Open PoE2DB or Trade2 filter builder',
+    pinnedHint: 'Pinned · Drag header to move, open PoE2DB or Trade2',
     refreshSlug: 'Refresh class mods',
     refreshingSlug: 'Refreshing…',
     viewOnDb: 'View on PoE2DB',
@@ -230,11 +230,26 @@ function notice(message) {
   $('notice').hidden = !message;
 }
 
+let tooltipDragState = null;
+let tooltipDragged = false;
+let suppressNextTooltipDocClick = false;
+
+function clampTooltipIntoViewport(margin = 10) {
+  const box = tooltip.getBoundingClientRect();
+  const maxLeft = Math.max(margin, innerWidth - box.width - margin);
+  const maxTop = Math.max(margin, innerHeight - box.height - margin);
+  tooltip.style.left = Math.max(margin, Math.min(box.left, maxLeft)) + 'px';
+  tooltip.style.top = Math.max(margin, Math.min(box.top, maxTop)) + 'px';
+}
+
 function placeTooltip(x, y, alignLeft = false) {
   const margin = 10;
   const rightMargin = 76;
   const box = tooltip.getBoundingClientRect();
-  const left = alignLeft ? x - box.width - 13 : x + 13;
+  let left = alignLeft ? x - box.width - 13 : x + 13;
+  if (!alignLeft && left + box.width > innerWidth - rightMargin && x - box.width - 13 >= margin) {
+    left = x - box.width - 13;
+  }
   tooltip.style.left = Math.max(margin, Math.min(left, innerWidth - box.width - rightMargin)) + 'px';
   const top = y + 15 + box.height < innerHeight ? y + 15 : y - box.height - 12;
   tooltip.style.top = Math.max(margin, Math.min(top, innerHeight - box.height - margin)) + 'px';
@@ -698,6 +713,48 @@ function makeCraftIcon() {
   return svg;
 }
 
+function makeCardCompareIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const r1 = document.createElementNS(ns, 'rect');
+  r1.setAttribute('x', '3.5');
+  r1.setAttribute('y', '4');
+  r1.setAttribute('width', '11');
+  r1.setAttribute('height', '15');
+  r1.setAttribute('rx', '2');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M8.5 19.5h9a2 2 0 0 0 2-2V7');
+  svg.append(r1, p);
+  return svg;
+}
+
+function makeWorkbenchButton(item, side, slotKey, text = '') {
+  if (!build || !item?.baseName || !slotKey) return null;
+  if (/^(?:Flask|Charm)\s+\d+$/i.test(slotKey)) return null;
+  const label = itemLang === 'en' ? 'Card editor & DPS compare' : itemLang === 'tw' ? '裝備卡編輯與試穿對比' : '装备卡编辑与试穿对比';
+  const btn = make('button', text ? 'db-link db-link-labeled workbench-link' : 'db-link workbench-link');
+  btn.type = 'button';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.append(makeCardCompareIcon());
+  if (text) btn.append(make('span', '', text));
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    hideTooltip();
+    equipmentWorkbench.openForEquippedSlot(slotKey, side === 'reference' ? item : null);
+  });
+  return btn;
+}
+
 function makeCraftButton(item, text = '') {
   if (!craftingEnabled || !item?.baseName) return null;
   const ui = currentUi();
@@ -894,8 +951,18 @@ function showTooltip(details, x, y) {
   tooltip.classList.toggle('stat-tooltip', Boolean(details.sections));
   tooltip.classList.toggle('item-tooltip', Boolean(details.affixData));
   tooltip.classList.toggle('scrollable', Boolean(pinned));
+  tooltip.classList.toggle('is-pinned', Boolean(pinned));
+  tooltip.classList.remove('is-dragging');
+  tooltipDragState = null;
+  tooltipDragged = false;
   const head = make('div', 'tooltip-head');
+  if (pinned) head.title = '按住标题栏可拖动位置';
   const titleWrap = make('div', 'tooltip-title-wrap');
+  if (pinned) {
+    const grip = make('span', 'tooltip-drag-grip', '⋮⋮');
+    grip.setAttribute('aria-hidden', 'true');
+    titleWrap.append(grip);
+  }
   const titleEl = make('h3', '', details.title);
   if (details.titleEn && details.titleEn !== details.title) {
     titleEl.dataset.enOriginal = details.titleEn;
@@ -909,6 +976,8 @@ function showTooltip(details, x, y) {
   head.append(titleWrap);
   const headActions = make('div', 'tooltip-head-actions');
   if (details.tradeItem) {
+    const wbBtn = makeWorkbenchButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
+    if (wbBtn) headActions.append(wbBtn);
     const tradeBtn = makeTradeButton(details.tradeItem, details.tradeSide || 'current', details.tradeSlotKey || null);
     if (tradeBtn) headActions.append(tradeBtn);
     const craftBtn = makeCraftButton(details.tradeItem);
@@ -923,6 +992,17 @@ function showTooltip(details, x, y) {
   const titleUrl = pickDbUrl(details.dbUrls, details.dbUrl);
   const titleDbLink = makeDbLink(titleUrl, details.dbLabel || (`${ui.viewOnDb} ${details.title}`));
   if (titleDbLink) headActions.append(titleDbLink);
+  if (pinned) {
+    const closeBtn = make('button', 'tooltip-close-btn', '×');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', '关闭');
+    closeBtn.title = '关闭 (Esc)';
+    closeBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      hideTooltip();
+    });
+    headActions.append(closeBtn);
+  }
   if (headActions.childNodes.length) head.append(headActions);
   tooltip.replaceChildren(head);
   if (details.subtitleParts?.length) {
@@ -1031,6 +1111,8 @@ function showTooltip(details, x, y) {
       if (entry.value) rightCell.append(make('strong', '', entry.value));
       const rowActions = make('span', 'tooltip-source-actions');
       if (entry.tradeItem) {
+        const wBtn = makeWorkbenchButton(entry.tradeItem, entry.tradeSide || 'current', entry.tradeSlotKey || null);
+        if (wBtn) rowActions.append(wBtn);
         const tBtn = makeTradeButton(entry.tradeItem, entry.tradeSide || 'current', entry.tradeSlotKey || null);
         if (tBtn) rowActions.append(tBtn);
         const cBtn = makeCraftButton(entry.tradeItem);
@@ -1087,14 +1169,18 @@ function showTooltip(details, x, y) {
         expandBtn.setAttribute('aria-expanded', String(expanded));
         expandBtn.textContent = expanded ? collapseText : expandText;
         listWrap.replaceChildren(...section.entries.slice(0, expanded ? total : limit).map(buildSourceRow));
+        if (pinned) clampTooltipIntoViewport();
       });
       group.append(expandBtn);
     }
     tooltip.append(group);
   }
-  if (details.affixData || titleUrl) {
+  if (details.affixData || titleUrl || pinned) {
     const foot = make('div', 'tooltip-pin-hint');
-    foot.append(make('span', '', pinned ? ui.pinnedHint : ui.pinHint));
+    const hintText = pinned
+      ? ((details.affixData || titleUrl) ? ui.pinnedHint : '按住标题栏可拖动 · 点击空白处或 Esc 关闭')
+      : ui.pinHint;
+    foot.append(make('span', '', hintText));
     if (pinned && details.affixData?.slug && !details.affixData.isUnique) {
       const btn = make('button', 'slug-refresh-btn', ui.refreshSlug);
       btn.type = 'button';
@@ -1126,6 +1212,9 @@ function hideTooltip() {
   highlightSource();
   pinned = null;
   pinnedKey = null;
+  tooltipDragState = null;
+  tooltipDragged = false;
+  tooltip.classList.remove('is-pinned', 'is-dragging');
   tooltip.hidden = true;
   hideEnPopover();
 }
@@ -1316,12 +1405,99 @@ function sourceTotals(entries) {
 function sourceFormula(line) {
   const phrases = {
     'base': '基础值', 'increased/reduced': '提高与降低', 'more/less': '额外倍率',
-    'average hit': '平均击中伤害', 'cast rate': '施法速率', 'attack rate': '攻击速率',
+    'average hit': '平均击中伤害', 'average damage': '平均伤害', 'hit rate': '每秒命中次数',
+    'cast rate': '施法速率', 'attack rate': '攻击速率', 'crit chance': '暴击率',
+    'damage from non-crits': '非暴击伤害', 'damage from crits': '暴击伤害',
+    'source damage from non-crits': '非暴击基础伤害', 'source damage from crits': '暴击基础伤害',
+    'portion of instances created by non-crits': '非暴击占比', 'portion of instances created by crits': '暴击占比',
+    'ailment deals 20% per second': '异常每秒 20% 基础伤害', 'ailment magnitude effect': '异常幅度倍率',
+    'base damage per second': '基础每秒伤害', 'effective dps modifier from enemy debuffs': '敌人减益有效倍率',
+    'ailment dps range': '异常伤害区间', 'trigger speed': '触发速率',
+    'base mana cost': '基础魔力消耗', 'cost multiplier': '消耗倍率',
+    'more/less cost': '额外消耗倍率', 'mana cost efficiency': '魔力消耗效率',
+    'movement speed modifier': '移动速度倍率', 'effective movement speed modifier': '有效移动速度倍率',
     'total average number of hits you can take': '平均可承受击中次数',
     'total incoming damage': '每次计入的来袭伤害', 'total damage you can take': '有效生命池',
   };
-  return line.replace(/\(([^()]+)\)/g, (whole, word) => phrases[word] ? '（' + phrases[word] + '）' : whole)
+  return String(line ?? '')
+    .replace(/\(([^()]+)\)/g, (whole, word) => {
+      const hit = phrases[word.trim().toLowerCase()];
+      return hit ? '（' + hit + '）' : whole;
+    })
+    .replace(/^Damage from Non-crits:/i, '非暴击贡献：')
+    .replace(/^Damage from Crits:/i, '暴击贡献：')
+    .replace(/^Total base DPS per Ignite:/i, '单次点燃基础每秒伤害：')
+    .replace(/^Average DPS for all Ignites:/i, '点燃平均每秒伤害：')
+    .replace(/^Total base DPS per Bleed:/i, '单次流血基础每秒伤害：')
+    .replace(/^Average DPS for all Bleeds:/i, '流血平均每秒伤害：')
+    .replace(/^Total base DPS per Poison:/i, '单次中毒基础每秒伤害：')
+    .replace(/^Average DPS for all Poisons:/i, '中毒平均每秒伤害：')
+    .replace(/^DPS Range:/i, '伤害区间：')
+    .replace(/\bof Maximum ailment DPS\b/i, '最高异常伤害占比')
+    .replace(/\bper second\b/gi, '每秒')
     .replace(/^Base:/i, '基础值 ').replace(/^Min:/i, '下限 ').replace(/^Max:/i, '上限 ').replace(/^Total:/i, '合计 ');
+}
+
+const FORMULA_GROUP_BADGES = {
+  TotalDPS: '击中 DPS',
+  TotalDotDPS: '持续 DPS',
+  IgniteDPS: '点燃 DPS',
+  BleedDPS: '流血 DPS',
+  PoisonDPS: '中毒 DPS',
+  ImpaleDPS: '穿刺 DPS',
+  AverageHit: '平均击中',
+  Speed: '速度',
+  PreEffectiveCritChance: '暴击率',
+  CritMultiplier: '暴击倍率',
+  HitChance: '命中率',
+};
+
+function formatFormulaGroupEntry(group) {
+  const badge = FORMULA_GROUP_BADGES[group.key] || group.label || group.key;
+  const lines = (group.lines ?? []).map(l => String(l ?? '').trim()).filter(Boolean);
+  const pickResult = list => {
+    const idx = list.findLastIndex(line => line.startsWith('='));
+    if (idx < 0) return { expr: list, value: '' };
+    const raw = list[idx].replace(/^=\s*/, '');
+    const m = raw.match(/^([+-]?\d[\d,]*(?:\.\d+)?%?)(.*)$/);
+    const val = m ? m[1] : raw;
+    const suffix = m && m[2]?.trim() ? ' ' + sourceFormula(m[2].trim()) : '';
+    return { expr: list.slice(0, idx), value: val, suffix };
+  };
+  if (lines.length <= 6) {
+    const { expr, value, suffix } = pickResult(lines);
+    const label = expr.map(sourceFormula).join(' ');
+    const note = suffix ? suffix.trim() : undefined;
+    return { badge, label: label || sourceFormula(lines.join(' ')), value, note };
+  }
+  const avgIdx = lines.findLastIndex(line => /^Average DPS/i.test(line));
+  const block = avgIdx >= 0 ? lines.slice(avgIdx + 1) : lines;
+  const stopIdx = block.findIndex(line => /^DPS Range:/i.test(line) || /% of Maximum ailment DPS/i.test(line));
+  const coreBlock = stopIdx >= 0 ? block.slice(0, stopIdx) : block;
+  const { expr, value } = pickResult(coreBlock);
+  const notes = [];
+  const maxLine = lines.find(line => /% of Maximum ailment DPS/i.test(line));
+  if (maxLine) notes.push(sourceFormula(maxLine));
+  const rangeIdx = lines.findIndex(line => /^DPS Range:/i.test(line));
+  if (rangeIdx >= 0 && lines[rangeIdx + 1]) {
+    notes.push('区间 ' + sourceFormula(lines[rangeIdx + 1]));
+  }
+  const nonCritIdx = lines.findIndex(line => /^非暴击伤害由来|^Non-crit/i.test(line));
+  if (nonCritIdx >= 0) {
+    const res = lines.slice(nonCritIdx + 1, nonCritIdx + 5).find(l => l.startsWith('='));
+    if (res) notes.push('非暴击源 ' + res.replace(/^=\s*/, ''));
+  }
+  const critIdx = lines.findIndex(line => /^暴击伤害由来|^Crit\s/i.test(line));
+  if (critIdx >= 0) {
+    const res = lines.slice(critIdx + 1, critIdx + 5).find(l => l.startsWith('='));
+    if (res) notes.push('暴击源 ' + res.replace(/^=\s*/, ''));
+  }
+  return {
+    badge,
+    label: expr.map(sourceFormula).join(' ') || sourceFormula(lines[0]),
+    value,
+    note: notes.length ? notes.join(' · ') : undefined,
+  };
 }
 
 const RESIST_KEYS = new Set(['FireResist', 'ColdResist', 'LightningResist', 'ChaosResist']);
@@ -1415,6 +1591,7 @@ function statButton(data, label, key, percent, isReference = false) {
         entries: list.map((entry, i) => ({ ...makeEntry(entry), basisTag: shares[i] })),
       });
     }
+    const hasFormula = Boolean(source.formulaGroups?.length || source.formula?.length);
     if (!hasDirect && source.relatedGroups) {
       const relatedDefs = [
         ['equipment', '穿戴装备', 'equipment'],
@@ -1435,17 +1612,32 @@ function statButton(data, label, key, percent, isReference = false) {
         });
       }
       if (!hasRelated && (key === 'CombinedDPS' || key === 'TotalEHP')) {
-        sections.push({ title: '来源明细', tone: 'other', entries: [{ label: '引擎未列出可单独归因的来源。' }] });
+        if (key === 'CombinedDPS' && hasFormula) {
+          sections.push({ title: '来源说明', tone: 'other', entries: [{ label: 'PoB2 伤害栏按公式汇总计算，各装备与天赋的增伤词条可在「词条总览」查看。' }] });
+        } else {
+          sections.push({ title: '来源明细', tone: 'other', entries: [{ label: '引擎未列出可单独归因的来源。' }] });
+        }
       }
     } else if (!hasDirect && (key === 'CombinedDPS' || key === 'TotalEHP')) {
-      sections.push({ title: '来源明细', tone: 'other', entries: [{ label: '引擎未列出可单独归因的来源。' }] });
+      if (key === 'CombinedDPS' && hasFormula) {
+        sections.push({ title: '来源说明', tone: 'other', entries: [{ label: 'PoB2 伤害栏按公式汇总计算，各装备与天赋的增伤词条可在「词条总览」查看。' }] });
+      } else {
+        sections.push({ title: '来源明细', tone: 'other', entries: [{ label: '引擎未列出可单独归因的来源。' }] });
+      }
     }
     const tree = sourceTotals(source.tree);
     if (tree) sections.push({ title: '天赋树', tone: 'tree', entries: [{ label: '已生效的天赋', value: tree }] });
     if (source.other?.length) {
       sections.push({ title: '基础与配置', tone: 'other', entries: source.other.map(makeEntry) });
     }
-    if (source.formula?.length) {
+    if (source.formulaGroups?.length) {
+      sections.push({
+        title: '引擎计算公式',
+        tone: 'formula',
+        entries: source.formulaGroups.map(formatFormulaGroupEntry),
+        defaultLimit: 4,
+      });
+    } else if (source.formula?.length) {
       sections.push({ title: '引擎计算', tone: 'formula', entries: source.formula.map(line => ({ label: sourceFormula(line) })) });
     }
     if (!sections.length) sections.push({ title: '引擎计算', tone: 'formula', entries: [{ label: '本项为 ' + text + '。' }] });
@@ -1726,6 +1918,7 @@ tradeWishlist = setupTradeWishlist({
   makeInlineCopyButton,
   onOpenBlank: () => tradeModal.openBlank({ category: '' }),
   onEditItem: item => tradeModal.openFromSpec(item.spec, { wishlistId: item.id, label: item.customLabel ? item.label : '' }),
+  onOpenWorkbench: wlItem => equipmentWorkbench.openForWishlistItem(wlItem),
 });
 tradeWishlist.load();
 const passiveTree = setupPassiveTree({
@@ -1753,16 +1946,22 @@ function openCraftingForItem(item) {
   showPage('crafting');
   craftPlanner.openForItem(item);
 }
+const equipmentWorkbench = setupEquipmentWorkbench({
+  make, art, api,
+  getBuild: () => build,
+  getHistoryId: () => build?.slot === 'guide' ? historyState.activeCurrentId : null,
+  getLang: () => itemLang,
+  onNotice: notice,
+  makeInlineCopyButton, makeDbLink, describeOnHover, hideTooltip,
+  tooltipEl: tooltip,
+  onOpenTradeForCard: (item, slotKey) => {
+    showPage('build');
+    tradeModal.openForItem(item, { side: 'current', slotKey: slotKey || null });
+  },
+});
 function compareGameItem(record) {
   if (!build) return notice('请先导入当前角色配装，再对比游戏装备。');
-  hideTooltip();
-  const dialog = showEquipmentComparison({ record, getBuild: () => build, lang: itemLang, make, api,
-    makeInlineCopyButton, makeDbLink, describeOnHover, hideTooltip });
-  // Native modal dialogs sit above the document. Keep the shared tooltip in their top layer.
-  dialog.append(tooltip);
-  dialog.addEventListener('close', () => {
-    if (tooltip.parentNode === dialog) { hideTooltip(); document.body.append(tooltip); }
-  }, { once: true });
+  equipmentWorkbench.openForHistoryRecord(record);
 }
 const gameItemHistory = setupGameItemHistory({
   $, make, api, makeInlineCopyButton, makeDbLink,
@@ -1776,7 +1975,7 @@ const gameItemHistory = setupGameItemHistory({
   onCompare: compareGameItem,
 });
 const jewelComparison = setupJewelComparison($('jewel-comparison-grid'), {
-  make, art, makeDbLink, makeTradeButton, makeCraftButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
+  make, art, makeDbLink, makeTradeButton, makeCraftButton, makeWorkbenchButton, makeInlineCopyButton, localProperty, describeOnHover, hideTooltip,
   getLang: () => itemLang,
   getUi: currentUi,
   getItemTitle: itemTitle,
@@ -2102,6 +2301,7 @@ function render(data) {
   $('empty').hidden = true;
   $('viewer').hidden = activePage !== 'build' || (upgradePlannerOpen && !document.body.classList.contains('is-upgrade-planning'));
   $('view-switch').hidden = false;
+  if ($('open-equip-workbench')) $('open-equip-workbench').hidden = false;
   renderEquipment();
   renderStats();
   renderSkills();
@@ -2688,6 +2888,8 @@ function openImport(role) {
 }
 
 $('open-import').addEventListener('click', () => openImport('current'));
+$('open-equip-workbench')?.addEventListener('click', () => equipmentWorkbench.openStandalone());
+$('add-jewel')?.addEventListener('click', () => equipmentWorkbench.openForNewJewel());
 $('refresh-role-info').addEventListener('click', startRoleRefresh);
 $('role-refresh-bind-open').addEventListener('click', bindNinjaSourceAndOpen);
 $('role-refresh-check').addEventListener('click', checkRefreshedNinjaBuild);
@@ -2794,10 +2996,63 @@ $('import-form').addEventListener('submit', async event => {
   }
 });
 
-document.addEventListener('click', hideTooltip);
+document.addEventListener('click', () => {
+  if (suppressNextTooltipDocClick) {
+    suppressNextTooltipDocClick = false;
+    return;
+  }
+  hideTooltip();
+});
 tooltip.addEventListener('click', event => event.stopPropagation());
+tooltip.addEventListener('pointerdown', event => {
+  if (!pinned || event.button !== 0) return;
+  const head = event.target.closest('.tooltip-head');
+  if (!head || event.target.closest('a, button, input, select, textarea')) return;
+  const rect = tooltip.getBoundingClientRect();
+  tooltipDragState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    startLeft: rect.left,
+    startTop: rect.top,
+    moved: false,
+  };
+  tooltip.setPointerCapture?.(event.pointerId);
+});
+tooltip.addEventListener('pointermove', event => {
+  if (!tooltipDragState || event.pointerId !== tooltipDragState.pointerId) return;
+  const dx = event.clientX - tooltipDragState.startX;
+  const dy = event.clientY - tooltipDragState.startY;
+  if (!tooltipDragState.moved && Math.hypot(dx, dy) > 3) {
+    tooltipDragState.moved = true;
+    tooltipDragged = true;
+    tooltip.classList.add('is-dragging');
+    hideEnPopover();
+  }
+  if (!tooltipDragState.moved) return;
+  const margin = 10;
+  const box = tooltip.getBoundingClientRect();
+  const maxLeft = Math.max(margin, innerWidth - box.width - margin);
+  const maxTop = Math.max(margin, innerHeight - box.height - margin);
+  tooltip.style.left = Math.max(margin, Math.min(tooltipDragState.startLeft + dx, maxLeft)) + 'px';
+  tooltip.style.top = Math.max(margin, Math.min(tooltipDragState.startTop + dy, maxTop)) + 'px';
+});
+const finishTooltipDrag = event => {
+  if (!tooltipDragState || event.pointerId !== tooltipDragState.pointerId) return;
+  const moved = tooltipDragState.moved;
+  tooltip.releasePointerCapture?.(event.pointerId);
+  tooltip.classList.remove('is-dragging');
+  tooltipDragState = null;
+  if (moved) {
+    suppressNextTooltipDocClick = true;
+    setTimeout(() => { suppressNextTooltipDocClick = false; }, 0);
+  }
+};
+tooltip.addEventListener('pointerup', finishTooltipDrag);
+tooltip.addEventListener('pointercancel', finishTooltipDrag);
 document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
-window.addEventListener('scroll', hideTooltip, { passive: true });
+window.addEventListener('scroll', () => { if (!pinned) hideTooltip(); }, { passive: true });
+window.addEventListener('resize', () => { if (pinned && !tooltip.hidden) clampTooltipIntoViewport(); });
 
 function applyItemLang(lang, rerender = true) {
   if (!['tw', 'cn', 'en'].includes(lang)) return;

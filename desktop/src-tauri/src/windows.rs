@@ -202,9 +202,70 @@ const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 const CF_HDROP: u32 = 15;
 
+fn is_redundant_image_mime(name: &str) -> bool {
+    matches!(
+        name,
+        "image/bmp"
+            | "image/cur"
+            | "image/gif"
+            | "image/icns"
+            | "image/ico"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/pbm"
+            | "image/pgm"
+            | "image/ppm"
+            | "image/tif"
+            | "image/tiff"
+            | "image/wbmp"
+            | "image/webp"
+            | "image/xbm"
+            | "image/xpm"
+    )
+}
+
+fn is_file_companion_metadata(name: &str) -> bool {
+    matches!(
+        name,
+        "FileName"
+            | "FileNameW"
+            | "AsyncFlag"
+            | "IsShowingLayered"
+            | "UsingDefaultDragImage"
+            | "DragImageBits"
+            | "DragContext"
+    )
+}
+
 fn backup_formats(formats: &[u32], name: impl Fn(u32) -> String) -> Option<Vec<u32>> {
+    let entries: Vec<(u32, String)> = formats
+        .iter()
+        .map(|&format| {
+            let label = if format >= 0xc000 { name(format) } else { String::new() };
+            (format, label)
+        })
+        .collect();
+    let has_image = entries.iter().any(|(format, label)| {
+        matches!(*format, CF_BITMAP | CF_DIB | CF_DIBV5)
+            || matches!(label.as_str(), "PNG" | "image/png")
+    });
+    let has_text = entries.iter().any(|(format, label)| {
+        *format == CF_UNICODETEXT
+            || matches!(
+                label.as_str(),
+                "HTML Format"
+                    | "Rich Text Format"
+                    | "Rich Text Format Without Objects"
+                    | "text/html"
+                    | "text/plain"
+                    | "text/rtf"
+            )
+    });
+    let has_files = entries.iter().any(|(format, _)| *format == CF_HDROP);
+    let has_canonical = has_image || has_text || has_files;
+
     let mut result = Vec::new();
-    for &format in formats {
+    for (format, label) in entries {
         if format == CF_BITMAP {
             if !formats.contains(&CF_DIB) && !formats.contains(&CF_DIBV5) {
                 result.push(CF_DIB);
@@ -215,9 +276,23 @@ fn backup_formats(formats: &[u32], name: impl Fn(u32) -> String) -> Option<Vec<u
         if matches!(format, 1 | 7) && formats.contains(&CF_UNICODETEXT) {
             continue;
         }
+        if format >= 0xc000 {
+            if has_canonical && matches!(label.as_str(), "DataObject" | "Ole Private Data") {
+                continue;
+            }
+            if has_image && is_redundant_image_mime(label.as_str()) {
+                continue;
+            }
+            if has_files && is_file_companion_metadata(label.as_str()) {
+                continue;
+            }
+            if has_text && label == "Chromium internal source URL" {
+                continue;
+            }
+        }
         if !plain_format(format)
             && !matches!(format, CF_DIB | CF_DIBV5 | CF_HDROP)
-            && !(format >= 0xc000 && matches!(name(format).as_str(),
+            && !(format >= 0xc000 && matches!(label.as_str(),
                 "HTML Format" | "Rich Text Format" | "Rich Text Format Without Objects"
                 | "PNG" | "image/png" | "JFIF" | "Preferred DropEffect"
                 | "Shell IDList Array" | "UniformResourceLocator" | "UniformResourceLocatorW"
@@ -764,6 +839,30 @@ mod item_hotkey_tests {
         assert_eq!(formats(&[15]), Some(vec![15]));
         assert_eq!(formats(&[13, 0xc004]), None);
         assert_eq!(formats(&[13, 0x200]), None);
+    }
+
+    #[test]
+    fn screenshot_ole_and_redundant_image_mimes_backup_canonical_formats() {
+        let name_of = |id: u32| -> String {
+            match id {
+                0xc009 => "DataObject",
+                0xc013 => "Ole Private Data",
+                0xc1bc => "image/png",
+                0xc1bd => "image/bmp",
+                0xc1b8 => "image/jpeg",
+                0xc1a4 => "image/webp",
+                0xc33b => "image/ico",
+                0xc400 => "ExcludeClipboardContentFromMonitorProcessing",
+                _ => "UnknownCustomFormat",
+            }
+            .into()
+        };
+        let screenshot = [0xc009, CF_DIB, 0xc1bc, 0xc1bd, 0xc1b8, 0xc1a4, 0xc33b, 0xc013, CF_BITMAP, CF_DIBV5];
+        assert_eq!(backup_formats(&screenshot, name_of), Some(vec![CF_DIB, 0xc1bc, CF_DIBV5]));
+        // OLE wrappers without canonical payload must still be rejected.
+        assert_eq!(backup_formats(&[0xc009, 0xc013], name_of), None);
+        // Privacy exclusion marker must still block backup even alongside a canonical image.
+        assert_eq!(backup_formats(&[0xc009, CF_DIB, 0xc400], name_of), None);
     }
 
     #[test]

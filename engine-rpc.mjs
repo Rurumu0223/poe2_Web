@@ -11,7 +11,7 @@ export async function connectEngine(runtime, target) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-PoB2-Token': token },
       body: JSON.stringify({ action: 'bridge_rpc', params: { target, method, params } }),
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) return null;
     const data = await response.json();
