@@ -493,7 +493,13 @@
               placeholder="输入英文、简体、繁体或拼音…" disabled>
             <div id="tree-search-results" class="tree-search-results" role="listbox" aria-label="天赋搜索结果" hidden></div>
           </div>
-          <span id="tree-search-status" class="tree-search-status" aria-live="polite">载入天赋盘后可搜索</span>
+          <div class="tree-search-meta">
+            <span id="tree-search-status" class="tree-search-status" aria-live="polite">载入天赋盘后可搜索</span>
+            <div class="tree-search-nav" id="tree-search-nav" hidden>
+              <button type="button" id="tree-search-prev" class="tree-search-step-btn" aria-label="上一个匹配天赋" title="上一个匹配天赋 (Shift+Enter)">‹</button>
+              <button type="button" id="tree-search-next" class="tree-search-step-btn" aria-label="下一个匹配天赋" title="下一个匹配天赋 (Enter)">›</button>
+            </div>
+          </div>
         </div>
         <div class="tree-layout">
           <div class="canvas-wrap">

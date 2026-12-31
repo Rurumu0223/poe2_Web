@@ -106,6 +106,9 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   const treeSearchInput = $('tree-search-input');
   const treeSearchResults = $('tree-search-results');
   const treeSearchStatus = $('tree-search-status');
+  const treeSearchNav = $('tree-search-nav');
+  const treeSearchPrev = $('tree-search-prev');
+  const treeSearchNext = $('tree-search-next');
   const rewardMark = new Path2D('M0 -1 L.29 -.29 L1 0 L.29 .29 L0 1 L-.29 .29 L-1 0 L-.29 -.29 Z');
   const loadedImages = new Map();
   const jewelImages = new Map();
@@ -131,6 +134,33 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   let highlightedNodes = [new Set(), new Set()];
   let highlightedEdges = [new Set(), new Set()];
   let treeSearchEntries = [];
+  let treeSearchMatches = [];
+  let matchedQuery = '';
+  let treeSearchOpen = false;
+
+  function setTreeSearchOpen(open) {
+    treeSearchOpen = Boolean(open) && treeSearchMatches.length > 0;
+    if (treeSearchResults) treeSearchResults.hidden = !treeSearchOpen;
+    if (treeSearchInput) treeSearchInput.setAttribute('aria-expanded', String(treeSearchOpen));
+  }
+
+  function preferredSearchSide(entry) {
+    const preferred = routeView === 'reference' ? 1 : 0;
+    return entry.sides.includes(preferred) ? preferred : entry.sides[0];
+  }
+
+  function stepTreeSearch(delta) {
+    if (!treeSearchMatches.length) return;
+    const currentIndex = treeSearchMatches.findIndex(entry => entry.id === selectedNode?.id);
+    const nextIndex = currentIndex < 0
+      ? (delta < 0 ? treeSearchMatches.length - 1 : 0)
+      : (currentIndex + delta + treeSearchMatches.length) % treeSearchMatches.length;
+    const target = treeSearchMatches[nextIndex];
+    if (!target) return;
+    setTreeSearchOpen(false);
+    focusNode(target.id, preferredSearchSide(target));
+    treeSearchInput.focus({ preventScroll: true });
+  }
 
   function treeSearchCopy() {
     const lang = getLang?.() ?? 'tw';
@@ -140,6 +170,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       empty: 'Load a passive tree to search', nodes: count => `${count} nodes in this tree`,
       matches: count => `${count} matches`, limited: (shown, count) => `Showing ${shown} of ${count}. Add more letters to narrow the results.`,
       none: 'No matching passive skills',
+      prev: 'Previous matching passive (Shift+Enter)', next: 'Next matching passive (Enter)',
     };
     if (lang === 'cn') return {
       label: '搜索天赋', placeholder: '输入英文、简体、繁体或拼音…',
@@ -147,6 +178,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       empty: '载入天赋盘后可搜索', nodes: count => `当前盘共 ${count} 个天赋`,
       matches: count => `匹配 ${count} 条`, limited: (shown, count) => `共 ${count} 条，显示前 ${shown} 条，可继续输入缩小范围。`,
       none: '没有匹配的天赋',
+      prev: '上一个匹配天赋 (Shift+Enter)', next: '下一个匹配天赋 (Enter)',
     };
     return {
       label: '搜尋天賦', placeholder: '輸入英文、簡體、繁體或拼音…',
@@ -154,6 +186,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       empty: '載入天賦盤後可搜尋', nodes: count => `目前天賦盤共 ${count} 個節點`,
       matches: count => `符合 ${count} 項`, limited: (shown, count) => `共 ${count} 項，顯示前 ${shown} 項，可繼續輸入縮小範圍。`,
       none: '沒有符合的天賦',
+      prev: '上一個符合天賦 (Shift+Enter)', next: '下一個符合天賦 (Enter)',
     };
   }
 
@@ -177,6 +210,8 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       entries.push({ id: node.id, node, names, sides });
     }
     treeSearchEntries = entries;
+    matchedQuery = '';
+    treeSearchMatches = [];
   }
 
   function renderTreeSearch() {
@@ -189,18 +224,41 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     treeSearchInput.disabled = treeSearchEntries.length === 0;
     treeSearchResults.replaceChildren();
 
+    if (treeSearchPrev) {
+      treeSearchPrev.title = copy.prev;
+      treeSearchPrev.setAttribute('aria-label', copy.prev);
+    }
+    if (treeSearchNext) {
+      treeSearchNext.title = copy.next;
+      treeSearchNext.setAttribute('aria-label', copy.next);
+    }
     const query = treeSearchInput.value;
     if (!query.trim()) {
-      treeSearchResults.hidden = true;
-      treeSearchInput.setAttribute('aria-expanded', 'false');
+      matchedQuery = '';
+      treeSearchMatches = [];
+      setTreeSearchOpen(false);
+      if (treeSearchNav) treeSearchNav.hidden = true;
       treeSearchStatus.textContent = treeSearchEntries.length ? copy.nodes(treeSearchEntries.length) : copy.empty;
       return;
     }
 
-    const { items, count } = searchPassiveNodes(treeSearchEntries, query, 40);
-    treeSearchStatus.textContent = count > items.length ? copy.limited(items.length, count) : copy.matches(count);
-    treeSearchResults.hidden = items.length === 0;
-    treeSearchInput.setAttribute('aria-expanded', String(items.length > 0));
+    // Limit only the rendered list. Navigation covers the entire ranked result.
+    if (matchedQuery !== query) {
+      treeSearchMatches = searchPassiveNodes(treeSearchEntries, query, Infinity).items;
+      matchedQuery = query;
+    }
+    const count = treeSearchMatches.length;
+    const selectedIdx = treeSearchMatches.findIndex(entry => entry.id === selectedNode?.id);
+    const pageSize = 40;
+    const start = Math.floor(Math.max(0, selectedIdx) / pageSize) * pageSize;
+    const items = treeSearchMatches.slice(start, start + pageSize);
+    if (treeSearchNav) treeSearchNav.hidden = count <= 1;
+    if (selectedIdx >= 0) {
+      treeSearchStatus.textContent = `${selectedIdx + 1} / ${count}`;
+    } else {
+      treeSearchStatus.textContent = count > items.length ? copy.limited(items.length, count) : copy.matches(count);
+    }
+    setTreeSearchOpen(treeSearchOpen);
     if (!items.length) {
       treeSearchStatus.textContent = copy.none;
       return;
@@ -236,15 +294,15 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
       id.textContent = '#' + entry.id;
       button.append(id);
       button.addEventListener('click', () => {
-        const preferred = routeView === 'reference' ? 1 : 0;
-        const side = entry.sides.includes(preferred) ? preferred : entry.sides[0];
-        focusNode(entry.id, side);
+        setTreeSearchOpen(false);
+        focusNode(entry.id, preferredSearchSide(entry));
         treeSearchInput.focus({ preventScroll: true });
       });
       button.addEventListener('keydown', event => {
         if (event.key === 'Escape') {
           event.preventDefault();
-          treeSearchInput.focus();
+          setTreeSearchOpen(false);
+          treeSearchInput.focus({ preventScroll: true });
           return;
         }
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -524,6 +582,11 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
 
   function reset(overview = false, keepFocus = false) {
     camera.overview = overview;
+    if (!keepFocus && selectedNode) {
+      selectedNode = null;
+      canvas.removeAttribute('aria-description');
+      renderTreeSearch();
+    }
     if (!graph.nodes.length || canvas.clientWidth < 55 || canvas.clientHeight < 55) return drawSoon();
     const [left, top, right, bottom] = bounds(graph.nodes);
     camera.fit = Math.min((canvas.clientWidth - 24) / Math.max(1, right - left),
@@ -552,7 +615,7 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   function focusNode(id, side) {
     if (!canFocusNode(id, side)) return;
     const node = graph.nodeMap.get(id);
-    selectedNode = { id, side, flashUntil: performance.now() + 1000 };
+    selectedNode = { id, side, flashUntil: performance.now() + 1600 };
     renderTreeSearch();
     clearPreview();
     camera.overview = false;
@@ -836,7 +899,6 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
     routeView = value;
     syncRouteControls();
     pinnedBenefit = null;
-    selectedNode = null;
     showSources(null);
     highlight();
     reset(camera.overview);
@@ -1010,25 +1072,58 @@ export function setupPassiveTree({ $, make, art, showTooltip, pinTooltip, hideTo
   $('tree-in').addEventListener('click', () => zoom(1.28));
   $('tree-reset').addEventListener('click', () => reset());
   $('tree-overview').addEventListener('click', () => reset(true));
-  treeSearchInput.addEventListener('input', renderTreeSearch);
+  treeSearchInput.addEventListener('input', () => {
+    treeSearchOpen = true;
+    renderTreeSearch();
+  });
+  treeSearchInput.addEventListener('click', () => {
+    if (!treeSearchInput.value.trim() || !treeSearchMatches.length) return;
+    setTreeSearchOpen(true);
+    const active = treeSearchResults.querySelector('.tree-search-result[aria-selected="true"]');
+    active?.scrollIntoView?.({ block: 'nearest' });
+  });
   treeSearchInput.addEventListener('keydown', event => {
+    if (event.isComposing) return;
     if (event.key === 'Escape') {
+      if (treeSearchOpen) {
+        event.preventDefault();
+        setTreeSearchOpen(false);
+        return;
+      }
       if (!treeSearchInput.value) return;
       treeSearchInput.value = '';
       renderTreeSearch();
       return;
     }
     if (event.key === 'ArrowDown') {
-      const first = treeSearchResults.querySelector('.tree-search-result');
-      if (!first) return;
+      if (!treeSearchMatches.length) return;
       event.preventDefault();
-      first.focus();
+      if (!treeSearchOpen) setTreeSearchOpen(true);
+      const target = treeSearchResults.querySelector('.tree-search-result[aria-selected="true"]')
+        || treeSearchResults.querySelector('.tree-search-result');
+      target?.focus();
     } else if (event.key === 'Enter') {
-      const first = treeSearchResults.querySelector('.tree-search-result');
-      if (!first) return;
+      if (!treeSearchMatches.length) return;
       event.preventDefault();
-      first.click();
+      stepTreeSearch(event.shiftKey ? -1 : 1);
     }
+  });
+  for (const [btn, delta] of [[treeSearchPrev, -1], [treeSearchNext, 1]]) {
+    if (!btn) continue;
+    btn.addEventListener('pointerdown', event => { event.stopPropagation(); });
+    btn.addEventListener('mousedown', event => { event.preventDefault(); event.stopPropagation(); });
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      stepTreeSearch(delta);
+    });
+  }
+  document.addEventListener('pointerdown', event => {
+    if (!treeSearchOpen) return;
+    const box = treeSearchInput.closest?.('.tree-search-box');
+    const nav = treeSearchNav;
+    if (box?.contains?.(event.target) || nav?.contains?.(event.target)) return;
+    setTreeSearchOpen(false);
   });
   canvas.addEventListener('wheel', event => {
     if (!graph.nodes.length) return;

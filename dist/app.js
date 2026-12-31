@@ -1320,14 +1320,30 @@ function sourceFormula(line) {
     .replace(/^Base:/i, '基础值 ').replace(/^Min:/i, '下限 ').replace(/^Max:/i, '上限 ').replace(/^Total:/i, '合计 ');
 }
 
+const RESIST_KEYS = new Set(['FireResist', 'ColdResist', 'LightningResist', 'ChaosResist']);
+
+function resistOverCap(data, key) {
+  if (!RESIST_KEYS.has(key)) return null;
+  const raw = data?.summary?.defence?.[key + 'OverCap'] ?? data?.summary?.coreStats?.[key + 'OverCap'];
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
 function statButton(data, label, key, percent, isReference = false) {
   const value = data?.summary.coreStats?.[key];
   const text = statValue(value, percent);
   if (!Number.isFinite(value)) return document.createTextNode(text);
+  const overCap = resistOverCap(data, key);
+  const overText = overCap !== null ? `+${display(overCap)}%` : '';
+  const totalText = overCap !== null ? `${display(value + overCap)}%` : '';
   const side = isReference ? '参照配装' : '当前配装';
-  const button = make('button', 'stat-value' + (percent && value < 0 ? ' negative' : ''), text);
+  const button = make('button', 'stat-value' + (percent && value < 0 ? ' negative' : ''), overCap !== null ? '' : text);
+  if (overCap !== null) {
+    const overSpan = make('span', 'stat-overcap', `(${overText})`);
+    overSpan.title = `溢出 ${overText} · 总计 ${totalText}`;
+    button.append(overSpan, text);
+  }
   button.type = 'button';
-  button.setAttribute('aria-label', side + ' ' + label + ' ' + text + '，查看来源');
+  button.setAttribute('aria-label', side + ' ' + label + ' ' + text + (overCap !== null ? `（溢出 ${overText}）` : '') + '，查看来源');
   const source = data.statSources?.stats[key];
   const sections = [];
   const makeEntry = entry => ({
@@ -1421,9 +1437,12 @@ function statButton(data, label, key, percent, isReference = false) {
     sections.push({ title: '来源', tone: 'other', entries: [{ label: '本次引擎未返回来源明细。' }] });
   }
   const set = data.statSources?.weaponSet;
+  const subParts = [side];
+  if (overCap !== null) subParts.push(`溢出 ${overText} · 总计 ${totalText}`);
+  if (set) subParts.push('按武器组 ' + (set === 2 ? 'II' : 'I') + ' 计算');
   describeOnHover(button, {
     title: label + ' · ' + text,
-    subtitle: side + (set ? ' · 按武器组 ' + (set === 2 ? 'II' : 'I') + ' 计算' : ''),
+    subtitle: subParts.join(' · '),
     sections,
     equipmentPanel: isReference ? $('reference-panel') : $('gear-grid').closest('.gear-panel'),
     alignLeft: isReference,

@@ -2,6 +2,10 @@
 
 [开发首页](../README.md) · [接口](../interfaces.md) · [校验规则](../data-validation.md) · [启动和发布命令](../../README.md)
 
+## 选择安装目录
+
+Windows 目录选择框在鼠标所在显示器打开。仅对本次选择框及其所属窗口进行置顶，关闭时释放窗口与计时器。路径以 UTF-8 返回，取消时不改动原路径。
+
 ## 哪一份代码在运行
 
 [源码启动脚本](../../start.cmd) 或 `node server.mjs` 启动 [Node 本地服务](../../server.mjs)，默认地址 `http://127.0.0.1:4387/`。`POB_GUIDE_PORT` 可调整端口。网页由 [index.html](../../dist/index.html)、[app.js](../../dist/app.js) 和 [styles.css](../../dist/styles.css) 及模块组成。`dist/` 是直接交付的前端源码。新增页面模块需同步核对服务端 `staticFiles` 白名单、入口导入和打包内容。`serverStamp` 只根据手列的若干文件修改时间生成，无法证明所有前端文件及数据版本都一致。
