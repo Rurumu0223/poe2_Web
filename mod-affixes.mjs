@@ -412,9 +412,11 @@ function compileClassPools(poolsObj, reviewed) {
     for (const list of grouped.values()) {
       list.sort((a, b) => b.level - a.level || b.maxSum - a.maxSum || b.idNum - a.idNum);
       const tierCount = list.length;
+      const tierRanges = list.map(e => e.ranges);
       for (const [index, entry] of list.entries()) {
         entry.tier = index + 1;
         entry.tierCount = tierCount;
+        entry.tierRanges = tierRanges;
         entry.topTier = list[0];
         entry.bottomTier = list[list.length - 1];
         allEntries.push(entry);
@@ -1270,6 +1272,7 @@ function formatModRecord({ texts, rawTags, match, isJewel, isImplicit, slug, mod
     tagsByLang,
     tier,
     tierCount,
+    ...(showTier ? { tierRanges: entry.tierRanges } : {}),
     tierNote,
     rangeText,
     rollPct,
@@ -1868,6 +1871,8 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   domain = 'explicit',
   affixType: requestedAffixType = null,
   revealedNormal = false,
+  hybridKeys = null,
+  includeStackableKeys = false,
   linkedParts = [],
   knownAffixes = {},
 } = {}) {
@@ -1899,6 +1904,15 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   let chosenPool = null;
   let collected = [];
   const getHits = (pool, hybrid) => {
+    if (hybridKeys) {
+      if (!hybrid) return [];
+      return linkedParts.flatMap(({ key, ranges }) => {
+        if (!hybridKeys.has(key)) return [];
+        const entry = pool.byAffixKey.get(key);
+        if (!entry || (requestedAffixType && entry.affixType !== requestedAffixType)) return [];
+        return [{ ...entry, ranges, isHybridOnly: true }];
+      });
+    }
     const hits = hybrid
       ? (pool.byHybridLine.get(skel) ?? []).map(hit => ({ ...hit.entry, ranges: hit.ranges, isHybridOnly: true }))
       : (pool.bySkeleton.get(skel) ?? []);
@@ -1987,12 +2001,14 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   for (const entry of filtered) {
     const { min, max, isRangeMod: rm } = summarizeRanges(entry.ranges);
     if (rm) isRangeMod = true;
-    const key = `${min ?? 'x'}|${max ?? 'x'}`;
+    // A component may repeat across tiers. Rank and deduplicate by the whole modifier.
+    const key = hybridKeys ? entry.affixLinkKey : `${min ?? 'x'}|${max ?? 'x'}`;
     const prev = tierBySpan.get(key);
     if (!prev || entry.level < prev.ilvlReq) {
       tierBySpan.set(key, {
         min,
         max,
+        sourceTier: entry.tier,
         ilvlReq: entry.level ?? 1,
         pool: chosenPool,
         rangeText: formatRangeText(entry.ranges),
@@ -2003,6 +2019,7 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   }
 
   const sortedTiers = [...tierBySpan.values()].sort((a, b) => {
+    if (hybridKeys) return a.sourceTier - b.sourceTier || b.ilvlReq - a.ilvlReq;
     const maxDiff = (b.max ?? -Infinity) - (a.max ?? -Infinity);
     if (maxDiff !== 0) return maxDiff;
     const minDiff = (b.min ?? -Infinity) - (a.min ?? -Infinity);
@@ -2029,15 +2046,26 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
   const isHybridOnly = filtered.every(e => Boolean(e.isHybridOnly));
   // Check if any multi-line hybrid mod in the same pool(s) also contributes this exact line (e.g. Spell Damage + Mana on Wands, ES% + Life on Helmets)
   let hybridMax = 0;
+  const stackableKeys = new Set();
   if (!isHybridOnly) {
     for (const s of slugs) {
       const compiled = getCompiledClass(db, s);
       const pool = compiled?.pools?.get(chosenPool);
       if (!pool) continue;
+      const singles = getHits(pool, false).filter(e => e.affixType === affixType);
       for (const h of getHits(pool, true)) {
         const { max } = summarizeRanges(h.ranges);
         if (!Number.isFinite(max)) continue;
-        if (h.affixType === affixType) hybridMax = Math.max(hybridMax, max);
+        if (h.affixType === affixType) {
+          // Only stack independent families that coexist on the same base.
+          for (const single of singles) {
+            if (single.families.some(f => h.families.includes(f))) continue;
+            const singleMax = summarizeRanges(single.ranges).max;
+            if (!Number.isFinite(singleMax) || !Number.isFinite(maxRoll)) continue;
+            hybridMax = Math.max(hybridMax, singleMax + max - maxRoll);
+            if (includeStackableKeys) stackableKeys.add(h.affixLinkKey);
+          }
+        }
         // Stun threshold and accuracy can also come from a hybrid on the
         // opposite side. Only count independently verified contributions.
         else if (['prefix', 'suffix'].includes(h.affixType) && knownAffixes[h.affixLinkKey]?.domain === domain
@@ -2063,6 +2091,8 @@ export function lookupStatTierLadder({ rootDir, dataDir = rootDir, installRoot }
     affixType,
     pool: chosenPool,
     isHybridOnly,
+    ...(hybridKeys ? { hybridSeries: true } : {}),
+    ...(stackableKeys.size ? { stackableHybridKeys: [...stackableKeys] } : {}),
     isRangeMod,
     minRoll,
     maxRoll,

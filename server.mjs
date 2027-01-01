@@ -167,11 +167,11 @@ const creditsStore = createCreditsStore({
   dataDir: dataRoot,
   fetchRemote: smartFetch,
 });
-const serverStamp = ['server.mjs', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
+const serverStamp = ['server.mjs', 'dist/trade-equipment.js', 'pob-rolls.mjs', 'semver.mjs', 'build-history.mjs', 'mod-affixes.mjs', 'item-effects.mjs', 'modifier-ledger.mjs', 'upgrade-planner.mjs', 'upgrade-catalog-builder.mjs', 'upgrade-solver.mjs', 'upgrade-solver-worker.mjs', 'upgrade-trade-bridge.mjs', 'l10n.mjs', 'l10n-store.mjs', 'art.mjs', 'net-fetch.mjs', 'update-sources.mjs', 'updater.mjs', 'pob-versions.mjs', 'pob-updater.mjs', 'trade-rules.mjs', 'trade-affix-links.mjs', 'trade-wishlist.mjs', 'trade-search.mjs', 'stat-sources.mjs', 'skill-sources.mjs', 'tree.mjs', 'encyclopedia.mjs', 'search-fold.mjs', 'analysis-snapshot.mjs', 'analysis-workspace.mjs', 'craft-planner.mjs', 'craft-prices.mjs', 'craft-simulation.mjs', 'craft-catalog.mjs', 'craft-rules.mjs', 'craft-item.mjs', 'craft-probability.mjs', 'craft-effects.mjs', 'craft-scope.mjs', 'scripts/craft-relations.json', 'scripts/craft-price-currency-map.json', 'craft-groups.mjs', 'craft-intent.mjs', 'scripts/craft-evidence.json', 'scripts/craft-normal-groups.json.gz']
   .concat('pob-discovery.mjs', 'trade-market.mjs', 'dist/trade-market.js', 'dist/trade-listings.zip', 'craft-validation.mjs', 'craft-execution.mjs', 'encyclopedia-effects.mjs', 'unique-effects.mjs', 'unique-l10n.mjs', 'dist/craft-motion.css',
     'scripts/encyclopedia-effects.json.gz', 'scripts/unique-passive-options.json', 'dist/campaign-rewards.js',
     'game-item-import.mjs', 'game-item-history.mjs', 'dist/game-item-history.js', 'desktop-update.mjs',
-    'equipment-simulation.mjs', 'dist/equipment-context.js', 'dist/equipment-card-model.js', 'dist/equipment-compare.js', 'dist/equipment-workbench.js', 'dist/pob-details.js',
+    'equipment-simulation.mjs', 'dist/equipment-context.js', 'dist/equipment-card-model.js', 'dist/equipment-compare.js', 'dist/equipment-workbench.js', 'dist/equipment-diff-panel.js', 'dist/pob-details.js',
     'credits.mjs', 'dist/credits-panel.js', 'term-help.mjs', 'dist/term-popover.js', 'trade-overlay.mjs')
   .map(name => { try { return Math.floor(statSync(join(root, name)).mtimeMs); } catch { return 0; } })
   .join('-');
@@ -206,6 +206,7 @@ const staticFiles = new Map([
   ['/trade-market.js', ['dist', 'trade-market.js', 'text/javascript; charset=utf-8']],
   ['/trade-listings.zip', ['dist', 'trade-listings.zip', 'application/zip']],
   ['/trade-wishlist.js', ['dist', 'trade-wishlist.js', 'text/javascript; charset=utf-8']],
+  ['/trade-equipment.js', ['dist', 'trade-equipment.js', 'text/javascript; charset=utf-8']],
   ['/trade-stat-groups.js', ['dist', 'trade-stat-groups.js', 'text/javascript; charset=utf-8']],
   ['/modifier-projection.js', ['dist', 'modifier-projection.js', 'text/javascript; charset=utf-8']],
   ['/modifier-panel.js', ['dist', 'modifier-panel.js', 'text/javascript; charset=utf-8']],
@@ -217,6 +218,7 @@ const staticFiles = new Map([
   ['/equipment-card-model.js', ['dist', 'equipment-card-model.js', 'text/javascript; charset=utf-8']],
   ['/pob-details.js', ['dist', 'pob-details.js', 'text/javascript; charset=utf-8']],
   ['/equipment-compare.js', ['dist', 'equipment-compare.js', 'text/javascript; charset=utf-8']],
+  ['/equipment-diff-panel.js', ['dist', 'equipment-diff-panel.js', 'text/javascript; charset=utf-8']],
   ['/equipment-workbench.js', ['dist', 'equipment-workbench.js', 'text/javascript; charset=utf-8']],
   ['/game-item-overlay.html', ['dist', 'game-item-overlay.html', 'text/html; charset=utf-8']],
   ['/game-item-overlay.js', ['dist', 'game-item-overlay.js', 'text/javascript; charset=utf-8']],

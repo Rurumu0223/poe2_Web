@@ -1,4 +1,4 @@
-import { activeSkills, replacementSlots, swapBlock } from './dist/equipment-context.js';
+import { equipmentStatLabels, activeSkills, replacementSlots, swapBlock } from './dist/equipment-context.js';
 
 export function mechanismDetail(entry) {
   const line = String(entry.line ?? '');
@@ -112,8 +112,15 @@ export async function simulateEquipment({ cli, build, record, input }) {
   const original = build.summary.coreStats;
   if (Math.abs(original.CombinedDPS - changed.before.primaryDps) > 0.01 ||
       (baseline && baseline.before.primaryDps !== changed.before.primaryDps)) reject(stale);
+  const overCaps = ['Fire', 'Cold', 'Lightning', 'Chaos'].map(type => type + 'ResistOverCap');
   const panel = (result, phase) => {
     const values = { ...original };
+    // Capped resistance can stay flat when the excess changes. Only a
+    // reported post-swap value is authoritative for the new equipment.
+    for (const key of overCaps) {
+      if (phase === 'before') values[key] = build.summary.defence?.[key] ?? original[key];
+      else delete values[key];
+    }
     for (const row of result.diff?.deltas ?? []) {
       if (Number.isFinite(row[phase])) values[row.stat] = row[phase];
     }
@@ -127,15 +134,10 @@ export async function simulateEquipment({ cli, build, record, input }) {
   };
   const before = baseline ? panel(baseline, 'after') : panel(changed, 'before');
   const after = panel(changed, 'after');
-  const keys = ['CombinedDPS', 'TotalDPS', 'TotalDotDPS', 'Life', 'EnergyShield', 'TotalEHP', 'Mana',
-    'Spirit', 'SpiritUnreserved', 'Armour', 'Evasion', 'EffectiveBlockChance', 'FireResist', 'ColdResist',
-    'LightningResist', 'ChaosResist', 'Str', 'Dex', 'Int'];
+  const keys = Object.keys(equipmentStatLabels);
   const rows = keys.filter(k => Number.isFinite(before[k]) && Number.isFinite(after[k]))
     .map(key => ({ key, before: before[key], after: after[key], delta: after[key] - before[key] }));
-  const extras = ['LifeUnreserved', 'ManaUnreserved', 'AverageDamage', 'Speed', 'CritChance', 'CritMultiplier',
-    'HitChance', 'ManaCost', 'LifeRegenRecovery', 'ManaRegenRecovery', 'PhysicalMaximumHitTaken', 'FireMaximumHitTaken',
-    'ColdMaximumHitTaken', 'LightningMaximumHitTaken', 'ChaosMaximumHitTaken'];
-  const selectStats = stats => Object.fromEntries([...keys, ...extras].filter(k => Number.isFinite(stats[k])).map(k => [k, stats[k]]));
+  const selectStats = stats => Object.fromEntries([...keys, ...overCaps].filter(k => Number.isFinite(stats[k])).map(k => [k, stats[k]]));
   return { position: slot.name, skill: skill.key, applied: false, rows,
     beforeStats: selectStats(before), afterStats: selectStats(after),
     warnings: changed.diff?.allWarningsAfter ?? changed.diff?.newWarnings ?? [],

@@ -568,10 +568,32 @@ test('wishlist v10 conflicting cached link auto-recompiles on first read preserv
   assert.equal(reloaded.label, 'My Jewel');
   assert.equal(reloaded.note, 'Keep this note');
   assert.equal(reloaded.purchased, true);
-  assert.equal(reloaded.compiled.validationVersion, 11);
+  assert.equal(reloaded.compiled.validationVersion, 12);
   assert.equal(reloaded.compiled.ready, true);
   assert.deepEqual(
     JSON.parse(new URL(reloaded.compiled.tradeUrl).searchParams.get('q')).query.stats[0].filters,
     [{ id: large }, { id: small, value: { min: -1, max: -1 } }],
   );
 });
+
+test('fractured and revealed normal hybrid rolls keep their original tiers and official domains', () =>
+  withTradeModal(async ({ panel, logs, $, delay }) => {
+    for (const domain of ['fractured', 'desecrated']) {
+      const tag = domain === 'fractured' ? 'Fractured' : 'Desecrated';
+      const item = parseGameItemClipboard([
+        'Rarity: Rare', 'Storm Shroud', 'Sacramental Robe', '--------', 'Item Level: 82', '--------',
+        '{ ' + tag + ' Prefix Modifier (Tier: 1) }', '+28(26-30) to maximum Energy Shield',
+        '41(39-42)% increased Energy Shield',
+      ].join('\n'), ctx).item;
+      await panel.openForItem(item);
+      const all = name => $('trade-stats-list').querySelectorAll('.' + name);
+      assert.equal(all('trade-tier-chip').length, 12);
+      all('trade-tier-chip')[1].click();
+      assert.deepEqual(all('trade-tier-chip').filter(c => c.active).map(c => c.dataset.tier), ['2', '2']);
+      await delay(260);
+      assert.deepEqual(logs.at(-1).link.queryPayload.query.stats[0].filters, [
+        { id: domain + '.stat_4052037485', value: { min: 21 } },
+        { id: domain + '.stat_4015621042', value: { min: 33 } },
+      ]);
+    }
+  }));

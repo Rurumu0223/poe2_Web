@@ -1,3 +1,4 @@
+import { equipmentLabels as EQUIPMENT_FILTER_LABELS, equipmentKeysFor, mixedEquipmentTypes, socketKeys } from './dist/trade-equipment.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -1309,6 +1310,19 @@ function buildRowTierLadder(row, target, ctx = {}) {
 
   const linked = row.statId ? loadTradeMapping(ctx) : null;
   const enText = linked?.byId.get(row.statId)?.texts.en || row?.officialTextByLang?.en || row?.textByLang?.en || '';
+  const hybrid = Boolean(row.isHybridPart || row.hybridGroupId);
+  if (hybrid && linked) loadHybridAffixCatalog(ctx, linked);
+  const hybridKeys = hybrid ? linked?.hybridSeriesByKey.get(row.affixLinkKey) : null;
+  if (hybrid && !hybridKeys) {
+    // Never substitute a standalone roll for an unidentified compound part.
+    return { poolChecked: false, available: true, tierCount: 0, tiers: [], slugs: [] };
+  }
+  // Fracturing or revealing an ordinary modifier changes its search domain,
+  // but the rolls still come from the verified original modifier.
+  const sourceLink = hybridKeys && linked.affixLinks[row.affixLinkKey];
+  const sourcePart = sourceLink?.parts.find(part => part.id === row.statId
+    || (sourceLink.domain === 'explicit' && ['fractured', 'desecrated'].includes(row.domain)
+      && part.id === row.statId.replace(/^[^.]+\./, 'explicit.')));
   const ladder = lookupStatTierLadder(
     { rootDir: ctx.baseRoot, dataDir: ctx.dataDir, installRoot: ctx.installRoot },
     {
@@ -1322,7 +1336,9 @@ function buildRowTierLadder(row, target, ctx = {}) {
       revealedNormal: row?.domain === 'desecrated' && row.origin?.kind === 'desecrated'
         && linked?.affixLinks?.[row.affixLinkKey]?.domain === 'explicit',
       affixType: ['affix-id', 'affix-side'].includes(row.matchMethod) ? row.affixType : null,
-      linkedParts: linked?.affixPartsByStat.get(row.statId),
+      hybridKeys,
+      includeStackableKeys: Boolean(row.includeStackableKeys),
+      linkedParts: linked?.affixPartsByStat.get(sourcePart?.id ?? row.statId),
       knownAffixes: linked?.affixLinks,
     },
   );
@@ -2241,6 +2257,8 @@ export function searchTradeStats(ctx, {
 function loadHybridAffixCatalog(ctx, db) {
   if (db.hybridAffixes) return db.hybridAffixes;
   db.hybridAffixes = [];
+  db.hybridSeriesByKey = new Map();
+  const series = new Map();
   if (!db.affixModsSha256) return db.hybridAffixes;
   const { mods } = readTradeAffixInputs(ctx);
   if (mods?.sha256 !== db.affixModsSha256) return db.hybridAffixes;
@@ -2260,7 +2278,15 @@ function loadHybridAffixCatalog(ctx, db) {
         const blob = [record.n, record.cnName, record.twName, record.en, record.tw, record.cn,
           ...families, ...Object.values(texts), ...parts.flatMap(part => part.aliases),
           '複合詞綴 复合词缀 hybrid'].join(' ').toLowerCase();
-        db.hybridAffixes.push({ slug, pool, key, link, affixType, families, parts, texts, blob });
+        // A single Trade2 stat can occur in many unrelated compound modifiers.
+        // Keep all tiers of the complete combination together. The target slot
+        // is intersected with this set at lookup time, including after edits.
+        const signature = JSON.stringify([pool, affixType, families, link.parts.map(p => p.id)]);
+        if (!series.has(signature)) series.set(signature, new Set());
+        const keys = series.get(signature);
+        keys.add(key);
+        db.hybridSeriesByKey.set(key, keys);
+        db.hybridAffixes.push({ slug, pool, key, link, affixType, families, parts, texts, blob, signature });
       }
     }
   }
@@ -2286,8 +2312,7 @@ function findTradeAffixes(ctx, {
   for (const affix of loadHybridAffixCatalog(ctx, db)) {
     if (!allowedSlugs.has(affix.slug) || !pools.has(affix.pool) || (domain && affix.link.domain !== domain)) continue;
     if (!tokens.every(token => affix.blob.includes(token))) continue;
-    const key = `${affix.affixType}|${affix.families.join('|')}|${affix.parts.map(part => part.id).join('|')}`;
-    if (!matches.has(key)) matches.set(key, affix);
+    if (!matches.has(affix.signature)) matches.set(affix.signature, affix);
   }
   return [...matches.values()];
 }
@@ -2306,7 +2331,7 @@ function enrichTradeAffix({ key, link, affixType, parts, texts }, target, ctx) {
       id: part.id,
       domain: part.domain,
       texts: part.texts,
-      tierLadder: buildRowTierLadder({ statId: part.id, affixType,
+      tierLadder: buildRowTierLadder({ statId: part.id, domain: part.domain, affixType, affixLinkKey: key, isHybridPart: true,
         officialTextByLang: part.texts, matchMethod: 'affix-id' }, target, ctx),
     })),
   };
@@ -2321,18 +2346,6 @@ function optionalTradeNumber(value) {
   if (value == null || (typeof value === 'string' && !value.trim())) return null;
   return typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
 }
-
-const WEAPON_EQUIPMENT_FILTER_KEYS = new Set(['damage', 'dps', 'pdps', 'edps']);
-const DEFENCE_EQUIPMENT_FILTER_KEYS = new Set(['ar', 'ev']);
-const ARMOUR_DEFENCE_CATEGORIES = new Set([
-  'armour.helmet', 'armour.chest', 'armour.gloves', 'armour.boots',
-  'armour.shield', 'armour.buckler',
-]);
-const EQUIPMENT_FILTER_LABELS = {
-  cn: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS', ar: '总护甲值', ev: '总闪避值' },
-  tw: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS', ar: '總護甲值', ev: '總閃避值' },
-  en: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS', ar: 'Total Armour', ev: 'Total Evasion' },
-};
 
 function buildCopyChecklist(spec, groupedRender, realmCfg, rules, lang = 'cn') {
   const L = {
@@ -2505,10 +2518,25 @@ function combineRequiredSides(stats, target, ctx, { groupError = null, lang = 'c
   const formatPool = (min, max) => (min === max ? String(min) : `${min}–${max}`);
 
   for (const rows of byId.values()) {
-    if (rows.length !== 2 || !rows.every(r => r.sideLadder) || rows[0].group === rows[1].group) continue;
+    if (rows.length !== 2 || !rows.every(r => r.sideLadder)) continue;
     const [first, second] = rows[1].hybridGroupId ? [rows[1], rows[0]] : rows;
-    const total = buildRowTierLadder({ statId: first.id, domain: first.domain }, target, ctx);
-    if (!total.hasBothSides && !total.additionalAffixMax) continue;
+    if (first.group === second.group) {
+      // Trade2 tests a single aggregate per official stat. Ordinary duplicate
+      // constraints still intersect. Only distinct verified sources add up.
+      if (!first.sideLadder.hybridSeries || !first.hybridGroupId || first.hybridGroupId === second.hybridGroupId) continue;
+      const db = loadTradeMapping(ctx);
+      const series = db.hybridSeriesByKey?.get(first.affixLinkKey);
+      if (!series) continue;
+      if (second.hybridGroupId) {
+        const other = db.hybridSeriesByKey.get(second.affixLinkKey);
+        const candidates = db.hybridAffixes.filter(a => first.sideLadder.slugs.includes(a.slug));
+        if (!candidates.some(a => series.has(a.key) && candidates.some(b => b.slug === a.slug
+          && other?.has(b.key) && !a.families.some(f => b.families.includes(f))))) continue;
+      } else if (!second.sideLadder.stackableHybridKeys?.some(key => series.has(key))) continue;
+    } else {
+      const total = buildRowTierLadder({ statId: first.id, domain: first.domain }, target, ctx);
+      if (!total.hasBothSides && !total.additionalAffixMax) continue;
+    }
 
     const intersect = (row) => {
       const poolMin = row.sideLadder.minRoll;
@@ -2681,6 +2709,7 @@ export function compileTradeLink(spec, ctx = {}) {
     }
   }
 
+  const hybridStats = new Set(enabledStats.filter(r => r.hybridGroupId).map(r => r.statId));
   for (const row of enabledStats) {
     const minVal = optionalTradeNumber(row.min);
     const maxVal = optionalTradeNumber(row.max);
@@ -2776,9 +2805,12 @@ export function compileTradeLink(spec, ctx = {}) {
       }
       picked.add(entry.id);
     }
-    const sideBound = ['affix-id', 'affix-side'].includes(row.matchMethod) && ['prefix', 'suffix'].includes(row.affixType);
-    const ladder = entry.domain !== 'skill' && !entry.effect && !sideBound && row.matchMethod !== 'affix-total' && row.tierLadder ? row.tierLadder
-      : buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts }, target, ctx);
+    const sideBound = (['affix-id', 'affix-side'].includes(row.matchMethod)
+      || (!row.matchMethod && hybridStats.has(row.statId))) && ['prefix', 'suffix'].includes(row.affixType);
+    const ladder = entry.domain !== 'skill' && !entry.effect && !sideBound && !row.hybridGroupId
+      && row.matchMethod !== 'affix-total' && row.tierLadder ? row.tierLadder
+      : buildRowTierLadder({ ...row, domain: entry.domain, officialTextByLang: entry.texts,
+          includeStackableKeys: hybridStats.has(row.statId) && !row.hybridGroupId }, target, ctx);
     const resolvedGroup = classifyTradeRowGroup({ ...row, domain: entry.domain }, ladder, target.isUnique);
     if (!target.isUnique && effectiveRowGroup === 'and' && ['explicit', 'fractured', 'desecrated', 'crafted'].includes(entry.domain)) {
       const slotUnitKey = row.hybridGroupId || row.rowId || entry.id;
@@ -2804,6 +2836,7 @@ export function compileTradeLink(spec, ctx = {}) {
 
     appliedStats.push({
       id: entry.id,
+      affixLinkKey: row.affixLinkKey,
       sideLadder: sideBound && ladder.available && ladder.affixType === row.affixType ? ladder : null,
       hybridGroupId: row.hybridGroupId || null,
       domain: entry.domain,
@@ -3022,7 +3055,7 @@ export function compileTradeLink(spec, ctx = {}) {
   const equipmentFilters = {};
   const rawEquipment = spec?.equipmentFilters;
   if (rawEquipment != null && (typeof rawEquipment !== 'object' || Array.isArray(rawEquipment))) {
-    groupError('武器伤害筛选', '武器伤害筛选必须包含属性名称和数值上下限。');
+    groupError('装备属性筛选', '装备属性筛选必须包含属性名称和数值上下限。');
   } else {
     for (const [key, bounds] of Object.entries(rawEquipment ?? {})) {
       const label = EQUIPMENT_FILTER_LABELS[lang][key];
@@ -3039,6 +3072,8 @@ export function compileTradeLink(spec, ctx = {}) {
       const max = optionalTradeNumber(bounds.max);
       if ((min !== null && (!Number.isFinite(min) || min < 0)) || (max !== null && (!Number.isFinite(max) || max < 0))) {
         groupError(label, `${label}上下限必须为非负有限数值。`);
+      } else if (socketKeys.includes(key) && [min, max].some(v => v !== null && !Number.isSafeInteger(v))) {
+        groupError(label, label + '必须为非负整数。');
       } else if (min !== null && max !== null && min > max) {
         groupError(label, `${label}下限 (${min}) 大于上限 (${max})。`);
       } else if (min !== null || max !== null) {
@@ -3046,17 +3081,13 @@ export function compileTradeLink(spec, ctx = {}) {
       }
     }
   }
-  const hasWeaponEquipmentFilters = Object.keys(equipmentFilters).some(key => WEAPON_EQUIPMENT_FILTER_KEYS.has(key));
-  const hasDefenceEquipmentFilters = Object.keys(equipmentFilters).some(key => DEFENCE_EQUIPMENT_FILTER_KEYS.has(key));
-  if (hasWeaponEquipmentFilters && hasDefenceEquipmentFilters) {
-    groupError('装备属性筛选', '武器伤害与防具防御值属于不同装备类别，不能同时使用，请切换类别或清空其中一组。');
+  const selectedKeys = Object.keys(equipmentFilters);
+  const allowed = isGemMode ? [] : equipmentKeysFor(String(spec?.category || ''));
+  if (mixedEquipmentTypes(selectedKeys)) {
+    groupError('装备属性筛选', '武器伤害与防具防御值不能同时使用。');
   }
-  if (Object.keys(equipmentFilters).length && isGemMode) {
-    groupError('装备属性筛选', '装备属性筛选不适用于技能宝石。');
-  } else if (hasWeaponEquipmentFilters && spec?.category && !/^weapon(?:\.|$)/.test(spec.category)) {
-    groupError('武器伤害筛选', '平均伤害与 DPS 筛选适用于武器，请切换到武器类别或清空这些条件。');
-  } else if (hasDefenceEquipmentFilters && spec?.category && !ARMOUR_DEFENCE_CATEGORIES.has(spec.category)) {
-    groupError('防具防御值筛选', '总护甲值与总闪避值筛选适用于头盔、胸甲、手套、鞋子和盾类装备，请切换装备类别或清空这些条件。');
+  for (const key of selectedKeys) {
+    if (!allowed.includes(key)) groupError('装备属性筛选', EQUIPMENT_FILTER_LABELS[lang][key] + '不适用于当前类别。');
   }
 
   if (isGemMode) {

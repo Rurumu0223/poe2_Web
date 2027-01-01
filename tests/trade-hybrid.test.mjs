@@ -1,3 +1,4 @@
+import { affixLinkKey, readTradeAffixInputs } from '../trade-affix-links.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { groupTradeStats } from '../dist/trade-stat-groups.js';
 import { enrichItemAffixes } from '../mod-affixes.mjs';
-import { buildTradeDraftFromItem, compileTradeLink, searchTradeAffixes } from '../trade-search.mjs';
+import { buildTradeDraftFromItem, compileTradeLink, evaluateTradeStats, searchTradeAffixes } from '../trade-search.mjs';
 import { listTradeWishlist, upsertTradeWishlistItem } from '../trade-wishlist.mjs';
 
 const ctx = { baseRoot: fileURLToPath(new URL('..', import.meta.url)) };
@@ -84,4 +85,96 @@ test('grouping preserves separate legacy rows and isolates different hybrid inst
   ];
   assert.deepEqual(groupTradeStats(rows).map(group => group.rows.map(row => row.rowId)), [['a'], ['b', 'd'], ['c'], ['e']]);
   assert.equal(rows.length, 5);
+});
+
+test('every mapped normal and desecrated compound tier keeps all its component ranges in sync', () => {
+  const { mods, links } = readTradeAffixInputs(ctx);
+  const checked = { normal: 0, desecrated: 0 };
+  for (const [slug, pools] of Object.entries(mods.payload.classes)) {
+    for (const pool of Object.keys(checked)) for (const record of pools[pool] ?? []) {
+      const key = affixLinkKey(pool, record);
+      const link = links.payload.links[key];
+      if (![1, 2].includes(record.g) || !link || link.parts.length < 2) continue;
+      const stats = link.parts.map(({ id }) => ({
+        statId: id, domain: link.domain, affixType: record.g === 1 ? 'prefix' : 'suffix',
+        matchMethod: 'affix-id', affixLinkKey: key, hybridGroupId: 'one',
+      }));
+      const rows = evaluateTradeStats({ slug, lockPoolSlug: true, stats }, ctx).stats;
+      const tiers = rows.map(row => row.tierLadder.tiers);
+      assert.ok(tiers.every(list => list.length === tiers[0].length), key);
+      assert.ok(tiers[0].some((_, i) => link.parts.every(({ ranges }, j) => {
+        const tier = tiers[j][i];
+        if (tier?.ilvlReq !== record.l || tier.pool !== pool) return false;
+        if (!ranges?.length) return tier.min == null && tier.max == null;
+        if (ranges.length === 1) return tier.min === ranges[0][0] && tier.max === ranges[0][1];
+        assert.deepEqual(tier.rollRanges, ranges);
+        return true;
+      })), slug + ' ' + record.en);
+      checked[pool]++;
+    }
+  }
+  assert.ok(checked.normal > 500 && checked.desecrated > 100);
+});
+
+const chest = { realm: 'intl', league: 'Standard', category: 'armour.chest' };
+const shieldRows = () => {
+  const hit = searchTradeAffixes(ctx, { ...chest, query: 'maximum Energy Shield increased' })
+    .find(row => row.texts.en === '# to maximum Energy Shield (Local) / #% increased Energy Shield');
+  return hit.parts.map((part, index) => ({
+    statId: part.id, affixType: hit.affixType, domain: part.domain, affixLinkKey: hit.id,
+    rowId: 'compound' + index, hybridGroupId: 'pair', matchMethod: 'affix-id',
+    tierLadder: part.tierLadder, selectedTier: 1, min: part.tierLadder.tiers[0].min,
+  }));
+};
+
+test('chest ES uses the intact six-tier series and only sums compatible required contributions', () => {
+  const rows = shieldRows();
+  assert.deepEqual(rows.map(r => r.tierLadder.tiers.map(t => t.min)), [[26,21,17,14,8,4], [39,33,27,21,14,6]]);
+  const standalone = rows.map(({ statId, affixType, domain }, i) =>
+    ({ rowId: 'single' + i, statId, affixType, domain, min: [91, 101][i] }));
+  const stats = [...rows, ...standalone];
+  const evaluated = evaluateTradeStats({ ...chest, stats }, ctx).stats;
+  assert.deepEqual(evaluated.map(r => r.tierLadder.combinedMaxRoll), [30, 42, 126, 152]);
+  const compiled = compileTradeLink({ ...chest, stats }, ctx);
+  assert.equal(compiled.ready, true);
+  assert.equal(compiled.appliedSummary.prefixCount, 3);
+  assert.deepEqual(compiled.queryPayload.query.stats[0].filters.map(f => f.value.min), [117, 140]);
+  assert.equal(compileTradeLink({ ...chest, stats, statGroupType: 'count' }, ctx).queryPayload.query.stats[0].filters.length, 4);
+  const switched = evaluateTradeStats({ category: 'armour.helmet', stats: rows }, ctx);
+  assert.ok(switched.stats.every(r => !r.tierLadder.available));
+  const unknown = evaluateTradeStats({ ...chest, stats: [{ ...rows[0], affixLinkKey: 'missing' }] }, ctx);
+  assert.deepEqual(unknown.stats[0].tierLadder.tiers, []);
+});
+
+test('imported chest components use actual rolls and totalled text is never added twice', () => {
+  for (const raw of [
+    '+28 to maximum Energy Shield\n41% increased Energy Shield\n105% increased Energy Shield\n+94 to maximum Energy Shield',
+    '+122 to maximum Energy Shield\n146% increased Energy Shield',
+  ]) {
+    const item = { type: 'Body Armour', baseName: 'Sacramental Robe', rarity: 'RARE',
+      raw: 'Item Level: 82\nImplicits: 0\n' + raw };
+    const spec = buildTradeDraftFromItem({ ...item, ...enrichItemAffixes({ rootDir: ctx.baseRoot }, item) }, { ctx });
+    assert.deepEqual(compileTradeLink(spec, ctx).appliedSummary.stats.map(r => r.min), [122, 146]);
+  }
+});
+
+test('wishlist refresh fixes old chip minima, preserving manual overrides', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-hybrid-upgrade-'));
+  const path = join(dataDir, '.trade-wishlist.json');
+  t.after(async () => { await unlink(path); await rmdir(dataDir); });
+  const local = { ...ctx, dataDir };
+  await upsertTradeWishlistItem(local, { spec: { ...chest, stats: shieldRows() } });
+  const store = JSON.parse(await readFile(path, 'utf8'));
+  const [saved] = store.items;
+  saved.compiled.validationVersion = 11;
+  const [flat, pct] = saved.spec.stats;
+  flat.min = 91;
+  flat.tierLadder = { tiers: [{ tier: 1, min: 91 }] };
+  pct.min = 40;
+  delete pct.selectedTier;
+  pct.tierLadder = { tiers: [{ tier: 1, min: 101 }] };
+  await writeFile(path, JSON.stringify(store));
+  const [next] = (await listTradeWishlist(local)).items;
+  assert.deepEqual(next.spec.stats.map(r => r.min), [26, 40]);
+  assert.deepEqual(next.compiled.appliedSummary.stats.map(r => r.min), [26, 40]);
 });

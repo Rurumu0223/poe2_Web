@@ -136,7 +136,7 @@ function normalizeStore(raw) {
   };
 }
 
-const COMPILED_WISHLIST_VERSION = 11;
+const COMPILED_WISHLIST_VERSION = 12;
 
 async function readStore(ctx, lang = 'cn') {
   const p = filePathFor(ctx.dataDir);
@@ -152,9 +152,27 @@ async function readStore(ctx, lang = 'cn') {
   const store = normalizeStore(parsed);
   let mappingFingerprint = null;
   try { mappingFingerprint = getTradeMappingRevision(ctx); } catch { /* Recompile to a blocked link if the database is unavailable. */ }
-  store.items = store.items.map(item => mappingFingerprint && item.compiled?.mappingFingerprint === mappingFingerprint
-    && item.compiled?.validationVersion === COMPILED_WISHLIST_VERSION
-    ? item : { ...item, compiled: summarizeItemForStorage(item.spec, ctx, lang).compiled });
+  store.items = store.items.map(item => {
+    if (mappingFingerprint && item.compiled?.mappingFingerprint === mappingFingerprint
+      && item.compiled?.validationVersion === COMPILED_WISHLIST_VERSION) return item;
+    let spec = item.spec;
+    if (Array.isArray(spec?.stats) && spec.stats.some(r => r?.hybridGroupId)) {
+      try {
+        const next = evaluateTradeStats({ ...spec, autoDisableForeign: false }, ctx);
+        for (const [i, row] of next.stats.entries()) {
+          // Repair only explicit tier chip clicks saved with a standalone ladder.
+          // A hand-entered bound is independent of the tier, even if out of range.
+          const old = spec.stats[i];
+          if (!row.hybridGroupId || !row.selectedTier || old.tierLadder?.hybridSeries || !row.tierLadder.hybridSeries) continue;
+          const previous = old.tierLadder?.tiers?.find(t => t.tier === row.selectedTier);
+          const corrected = row.tierLadder.tiers.find(t => t.tier === row.selectedTier);
+          if (previous && corrected && old.min === (previous.min ?? previous.max)) row.min = corrected.min ?? corrected.max;
+        }
+        spec = { ...spec, stats: next.stats };
+      } catch { /* The compiler below still reports invalid or unavailable mappings. */ }
+    }
+    return { ...item, spec, compiled: summarizeItemForStorage(spec, ctx, lang).compiled };
+  });
   return store;
 }
 

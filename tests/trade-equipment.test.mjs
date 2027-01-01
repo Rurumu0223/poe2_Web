@@ -387,3 +387,32 @@ test('added damage aggregation excludes conditional, scaling, excluded and unres
   assert.equal(summarizeAddedDamage({ ...spec, stats: [{ ...damage, actualValues: [] }] }).average, null);
   assert.equal(buildAddedDamageSumSpec({ ...spec, stats: [{ ...damage, actualValues: [] }] }).weightMin, null);
 });
+
+test('all Trade2 equipment properties compile on their applicable categories and survive wishlist reload', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'poe2-equipment-'));
+  t.after(async () => { await unlink(join(dataDir, '.trade-wishlist.json')); await rmdir(dataDir); });
+  const local = { ...ctx, dataDir };
+  for (const [category, equipmentFilters] of [
+    ['armour.chest', { ar: { min: 1 }, ev: { max: 200 }, es: { min: 400 }, ward: { min: 0 }, spirit: { min: 30 },
+      rune_sockets: { max: 1 }, total_augment_sockets: { min: 2 } }],
+    ['armour.focus', { es: { min: 100 } }],
+    ['armour.shield', { block: { min: 24 } }],
+    ['weapon.sceptre', { spirit: { min: 170 } }],
+    ['accessory.amulet', { spirit: { min: 40 } }],
+    ['weapon.crossbow', { damage: { min: 20 }, dps: { min: 500 }, pdps: { min: 350 }, edps: { min: 0 },
+      aps: { min: 1.25 }, crit: { min: 8.5 }, reload_time: { max: 0.85 } }],
+  ]) {
+    const input = { ...spec, category, equipmentFilters };
+    const result = compileTradeLink(input, local);
+    assert.equal(result.ready, true, category);
+    assert.deepEqual(JSON.parse(new URL(result.tradeUrl).searchParams.get('q')).query.filters.equipment_filters.filters, equipmentFilters);
+    const { item } = await upsertTradeWishlistItem(local, { spec: input });
+    const saved = (await listTradeWishlist(local)).items.find(r => r.id === item.id);
+    assert.deepEqual(saved.compiled.appliedSummary.equipmentFilters, equipmentFilters);
+    if (category === 'armour.chest') assert.match(result.copyChecklist, /总能量护盾 >= 400/);
+  }
+  for (const [category, key, min] of [
+    ['armour.focus','block',1], ['armour.quiver','es',1], ['weapon.bow','reload_time',1],
+    ['armour.chest','rune_sockets',1.5], ['armour.gloves','total_augment_sockets',-1], ['gem','spirit',1],
+  ]) assert.equal(compileTradeLink({ ...spec, category, equipmentFilters: { [key]: { min } } }, ctx).tradeUrl, null);
+});

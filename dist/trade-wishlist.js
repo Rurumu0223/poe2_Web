@@ -1,3 +1,4 @@
+import { equipmentLabels } from './trade-equipment.js';
 import { groupTradeStats } from './trade-stat-groups.js';
 import { canReadListings, searchListings } from './trade-market.js';
 
@@ -26,7 +27,7 @@ const WISHLIST_UI = {
     delTip: '移出清單',
     purchasedTip: '標記為已購買',
     noStats: '僅按類別 / 底材 / 暗金名稱搜尋',
-    weaponFilters: { damage: '平均傷害', dps: '總 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    equipmentFilters: equipmentLabels.tw,
     hybridGroup: { prefix: '複合前綴', suffix: '複合後綴', other: '複合詞綴' },
     gemSummary: sum => {
       const parts = [];
@@ -71,7 +72,7 @@ const WISHLIST_UI = {
     delTip: '移出清单',
     purchasedTip: '标记为已购买',
     noStats: '仅按类别 / 底材 / 暗金名称搜索',
-    weaponFilters: { damage: '平均伤害', dps: '总 DPS', pdps: '物理 DPS', edps: '元素 DPS' },
+    equipmentFilters: equipmentLabels.cn,
     hybridGroup: { prefix: '复合前缀', suffix: '复合后缀', other: '复合词缀' },
     gemSummary: sum => {
       const parts = [];
@@ -116,7 +117,7 @@ const WISHLIST_UI = {
     delTip: 'Remove from list',
     purchasedTip: 'Mark as purchased',
     noStats: 'Category / base / unique name only',
-    weaponFilters: { damage: 'Average Damage', dps: 'Total DPS', pdps: 'Physical DPS', edps: 'Elemental DPS' },
+    equipmentFilters: equipmentLabels.en,
     hybridGroup: { prefix: 'Hybrid prefix', suffix: 'Hybrid suffix', other: 'Hybrid modifier' },
     gemSummary: sum => {
       const parts = [];
@@ -147,7 +148,7 @@ const CURRENCY_SHORT = {
   mirror: 'M',
 };
 
-function weaponFilterLines(summary, labels) {
+function equipmentFilterLines(summary, labels) {
   return Object.entries(labels).flatMap(([key, label]) => {
     const bounds = summary.equipmentFilters?.[key];
     if (!bounds || (bounds.min == null && bounds.max == null)) return [];
@@ -304,7 +305,7 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
       slotBtn.dataset.id = item.id;
       slotBtn.dataset.rarity = rarity;
 
-      const statPreview = [...weaponFilterLines(sum, t.weaponFilters), ...(sum.stats ?? []).slice(0, 2).map(s => {
+      const statPreview = [...equipmentFilterLines(sum, t.equipmentFilters), ...(sum.stats ?? []).slice(0, 2).map(s => {
         const txt = s.texts?.[l] || s.texts?.en || s.id;
         return s.min != null ? `${txt} ≥${s.min}` : txt;
       })].join(' | ');
@@ -397,12 +398,12 @@ export function setupTradeWishlist({ api, make, getLang, onNotice, makeInlineCop
 
       const statsEl = make('div', 'trade-wl-stats');
       const appliedStats = sum.stats ?? [];
-      const weaponLines = weaponFilterLines(sum, t.weaponFilters);
-      for (const line of weaponLines) statsEl.append(make('span', 'trade-wl-stat-line', line));
+      const equipmentLines = equipmentFilterLines(sum, t.equipmentFilters);
+      for (const line of equipmentLines) statsEl.append(make('span', 'trade-wl-stat-line', line));
       if (sum.isGem) {
         statsEl.append(make('span', 'trade-wl-stat-line', t.gemSummary(sum)));
       } else if (!appliedStats.length) {
-        if (!weaponLines.length) statsEl.append(make('span', 'trade-wl-stat-empty', t.noStats));
+        if (!equipmentLines.length) statsEl.append(make('span', 'trade-wl-stat-empty', t.noStats));
       } else {
         const groups = groupTradeStats(appliedStats);
         for (const group of groups.slice(0, 3)) {

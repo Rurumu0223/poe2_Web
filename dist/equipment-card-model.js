@@ -248,6 +248,9 @@ function modFromAffixRow(row, bucket, lang = 'tw') {
     values,
     tier: Number.isFinite(tier) ? Number(tier) : (row?.tierNote || null),
     rangeText: row?.rangeText || '',
+    partialRollTiers: Boolean(tier && !row?.tierRanges?.length),
+    rollTiers: row?.tierRanges?.map((ranges, i) => ({ tier: i + 1, ranges }))
+      ?? (row?.ranges?.length ? [{ tier, ranges: row.ranges }] : []),
     sourceFlags: flags,
     tagChips,
     isHybrid,
@@ -511,6 +514,7 @@ export function cardFromWishlistItem(wlItem, lang = 'tw') {
       values,
       tier: s.selectedTier ?? s.sourceTier ?? null,
       rangeText: s.rangeText || '',
+      rollTiers: equipmentRollTiers(s),
       sourceFlags: [],
       statId: s.id || null,
       optionText,
@@ -544,6 +548,54 @@ export function cardFromWishlistItem(wlItem, lang = 'tw') {
   };
 }
 
+// Unlike a Trade2 lower bound, an equipment card contains actual rolls.
+// Match each endpoint and each hybrid component against the same tier.
+export function equipmentRollTiers(hit) {
+  const parts = hit.parts?.length ? hit.parts : [hit];
+  const ladders = parts.map(part => part.tierLadder?.tiers ?? part.tiers ?? []);
+  return (ladders[0] ?? []).flatMap(first => {
+    const tiers = ladders.map(list => list.find(t => t.tier === first.tier));
+    if (tiers.some(t => !t)) return [];
+    const ranges = tiers.flatMap(t => t.rollRanges ?? t.values?.map(v => [v.min, v.max])
+      ?? (Number.isFinite(t.min) && Number.isFinite(t.max) ? [[t.min, t.max]] : []));
+    return ranges.length ? [{ tier: first.tier, ranges }] : [];
+  });
+}
+
+function rangeLabel(ranges) {
+  return ranges.map(([lo, hi]) => lo === hi ? String(lo) : lo + '–' + hi).join(' / ');
+}
+
+export function resolveEquipmentRoll(mod) {
+  const values = mod.values ?? [];
+  const tiers = (mod.rollTiers ?? []).filter(t => t.ranges.length === values.length
+    && t.ranges.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite)));
+  if (!tiers.length) {
+    // Older saved cards may have just the displayed span, without a pool.
+    const ranges = String(mod.rangeText || '').split(' / ').map(text => {
+      const match = text.match(/^([+-]?\d+(?:\.\d+)?)(?:[–-]([+-]?\d+(?:\.\d+)?))?$/);
+      return match ? [Number(match[1]), Number(match[2] ?? match[1])] : null;
+    });
+    if (ranges.length !== values.length || ranges.some(r => !r)) {
+      return { status: 'unknown', tier: mod.tier, rangeText: mod.rangeText };
+    }
+    tiers.push({ tier: mod.tier, ranges });
+  }
+  if (values.some(v => v == null || String(v).trim() === '' || !Number.isFinite(Number(v)))) {
+    return { status: 'blank', tier: null, rangeText: '' };
+  }
+  const matches = tiers.filter(t => t.ranges.every(([lo, hi], i) => lo <= Number(values[i]) && Number(values[i]) <= hi));
+  if (matches.length) {
+    const tier = matches.length === 1 ? matches[0].tier : matches.map(t => 'T' + t.tier).join(' / ');
+    return { status: 'matched', tier, rangeText: matches.map(t => rangeLabel(t.ranges)).join(' · ') };
+  }
+  const bounds = values.map((_, i) => [Math.min(...tiers.map(t => t.ranges[i][0])), Math.max(...tiers.map(t => t.ranges[i][1]))]);
+  const above = bounds.some(([, hi], i) => Number(values[i]) > hi);
+  const below = bounds.some(([lo], i) => Number(values[i]) < lo);
+  const status = mod.partialRollTiers ? 'outside' : above && !below ? 'above' : below && !above ? 'below' : 'outside';
+  return { status, tier: null, rangeText: rangeLabel(bounds) };
+}
+
 export function createModFromSearchHit(hit, bucket, lang = 'tw', presetValues = null) {
   const texts = hit?.texts || hit?.officialTextByLang || hit?.textByLang;
   const templateEn = cleanModLine(hit?.parts?.length ? hit.parts.map(part => part.texts?.en).join('\n') : texts?.en || hit?.text || '');
@@ -574,6 +626,7 @@ export function createModFromSearchHit(hit, bucket, lang = 'tw', presetValues = 
     values,
     tier: hit?.selectedTier ?? null,
     rangeText: hit?.rangeText || '',
+    rollTiers: equipmentRollTiers(hit),
     sourceFlags: ['desecrated', 'fractured', 'crafted'].includes(domain) ? [domain] : [],
     tagChips,
     isHybrid,
@@ -712,6 +765,7 @@ export function createModFromCurrencyResult(result, currencyMeta = {}, lang = 't
     values,
     tier: result?.tier ?? null,
     rangeText,
+    rollTiers: effectiveRanges.length ? [{ tier: result?.tier, ranges: effectiveRanges }] : [],
     sourceFlags,
     tagChips,
     isHybrid,

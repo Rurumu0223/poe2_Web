@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+import { enrichItemAffixes } from '../mod-affixes.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { diagnoseGate, mechanismDetail, simulateEquipment } from '../equipment-simulation.mjs';
@@ -11,6 +13,7 @@ import {
   changedEquippedRows,
   createModFromCurrencyResult,
   createModFromSearchHit,
+  resolveEquipmentRoll,
   resolveAffixSlugForCard,
   validateAndSynthesizePobItem,
   validateCurrencyScopeForCard,
@@ -653,4 +656,79 @@ test('validateCurrencyScopeForCard blocks unresolved or mismatched pool/directed
     validateCurrencyScopeForCard({ mode: 'pool', selectedSlug: 'Body_Armours_str', applicableSlugs: ['Rings', 'Body_Armours_str'] }, 'Body_Armours_str'),
     { ok: true, mode: 'pool', selectedSlug: 'Body_Armours_str' },
   );
+});
+
+test('editing a copied robe updates actual tiers, outliers and blank rolls without changing its original stats', () => {
+  const item = { baseName: 'Runeforged Vile Robe', type: 'Body Armour', rarity: 'RARE',
+    raw: 'Item Level: 67\nImplicits: 0\n+72 to maximum Energy Shield' };
+  const enriched = { ...item, ...enrichItemAffixes({ rootDir: fileURLToPath(new URL('..', import.meta.url)) }, item) };
+  const [mod] = cardFromEquippedItem(enriched, 'Body Armour').prefixes;
+  for (const [value, status, tier, rangeText] of [
+    ['72', 'matched', 4, '61–73'], ['80', 'matched', 3, '74–80'], ['96', 'matched', 1, '91–96'],
+    ['100', 'above', null, '10–96'], ['5', 'below', null, '10–96'], ['', 'blank', null, ''],
+  ]) {
+    mod.values[0] = value;
+    assert.deepEqual(resolveEquipmentRoll(mod), { status, tier, rangeText });
+  }
+  assert.equal(enriched.affixData.groups.prefixes[0].tier, 4);
+  assert.equal(enriched.affixData.groups.prefixes[0].values[0], 72);
+  const old = { ...mod, values: ['100'], rollTiers: [], partialRollTiers: true };
+  assert.equal(resolveEquipmentRoll(old).status, 'outside');
+});
+
+test('rolls use both damage endpoints and every hybrid part rather than a Trade2 average', () => {
+  const mod = createModFromSearchHit({ texts: { en: 'Adds # to # Fire Damage' },
+    tierLadder: { tiers: [
+      { tier: 1, rollRanges: [[10, 15], [24, 36]] }, { tier: 2, rollRanges: [[8, 12], [20, 29]] },
+    ] } }, 'prefixes', 'en', [10, 25]);
+  assert.equal(resolveEquipmentRoll(mod).tier, 'T1 / T2');
+  mod.values = ['9', '32'];
+  assert.equal(resolveEquipmentRoll(mod).status, 'outside');
+  const parts = ['# to maximum Energy Shield', '#% increased Energy Shield'].map((en, i) => ({
+    texts: { en }, tierLadder: { tiers: [
+      { tier: 1, min: [26,39][i], max: [30,42][i] }, { tier: 2, min: [21,33][i], max: [25,38][i] },
+    ] },
+  }));
+  const compound = createModFromSearchHit({ parts }, 'prefixes', 'en', [27, 40]);
+  assert.equal(resolveEquipmentRoll(compound).tier, 1);
+  compound.values[1] = '36';
+  assert.equal(resolveEquipmentRoll(compound).status, 'outside');
+});
+
+test('same-skill swap reports EHP, all five maximum hits, panel changes and unchanged stats even with identical DPS', async () => {
+  const f = fixture();
+  f.input.skill = '9/2';
+  const changes = { PhysicalMaximumHitTaken: 123, FireMaximumHitTaken: 200, ColdMaximumHitTaken: 50,
+    LightningMaximumHitTaken: 0, ChaosMaximumHitTaken: -40, EnergyShield: 100, Int: 5, ManaRegenRecovery: 2.4,
+    EvadeChance: 1, DeflectionRating: 2, DeflectChance: 3 };
+  const result = await simulateEquipment({ ...f, cli: async args => {
+    const reply = await f.cli(args);
+    if (args[0] === 'what-if') {
+      reply.before.totalEhp = 1100;
+      reply.after = { ...reply.before, totalEhp: 1250 };
+      reply.diff.deltas = Object.entries(changes).map(([stat, delta]) => ({ stat, before: 100, after: 100 + delta }));
+    }
+    return reply;
+  } });
+  const byKey = new Map(result.rows.map(row => [row.key, row]));
+  assert.equal(byKey.get('CombinedDPS').delta, 0);
+  assert.equal(byKey.get('TotalEHP').delta, 150);
+  for (const [key, delta] of Object.entries(changes)) {
+    assert.equal(byKey.get(key).before, 100);
+    assert.equal(byKey.get(key).after, 100 + delta);
+    assert.ok(Math.abs(byKey.get(key).delta - delta) < 0.000001);
+  }
+  assert.equal(byKey.has('Armour'), false);
+});
+
+test('unchanged capped resistance does not imply the same excess after a swap', async () => {
+  const f = fixture();
+  f.input.skill = '9/2';
+  f.build.summary.defence = { ColdResistOverCap: 25 };
+  f.build.summary.coreStats.ColdResist = 75;
+  const result = await simulateEquipment(f);
+  assert.equal(result.beforeStats.ColdResistOverCap, 25);
+  assert.equal(result.afterStats.ColdResistOverCap, undefined);
+  const { resistOverCapForPhase } = await import('../dist/equipment-diff-panel.js');
+  assert.equal(resistOverCapForPhase('ColdResist', 'after', { delta: 0 }, result, f.build), null);
 });

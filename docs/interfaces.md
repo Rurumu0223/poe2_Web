@@ -54,7 +54,7 @@
 | `POST /api/game-items/hotkey` | `hotkey` | 仅新版桌面端，保存游戏内快捷键，off 表示关闭 |
 | `GET /api/game-items/history` | 无 | 返回本机保存的装备记录 |
 | `POST /api/game-items/simulate` | `recordId, slot, revision, position, skill`，可选 `mode, ackGateKey` | 只读试算本地记录。珠宝必须传 `mode`，`add-jewel` 仅允许已解锁的空天赋孔，`replace-jewel` 仅允许指定已有珠宝的孔。普通装备省略该字段。配装过期、未确认核心机制或无法验证回滚时拒绝 |
-| `POST /api/equipment/simulate-card` | `slot, revision, position, skill`，`recordId` 或 `itemText` 与 `category`，可选 `baseName, rarity, mode, ackGateKey` | 装备卡编辑与试穿工作台入口。珠宝模式同上。两个试算接口均校验用户确认的 `ackGateKey` 与缓存和最新诊断一致，试算后返回 `redTextAcknowledged` 与 `unmodeledMechanisms` |
+| `POST /api/equipment/simulate-card` | `slot, revision, position, skill`，`recordId` 或 `itemText` 与 `category`，可选 `baseName, rarity, mode, ackGateKey` | 装备卡编辑与试穿工作台入口。珠宝模式同上。两个试算接口均校验用户确认的 `ackGateKey` 与缓存和最新诊断一致，试算后返回 `redTextAcknowledged` 与 `unmodeledMechanisms`，以及相同技能的 `beforeStats, afterStats, rows[{key,before,after,delta}]`。包括伤害、有效生命池、五类一击上限、人物面板属性和回复等，字段见[共用属性表](../dist/equipment-context.js) |
 | `GET /api/game-items/history/:id` | 记录编号，可选请求头 `X-Item-Overlay: 1` | 返回一条装备记录，不存在返回 404。仅悬浮卡请求会附带当前扩展连接状态 `overlayListings`，不写入历史 |
 | `POST /api/game-items/import` | `text` | 解析浏览器剪贴板装备并保存记录 |
 | `POST /api/game-items/capture` | `text`，桌面宿主令牌 | 桌面后台捕获装备并保存记录 |
@@ -90,7 +90,7 @@
 
 词条候选的部位上下文为 `category, baseName, limitBaseType, slug, lockPoolSlug, isUnique, uniqueName`。筛选使用 `statCategory`、`affixType=prefix/suffix` 或省略、`availableOnly=1`、`includeAffixes=1`。复合候选见 `options`，只读 `items` 会漏掉它们。直接查询的品阶见 `spec.rarity`。
 
-`POST /api/trade/link` 和清单 `spec` 可选 `equipmentFilters` 数值范围。武器支持 `damage, dps, pdps, edps`，防具支持总护甲 `ar` 与总闪避 `ev`，范围形如 `{ ar: { min: 1200 }, ev: { min: 500, max: 850 } }`。服务端会按类别校验，并写入官方 `query.filters.equipment_filters.filters`。
+`POST /api/trade/link` 和清单 `spec` 可选 `equipmentFilters`。按[装备属性表](../dist/trade-equipment.js)校验类别，直接编译至官方 `query.filters.equipment_filters.filters`。武器支持 `damage, dps, pdps, edps, aps, crit, reload_time`（装填时间仅弩），防御与精魂使用 `ar, ev, es, ward, block, spirit`，插槽使用 `rune_sockets, total_augment_sockets`。例如 `{ es: { min: 400 }, total_augment_sockets: { min: 2 } }`。上下限可以单独填写，插槽数限非负整数。
 
 ## 预购
 

@@ -1,4 +1,4 @@
-import { activeSkills, allEquipSlots, emptyJewelSlots, gatePreference, replacementSlots, weaponSetOf } from './equipment-context.js';
+import { equipmentStatLabels as STAT_LABELS, activeSkills, allEquipSlots, emptyJewelSlots, gatePreference, replacementSlots, weaponSetOf } from './equipment-context.js';
 import {
   cardFromEquippedItem,
   cardFromHistoryRecord,
@@ -7,6 +7,8 @@ import {
   countPlaceholders,
   createModFromCurrencyResult,
   createModFromSearchHit,
+  equipmentRollTiers,
+  resolveEquipmentRoll,
   inferCategoryFromSlotOrItem,
   isCandidateCompatibleWithSlot,
   renderModLineLocalized,
@@ -15,30 +17,15 @@ import {
   validateCurrencyScopeForCard,
 } from './equipment-card-model.js';
 import { renderGameItemCard } from './game-item-card.js';
+import {
+  computeEquipmentAffixDiff,
+  renderAffixDiffPanel,
+  renderSimDiffPanel,
+  renderSimStrip,
+  summarizeSimRows,
+} from './equipment-diff-panel.js';
 import { diagnosticButton, numericSection, warningText } from './pob-details.js';
 import { gemIconNames } from './skill-compare.js';
-
-const STAT_LABELS = {
-  CombinedDPS: ['技能每秒伤害', '技能每秒傷害', 'Combined DPS'],
-  TotalDPS: ['命中 DPS', '命中 DPS', 'Hit DPS'],
-  TotalDotDPS: ['持续 DPS', '持續 DPS', 'DoT DPS'],
-  Life: ['生命', '生命', 'Life'],
-  EnergyShield: ['能量护盾', '能量護盾', 'Energy Shield'],
-  TotalEHP: ['有效生命池', '有效生命池', 'Total EHP'],
-  Mana: ['魔力', '魔力', 'Mana'],
-  Spirit: ['精魂', '精魂', 'Spirit'],
-  SpiritUnreserved: ['未保留精魂', '未保留精魂', 'Unreserved Spirit'],
-  Armour: ['护甲', '護甲', 'Armour'],
-  Evasion: ['闪避', '閃避', 'Evasion'],
-  EffectiveBlockChance: ['格挡率', '格擋率', 'Block Chance'],
-  FireResist: ['火焰抗性', '火焰抗性', 'Fire Resist'],
-  ColdResist: ['冰冷抗性', '冰冷抗性', 'Cold Resist'],
-  LightningResist: ['闪电抗性', '閃電抗性', 'Lightning Resist'],
-  ChaosResist: ['混沌抗性', '混沌抗性', 'Chaos Resist'],
-  Str: ['力量', '力量', 'Strength'],
-  Dex: ['敏捷', '敏捷', 'Dexterity'],
-  Int: ['智慧', '智慧', 'Intelligence'],
-};
 
 const MOD_BUCKETS = [
   ['implicits', '基底 / 隐式与符文', '基底 / 隱式與符文', 'Implicits & Runes', 'implicit'],
@@ -166,6 +153,8 @@ export function setupEquipmentWorkbench({
   let simSeq = 0;
 
   let candidateTab = 'history'; // 'history' | 'wishlist'
+  let rightPanelTab = 'candidates'; // 'panel' | 'affix' | 'candidates'
+  let lastAffixDiff = null;
   let filterSameSlot = true;
   let historyItems = [];
   let wishlistItems = [];
@@ -231,6 +220,75 @@ export function setupEquipmentWorkbench({
     invalidateResult();
     renderValidationAndPreview();
     renderEquippedPreview();
+  }
+
+  function setRightPanelTab(tab) {
+    rightPanelTab = tab;
+    if (!refs.rightTabPanel) return;
+    refs.rightTabPanel.classList.toggle('active', tab === 'panel');
+    refs.rightTabAffix.classList.toggle('active', tab === 'affix');
+    refs.rightTabCandidates.classList.toggle('active', tab === 'candidates');
+    refs.simPanelWrap.hidden = tab !== 'panel';
+    refs.affixDiffWrap.hidden = tab !== 'affix';
+    refs.candidatesWrap.hidden = tab !== 'candidates';
+  }
+
+  function syncInlineModDiffMarkers() {
+    if (!refs.modGroupsWrap) return;
+    const states = lastAffixDiff?.candidateModStates;
+    const isEmpty = Boolean(lastAffixDiff?.isEmptySlot);
+    for (const row of refs.modGroupsWrap.querySelectorAll('.ewb-mod-row[data-mod-id]')) {
+      const modId = row.dataset.modId;
+      const info = states?.get(modId);
+      const chip = row.querySelector('.ewb-mod-diff-chip');
+      if (!info || isEmpty || info.state === 'same') {
+        delete row.dataset.diffState;
+        if (chip) {
+          chip.hidden = true;
+          chip.textContent = '';
+          delete chip.dataset.diffState;
+        }
+        continue;
+      }
+      row.dataset.diffState = info.state;
+      if (chip) {
+        if (info.state === 'added') {
+          chip.textContent = t('新增', '新增', 'New');
+          chip.dataset.diffState = 'added';
+          chip.hidden = false;
+        } else if (info.state === 'changed') {
+          const prev = info.beforeValuesText || '';
+          const delta = info.deltaText || '';
+          chip.textContent = [prev ? `${t('原', '原', 'was')} ${prev}` : '', delta].filter(Boolean).join(' · ') || t('变动', '變動', 'Changed');
+          chip.dataset.diffState = info.direction === 'up' ? 'up' : info.direction === 'down' ? 'down' : 'changed';
+          chip.hidden = false;
+        }
+      }
+    }
+  }
+
+  function renderAffixDiff() {
+    if (!refs.affixDiffWrap) return;
+    const slot = activeSlotObj();
+    const equipped = addingJewel ? null : slot?.equipped;
+    lastAffixDiff = computeEquipmentAffixDiff(equipped, currentCard, lang());
+    const simSummary = lastResult ? summarizeSimRows(lastResult.rows ?? []) : null;
+    refs.affixDiffWrap.replaceChildren(renderAffixDiffPanel({
+      diff: lastAffixDiff,
+      make,
+      lang: lang(),
+      beforeTitle: t('原', '原', 'Old'),
+      afterTitle: t('新', '新', 'New'),
+      compact: true,
+      simSummary,
+      onJumpToPanel: () => setRightPanelTab('panel'),
+    }));
+    if (refs.rightTabAffixBadge) {
+      const count = lastAffixDiff.counts.totalDiff;
+      refs.rightTabAffixBadge.textContent = count > 0 ? String(count) : '';
+      refs.rightTabAffixBadge.hidden = count === 0;
+    }
+    syncInlineModDiffMarkers();
   }
 
   function invalidateResult() {
@@ -440,10 +498,12 @@ export function setupEquipmentWorkbench({
     if (addingJewel) {
       refs.equippedTitle.textContent = slot ? t('新增珠宝', '新增珠寶', 'Add jewel') + ' · ' + slot.label : '';
       if (slot) refs.equippedCardWrap.append(make('div', 'ewb-empty-note', t('仅试算此空孔的增益，保留全部已镶嵌珠宝。', '僅試算此空孔的增益，保留全部已鑲嵌珠寶。', 'Uses only this empty socket and keeps all equipped jewels.')));
+      renderAffixDiff();
       return;
     }
     if (!slot?.equipped) {
       refs.equippedCardWrap.append(make('div', 'ewb-empty-note', t('该栏位当前为空，可直接在中栏编辑并试算。', '該欄位目前為空，可直接在中欄編輯並試算。', 'This slot is empty. Edit the card to simulate equipping it.')));
+      renderAffixDiff();
       return;
     }
     const changedRows = changedEquippedRows(slot.equipped, currentCard);
@@ -456,6 +516,7 @@ export function setupEquipmentWorkbench({
       changedRows: changedRows.size ? changedRows : null,
     });
     refs.equippedCardWrap.append(cardEl);
+    renderAffixDiff();
   }
 
   function renderGateBox() {
@@ -510,125 +571,74 @@ export function setupEquipmentWorkbench({
   }
 
   function renderSimOutput() {
-    refs.simOutput.replaceChildren();
-    if (!lastResult) {
-      if (addingJewel) {
-        refs.simOutput.append(make('div', 'ewb-sim-placeholder', activeSlotObj()
-          ? t('选择或编辑珠宝，查看加入空孔后的面板变化。', '選擇或編輯珠寶，查看加入空孔後的面板變化。', 'Select or edit a jewel to preview its effect in this empty socket.')
-          : noSocket()));
-        return;
+    if (refs.rightTabPanelBadge) {
+      if (lastResult) {
+        const s = summarizeSimRows(lastResult.rows ?? []);
+        refs.rightTabPanelBadge.textContent = String(s.changed);
+        refs.rightTabPanelBadge.hidden = s.changed === 0;
+      } else {
+        refs.rightTabPanelBadge.textContent = '';
+        refs.rightTabPanelBadge.hidden = true;
       }
-      refs.simOutput.append(make('div', 'ewb-sim-placeholder', t(
-        '点击「试算换装与 DPS」后在此显示原面板 vs 换装后差值（不会改写当前角色）。',
-        '點擊「試算換裝與 DPS」後在此顯示原面板 vs 換裝後差值（不會改寫目前角色）。',
-        'Click "Simulate DPS" to inspect before/after panel deltas without modifying your build.',
-      )));
-      return;
     }
 
-    if (lastResult.redTextAcknowledged && lastResult.unmodeledMechanisms?.length) {
-      const disc = make('div', 'ewb-disclaimer');
-      disc.append(make('strong', '', t('口径说明：', '口徑說明：', 'Note: ')));
-      disc.append(document.createTextNode(t(
-        `以下机制未计入本次 PoB2 试算：${lastResult.unmodeledMechanisms.map(x => x.split(' · ')[0]).join('、')}。`,
-        `以下機制未計入本次 PoB2 試算：${lastResult.unmodeledMechanisms.map(x => x.split(' · ')[0]).join('、')}。`,
-        `Excluded from this simulation: ${lastResult.unmodeledMechanisms.map(x => x.split(' · ')[0]).join(', ')}.`,
-      )));
-      refs.simOutput.append(disc);
-    }
-
-    for (const w of lastResult.warnings ?? []) {
-      refs.simOutput.append(make('p', 'ewb-warn-line', warningText(w, availableSkills(), lang())));
-    }
-
-    const rowMap = new Map((lastResult.rows ?? []).map(r => [r.key, r]));
-    const kpiDefs = [
-      ['CombinedDPS', t('技能每秒伤害', '技能每秒傷害', 'Combined DPS'), true],
-      ['TotalEHP', t('有效生命池', '有效生命池', 'Total EHP'), false],
-      ['Life', t('生命', '生命', 'Life'), false],
-      ['EnergyShield', t('能量护盾', '能量護盾', 'ES'), false],
-    ];
-    const kpis = make('div', 'ewb-kpi-grid');
-    for (const [key, label, showPct] of kpiDefs) {
-      const row = rowMap.get(key);
-      if (!row) continue;
-      const card = make('div', 'ewb-kpi-card');
-      const tone = row.delta > 0 ? 'up' : row.delta < 0 ? 'down' : 'flat';
-      card.dataset.deltaTone = tone;
-      card.append(make('span', 'ewb-kpi-label', label));
-      const valText = formatSigned(row.delta) + (showPct && row.before > 0 ? ` (${formatSigned(row.delta / row.before * 100)}%)` : '');
-      card.append(make('strong', 'ewb-kpi-delta', valText));
-      card.append(make('small', 'ewb-kpi-sub', `${formatNum(row.before)} → ${formatNum(row.after)}`));
-      kpis.append(card);
-    }
-    refs.simOutput.append(kpis);
-
-    const table = make('table', 'comparison-stats ewb-diff-table');
-    const head = table.createTHead().insertRow();
-    const beforeLabel = addingJewel ? t('添加前', '新增前', 'Before') : t('原装备', '原裝備', 'Before');
-    const afterLabel = addingJewel ? t('添加后', '新增後', 'After') : t('换装后', '換裝後', 'After');
-    for (const label of [t('属性', '屬性', 'Stat'), beforeLabel, afterLabel, t('变化', '變化', 'Change')]) {
-      head.append(make('th', '', label));
-    }
-    const body = table.createTBody();
-    const unchanged = [];
-    for (const row of lastResult.rows ?? []) {
-      const tr = body.insertRow();
-      if (row.key !== 'CombinedDPS' && row.delta === 0) {
-        tr.hidden = true;
-        unchanged.push(tr);
+    if (refs.simOutput) {
+      refs.simOutput.replaceChildren();
+      if (!lastResult) {
+        refs.simOutput.append(make('div', 'ewb-sim-placeholder', addingJewel
+          ? (activeSlotObj()
+            ? t('选择或编辑珠宝，点击「试算添加珠宝」查看 DPS、有效生命池与属性变化。', '選擇或編輯珠寶，點擊「試算新增珠寶」查看 DPS、有效生命池與屬性變化。', 'Select or edit a jewel, then click Simulate to preview panel changes.')
+            : noSocket())
+          : t(
+            '点击「试算换装与面板」查看 DPS、有效生命池、一击上限与词条差距。原配装保持不变。',
+            '點擊「試算換裝與面板」查看 DPS、有效生命池、一擊上限與詞綴差距。原配裝保持不變。',
+            'Click "Simulate swap" to inspect Character-Panel-style deltas and affix differences.',
+          )));
+      } else {
+        refs.simOutput.append(renderSimStrip({
+          result: lastResult,
+          make,
+          lang: lang(),
+          onOpenPanel: () => setRightPanelTab('panel'),
+        }));
       }
-      const suffix = /Resist|Chance/.test(row.key) ? '%' : '';
-      let deltaText = formatSigned(row.delta) + (suffix ? t(' 点', ' 點', ' pp') : '');
-      if (row.key === 'CombinedDPS' && row.before > 0) deltaText += ` (${formatSigned(row.delta / row.before * 100)}%)`;
-      const labels = STAT_LABELS[row.key] || [row.key, row.key, row.key];
-      const label = t(labels[0], labels[1], labels[2]);
-      const cell = (phase, sideLabel) => {
-        const td = make('td');
-        const value = formatNum(row[phase]) + suffix;
-        const sec = numericSection(lastResult[phase + 'Stats'], row.key);
-        if (sec && describeOnHover) {
-          const btn = make('button', 'stat-value', value);
-          btn.type = 'button';
-          describeOnHover(btn, {
-            title: `${sideLabel} · ${label} ${value}`,
-            subtitle: selectedSkillLabel(),
-            sections: [sec],
-            alignLeft: phase === 'after',
-          });
-          td.append(btn);
-        } else {
-          td.textContent = value;
-        }
-        return td;
-      };
-      tr.append(
-        make('th', '', label),
-        cell('before', beforeLabel),
-        cell('after', afterLabel),
-        make('td', row.delta > 0 ? 'stat-higher' : row.delta < 0 ? 'stat-lower' : '', deltaText),
-      );
     }
-    refs.simOutput.append(kpis);
-    const diffDetails = make('details', 'ewb-diff-details');
-    diffDetails.append(make('summary', '', t('展开完整属性变化明细', '展開完整屬性變化明細', 'Show full stat delta table')));
-    diffDetails.append(table);
 
-    if (unchanged.length) {
-      const toggle = make('button', 'button ewb-unchanged-toggle');
-      toggle.type = 'button';
-      const setExpanded = expanded => {
-        for (const r of unchanged) r.hidden = !expanded;
-        toggle.setAttribute('aria-expanded', String(expanded));
-        toggle.textContent = (expanded
-          ? t('收起未变化属性', '收起未變化屬性', 'Hide unchanged')
-          : t('展开未变化属性', '展開未變化屬性', 'Show unchanged')) + ` (${unchanged.length})`;
-      };
-      toggle.addEventListener('click', () => setExpanded(unchanged[0].hidden));
-      setExpanded(false);
-      diffDetails.append(toggle);
+    if (refs.simPanelWrap) {
+      refs.simPanelWrap.replaceChildren();
+      if (!lastResult) {
+        const empty = make('div', 'ewb-sim-placeholder ewb-panel-empty');
+        empty.append(make('strong', '', t('尚未运行试算', '尚未執行試算', 'No simulation yet')));
+        empty.append(make('span', '', addingJewel
+          ? t('点击上方「试算添加珠宝」后，此处将以角色面板风格分类展示所有变动。', '點擊上方「試算新增珠寶」後，此處將以角色面板風格分類展示所有變動。', 'Click Simulate above to see Character-Panel-style deltas here.')
+          : t('点击上方「试算换装与面板」后，此处将以角色面板风格分类展示所有变动。', '點擊上方「試算換裝與面板」後，此處將以角色面板風格分類展示所有變動。', 'Click Simulate above to see Character-Panel-style deltas here.')));
+        refs.simPanelWrap.append(empty);
+      } else {
+        const beforeLabel = addingJewel ? t('添加前', '新增前', 'Before') : t('原装备', '原裝備', 'Before');
+        const afterLabel = addingJewel ? t('添加后', '新增後', 'After') : t('换装后', '換裝後', 'After');
+        refs.simPanelWrap.append(renderSimDiffPanel({
+          result: lastResult,
+          statLabels: STAT_LABELS,
+          make,
+          lang: lang(),
+          beforeLabel,
+          afterLabel,
+          selectedSkillLabel: selectedSkillLabel(),
+          skills: availableSkills(),
+          warningText,
+          numericSection,
+          describeOnHover,
+          alignTooltipLeft: false,
+          affixDiffSummary: lastAffixDiff?.counts || null,
+          onJumpToAffix: () => setRightPanelTab('affix'),
+          build: currentBuild(),
+          skill: activeSkillObj(),
+          weaponSet: weaponSetOf(currentBuild()),
+          diagnosticButton,
+        }));
+      }
     }
-    refs.simOutput.append(diffDetails);
+    if (refs.affixDiffWrap && lastResult) renderAffixDiff();
   }
 
   function renderValidationAndPreview() {
@@ -674,7 +684,7 @@ export function setupEquipmentWorkbench({
         ? t('试算中…', '試算中…', 'Simulating…')
         : addingJewel ? t('试算添加珠宝', '試算新增珠寶', 'Simulate adding jewel')
           : slot?.isJewel ? t('试算替换珠宝', '試算替換珠寶', 'Simulate replacing jewel')
-          : t('试算换装与 DPS', '試算換裝與 DPS', 'Simulate DPS');
+          : t('试算换装与面板', '試算換裝與面板', 'Simulate swap');
     }
 
     refs.rawPreview.textContent = synth.ok
@@ -767,6 +777,7 @@ export function setupEquipmentWorkbench({
       } else {
         for (const [idx, mod] of list.entries()) {
           const row = make('div', 'ewb-mod-row' + (mod.enabled === false ? ' is-disabled' : '') + (mod.pending ? ' is-pending' : ''));
+          if (mod.id) row.dataset.modId = mod.id;
           const check = make('input', 'ewb-mod-check');
           check.type = 'checkbox';
           check.checked = mod.enabled !== false;
@@ -779,11 +790,8 @@ export function setupEquipmentWorkbench({
 
           const main = make('div', 'ewb-mod-main');
           const topLine = make('div', 'ewb-mod-top');
-          if (mod.tier) {
-            const tierBadge = make('span', 'affix-tier', typeof mod.tier === 'number' ? `T${mod.tier}` : String(mod.tier));
-            tierBadge.dataset.tierTone = mod.tier === 1 ? 'top' : (Number(mod.tier) <= 3 ? 'high' : 'mid');
-            topLine.append(tierBadge);
-          }
+          const tierBadge = make('span', 'affix-tier');
+          topLine.append(tierBadge);
           if (mod.isHybrid) {
             const hyb = make('span', 'affix-tag is-hybrid', hybridLabelForBucket(bucketKey));
             hyb.dataset.tagKey = 'hybrid';
@@ -821,6 +829,9 @@ export function setupEquipmentWorkbench({
             textEl.dataset.enCopyable = '1';
           }
           topLine.append(textEl);
+          const diffChip = make('span', 'ewb-mod-diff-chip');
+          diffChip.hidden = true;
+          topLine.append(diffChip);
           main.append(topLine);
           if (mod.pending) {
             main.append(make('div', 'ewb-mod-pending-note', mod.pendingReason || t(
@@ -833,7 +844,8 @@ export function setupEquipmentWorkbench({
           const valuesCell = make('div', 'ewb-mod-values');
           const placeholderCount = countPlaceholders(mod.templateEn);
           if (placeholderCount > 0 && !mod.optionText) {
-            if (mod.rangeText) valuesCell.append(make('span', 'ewb-mod-range', `(${mod.rangeText})`));
+            const range = make('span', 'ewb-mod-range');
+            valuesCell.append(range);
             for (let vi = 0; vi < placeholderCount; vi++) {
               const input = make('input', 'ewb-num-input');
               input.type = 'number';
@@ -848,10 +860,31 @@ export function setupEquipmentWorkbench({
                 const invalid = input.value.trim() === '' || !Number.isFinite(Number(input.value));
                 input.classList.toggle('is-missing', invalid);
                 textEl.textContent = renderModLineLocalized(mod);
+                refreshRoll();
                 markDirty();
               });
               valuesCell.append(input);
             }
+            function refreshRoll() {
+              const roll = resolveEquipmentRoll(mod);
+              const warning = {
+                above: t('超上限', '超上限', 'Above max'),
+                below: t('低于下限', '低於下限', 'Below min'),
+                outside: t('无匹配阶级', '無匹配階級', 'No matching tier'),
+              }[roll.status];
+              const tier = roll.tier;
+              tierBadge.hidden = !tier && !warning;
+              tierBadge.textContent = warning || (typeof tier === 'number' ? 'T' + tier : tier || '');
+              tierBadge.dataset.tierTone = tier === 1 ? 'top' : (Number(tier) <= 3 ? 'high' : 'mid');
+              row.classList.toggle('is-out-of-range', Boolean(warning));
+              range.textContent = roll.rangeText ? '(' + roll.rangeText + ')' : '';
+              range.hidden = !roll.rangeText;
+              range.title = warning ? t('超出已知范围，仍可按输入值试算', '超出已知範圍，仍可按輸入值試算', 'Outside known rolls. Simulation uses the entered value.') : '';
+            }
+            refreshRoll();
+          } else {
+            tierBadge.hidden = !mod.tier;
+            tierBadge.textContent = typeof mod.tier === 'number' ? 'T' + mod.tier : mod.tier || '';
           }
 
           const delBtn = make('button', 'ewb-mod-del', '×');
@@ -878,6 +911,7 @@ export function setupEquipmentWorkbench({
         'This wishlist filter has no stat conditions. Search above to add mods.',
       )));
     }
+    renderAffixDiff();
   }
 
   function renderEditor() {
@@ -931,6 +965,11 @@ export function setupEquipmentWorkbench({
 
     refs.tabHistory.textContent = `${t('游戏装备', '遊戲裝備', 'History')} (${compatHistory.length})`;
     refs.tabWishlist.textContent = `${t('市集清单', '市集清單', 'Wishlist')} (${compatWishlist.length})`;
+    if (refs.rightTabCandidatesBadge) {
+      const totalCand = compatHistory.length + compatWishlist.length;
+      refs.rightTabCandidatesBadge.textContent = totalCand > 0 ? String(totalCand) : '';
+      refs.rightTabCandidatesBadge.hidden = totalCand === 0;
+    }
     refs.tabHistory.classList.toggle('active', candidateTab === 'history');
     refs.tabWishlist.classList.toggle('active', candidateTab === 'wishlist');
 
@@ -1797,20 +1836,18 @@ export function setupEquipmentWorkbench({
       });
       itemWrap.append(addRow);
 
-      const tiers = hit.tierLadder?.tiers ?? hit.tiers ?? [];
+      const tiers = equipmentRollTiers(hit);
       if (tiers.length) {
         const tierRow = make('div', 'ewb-affix-tier-row');
-        for (const tr of tiers.slice(0, 6)) {
-          const min = tr.values?.[0]?.min ?? tr.min;
-          const max = tr.values?.[0]?.max ?? tr.max;
-          const label = `T${tr.tier ?? ''}${min != null && max != null ? ` ${min}–${max}` : ''}`;
-          const chip = make('button', 'ewb-tier-chip', label);
+        for (const tr of tiers) {
+          const range = tr.ranges.map(([lo, hi]) => lo === hi ? String(lo) : lo + '–' + hi).join(' / ');
+          const chip = make('button', 'ewb-tier-chip', 'T' + tr.tier + ' ' + range);
           chip.type = 'button';
           chip.addEventListener('click', () => {
-            const preset = (tr.values ?? []).map(v => v?.max ?? v?.min ?? '');
-            const mod = createModFromSearchHit(hit, targetBucket, lang(), preset.length ? preset : (max != null ? [max] : min != null ? [min] : null));
-            mod.tier = tr.tier ?? null;
-            mod.rangeText = min != null && max != null ? `${min}–${max}` : '';
+            const preset = tr.ranges.map(([, max]) => max);
+            const mod = createModFromSearchHit(hit, targetBucket, lang(), preset);
+            mod.tier = tr.tier;
+            mod.rangeText = range;
             currentCard[targetBucket].push(mod);
             affixResultsOpen = false;
             refs.affixDropdown.hidden = true;
@@ -1846,6 +1883,9 @@ export function setupEquipmentWorkbench({
     const seq = ++simSeq;
     renderValidationAndPreview();
     refs.simOutput.replaceChildren(make('div', 'ewb-sim-placeholder', t('正在调用 PoB2 引擎无损试算…', '正在呼叫 PoB2 引擎無損試算…', 'Running PoB2 what-if simulation…')));
+    if (refs.simPanelWrap) {
+      refs.simPanelWrap.replaceChildren(make('div', 'ewb-sim-placeholder', t('正在调用 PoB2 引擎无损试算…', '正在呼叫 PoB2 引擎無損試算…', 'Running PoB2 what-if simulation…')));
+    }
     try {
       const payload = {
         slot: build.slot,
@@ -1874,9 +1914,13 @@ export function setupEquipmentWorkbench({
       }
       lastResult = result;
       renderSimOutput();
+      setRightPanelTab('panel');
     } catch (err) {
       if (seq !== simSeq) return;
-      refs.simOutput.replaceChildren(make('p', 'notice', err.message || 'PoB2 试算失败。'));
+      const msg = err.message || 'PoB2 试算失败。';
+      refs.simOutput.replaceChildren(make('p', 'notice', msg));
+      if (refs.simPanelWrap) refs.simPanelWrap.replaceChildren(make('p', 'notice', msg));
+      setRightPanelTab('panel');
     } finally {
       if (seq === simSeq) {
         simBusy = false;
@@ -1928,14 +1972,14 @@ export function setupEquipmentWorkbench({
     refs.slotStrip = make('div', 'ewb-slot-strip');
     const topRight = make('div', 'ewb-top-right');
     refs.gateBox = make('div', 'ewb-gate-box');
-    refs.simBtnLeft = make('button', 'button primary ewb-sim-cta', t('试算换装与 DPS', '試算換裝與 DPS', 'Simulate DPS'));
+    refs.simBtnLeft = make('button', 'button primary ewb-sim-cta', t('试算换装与面板', '試算換裝與面板', 'Simulate swap'));
     refs.simBtnLeft.type = 'button';
     refs.simBtnLeft.addEventListener('click', runSimulation);
     topRight.append(refs.gateBox, refs.simBtnLeft);
     topStrip.append(refs.slotStrip, topRight);
 
-    // Simulation output banner (spans full width directly above the side-by-side cards)
-    refs.simOutput = make('div', 'ewb-sim-output ewb-sim-banner');
+    // Compact 1-row simulation KPI strip directly above the cards
+    refs.simOutput = make('div', 'ewb-sim-strip');
     refs.simOutput.setAttribute('aria-live', 'polite');
 
     // Body 3-column grid: Left (Worn Card) | Center (Editable Card) | Right (Candidates)
@@ -2222,8 +2266,35 @@ export function setupEquipmentWorkbench({
     refs.editCard.append(editCardHead, centerActions, metaForm, addPanel, refs.validationBox, refs.modGroupsWrap, rawDetails);
     centerCol.append(centerHead, refs.editCard);
 
-    // Right Column: Candidate Lists (History + Wishlist)
+    // Right Column: Tabbed Panel Diff / Affix Diff / Candidates
     const rightCol = make('section', 'ewb-col ewb-col-right');
+    const rightTabs = make('div', 'segmented ewb-right-tabs');
+    const mkRightTab = (label, onClick) => {
+      const btn = make('button', 'ewb-right-tab');
+      btn.type = 'button';
+      const txt = make('span', '', label);
+      const badge = make('span', 'ewb-tab-badge');
+      badge.hidden = true;
+      btn.append(txt, badge);
+      btn.addEventListener('click', onClick);
+      return { btn, badge };
+    };
+    const panelTab = mkRightTab(t('面板变化', '面板變化', 'Panel'), () => setRightPanelTab('panel'));
+    const affixTab = mkRightTab(t('词条对比', '詞綴對比', 'Affixes'), () => setRightPanelTab('affix'));
+    const candTab = mkRightTab(t('候选清单', '候選清單', 'List'), () => setRightPanelTab('candidates'));
+    refs.rightTabPanel = panelTab.btn;
+    refs.rightTabPanelBadge = panelTab.badge;
+    refs.rightTabAffix = affixTab.btn;
+    refs.rightTabAffixBadge = affixTab.badge;
+    refs.rightTabCandidates = candTab.btn;
+    refs.rightTabCandidatesBadge = candTab.badge;
+    rightTabs.append(panelTab.btn, affixTab.btn, candTab.btn);
+
+    refs.simPanelWrap = make('div', 'ewb-right-pane ewb-sim-panel-wrap');
+    refs.simPanelWrap.setAttribute('aria-live', 'polite');
+    refs.affixDiffWrap = make('div', 'ewb-right-pane ewb-affix-diff-wrap');
+    refs.candidatesWrap = make('div', 'ewb-right-pane ewb-candidates-wrap');
+
     const rightHead = make('div', 'ewb-section-head');
     rightHead.append(make('h3', '', t('同类候选清单', '同類候選清單', 'Candidates')));
     const filterLabel = make('label', 'ewb-check-inline');
@@ -2247,7 +2318,8 @@ export function setupEquipmentWorkbench({
     tabs.append(refs.tabHistory, refs.tabWishlist);
 
     refs.candidateList = make('div', 'ewb-cand-list');
-    rightCol.append(rightHead, tabs, refs.candidateList);
+    refs.candidatesWrap.append(rightHead, tabs, refs.candidateList);
+    rightCol.append(rightTabs, refs.simPanelWrap, refs.affixDiffWrap, refs.candidatesWrap);
 
     grid.append(leftCol, centerCol, rightCol);
     dialog.append(header, topStrip, refs.simOutput, grid);
@@ -2317,6 +2389,7 @@ export function setupEquipmentWorkbench({
     renderGateBox();
     renderSimOutput();
     renderEditor();
+    setRightPanelTab(candidateKey ? 'affix' : 'candidates');
     if (tooltipEl) dialog.append(tooltipEl);
     if (!dialog.open) dialog.showModal();
     loadCandidates();
